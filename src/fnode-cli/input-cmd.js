@@ -19,7 +19,7 @@ const command = {
         demandOption: false,
         describe: 'Input name'
       })
-      .option('workspace', {
+      .option('fworkspace', {
         type: 'string',
         nargs: 1,
         describe: 'Workspace name under .workspace/'

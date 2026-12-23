@@ -773,9 +773,9 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
     });
   }, 180_000);
 
-  test('named workspaces (--workspace, features.workspace per-tag), symlinked child refusal, listWorkspaces, not-built-yet errors, and in-workspace marker dispatch', () => {
+  test('named workspaces (--fworkspace, features.workspace per-tag), symlinked child refusal, listWorkspaces, not-built-yet errors, and in-workspace marker dispatch', () => {
     withTempDir('fnet-3c2-named-', (root) => {
-      // 1. features.workspace default + per-tag + --workspace override + listWorkspaces
+      // 1. features.workspace default + per-tag + --fworkspace override + listWorkspaces
       const proj = path.join(root, 'named');
       fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
       fs.writeFileSync(path.join(proj, 'src', 'index.js'), NODE_JS, 'utf8');
@@ -806,17 +806,17 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], proj).status).toBe(0);
       expect(readWorkspaceMarker(path.join(proj, WORKSPACE, 'bun-main')).marker).toMatchObject({ name: 'bun-main', runtime: 'bun' });
 
-      // Invalid --workspace names fail loudly
+      // Invalid --fworkspace names fail loudly
       for (const bad of ['Bad', 'con', 'a/b', 'a.']) {
-        const rBad = runCli(FNODE_CLI, ['build', '--mode', 'file', '--workspace', bad], proj);
+        const rBad = runCli(FNODE_CLI, ['build', '--mode', 'file', '--fworkspace', bad], proj);
         expect(rBad.status).not.toBe(0);
-        expect(rBad.stderr + rBad.stdout).toMatch(/Invalid --workspace/);
+        expect(rBad.stderr + rBad.stdout).toMatch(/Invalid --fworkspace/);
       }
 
       // Two named Rust workspaces coexist without touching each other
       expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'rust'], proj).status).toBe(0);
       expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'rust', '--ftag', 'rust-b'], proj).status).toBe(0);
-      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--workspace', 'custom-bun'], proj).status).toBe(0);
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--fworkspace', 'custom-bun'], proj).status).toBe(0);
       expect(listWorkspaces(proj).map((w) => `${w.name}:${w.runtime}`)).toEqual([
         'bun-main:bun',
         'custom-bun:bun',
@@ -832,26 +832,27 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
         fs.symlinkSync(extTarget, symChild);
         expect(readWorkspaceMarker(symChild).status).toBe('invalid');
         expect(readWorkspaceMarker(symChild).reason).toContain('must not be a symlink');
-        const rSym = runCli(FNODE_CLI, ['build', '--mode', 'file', '--workspace', 'sym-child'], proj);
+        const rSym = runCli(FNODE_CLI, ['build', '--mode', 'file', '--fworkspace', 'sym-child'], proj);
         expect(rSym.status).not.toBe(0);
         expect(rSym.stderr + rSym.stdout).toContain('Refusing to use symlinked workspace folder');
         fs.unlinkSync(symChild);
       }
 
-      // Not built yet errors name the missing workspace and list existing workspaces
+      // Not built yet errors name the missing workspace (no guessed runtime!) and list existing workspaces
       for (const cmdArgs of [
-        ['cli', '--workspace', 'missing-ws'],
-        ['bun', '--workspace', 'missing-ws', '-e', '1'],
-        ['cargo', '--workspace', 'missing-ws', '--version'],
-        ['cli:compile', '--workspace', 'missing-ws'],
-        ['cli:install', '--workspace', 'missing-ws'],
-        ['install', '--workspace', 'missing-ws', '--yes'],
+        ['cli', '--fworkspace', 'missing-ws'],
+        ['bun', '--fworkspace', 'missing-ws', '-e', '1'],
+        ['cargo', '--fworkspace', 'missing-ws', '--version'],
+        ['cli:compile', '--fworkspace', 'missing-ws'],
+        ['cli:install', '--fworkspace', 'missing-ws'],
+        ['install', '--fworkspace', 'missing-ws', '--yes'],
       ]) {
         const rMiss = runCli(FNODE_CLI, cmdArgs, proj);
         expect(rMiss.status).not.toBe(0);
         const msg = rMiss.stderr + rMiss.stdout;
-        expect(msg).toContain('Workspace "missing-ws"');
-        expect(msg).toContain('is not built yet');
+        expect(msg).toContain('Workspace "missing-ws" is not built yet.');
+        expect(msg).not.toContain('Workspace "missing-ws" (bun)');
+        expect(msg).toContain("Run 'fnode build --fworkspace missing-ws' first.");
         expect(msg).toContain('Existing workspaces:');
         expect(msg).toContain('rust-a (rust)');
       }
@@ -863,25 +864,110 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       expect(rPwd.status).toBe(0);
       expect(fs.realpathSync(rPwd.stdout.trim())).toBe(fs.realpathSync(rustADir));
 
-      // (b) Build command without flags STOPS because default project builds bun-main (bun)
+      // (b) Build command without flags STOPS without inventing an --ftag and without touching rust-a
+      const beforeA = Object.fromEntries(walkFilesRel(rustADir).map((r) => [r, fs.readFileSync(path.join(rustADir, r), 'utf8')]));
       const rBareBuild = runCli(FNODE_CLI, ['build', '--mode', 'file'], rustADir);
       expect(rBareBuild.status).not.toBe(0);
       const bareMsg = rBareBuild.stderr + rBareBuild.stdout;
       expect(bareMsg).toContain('Inside workspace "rust-a" (rust)');
       expect(bareMsg).toContain('bun-main');
-      expect(bareMsg).toContain('fnode build --ftag rust --workspace rust-a');
+      expect(bareMsg).not.toContain('--ftag rust');
+      expect(bareMsg).toContain('Re-run with the --ftag it was built with');
+      const afterA = Object.fromEntries(walkFilesRel(rustADir).map((r) => [r, fs.readFileSync(path.join(rustADir, r), 'utf8')]));
+      expect(afterA).toEqual(beforeA);
 
       // (c) Build command with explicit --ftag rust succeeds inside .workspace/rust-a
       expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'rust'], rustADir).status).toBe(0);
 
-      // (d) Flow play --no-build with unbuilt --workspace stops with not-built-yet
+      // (d) Flow play --no-build with unbuilt --fworkspace stops with not-built-yet (no guessed runtime)
       const flowProj = path.join(root, 'flow-miss');
       fs.mkdirSync(path.join(flowProj, 'fnet'), { recursive: true });
       fs.writeFileSync(path.join(flowProj, 'fnet.yml'), 'name: flow-miss\nfeatures:\n  runtime:\n    type: bun\n', 'utf8');
       fs.writeFileSync(path.join(flowProj, 'fnet', 'flows.yaml'), SIMPLE_FLOW, 'utf8');
-      const rPlay = runCli(FNET_CLI, ['play', '--no-build', '--workspace', 'nope'], flowProj);
+      const rPlay = runCli(FNET_CLI, ['play', '--no-build', '--fworkspace', 'nope'], flowProj);
       expect(rPlay.status).not.toBe(0);
-      expect(rPlay.stderr + rPlay.stdout).toContain('Workspace "nope" (bun) is not built yet');
+      expect(rPlay.stderr + rPlay.stdout).toContain('Workspace "nope" is not built yet.');
+    });
+  }, 120_000);
+
+  test('Commit 2b regressions: no invented --ftag, runtime ownership, user flags repeated, and --fworkspace next to --ftag', () => {
+    withTempDir('fnet-3c2b-', (root) => {
+      const proj = path.join(root, 'own');
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), NODE_JS, 'utf8');
+      fs.writeFileSync(path.join(proj, 'src', 'index.rs'), NODE_RS, 'utf8');
+      fs.writeFileSync(
+        path.join(proj, 'fnode.yml'),
+        [
+          'name: own-demo',
+          'features:',
+          '  runtime:',
+          '    type: bun',
+          '  app: false',
+          '  cli: true',
+          't::r::features:',
+          '  runtime:',
+          '    type: rust',
+          't::alt::features:',
+          '  runtime:',
+          '    type: rust',
+          '  workspace: rust-alt',
+          't::bad::features:',
+          '  workspace: rust',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // 1. Build rust-alt with tag `alt` (NOT `rust`) and snapshot every file
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'alt'], proj).status).toBe(0);
+      const altDir = path.join(proj, WORKSPACE, 'rust-alt');
+      const snap = (d) => Object.fromEntries(walkFilesRel(d).sort().map((r) => [r, fs.readFileSync(path.join(d, r), 'utf8')]));
+      const snapBefore = snap(altDir);
+
+      // Fault 1: bare fnode build inside rust-alt does NOT invent --ftag rust and leaves rust-alt intact
+      const rBare = runCli(FNODE_CLI, ['build', '--mode', 'file'], altDir);
+      expect(rBare.status).not.toBe(0);
+      expect(rBare.stderr + rBare.stdout).not.toContain('--ftag rust');
+      expect(rBare.stderr + rBare.stdout).toContain('rust-alt');
+      expect(snap(altDir)).toEqual(snapBefore);
+
+      // Fault 2a: build --fworkspace rust-alt without --ftag refuses to overwrite rust with bun (files intact)
+      const rOverwrite = runCli(FNODE_CLI, ['build', '--mode', 'file', '--fworkspace', 'rust-alt'], proj);
+      expect(rOverwrite.status).not.toBe(0);
+      expect(rOverwrite.stderr + rOverwrite.stdout).toContain('Refusing to overwrite rust workspace "rust-alt"');
+      expect(snap(altDir)).toEqual(snapBefore);
+
+      // Fault 2b: reserved name `rust` on a Bun project fails even when folder does not exist yet
+      const rReserved = runCli(FNODE_CLI, ['build', '--mode', 'file', '--fworkspace', 'rust'], proj);
+      expect(rReserved.status).not.toBe(0);
+      expect(rReserved.stderr + rReserved.stdout).toContain('belongs to the rust runtime, not bun');
+      expect(fs.existsSync(path.join(proj, WORKSPACE, 'rust'))).toBe(false);
+
+      // Fault 2c: features.workspace: rust on a Bun project fails
+      const rFeatReserved = runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'bad'], proj);
+      expect(rFeatReserved.status).not.toBe(0);
+      expect(rFeatReserved.stderr + rFeatReserved.stdout).toContain('features.workspace belongs to the rust runtime, not bun');
+
+      // Fault 2d: run command with --fworkspace rust-alt and no --ftag reads runtime `rust` from marker
+      const rRunMarker = runCli(FNODE_CLI, ['bun', '--fworkspace', 'rust-alt', '-e', 'console.log(require("./package.json").flownet.runtime)'], proj);
+      expect(rRunMarker.status).toBe(0);
+      expect(rRunMarker.stdout.trim()).toBe('rust');
+
+      // Fault 2e: run command with --fworkspace rust-alt and explicit --ftag selecting bun refuses
+      const rRunMismatch = runCli(FNODE_CLI, ['bun', '--fworkspace', 'rust-alt', '--ftag', 'bad', '-e', '1'], proj);
+      expect(rRunMismatch.status).not.toBe(0);
+
+      // Fault 3: not-built-yet repeats user's own --ftag and --fworkspace without guessing runtime
+      const rNotBuiltTag = runCli(FNODE_CLI, ['cli', '--ftag', 'r'], proj);
+      expect(rNotBuiltTag.status).not.toBe(0);
+      expect(rNotBuiltTag.stderr + rNotBuiltTag.stdout).toContain("Workspace \"rust\" is not built yet. Run 'fnode build --ftag r' first.");
+
+      // Fault 4: --fworkspace next to --ftag in both orders and with =
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'alt', '--fworkspace', 'ws-one'], proj).status).toBe(0);
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--fworkspace=ws-two', '--ftag', 'alt'], proj).status).toBe(0);
+      expect(readWorkspaceMarker(path.join(proj, WORKSPACE, 'ws-one')).marker).toMatchObject({ name: 'ws-one', runtime: 'rust' });
+      expect(readWorkspaceMarker(path.join(proj, WORKSPACE, 'ws-two')).marker).toMatchObject({ name: 'ws-two', runtime: 'rust' });
     });
   }, 120_000);
 

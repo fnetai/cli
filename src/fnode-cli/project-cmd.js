@@ -21,7 +21,7 @@ const command = {
         alias: '-u',
         describe: 'Update project files'
       })
-      .option('workspace', {
+      .option('fworkspace', {
         type: 'string',
         nargs: 1,
         describe: 'Workspace name under .workspace/'
@@ -51,7 +51,7 @@ const command = {
         });
 
         const buildArgs = ['build'];
-        if (argv.workspace !== undefined) buildArgs.push('--workspace', String(argv.workspace));
+        if (argv.fworkspace !== undefined) buildArgs.push('--fworkspace', String(argv.fworkspace));
         const shellResult = await runSelf(buildArgs, { cwd: outDir, stdio: 'stream' });
         if (shellResult.code !== 0) throw new Error('Failed to build project.');
 

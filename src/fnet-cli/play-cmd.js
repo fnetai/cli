@@ -31,7 +31,7 @@ const command = {
         nargs: 1,
         describe: 'Tags for conditional configuration (one for each --ftag)'
       })
-      .option('workspace', {
+      .option('fworkspace', {
         type: 'string',
         nargs: 1,
         describe: 'Workspace name under .workspace/'
@@ -63,6 +63,8 @@ const command = {
           workspaceName: context.workspaceName,
           runtime: context.project.runtime.type,
           kind: 'fnet',
+          userFtags: context.userFtags,
+          cliWorkspace: context.cliWorkspace,
         });
       }
 

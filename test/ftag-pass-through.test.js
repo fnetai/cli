@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { withSystemTags } from '../src/utils/auto-tags.js';
-import { withoutFtag, withoutWorkspace } from '../src/utils/cli-utils.js';
+import { withoutFtag, withoutFworkspace } from '../src/utils/cli-utils.js';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 const SYSTEM = [os.platform(), os.arch()];
@@ -47,12 +47,12 @@ describe('withoutFtag', () => {
   });
 });
 
-describe('withoutWorkspace', () => {
-  test('takes --workspace <name> and --workspace=<name> out only before --', () => {
-    expect(withoutWorkspace(['--workspace', 'alt', '-e', '1', '--workspace=b', '--', '--workspace', 'kept', '--workspace=kept2']))
-      .toEqual(['-e', '1', '--', '--workspace', 'kept', '--workspace=kept2']);
-    expect(withoutWorkspace(['a', '--workspace'])).toEqual(['a']);
-    expect(withoutWorkspace(['--workspace-dir', 'x'])).toEqual(['--workspace-dir', 'x']);
+describe('withoutFworkspace', () => {
+  test('takes --fworkspace <name> and --fworkspace=<name> out only before --', () => {
+    expect(withoutFworkspace(['--fworkspace', 'alt', '-e', '1', '--fworkspace=b', '--workspace', 'tool-flag', '--', '--fworkspace', 'kept', '--fworkspace=kept2']))
+      .toEqual(['-e', '1', '--workspace', 'tool-flag', '--', '--fworkspace', 'kept', '--fworkspace=kept2']);
+    expect(withoutFworkspace(['a', '--fworkspace'])).toEqual(['a']);
+    expect(withoutFworkspace(['--fworkspace-dir', 'x'])).toEqual(['--fworkspace-dir', 'x']);
   });
 });
 
@@ -107,23 +107,73 @@ describe('pass-through commands', () => {
       expect(JSON.parse(r.stdout.trim().split('\n').pop())).toEqual(['extra', '--ftag', 'kept']);
     }, 60_000);
 
-    test(`${cli} bun --workspace strips before -- and keeps after --`, async () => {
-      const r1 = await run(cli, dir(), ['bun', '--workspace', 'bun', '-e', PRINT, 'ok', '--', '--workspace', 'kept']);
-      expect(r1.status).toBe(0);
-      expect(JSON.parse(r1.stdout.trim().split('\n').pop())).toEqual(['ok', '--workspace', 'kept']);
-      const r2 = await run(cli, dir(), ['bun', '--workspace=bun', '-e', PRINT, 'ok', '--', '--workspace=kept']);
-      expect(r2.status).toBe(0);
-      expect(JSON.parse(r2.stdout.trim().split('\n').pop())).toEqual(['ok', '--workspace=kept']);
-      const rDup = await run(cli, dir(), ['bun', '--workspace', 'bun', '--workspace=bun', '-e', PRINT]);
-      expect(rDup.status).not.toBe(0);
-      expect(rDup.stderr + rDup.stdout).toMatch(/Invalid --workspace/);
+    test(`${cli} bun --fworkspace strips before -- and leaves --workspace and post--- untouched`, async () => {
+      const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-fake-bun-'));
+      try {
+        const bunShim = path.join(fakeBin, process.platform === 'win32' ? 'bun.cmd' : 'bun');
+        if (process.platform === 'win32') {
+          fs.writeFileSync(bunShim, '@echo off\r\necho ARGS:%*\r\n', 'utf8');
+        } else {
+          fs.writeFileSync(bunShim, '#!/bin/sh\necho "ARGS:$*"\n', { mode: 0o755 });
+        }
+        const entry = path.join(REPO_ROOT, 'src', `${cli}-cli`, 'index.js');
+        const env = { ...process.env, PATH: fakeBin + path.delimiter + (process.env.PATH || '') };
+        const runShim = async (args) => {
+          const proc = Bun.spawn([process.execPath, entry, ...args], { cwd: dir(), env, stdout: 'pipe', stderr: 'pipe' });
+          const [status, stdout, stderr] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+          return { status, stdout: stdout.trim(), stderr };
+        };
+        const r1 = await runShim(['bun', '--fworkspace', 'bun', '-e', '1', '--workspace', 'mine', '--', '--fworkspace', 'kept']);
+        expect({ status: r1.status, stderr: r1.stderr }).toEqual({ status: 0, stderr: '' });
+        expect(r1.stdout).toBe('ARGS:-e 1 --workspace mine -- --fworkspace kept');
+        const r2 = await runShim(['bun', '--fworkspace=bun', 'run', 'x', '--', '--fworkspace=kept']);
+        expect({ status: r2.status, stderr: r2.stderr }).toEqual({ status: 0, stderr: '' });
+        expect(r2.stdout).toBe('ARGS:run x -- --fworkspace=kept');
+        const rDup = await runShim(['bun', '--fworkspace', 'bun', '--fworkspace=bun', '-e', '1']);
+        expect(rDup.status).not.toBe(0);
+        expect(rDup.stderr + rDup.stdout).toMatch(/Invalid --fworkspace/);
+      } finally {
+        fs.rmSync(fakeBin, { recursive: true, force: true });
+      }
     }, 60_000);
   }
 
-  test('fnode with --workspace strips --workspace before -- and locates config', async () => {
-    const r = await run('fnode', nodeDir, ['with', '--workspace', 'bun', 'dev', process.execPath, '-e', PRINT, '--', '--workspace', 'kept']);
+  test('fnode with --fworkspace strips --fworkspace before -- and locates config', async () => {
+    const r = await run('fnode', nodeDir, ['with', '--fworkspace', 'bun', 'dev', process.execPath, '-e', PRINT, '--', '--fworkspace', 'kept']);
     expect(r.status).toBe(0);
-    expect(JSON.parse(r.stdout.trim().split('\n').pop())).toEqual(['--workspace', 'kept']);
+    expect(JSON.parse(r.stdout.trim().split('\n').pop())).toEqual(['--fworkspace', 'kept']);
+  }, 60_000);
+
+  test('cargo --workspace and cli --workspace pass straight through without --', async () => {
+    const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-fake-cargo-'));
+    try {
+      const cargoShim = path.join(fakeBin, process.platform === 'win32' ? 'cargo.cmd' : 'cargo');
+      if (process.platform === 'win32') {
+        fs.writeFileSync(cargoShim, '@echo off\r\necho ARGS:%*\r\n', 'utf8');
+      } else {
+        fs.writeFileSync(cargoShim, '#!/bin/sh\necho "ARGS:$*"\n', { mode: 0o755 });
+      }
+      const entry = path.join(REPO_ROOT, 'src', 'fnode-cli', 'index.js');
+      const proc = Bun.spawn(
+        [process.execPath, entry, 'cargo', 'check', '--workspace', '--release', '--ftag', 'rust'],
+        { cwd: nodeDir, env: { ...process.env, PATH: fakeBin + path.delimiter + (process.env.PATH || '') }, stdout: 'pipe', stderr: 'pipe' }
+      );
+      const [status, stdout, stderr] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+      expect({ status, stderr }).toEqual({ status: 0, stderr: '' });
+      expect(stdout.trim()).toBe('ARGS:check --workspace --release');
+
+      const cliProj = path.join(fakeBin, 'cli-proj');
+      fs.mkdirSync(path.join(cliProj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(cliProj, 'fnode.yml'), 'name: ws-arg\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n', 'utf8');
+      fs.writeFileSync(path.join(cliProj, 'src', 'index.js'), 'export default async function (args) { return { args }; }\n', 'utf8');
+      const rBuild = await run('fnode', cliProj, ['build']);
+      expect(rBuild.status).toBe(0);
+      const rCli = await run('fnode', cliProj, ['cli', '--workspace', 'mine']);
+      expect(rCli.status).toBe(0);
+      expect(rCli.stdout).toContain('workspace: "mine"');
+    } finally {
+      fs.rmSync(fakeBin, { recursive: true, force: true });
+    }
   }, 60_000);
 
   test('fnode context reads a string --ftag as one tag', async () => {

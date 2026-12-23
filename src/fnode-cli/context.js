@@ -19,6 +19,9 @@ import RuntimeFactory from '../builder/runtime-factory.js';
  * @returns {Promise<Object>} Context object
  */
 export async function createContext(argv, { allowEntry = false, build = false } = {}) {
+  const userFtags = Array.isArray(argv.ftag)
+    ? argv.ftag.map(String)
+    : (argv.ftag !== undefined && argv.ftag !== null && argv.ftag !== '' ? [String(argv.ftag)] : []);
   const tags = withSystemTags(argv.ftag);
   try {
     const { project, fromWs } = await loadProject({ tags, allowEntry, entryPath: allowEntry ? argv.entry : undefined });
@@ -38,6 +41,8 @@ export async function createContext(argv, { allowEntry = false, build = false } 
       protocol: argv.protocol || 'src:',
       kind: 'node',
       workspaceName,
+      userFtags,
+      cliWorkspace: argv.fworkspace,
       templateDir,
       templateDirs: [templateDir],
       runtimeTemplateDir: templateDir,

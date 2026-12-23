@@ -48,7 +48,7 @@ describe('where the workspace of a project is (fnetai/cli#484)', () => {
     const code = text.trim();
     if (/^(\/\/|\*|\/\*|\{#|#)/.test(code)) return false;
     if (rel.startsWith('src/')) {
-      const noFlagProp = code.replace(/\bargv\.workspace\b/g, 'argv_ws');
+      const noFlagProp = code.replace(/\bargv\.f?workspace\b/g, 'argv_ws');
       return (/\.workspace\b/.test(noFlagProp) && !HELP.some((one) => one.test(noFlagProp)))
         || /typesRootDir = ['"`]\.\.['"`]/.test(code)
         || /dirname\((this\.)?#?(context\.projectDir|workspaceDir)\)/.test(code)
@@ -69,7 +69,7 @@ describe('where the workspace of a project is (fnetai/cli#484)', () => {
       true, false, null, undefined, 42, ['a', 'b'],
     ];
     for (const name of bad) {
-      expect(() => validateWorkspaceName(name, { source: '--workspace' })).toThrow(/Invalid --workspace/);
+      expect(() => validateWorkspaceName(name, { source: '--fworkspace' })).toThrow(/Invalid --fworkspace/);
     }
     expect(() => workspaceOf(ROOT, 'BadName')).toThrow(/Invalid workspace name/);
     expect(() => workspaceOf(ROOT, 'con')).toThrow(/reserved Windows device name/);

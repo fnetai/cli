@@ -36,6 +36,9 @@ const DEFAULT_FLOWS_FILES = [
  * @returns {Promise<Object>} Context object
  */
 export async function createContext(argv, { build = false } = {}) {
+  const userFtags = Array.isArray(argv.ftag)
+    ? argv.ftag.map(String)
+    : (argv.ftag !== undefined && argv.ftag !== null && argv.ftag !== '' ? [String(argv.ftag)] : []);
   const tags = withSystemTags(argv.ftag);
   try {
     const { project, fromWs } = await loadProject({ tags, flowsPath: argv.flows, report: build });
@@ -55,6 +58,8 @@ export async function createContext(argv, { build = false } = {}) {
       protocol: argv.protocol || 'src:',
       kind: 'flow',
       workspaceName,
+      userFtags,
+      cliWorkspace: argv.fworkspace,
       templateDir,
       templateDirs: [templateDir, nodeTemplateDir],
       runtimeTemplateDir: templateDir,

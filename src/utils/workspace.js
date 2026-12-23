@@ -15,6 +15,7 @@ export const WORKSPACE = '.workspace';
 export const WORKSPACE_MARKER = '.fnet-workspace.json';
 export const WORKSPACE_MARKER_VERSION = 1;
 export const WORKSPACE_NAME_RE = /^[a-z0-9][a-z0-9._-]*$/;
+const RUNTIME_NAMES = new Set(['bun', 'rust']);
 
 const WINDOWS_RESERVED_NAMES = new Set([
   'con', 'prn', 'aux', 'nul',
@@ -280,6 +281,13 @@ export function prepareWorkspace(dir, { keep = [], marker, mkdir = [] }) {
       if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') throw err;
     }
   }
+  const existing = readWorkspaceMarker(fullDir);
+  if (existing.status === 'valid' && marker?.runtime && existing.marker.runtime !== marker.runtime) {
+    throw workspaceError(
+      `Refusing to overwrite ${existing.marker.runtime} workspace "${existing.marker.name}" (${fullDir}) with a ${marker.runtime} build. ` +
+      `Re-run with the --ftag for ${existing.marker.runtime}, choose another --fworkspace name, or delete ${fullDir} first.`
+    );
+  }
   fs.mkdirSync(dir, { recursive: true });
   writeWorkspaceMarker(dir, marker);
 
@@ -421,43 +429,64 @@ export function listWorkspaces(projectRoot) {
 
 /**
  * Ensure a workspace has been built (by checking `Cargo.toml` for Rust or `package.json` for Bun).
- * Never falls back to another workspace; throws with the exact build command and lists existing workspaces.
+ * Never falls back to another workspace, never guesses a runtime for an unbuilt/missing name,
+ * and repeats the user's own `--ftag` and `--fworkspace` flags verbatim.
  */
-export function assertWorkspaceBuilt({ projectRoot, workspaceDir, workspaceName, runtime, kind }) {
-  const sentinel = runtime === 'rust' ? 'Cargo.toml' : 'package.json';
-  if (fs.existsSync(path.join(workspaceDir, sentinel))) return;
+export function assertWorkspaceBuilt({
+  projectRoot,
+  workspaceDir,
+  workspaceName,
+  runtime,
+  kind,
+  userFtags = [],
+  cliWorkspace,
+}) {
+  const markerRes = readWorkspaceMarker(workspaceDir);
+  const isBuilt = markerRes.status === 'valid'
+    ? fs.existsSync(path.join(workspaceDir, markerRes.marker.runtime === 'rust' ? 'Cargo.toml' : 'package.json'))
+    : (cliWorkspace !== undefined && userFtags.length === 0)
+      ? (fs.existsSync(path.join(workspaceDir, 'package.json')) || fs.existsSync(path.join(workspaceDir, 'Cargo.toml')))
+      : fs.existsSync(path.join(workspaceDir, runtime === 'rust' ? 'Cargo.toml' : 'package.json'));
+  if (isBuilt) return;
 
   const cli = kind === 'fnet' ? 'fnet' : 'fnode';
   const flags = [];
-  if (workspaceName !== runtime) flags.push(`--workspace ${workspaceName}`);
+  for (const tag of userFtags) flags.push(`--ftag ${tag}`);
+  if (cliWorkspace !== undefined) flags.push(`--fworkspace ${cliWorkspace}`);
   const buildCmd = [cli, 'build', ...flags].join(' ');
 
+  const label = markerRes.status === 'valid'
+    ? `Workspace "${workspaceName}" (${markerRes.marker.runtime})`
+    : `Workspace "${workspaceName}"`;
   const existing = listWorkspaces(projectRoot);
   const existingNote = existing.length > 0
     ? ` Existing workspaces: ${existing.map((w) => `${w.name} (${w.runtime})`).join(', ')}.`
     : '';
   throw workspaceError(
-    `Workspace "${workspaceName}" (${runtime}) is not built yet. Run '${buildCmd}' first.${existingNote}`
+    `${label} is not built yet. Run '${buildCmd}' first.${existingNote}`
   );
 }
 
 /**
  * Resolve `{ workspaceName, runtime, workspaceDir }` from CLI flags, `features.workspace`,
- * `runtime.type`, and the current workspace marker when invoked inside `.workspace/<name>/`.
+ * `runtime.type`, and the current workspace marker when invoked inside `.workspace/<name>/`
+ * or with `--fworkspace <name>`.
  *
- * Priority: `--workspace` > `features.workspace` > `runtime.type`.
+ * Priority: `--fworkspace` > `features.workspace` > `runtime.type`.
  *
- * When invoked directly inside a workspace (`fromWs.marker` present) without `--workspace`
- * and without `--ftag`:
- * - Non-build commands take BOTH `name` and `runtime` from the marker (so `fnode cli` inside
- *   `.workspace/rust` runs the Rust workspace, never Bun).
- * - Build commands stop if the project without flags resolves to a different workspace/runtime,
- *   because the marker does not record tags.
+ * Runtime ownership rules:
+ * - Names `bun` and `rust` belong exclusively to their runtime (even when the folder does not exist yet).
+ * - Builds refuse to overwrite an existing workspace whose marker records a different runtime.
+ * - Non-build commands inside a workspace (no flags) or with `--fworkspace <name>` (no `--ftag`)
+ *   read `name` and `runtime` from that workspace's marker; passing an `--ftag` for a different
+ *   runtime than the marker refuses.
+ * - Build commands inside a workspace without flags stop if the project without flags resolves to
+ *   a different workspace/runtime, without ever inventing an `--ftag`.
  */
 export function resolveWorkspaceContext({ argv = {}, project, fromWs = null, kind, build = false }) {
-  const hasCliWorkspace = argv.workspace !== undefined;
+  const hasCliWorkspace = argv.fworkspace !== undefined;
   const cliWorkspace = hasCliWorkspace
-    ? validateWorkspaceName(argv.workspace, { source: '--workspace' })
+    ? validateWorkspaceName(argv.fworkspace, { source: '--fworkspace' })
     : undefined;
 
   const rawFeatureWorkspace = project.projectFileParsed?.features?.workspace;
@@ -469,41 +498,89 @@ export function resolveWorkspaceContext({ argv = {}, project, fromWs = null, kin
     ? argv.ftag.length > 0
     : (argv.ftag !== undefined && argv.ftag !== null && argv.ftag !== '');
 
+  const cli = kind === 'fnet' ? 'fnet' : 'fnode';
+
+  if (featureWorkspace && RUNTIME_NAMES.has(featureWorkspace) && featureWorkspace !== project.runtime.type) {
+    throw workspaceError(
+      `Workspace name "${featureWorkspace}" in features.workspace belongs to the ${featureWorkspace} runtime, not ${project.runtime.type}.`
+    );
+  }
+
+  // Standing directly inside a workspace without --fworkspace or --ftag
   if (fromWs?.marker && !hasCliWorkspace && !hasExplicitFtag) {
     const markerName = fromWs.marker.name;
     const markerRuntime = fromWs.marker.runtime;
+    const markerDir = workspaceOf(project.projectDir, markerName);
     if (!build) {
       return {
         workspaceName: markerName,
         runtime: markerRuntime,
-        workspaceDir: workspaceOf(project.projectDir, markerName),
+        workspaceDir: markerDir,
       };
     }
     const targetRuntime = project.runtime.type;
     const targetName = featureWorkspace ?? targetRuntime;
     if (targetName !== markerName || targetRuntime !== markerRuntime) {
-      const cli = kind === 'fnet' ? 'fnet' : 'fnode';
-      const hintFlags = [];
-      if (markerRuntime !== targetRuntime) hintFlags.push(`--ftag ${markerRuntime}`);
-      if (markerName !== markerRuntime) hintFlags.push(`--workspace ${markerName}`);
-      const cmdHint = [cli, 'build', ...hintFlags].join(' ');
+      if (markerRuntime !== targetRuntime) {
+        throw workspaceError(
+          `Inside workspace "${markerName}" (${markerRuntime}), but without flags this project builds "${targetName}" (${targetRuntime}) ` +
+          `(the workspace marker does not store --ftag). Re-run with the --ftag it was built with, or run from the project root.`
+        );
+      }
       throw workspaceError(
-        `Inside workspace "${markerName}" (${markerRuntime}), but without flags this project builds "${targetName}" (${targetRuntime}) ` +
-        `(the workspace marker does not store --ftag). Run \`${cmdHint}\`, or run from the project root.`
+        `Inside workspace "${markerName}" (${markerRuntime}), but without flags this project builds "${targetName}" (${targetRuntime}). ` +
+        `Run '${cli} build --fworkspace ${markerName}', or run from the project root.`
       );
     }
     return {
       workspaceName: markerName,
       runtime: markerRuntime,
-      workspaceDir: workspaceOf(project.projectDir, markerName),
+      workspaceDir: markerDir,
     };
   }
 
   const runtime = project.runtime.type;
   const workspaceName = cliWorkspace ?? featureWorkspace ?? runtime;
-  return {
-    workspaceName,
-    runtime,
-    workspaceDir: workspaceOf(project.projectDir, workspaceName),
-  };
+  const workspaceDir = workspaceOf(project.projectDir, workspaceName);
+  const existing = readWorkspaceMarker(workspaceDir);
+
+  if (build) {
+    if (RUNTIME_NAMES.has(workspaceName) && workspaceName !== runtime) {
+      throw workspaceError(
+        `Workspace name "${workspaceName}" belongs to the ${workspaceName} runtime, not ${runtime}. ` +
+        `Use the --ftag for ${workspaceName} or choose another --fworkspace name.`
+      );
+    }
+    if (existing.status === 'valid' && existing.marker.runtime !== runtime) {
+      throw workspaceError(
+        `Refusing to overwrite ${existing.marker.runtime} workspace "${workspaceName}" (${workspaceDir}) with a ${runtime} build. ` +
+        `Re-run with the --ftag for ${existing.marker.runtime}, choose another --fworkspace name, or delete ${workspaceDir} first.`
+      );
+    }
+    return { workspaceName, runtime, workspaceDir };
+  }
+
+  // Non-build command with --fworkspace <name>
+  if (hasCliWorkspace && existing.status === 'valid') {
+    if (existing.marker.kind !== kind) {
+      throw workspaceError(
+        `Workspace "${workspaceName}" belongs to an ${existing.marker.kind} project (${existing.projectRoot}), not ${kind}.`
+      );
+    }
+    if (!hasExplicitFtag) {
+      return {
+        workspaceName,
+        runtime: existing.marker.runtime,
+        workspaceDir,
+      };
+    }
+    if (existing.marker.runtime !== runtime) {
+      throw workspaceError(
+        `Workspace "${workspaceName}" (${workspaceDir}) is a ${existing.marker.runtime} workspace, ` +
+        `but the given --ftag selects ${runtime}.`
+      );
+    }
+  }
+
+  return { workspaceName, runtime, workspaceDir };
 }

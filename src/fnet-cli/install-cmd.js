@@ -33,7 +33,7 @@ const command = {
         type: 'boolean',
         default: false
       })
-      .option('workspace', {
+      .option('fworkspace', {
         type: 'string',
         nargs: 1,
         describe: 'Workspace name under .workspace/'

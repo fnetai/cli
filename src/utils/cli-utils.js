@@ -74,13 +74,14 @@ export function withoutFtag(args) {
 }
 
 /**
- * Take the CLI's own `--workspace` out of the arguments a pass-through command forwards.
- * Only before a `--`: what follows it is the program's, as typed.
+ * Take the CLI's own `--fworkspace` out of the arguments a pass-through command forwards.
+ * Follows the exact same rule as `--ftag`: only before a `--`, leaving everything after `--`
+ * as typed.
  *
  * @param {string[]} args - The arguments as typed after the command
- * @returns {string[]} The arguments without `--workspace <name>` and `--workspace=<name>`
+ * @returns {string[]} The arguments without `--fworkspace <name>` and `--fworkspace=<name>`
  */
-export function withoutWorkspace(args) {
+export function withoutFworkspace(args) {
   const out = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -88,11 +89,11 @@ export function withoutWorkspace(args) {
       out.push(...args.slice(i));
       break;
     }
-    if (arg === '--workspace') {
+    if (arg === '--fworkspace') {
       i++;
       continue;
     }
-    if (arg.startsWith('--workspace=')) continue;
+    if (arg.startsWith('--fworkspace=')) continue;
     out.push(arg);
   }
   return out;
@@ -106,6 +107,8 @@ function assertContextWorkspaceBuilt(context) {
     workspaceName: context.workspaceName,
     runtime: context.project.runtime.type,
     kind: context.kind === 'flow' ? 'fnet' : 'fnode',
+    userFtags: context.userFtags,
+    cliWorkspace: context.cliWorkspace,
   });
 }
 
@@ -127,7 +130,7 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
     `${name || bin} [commands..]`, `${bin} ${preArgs.join(' ')}`,
     (yargs) => {
       return yargs
-        .option('workspace', { type: 'string', nargs: 1, describe: 'Workspace name under .workspace/' })
+        .option('fworkspace', { type: 'string', nargs: 1, describe: 'Workspace name under .workspace/' })
         .help(false)
         .version(false);
     },
@@ -140,7 +143,7 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
         // The arguments go to the program as they were typed. The program is started without a
         // shell, so an argument with a space needs no quoting: quotes added here would reach
         // the program as part of the value.
-        const rawArgs = withoutWorkspace(withoutFtag(process.argv.slice(3)));
+        const rawArgs = withoutFworkspace(withoutFtag(process.argv.slice(3)));
         const forwardedArgs =
           preArgs[preArgs.length - 1] === '--' && rawArgs[0] === '--'
             ? rawArgs.slice(1)
@@ -175,14 +178,14 @@ export function bindWithContextCommand(builder, { name, preArgs = [], createCont
       return yargs
         .positional('config', { type: 'string' })
         .positional('command', { type: 'string' })
-        .option('workspace', { type: 'string', nargs: 1, describe: 'Workspace name under .workspace/' })
+        .option('fworkspace', { type: 'string', nargs: 1, describe: 'Workspace name under .workspace/' })
         .help(false)
         .version(false);
     },
     async (argv) => {
       try {
         const context = await createContext(argv);
-        if (argv.workspace !== undefined) assertContextWorkspaceBuilt(context);
+        if (argv.fworkspace !== undefined) assertContextWorkspaceBuilt(context);
         const { projectDir } = context;
 
         // config name
@@ -193,7 +196,7 @@ export function bindWithContextCommand(builder, { name, preArgs = [], createCont
         // command name
         const commandName = argv.command;
 
-        const rawArgs = withoutWorkspace(withoutFtag(process.argv.slice(3))).slice(2);
+        const rawArgs = withoutFworkspace(withoutFtag(process.argv.slice(3))).slice(2);
 
         const cwd = fs.existsSync(projectDir) ? projectDir : process.cwd();
         await runInPlace(commandName, [...preArgs, ...rawArgs], { cwd, env, processManager });
@@ -259,7 +262,7 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
     `${name} [commands..]`, `bun ${preArgs.join(' ')}`,
     (yargs) => {
       return yargs
-        .option('workspace', { type: 'string', nargs: 1, describe: 'Workspace name under .workspace/' })
+        .option('fworkspace', { type: 'string', nargs: 1, describe: 'Workspace name under .workspace/' })
         .help(false)
         .version(false);
     },
@@ -269,7 +272,7 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
         assertContextWorkspaceBuilt(context);
         const { projectDir } = context;
 
-        const rawArgs = withoutWorkspace(withoutFtag(process.argv.slice(3)));
+        const rawArgs = withoutFworkspace(withoutFtag(process.argv.slice(3)));
 
         const { readRustWorkspaceMeta, buildRustBinary } = await import('../builder/runtimes/rust/api/run-cargo-build.js');
         const rustMeta = readRustWorkspaceMeta(projectDir);
@@ -368,7 +371,7 @@ export function bindCliInstallCommand(builder, { name = 'cli:install', createCon
           type: 'array',
           describe: 'Tags for conditional configuration'
         })
-        .option('workspace', {
+        .option('fworkspace', {
           type: 'string',
           nargs: 1,
           describe: 'Workspace name under .workspace/'
@@ -449,7 +452,7 @@ export function bindInstallCommand(builder, { name, createContext }) {
           type: 'array',
           describe: 'Tags for conditional configuration'
         })
-        .option('workspace', {
+        .option('fworkspace', {
           type: 'string',
           nargs: 1,
           describe: 'Workspace name under .workspace/'
