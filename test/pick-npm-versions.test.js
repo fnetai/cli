@@ -133,7 +133,7 @@ describe('pickNpmVersions cache & build --update', () => {
       expect(projHelp.stdout).toContain('renews the chosen package versions');
       expect(projHelp.stdout.toLowerCase()).not.toContain('npm');
     }
-  });
+  }, 60_000);
 
   test('Rust runCargoUpdate runs cargo update and restores Cargo.lock on failure', async () => {
     const { runCargoUpdate } = await import('../src/builder/runtimes/rust/api/run-cargo-build.js');

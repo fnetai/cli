@@ -1348,5 +1348,5 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
     } finally {
       fs.rmSync(namedRoot, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 });

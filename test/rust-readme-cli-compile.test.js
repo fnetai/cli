@@ -136,8 +136,9 @@ describe('Rust cli:compile and cli:compile:dev staging into .bin', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'rust', 'package.json'), 'utf8'));
     expect(typeof pkg.scripts['cli:compile']).toBe('string');
     expect(typeof pkg.scripts['cli:compile:dev']).toBe('string');
-    expect(pkg.scripts['cli:compile']).toContain('--release');
+    expect(pkg.scripts['cli:compile']).toContain("'--profile','dist'");
     expect(pkg.scripts['cli:compile']).toContain('.bin');
+    expect(pkg.scripts['cli:compile:dev']).not.toContain("'--profile','dist'");
     expect(pkg.scripts['cli:compile:dev']).not.toContain('--release');
     expect(pkg.scripts['cli:compile:dev']).toContain('.bin');
   }, 60_000);

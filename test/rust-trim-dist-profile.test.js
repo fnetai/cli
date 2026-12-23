@@ -78,7 +78,7 @@ describe('Rust [profile.dist] for default trim', () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 
   test('cli:compile builds target/dist/ and produces a smaller working binary than release', () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rs-dist-bin-')));

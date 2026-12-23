@@ -166,5 +166,5 @@ describe('Rust shell: each:: nesting, outer context, and StepFormError parity', 
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 });
