@@ -88,6 +88,23 @@ describe('cargoTargetDirOf (fnetai/cli#484)', () => {
 
       expect(fs.existsSync(path.join(sharedBase, 'debug', `td-demo${exeExt}`))).toBe(true);
       expect(fs.existsSync(path.join(altIsolated, 'debug', `td-demo${exeExt}`))).toBe(true);
+
+      // 4c point 4: cli:dev and `fnode with` in named Rust workspace MUST see isolated CARGO_TARGET_DIR
+      const envShow = spawnSync(
+        process.execPath,
+        [FNODE_CLI, 'bun', '--fworkspace', 'rust-alt', '-e', 'console.log(process.env.CARGO_TARGET_DIR)'],
+        { cwd: proj, env, encoding: 'utf8', timeout: 60_000 }
+      );
+      expect(envShow.status).toBe(0);
+      expect(envShow.stdout.trim()).toBe(altIsolated);
+
+      const withShow = spawnSync(
+        process.execPath,
+        [FNODE_CLI, 'with', 'missing-cfg', process.execPath, '--fworkspace', 'rust-alt', '-e', 'console.log(process.env.CARGO_TARGET_DIR)'],
+        { cwd: proj, env, encoding: 'utf8', timeout: 60_000 }
+      );
+      expect(withShow.status).toBe(0);
+      expect(withShow.stdout.trim()).toBe(altIsolated);
     });
   }, 300_000);
 });

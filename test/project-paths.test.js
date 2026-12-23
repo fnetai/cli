@@ -151,6 +151,11 @@ describe('the paths a project file writes (fnetai/cli#484)', () => {
 
     const oldLists = { play: { steps: [{ write: { file: '../notes/new.md', text: 'hi' } }] } };
     expect(() => resolvePlayWritePaths(oldLists, deeper)).toThrow(/counts from the old flat workspace folder.*notes\/new\.md/);
+    // Point 1 (4c): missing folder/file above the project MUST NOT write outside the project silently
+    const missingDirLists = { play: { steps: [{ write: { file: '../notes/today.md', text: 'hi' } }] } };
+    expect(() => resolvePlayWritePaths(missingDirLists, deeper)).toThrow(/counts from the old flat workspace folder.*notes\/today\.md.*fnet migrate/);
+    const missingTopLists = { play: { steps: [{ write: { file: '../top.md', text: 'hi' } }] } };
+    expect(() => resolvePlayWritePaths(missingTopLists, deeper)).toThrow(/counts from the old flat workspace folder.*top\.md.*fnet migrate/);
 
     // Real fnet build + play/lists.json check (without AND with notes/new.md in project root), survives rebuild
     const playProj = path.join(path.dirname(places.projectRoot), 'play-write-proj');
@@ -253,14 +258,129 @@ describe('the paths a project file writes (fnetai/cli#484)', () => {
     expect(hints.sourcePaths).toEqual([
       { file: 'src/index.js', line: 5, from: '../assets/a.txt', to: '../../assets/a.txt' },
     ]);
-    // Only `fnode bun test ../tests/*.test.mjs` is listed; `node ../shared/x.mjs` and `../../` are NOT listed
+    // Glob stripped to folder for bun test (both ../ and ../../ forms); `node ../shared/x.mjs` is NOT listed
     expect(hints.commandPaths).toEqual([
-      { file: 'fnode.yml', line: 6, from: '../tests/*.test.mjs', to: '../../tests/*.test.mjs' },
+      { file: 'fnode.yml', line: 6, from: '../tests/*.test.mjs', to: '../../tests' },
+      { file: 'fnode.yml', line: 8, from: '../../tests/*.test.mjs', to: '../../tests' },
     ]);
     const formatted = formatMigrationHints(hints);
     expect(formatted).toContain('Dockerfile:1,2  .workspace/dist -> .workspace/bun/dist');
     expect(formatted[formatted.length - 1]).toBe('None of the files above were edited; update them by hand.');
   });
+
+  test('4c point 2: fnet migrate rewrites write.file inline and in standalone flows files', () => {
+    const fnetCli = path.join(REPO, 'src', 'fnet-cli', 'index.js');
+    // (a) inline flows.$play in fnet.yml
+    const pInline = project({
+      'fnet.yml': [
+        'name: mig-play-inline',
+        'features:',
+        '  runtime:',
+        '    type: bun',
+        '  app: false',
+        '  cli: true',
+        'flows:',
+        '  $play:',
+        '    entry: mcp',
+        '    steps:',
+        '      - write: { file: ../docs/x.md, text: "hi" }',
+        '  main:',
+        '    steps:',
+        '      - ok: { return: true }',
+        '',
+      ].join('\n'),
+    }).projectRoot;
+    const rInline = spawnSync(process.execPath, [fnetCli, 'migrate'], { cwd: pInline, encoding: 'utf8', timeout: 60_000 });
+    expect(rInline.status).toBe(0);
+    expect(fs.readFileSync(path.join(pInline, 'fnet.yml'), 'utf8')).toContain('file: docs/x.md');
+    const bInline = spawnSync(process.execPath, [fnetCli, 'build', '--mode', 'file'], { cwd: pInline, encoding: 'utf8', timeout: 60_000 });
+    expect({ status: bInline.status, err: bInline.stderr }).toMatchObject({ status: 0 });
+
+    // (b) standalone fnet/flows.yaml + $meta.play
+    const pFile = project({
+      'fnet.yml': 'name: mig-play-file\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n',
+      'fnet/flows.yaml': [
+        '$meta:',
+        '  play:',
+        '    entry: mcp',
+        '    steps:',
+        '      - write: { file: ../docs/meta.md, text: "m" }',
+        '$play:',
+        '  entry: mcp',
+        '  steps:',
+        '    - write: { file: ../docs/y.md, text: "y" }',
+        'main:',
+        '  steps:',
+        '    - ok: { return: true }',
+        '',
+      ].join('\n'),
+    }).projectRoot;
+    const rFile = spawnSync(process.execPath, [fnetCli, 'migrate'], { cwd: pFile, encoding: 'utf8', timeout: 60_000 });
+    expect(rFile.status).toBe(0);
+    const updatedFlows = fs.readFileSync(path.join(pFile, 'fnet', 'flows.yaml'), 'utf8');
+    expect(updatedFlows).toContain('file: docs/meta.md');
+    expect(updatedFlows).toContain('file: docs/y.md');
+    expect(rFile.stdout).toContain('fnet/flows.yaml:5 says docs/meta.md');
+    expect(rFile.stdout).toContain('fnet/flows.yaml:9 says docs/y.md');
+    const bFile = spawnSync(process.execPath, [fnetCli, 'build', '--mode', 'file'], { cwd: pFile, encoding: 'utf8', timeout: 60_000 });
+    expect({ status: bFile.status, err: bFile.stderr }).toMatchObject({ status: 0 });
+  }, 180_000);
+
+  test('4c point 3: removed fnode node --test / fnode npm hints and frun test with advised command', () => {
+    const { projectRoot } = project({
+      'src/index.js': 'export default () => 42;\n',
+      'tests/basic.test.mjs': "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport fn from '../.workspace/bun/dist/default/esm/index.js';\ntest('ok', () => assert.equal(fn(), 42));\n",
+      'fnode.yml': [
+        'name: form-hint-demo',
+        'features:',
+        '  runtime:',
+        '    type: bun',
+        '  app: false',
+        '  cli: false',
+        'commands:',
+        '  test:',
+        '    steps:',
+        '      - fnode node --test ../tests/*.test.mjs',
+        '  deps:',
+        '    steps:',
+        '      - fnode npm ls',
+        '  oldbun:',
+        '    steps:',
+        '      - fnode bun test ../tests/*.test.mjs',
+        '',
+      ].join('\n'),
+    });
+    const hints = scanMigrationHints(projectRoot, { defaultRuntime: 'bun' });
+    expect(hints.commandPaths).toEqual([
+      { file: 'fnode.yml', line: 10, from: 'fnode node --test ../tests/*.test.mjs', to: 'fnode bun test ../../tests' },
+      { file: 'fnode.yml', line: 13, from: 'fnode npm ls', to: 'removed command (fnode npm); see run-npm-node-or-bun-inside-a-project.md' },
+      { file: 'fnode.yml', line: 16, from: '../tests/*.test.mjs', to: '../../tests' },
+    ]);
+
+    // Write the advised command into fnode.yml and run `frun test` with branch CLI first on PATH
+    const ymlPath = path.join(projectRoot, 'fnode.yml');
+    fs.writeFileSync(
+      ymlPath,
+      fs.readFileSync(ymlPath, 'utf8').replace('fnode node --test ../tests/*.test.mjs', 'fnode bun test ../../tests'),
+      'utf8'
+    );
+    const fnodeCli = path.join(REPO, 'src', 'fnode-cli', 'index.js');
+    const frunCli = path.join(REPO, 'src', 'frun-cli', 'index.js');
+    const shimDir = path.join(path.dirname(projectRoot), 'branch-bin');
+    fs.mkdirSync(shimDir, { recursive: true });
+    if (process.platform === 'win32') {
+      fs.writeFileSync(path.join(shimDir, 'fnode.cmd'), `@echo off\r\n"${process.execPath}" "${fnodeCli}" %*\r\n`);
+    } else {
+      const sh = path.join(shimDir, 'fnode');
+      fs.writeFileSync(sh, `#!/bin/sh\nexec "${process.execPath}" "${fnodeCli}" "$@"\n`);
+      fs.chmodSync(sh, 0o755);
+    }
+    const env = { ...process.env, PATH: `${shimDir}${path.delimiter}${process.env.PATH}` };
+    const b = spawnSync(process.execPath, [fnodeCli, 'build'], { cwd: projectRoot, env, encoding: 'utf8', timeout: 120_000 });
+    expect({ status: b.status, err: b.stderr }).toMatchObject({ status: 0 });
+    const rTest = spawnSync(process.execPath, [frunCli, 'test'], { cwd: projectRoot, env, encoding: 'utf8', timeout: 60_000 });
+    expect({ status: rTest.status, out: rTest.stdout, err: rTest.stderr }).toMatchObject({ status: 0 });
+  }, 180_000);
 
   test('A1: fnode migrate moves runtime: node + copy: src: ../assets/** in one pass', () => {
     const fnodeCli = path.join(REPO, 'src', 'fnode-cli', 'index.js');

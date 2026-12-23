@@ -8,7 +8,15 @@ import fs from 'node:fs';
 import chalk from './color.js';
 import fnetConfig from '@fnet/config';
 import { runProcess } from './run-process.js';
-import { assertWorkspaceBuilt, cargoTargetDirOf } from './workspace.js';
+import { assertWorkspaceBuilt, cargoTargetDirOf, readWorkspaceMarker } from './workspace.js';
+
+function rustCargoTargetEnv({ context, projectDir, baseEnv = process.env }) {
+  const raw = typeof baseEnv?.CARGO_TARGET_DIR === 'string' ? baseEnv.CARGO_TARGET_DIR.trim() : '';
+  if (!raw) return {};
+  const isRust = context?.project?.runtime?.type === 'rust' || readWorkspaceMarker(projectDir)?.marker?.runtime === 'rust';
+  if (!isRust) return {};
+  return { CARGO_TARGET_DIR: cargoTargetDirOf({ workspaceDir: projectDir, env: baseEnv }) };
+}
 
 /**
  * Runs a program in the place of this one: its terminal, its arguments, and it ends as the program ends.
@@ -150,10 +158,11 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
             : rawArgs;
 
         // Modules are looked up in the project's own node_modules, not in those of a folder above
-        const env = { NODE_PATH: path.join(projectDir, 'node_modules'), NODE_PRESERVE_SYMLINKS: 1 };
-        if (bin === 'cargo' && typeof process.env.CARGO_TARGET_DIR === 'string' && process.env.CARGO_TARGET_DIR.trim()) {
-          env.CARGO_TARGET_DIR = cargoTargetDirOf({ workspaceDir: projectDir });
-        }
+        const env = {
+          NODE_PATH: path.join(projectDir, 'node_modules'),
+          NODE_PRESERVE_SYMLINKS: 1,
+          ...rustCargoTargetEnv({ context, projectDir }),
+        };
 
         await runInPlace(bin, [...preArgs, ...forwardedArgs], { cwd: projectDir, env, processManager });
       } catch (error) {
@@ -194,7 +203,15 @@ export function bindWithContextCommand(builder, { name, preArgs = [], createCont
         // config name
         const configName = argv.config;
         const config = await fnetConfig({ name: configName, dir: projectDir, transferEnv: false, optional: true, tags: context.tags });
-        const env = config?.data?.env || undefined;
+        const configEnv = config?.data?.env || undefined;
+        const targetEnv = rustCargoTargetEnv({
+          context,
+          projectDir,
+          baseEnv: configEnv?.CARGO_TARGET_DIR !== undefined ? configEnv : process.env,
+        });
+        const env = configEnv || Object.keys(targetEnv).length > 0
+          ? { ...(configEnv || {}), ...targetEnv }
+          : undefined;
 
         // command name
         const commandName = argv.command;

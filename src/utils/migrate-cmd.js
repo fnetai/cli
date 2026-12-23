@@ -32,14 +32,16 @@ export function migrateCommand(kind) {
           otherRuntime = error;
         }
         const paths = migratePaths({ projectDir, kind, dryRun });
-        for (const { line, from, to } of paths.changed) {
-          console.log(`${path.basename(paths.file)}:${line} ${dryRun ? 'would say' : 'says'} ${to} (from the project root) instead of ${from}`);
+        for (const { file: entryFile, line, from, to } of paths.changed) {
+          const name = entryFile || path.basename(paths.file);
+          console.log(`${name}:${line} ${dryRun ? 'would say' : 'says'} ${to} (from the project root) instead of ${from}`);
         }
-        for (const { line, from, reason } of paths.left) {
+        for (const { file: entryFile, line, from, reason } of paths.left) {
+          const name = entryFile || path.basename(paths.file);
           if (reason === 'both') {
-            console.log(`${path.basename(paths.file)}:${line} keeps ${from}: exists both beside and inside the project; change it by hand.`);
+            console.log(`${name}:${line} keeps ${from}: exists both beside and inside the project; change it by hand.`);
           } else {
-            console.log(`${path.basename(paths.file)}:${line} keeps ${from}: change it by hand; the build says why.`);
+            console.log(`${name}:${line} keeps ${from}: change it by hand; the build says why.`);
           }
         }
         const hints = scanMigrationHints(projectDir, { defaultRuntime: otherRuntime ? 'rust' : 'bun' });

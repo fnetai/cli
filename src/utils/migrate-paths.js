@@ -13,7 +13,7 @@ import path from 'node:path';
 import { parse, parseDocument, visit, isScalar, isPair, LineCounter } from 'yaml';
 import { resolveProjectFile } from './project-file.js';
 import { FLAT_WORKSPACE_ENTRIES, WORKSPACE, workspaceUmbrellaOf } from './workspace.js';
-import { resolveValue } from './project-paths.js';
+import { classifyPlayWritePath, resolveValue } from './project-paths.js';
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const FLAT_ENTRY_ALT = [...FLAT_WORKSPACE_ENTRIES]
@@ -31,10 +31,17 @@ const IMPORT_OR_META_RE = /\b(import\s+[\s\S]*?\bfrom\b|export\s+[\s\S]*?\bfrom\
 const WORKING_FOLDER_CALL_RE = /\b(fs\.|readFile|writeFile|existsSync|readdir|mkdir|rmSync|unlink|statSync|lstatSync|copyFile|createReadStream|createWriteStream|Bun\.file|Bun\.write|path\.resolve\s*\(|process\.cwd\s*\(|std::fs::|File::open|Path::new|PathBuf::from)/;
 const QUOTED_PARENT_RE = /['"`](\.\.\/(?!\.\.\/)[^'"`\s)]+)['"`]/g;
 const CMD_PARENT_RE = /(?<![A-Za-z0-9_./-])(\.\.\/(?!\.\.\/)[^\s'"`;|&)]+)/g;
+const CMD_TEST_TOKEN_RE = /(?<![A-Za-z0-9_./-])(\.\.\/[^\s'"`;|&)]+)/g;
 const WORKSPACE_CMDS = new Set(['bun', 'cargo', 'with', 'cli', 'cli:dev', 'serve', 'watch', 'app', 'compile', 'cdk', 'aws']);
-const FNET_CMD_RE = /(?:^|\s)(?:fnode|fnet)\s+([a-z0-9:_-]+)\b/;
+const REMOVED_CMDS = new Set(['node', 'npm', 'npx']);
+const FNET_CMD_RE = /(?:^|\s)(fnode|fnet)\s+([a-z0-9:_-]+)\b/;
 const RUST_FLAT_ENTRIES = new Set(['target', 'Cargo.toml', 'Cargo.lock']);
 const TSCONFIG_RE = /^tsconfig(\..+)?\.json$/i;
+const GLOB_CHAR_RE = /[*?[\]{}]/;
+const DEFAULT_FLOWS_FILES = ['fnet/flows.yaml', 'flow.main.yaml', 'src/index.yml', 'src/index.yaml'];
+const PLAY_WRITE_INLINE_RE = /^flows\.(?:\$play(?:\.[^.]+)?|\$meta\.play(?:-[^.]+)?)\.steps\.write\.file$/;
+const PLAY_WRITE_FLOWS_RE = /^(?:\$play(?:\.[^.]+)?|\$meta\.play(?:-[^.]+)?)\.steps\.write\.file$/;
+const posix = (p) => p.split(path.sep).join('/');
 
 /** The keys above a value, as one text without their tags: `features.copy.options.targets.src`. */
 const keysAbove = (ancestors) => ancestors
@@ -59,38 +66,52 @@ function plain(value) {
   return read === value ? value : `'${value.replaceAll("'", "''")}'`;
 }
 
-/**
- * Rewrites the old paths of the project file in `projectDir`. Returns `{ file, changed, left }`: each change as
- * `{ line, from, to }`, and in `left` those that have no new form or exist both beside and inside the project.
- * With `dryRun` the file stays as it is.
- */
-export function migratePaths({ projectDir, kind, dryRun = false }) {
-  const found = resolveProjectFile(projectDir, kind, { migrate: false });
-  if (!found) return { file: null, changed: [], left: [] };
-  const text = fs.readFileSync(found.path, 'utf8');
+/** Strip glob suffix (`*`, `?`, `[`, `{`) from a test path token so `bun test` gets a directory. */
+function dirWithoutGlob(token) {
+  const parts = token.split('/');
+  const idx = parts.findIndex((p) => GLOB_CHAR_RE.test(p));
+  if (idx < 0) return token;
+  const kept = parts.slice(0, idx).join('/');
+  return kept || '.';
+}
+
+function normalizeBunTestTarget(token) {
+  const base = dirWithoutGlob(token);
+  if (base.startsWith('../') && !base.startsWith('../../')) return `../${base}`;
+  return base;
+}
+
+function rewriteYamlFilePaths({ filePath, projectDir, places, dryRun, isRootFile, isFlowsFile }) {
+  const text = fs.readFileSync(filePath, 'utf8');
   const lines = new LineCounter();
   const document = parseDocument(text, { lineCounter: lines, keepSourceTokens: true });
-  if (document.errors.length > 0) return { file: found.path, changed: [], left: [] };
+  if (document.errors.length > 0) return { changed: [], left: [] };
 
-  const umbrella = workspaceUmbrellaOf(projectDir);
-  const places = { projectRoot: projectDir, workspaceDir: umbrella, legacyWorkspaceDir: umbrella };
+  const relFile = isRootFile ? undefined : posix(path.relative(projectDir, filePath));
   const edits = [];
   const left = [];
   visit(document, {
     Scalar(key, node, ancestors) {
       if (key === 'key' || typeof node.value !== 'string' || !node.range) return;
-      const value = kindOf(keysAbove(ancestors));
-      const what = value && resolveValue(node.value, value, places);
+      const keys = keysAbove(ancestors);
+      let what = null;
+      if (isRootFile) {
+        const value = kindOf(keys);
+        if (value) what = resolveValue(node.value, value, places);
+        else if (PLAY_WRITE_INLINE_RE.test(keys)) what = classifyPlayWritePath(node.value, places);
+      } else if (isFlowsFile && PLAY_WRITE_FLOWS_RE.test(keys)) {
+        what = classifyPlayWritePath(node.value, places);
+      }
       if (!what?.now && !what?.notYet && !what?.both) return;
       const [start, end] = node.range;
       const { line } = lines.linePos(start);
       if (what.both) {
-        left.push({ line, from: node.value, reason: 'both' });
+        left.push({ ...(relFile ? { file: relFile } : {}), line, from: node.value, reason: 'both' });
         return;
       }
       // An anchor is read in other places too, which need not be paths.
       if (what.notYet || node.anchor) {
-        left.push({ line, from: node.value });
+        left.push({ ...(relFile ? { file: relFile } : {}), line, from: node.value });
         return;
       }
       const written = text.slice(start, end);
@@ -109,8 +130,96 @@ export function migratePaths({ projectDir, kind, dryRun = false }) {
     last = edit.end;
   }
   result += text.slice(last);
-  if (edits.length > 0 && !dryRun) fs.writeFileSync(found.path, result);
-  return { file: found.path, changed: edits.map(({ line, from, to }) => ({ line, from, to })), left };
+  if (edits.length > 0 && !dryRun) fs.writeFileSync(filePath, result);
+  return {
+    changed: edits.map(({ line, from, to }) => ({ ...(relFile ? { file: relFile } : {}), line, from, to })),
+    left,
+  };
+}
+
+function discoverFlowsFiles(projectDir, rootFilePath) {
+  const found = [];
+  const seen = new Set();
+  const add = (candidate) => {
+    const abs = path.resolve(projectDir, candidate);
+    if (seen.has(abs) || !fs.existsSync(abs)) return;
+    try {
+      if (!fs.statSync(abs).isFile()) return;
+    } catch {
+      return;
+    }
+    seen.add(abs);
+    found.push(abs);
+  };
+  let text = '';
+  try { text = fs.readFileSync(rootFilePath, 'utf8'); } catch { return found; }
+  const doc = parseDocument(text);
+  if (doc.errors.length === 0) {
+    let hasInlineFlows = false;
+    let mainPath = null;
+    visit(doc, {
+      Scalar(key, node, ancestors) {
+        if (key === 'key' || typeof node.value !== 'string') return;
+        const keys = keysAbove(ancestors);
+        if (keys === 'main') mainPath = node.value;
+        if ((keys === 'flows' || keys.startsWith('flows.')) && node.value.startsWith('g::file://')) {
+          const raw = node.value.slice('g::file://'.length).split('#')[0];
+          if (raw) add(raw);
+        }
+      },
+      Map(_key, _node, ancestors) {
+        if (keysAbove(ancestors) === 'flows') hasInlineFlows = true;
+      },
+    });
+    if (mainPath) add(mainPath);
+    if (!hasInlineFlows && !mainPath) {
+      for (const rel of DEFAULT_FLOWS_FILES) {
+        const abs = path.resolve(projectDir, rel);
+        if (fs.existsSync(abs)) { add(rel); break; }
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Rewrites the old paths of the project file in `projectDir`, and (for `fnet`) `write.file` entries in
+ * inline or standalone play lists. Returns `{ file, changed, left }`: each change as `{ line, from, to }`
+ * (with optional `file` when in a standalone flows file), and in `left` those that have no new form or
+ * exist both beside and inside the project. With `dryRun` files stay as they are.
+ */
+export function migratePaths({ projectDir, kind, dryRun = false }) {
+  const found = resolveProjectFile(projectDir, kind, { migrate: false });
+  if (!found) return { file: null, changed: [], left: [] };
+  const umbrella = workspaceUmbrellaOf(projectDir);
+  const places = { projectRoot: projectDir, workspaceDir: umbrella, legacyWorkspaceDir: umbrella };
+
+  const rootRes = rewriteYamlFilePaths({
+    filePath: found.path,
+    projectDir,
+    places,
+    dryRun,
+    isRootFile: true,
+    isFlowsFile: false,
+  });
+  const changed = [...rootRes.changed];
+  const left = [...rootRes.left];
+
+  if (kind === 'fnet') {
+    for (const flowsFile of discoverFlowsFiles(projectDir, found.path)) {
+      const res = rewriteYamlFilePaths({
+        filePath: flowsFile,
+        projectDir,
+        places,
+        dryRun,
+        isRootFile: false,
+        isFlowsFile: true,
+      });
+      changed.push(...res.changed);
+      left.push(...res.left);
+    }
+  }
+  return { file: found.path, changed, left };
 }
 
 function isCommentLine(line) {
@@ -128,29 +237,6 @@ function shouldScanWorkspaceRefFile(relPosix) {
     return base === 'package.json' || TSCONFIG_RE.test(base) || relPosix.startsWith('.vscode/');
   }
   return SCAN_EXTS.has(ext);
-}
-
-function detectOutRuntimeHint(root, defaultRuntime) {
-  const candidates = [];
-  for (const kind of ['fnode', 'fnet']) {
-    const found = resolveProjectFile(root, kind, { migrate: false });
-    if (found) candidates.push(found.path);
-  }
-  const targetsYaml = path.join(root, 'fnet', 'targets.yaml');
-  if (fs.existsSync(targetsYaml)) candidates.push(targetsYaml);
-  const targetsYml = path.join(root, 'fnet', 'targets.yml');
-  if (fs.existsSync(targetsYml)) candidates.push(targetsYml);
-  for (const file of candidates) {
-    try {
-      const content = fs.readFileSync(file, 'utf8');
-      if (/^\s*type:\s*["']?(crates|binary)["']?\s*(#.*)?$/m.test(content)) {
-        return '<name>';
-      }
-    } catch {
-      // ignore unreadable file
-    }
-  }
-  return defaultRuntime;
 }
 
 function walkProjectFiles(rootDir) {
@@ -186,7 +272,6 @@ export function scanMigrationHints(projectDir, { defaultRuntime = 'bun' } = {}) 
   const sourcePaths = [];
   const commandPaths = [];
   const root = path.resolve(projectDir);
-  const outRuntimeHint = detectOutRuntimeHint(root, defaultRuntime);
   const files = walkProjectFiles(root);
 
   for (const { full, rel } of files) {
@@ -211,7 +296,7 @@ export function scanMigrationHints(projectDir, { defaultRuntime = 'bun' } = {}) 
           const entry = match[1];
           const rt = RUST_FLAT_ENTRIES.has(entry)
             ? 'rust'
-            : (entry === '.out' ? outRuntimeHint : defaultRuntime);
+            : (entry === '.out' ? '<name>' : defaultRuntime);
           workspaceRefs.push({
             file: rel,
             line: i + 1,
@@ -249,7 +334,7 @@ export function scanMigrationHints(projectDir, { defaultRuntime = 'bun' } = {}) 
     }
   }
 
-  // 3. commands: entries invoking fnode/fnet with a workspace subcommand and single-level ../x
+  // 3. commands: entries invoking fnode/fnet (removed node/npm/npx, bun test globs/depth, other workspace commands)
   for (const kind of ['fnode', 'fnet']) {
     const found = resolveProjectFile(root, kind, { migrate: false });
     if (!found) continue;
@@ -269,9 +354,46 @@ export function scanMigrationHints(projectDir, { defaultRuntime = 'bun' } = {}) 
         const keys = keysAbove(ancestors);
         if (!keys.startsWith('commands.')) return;
         const { line } = lineCounter.linePos(node.range[0]);
-        for (const seg of node.value.split(/&&|\|\||[;|\n]/)) {
+        for (const rawSeg of node.value.split(/&&|\|\||[;|\n]/)) {
+          const seg = rawSeg.trim();
           const cmdMatch = FNET_CMD_RE.exec(seg);
-          if (!cmdMatch || !WORKSPACE_CMDS.has(cmdMatch[1])) continue;
+          if (!cmdMatch) continue;
+          const [, bin, sub] = cmdMatch;
+          if (REMOVED_CMDS.has(sub)) {
+            if (sub === 'node' && /\s--test\b/.test(seg)) {
+              const afterTest = seg.slice(seg.indexOf('--test') + '--test'.length).trim();
+              const tokenMatch = /^([^\s'"`;|&]+)/.exec(afterTest);
+              const rawTarget = tokenMatch ? tokenMatch[1] : '../tests';
+              commandPaths.push({
+                file: relFile,
+                line,
+                from: seg,
+                to: `${bin} bun test ${normalizeBunTestTarget(rawTarget)}`,
+              });
+            } else {
+              commandPaths.push({
+                file: relFile,
+                line,
+                from: seg,
+                to: `removed command (${bin} ${sub}); see run-npm-node-or-bun-inside-a-project.md`,
+              });
+            }
+            continue;
+          }
+          if (!WORKSPACE_CMDS.has(sub)) continue;
+          if (sub === 'bun' && /\bbun\s+test\b/.test(seg)) {
+            const afterTest = seg.slice(seg.search(/\bbun\s+test\b/));
+            CMD_TEST_TOKEN_RE.lastIndex = 0;
+            let match;
+            while ((match = CMD_TEST_TOKEN_RE.exec(afterTest)) !== null) {
+              const tok = match[1];
+              const next = normalizeBunTestTarget(tok);
+              if (next !== tok) {
+                commandPaths.push({ file: relFile, line, from: tok, to: next });
+              }
+            }
+            continue;
+          }
           CMD_PARENT_RE.lastIndex = 0;
           let match;
           while ((match = CMD_PARENT_RE.exec(seg)) !== null) {
