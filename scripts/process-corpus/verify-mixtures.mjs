@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { startLocalRegistry } from './local-registry.mjs';
+import { assertNotNpmCache } from './assert-local-packages.mjs';
 import { scanMarkerProcesses, cleanupMarkerProcesses } from './leftovers.mjs';
 
 const ROOT = path.resolve(import.meta.dir, '..', '..');
@@ -153,6 +154,8 @@ setInterval(() => {}, 1000);
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  assertNotNpmCache('@fnet/end-tree', path.join(ROOT, 'src', 'fnet-cli', 'index.js'));
+  assertNotNpmCache('@fnet/shell-flow', path.join(ROOT, 'src', 'frun-cli', 'index.js'));
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-mixtures-'));
   const reg = await startLocalRegistry({
     endTreeDir: opts.endTree,

@@ -223,26 +223,22 @@ mod win_proc {
         ok != 0 && code == STILL_ACTIVE
     }
 
-    fn read_created_at(pid: u32) -> Option<u64> {
-        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if !is_valid_handle(h) {
-            return None;
-        }
+    fn read_created_at_handle(h: usize) -> Option<u64> {
         let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
         let ok = unsafe { GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u) };
-        unsafe {
-            let _ = CloseHandle(h);
-        }
         (ok != 0).then_some(c)
     }
 
     /// Pure BFS descendant filter using parent PID and process creation time (`FILETIME`).
     /// Prevents pulling an unrelated process into our Job Object after Windows reuses a PID:
-    /// accepts a child ONLY if both its own and its parent's creation times are readable and
-    /// `kid_created_at >= parent_created_at` at every level of the walk.
+    /// accepts a child ONLY if both its own and its parent's creation times are readable,
+    /// `kid_created_at >= parent_created_at`, and (when `snapshot_at` is provided)
+    /// `kid_created_at <= snapshot_at` so a younger stranger created after the snapshot is
+    /// rejected too.
     fn select_descendants(
         root_pid: u32,
         root_created_at: Option<u64>,
+        snapshot_at: Option<u64>,
         entries: &[(u32, u32, Option<u64>)],
     ) -> Vec<u32> {
         let Some(root_ts) = root_created_at else {
@@ -273,6 +269,11 @@ mod win_proc {
                 if kid_ts < parent_ts {
                     continue;
                 }
+                if let Some(snap_ts) = snapshot_at {
+                    if kid_ts > snap_ts {
+                        continue;
+                    }
+                }
                 seen.insert(kid_pid);
                 selected.push(kid_pid);
                 queue.push_back((kid_pid, kid_ts));
@@ -289,13 +290,24 @@ mod win_proc {
         if !is_valid_handle(snap) {
             return 0;
         }
-        let mut raw: Vec<(u32, u32)> = Vec::new();
+        // Capture upper bound immediately after snapshot so a younger PID-reused stranger created
+        // between the snapshot and OpenProcess cannot pass `parent <= kid <= snapshot`.
+        let Some(snapshot_at) = current_win_filetime() else {
+            unsafe {
+                let _ = CloseHandle(snap);
+            }
+            return 0;
+        };
+        let mut by_parent: HashMap<u32, Vec<u32>> = HashMap::new();
         let mut entry: ProcessEntry32W = unsafe { std::mem::zeroed() };
         entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
         let mut ok = unsafe { Process32FirstW(snap, &mut entry) };
         while ok != 0 {
             if entry.th32_process_id > 0 && entry.th32_parent_process_id > 0 {
-                raw.push((entry.th32_process_id, entry.th32_parent_process_id));
+                by_parent
+                    .entry(entry.th32_parent_process_id)
+                    .or_default()
+                    .push(entry.th32_process_id);
             }
             entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
             ok = unsafe { Process32NextW(snap, &mut entry) };
@@ -303,21 +315,48 @@ mod win_proc {
         unsafe {
             let _ = CloseHandle(snap);
         }
-        let entries: Vec<(u32, u32, Option<u64>)> = raw
-            .into_iter()
-            .map(|(pid, ppid)| (pid, ppid, read_created_at(pid)))
-            .collect();
-        let descendants = select_descendants(root_pid, root_created_at, &entries);
+        // Collect only snapshot-reachable candidates, then read creation time and assign through
+        // the exact same open handle so nothing can change between verification and assignment.
+        let mut candidates: Vec<(u32, u32)> = Vec::new();
+        let mut visited: HashSet<u32> = HashSet::new();
+        visited.insert(root_pid);
+        let mut queue = std::collections::VecDeque::new();
+        queue.push_back(root_pid);
+        while let Some(ppid) = queue.pop_front() {
+            if let Some(kids) = by_parent.get(&ppid) {
+                for &pid in kids {
+                    if visited.insert(pid) {
+                        candidates.push((pid, ppid));
+                        queue.push_back(pid);
+                    }
+                }
+            }
+        }
+        let mut handles: HashMap<u32, usize> = HashMap::new();
+        let mut candidate_entries: Vec<(u32, u32, Option<u64>)> = Vec::with_capacity(candidates.len());
+        for (pid, ppid) in candidates {
+            let h = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if !is_valid_handle(h) {
+                continue;
+            }
+            let created = read_created_at_handle(h);
+            handles.insert(pid, h);
+            candidate_entries.push((pid, ppid, created));
+        }
+        let descendants = select_descendants(root_pid, root_created_at, Some(snapshot_at), &candidate_entries);
         let mut assigned_count = 0usize;
         for kid in descendants {
-            let h = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, kid) };
-            if is_valid_handle(h) {
+            if let Some(&h) = handles.get(&kid) {
                 unsafe {
                     if AssignProcessToJobObject(job, h) != 0 {
                         assigned_count += 1;
                     }
-                    let _ = CloseHandle(h);
                 }
+            }
+        }
+        for (_, h) in handles {
+            unsafe {
+                let _ = CloseHandle(h);
             }
         }
         assigned_count
@@ -456,9 +495,8 @@ mod win_proc {
         let mut root_created_at = spawned_at;
         let proc_h = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if is_valid_handle(proc_h) {
-            let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
-            if unsafe { GetProcessTimes(proc_h, &mut c, &mut e, &mut k, &mut u) } != 0 {
-                root_created_at = Some(c);
+            if let Some(ts) = read_created_at_handle(proc_h) {
+                root_created_at = Some(ts);
             }
             assigned = unsafe { AssignProcessToJobObject(job, proc_h) };
             unsafe {

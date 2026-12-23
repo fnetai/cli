@@ -369,4 +369,59 @@ features:
     expect(flowReplies.map((r) => r.id)).toEqual([1, 2]);
     expect(JSON.parse(flowReplies[1].result.content[0].text)).toEqual({ flowOk: true });
   }, 240_000);
+
+  test('select_descendants enforces parent <= kid <= snapshot across all BFS levels (cross-platform rustc unit test)', () => {
+    const winTemplate = fs.readFileSync(
+      path.resolve(import.meta.dir, '../template/fnet/rust/src/call_bin/process/windows.rs.njk'),
+      'utf8'
+    );
+    const start = winTemplate.indexOf('    fn select_descendants(');
+    expect(start).toBeGreaterThan(-1);
+    let depth = 0;
+    let bodyStart = -1;
+    let end = -1;
+    for (let i = start; i < winTemplate.length; i++) {
+      if (winTemplate[i] === '{') {
+        if (bodyStart === -1) bodyStart = i;
+        depth++;
+      } else if (winTemplate[i] === '}' && bodyStart !== -1) {
+        depth--;
+        if (depth === 0) {
+          end = i + 1;
+          break;
+        }
+      }
+    }
+    expect(end).toBeGreaterThan(start);
+    const extractedFn = winTemplate.slice(start, end);
+    const tmpDir = makeTempDir('fnet-rs-select-desc-');
+    const rsFile = path.join(tmpDir, 'select_descendants_test.rs');
+    const binFile = path.join(tmpDir, IS_WIN ? 'select_descendants_test.exe' : 'select_descendants_test');
+    fs.writeFileSync(
+      rsFile,
+      `use std::collections::{HashMap, HashSet};\n\n${extractedFn}\n\n` +
+      `#[test]\nfn enforces_bounds() {\n` +
+      `    let entries = vec![\n` +
+      `        (200, 100, Some(1001)), // real child\n` +
+      `        (201, 100, Some(999)),  // PID-reused stranger (older than root)\n` +
+      `        (202, 100, None),       // unreadable creation time\n` +
+      `        (203, 100, Some(2001)), // younger stranger created after snapshot\n` +
+      `        (300, 200, Some(1005)), // real grandchild\n` +
+      `        (301, 200, Some(1000)), // older than parent 200 (1001)\n` +
+      `        (302, 201, Some(5000)), // below rejected stranger 201\n` +
+      `        (303, 202, Some(5000)), // below unreadable 202\n` +
+      `        (304, 203, Some(2002)), // below post-snapshot stranger 203\n` +
+      `        (400, 300, Some(1005)), // equal to parent (>=) allowed\n` +
+      `        (401, 300, Some(2000)), // equal to snapshot (<=) allowed\n` +
+      `    ];\n` +
+      `    assert_eq!(select_descendants(100, Some(1000), Some(2000), &entries), vec![200, 300, 400, 401]);\n` +
+      `    assert_eq!(select_descendants(100, None, Some(2000), &entries), Vec::<u32>::new());\n` +
+      `}\n`,
+      'utf8'
+    );
+    const compile = spawnSync('rustc', ['--test', rsFile, '-o', binFile], { encoding: 'utf8', timeout: 60_000 });
+    expect(compile.status, compile.stderr).toBe(0);
+    const run = spawnSync(binFile, [], { encoding: 'utf8', timeout: 30_000 });
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+  }, 60_000);
 });

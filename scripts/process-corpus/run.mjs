@@ -27,6 +27,7 @@ import {
 } from './leftovers.mjs';
 
 import { startLocalRegistry } from './local-registry.mjs';
+import { assertNotNpmCache } from './assert-local-packages.mjs';
 
 const ROOT = path.resolve(import.meta.dir, '..', '..');
 const FNET_CLI = process.env.FNET_CORPUS_FNET_CLI || path.join(ROOT, 'src', 'fnet-cli', 'index.js');
@@ -1093,6 +1094,8 @@ async function main() {
     throw new Error('Pass BOTH --local-end-tree and --local-shell-flow together (refusing to silently fall back to npm for one of them).');
   }
   if (opts.localEndTree && opts.localShellFlow) {
+    assertNotNpmCache('@fnet/end-tree', FNET_CLI);
+    assertNotNpmCache('@fnet/shell-flow', FNET_CLI);
     activeRegistry = await startLocalRegistry({
       endTreeDir: opts.localEndTree,
       shellFlowDir: opts.localShellFlow,

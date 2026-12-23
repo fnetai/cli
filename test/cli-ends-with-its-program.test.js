@@ -5,19 +5,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { startLocalRegistry } from '../scripts/process-corpus/local-registry.mjs';
+import { assertBuiltFlowLocalPackages, assertNotNpmCache } from '../scripts/process-corpus/assert-local-packages.mjs';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const PTY_HELPER = path.join(ROOT, 'scripts', 'process-corpus', 'pty-helper.py');
 const cli = (name) => path.join(ROOT, 'src', `${name}-cli`, 'index.js');
 const IS_WIN = process.platform === 'win32';
 let dir;
+let localRegistry = null;
 const seen = new Set();
+
+assertNotNpmCache('@fnet/end-tree', cli('fnet'));
+assertNotNpmCache('@fnet/shell-flow', cli('frun'));
 
 const alive = (pid) => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
 
-beforeAll(() => {
+beforeAll(async () => {
   if (IS_WIN) return;
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-ends-')));
   // Says its number and every signal, needs its time to end in order, and ends untidy at a second signal.
@@ -52,12 +58,37 @@ commands:
             - e::\`"${process.execPath}" "${dir}/program.mjs" "\${v.said}" 1200; true\`
         result: r
 `);
-  const built = spawnSync(process.execPath, [cli('fnet'), 'build'], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
+  const etDir = process.env.FNET_LOCAL_END_TREE || path.resolve(ROOT, '..', 'end-tree', '.workspace');
+  const sfDir = process.env.FNET_LOCAL_SHELL_FLOW || path.resolve(ROOT, '..', 'shell-flow', '.workspace');
+  let buildArgs = [cli('fnet'), 'build'];
+  let buildEnv = { ...process.env };
+  if (fs.existsSync(path.join(etDir, 'package.json')) && fs.existsSync(path.join(sfDir, 'package.json'))) {
+    localRegistry = await startLocalRegistry({ endTreeDir: etDir, shellFlowDir: sfDir });
+    const fakeHome = path.join(dir, 'home');
+    const bunCache = path.join(dir, 'bun-cache');
+    fs.mkdirSync(fakeHome, { recursive: true });
+    fs.mkdirSync(bunCache, { recursive: true });
+    buildEnv = localRegistry.envFor(process.env, fakeHome, bunCache);
+    buildArgs = ['--preload', localRegistry.preloadPath, ...buildArgs];
+  }
+  const built = spawnSync(process.execPath, buildArgs, { cwd: dir, env: buildEnv, encoding: 'utf8', timeout: 120_000 });
   expect({ status: built.status, err: built.stderr }).toMatchObject({ status: 0 });
+  if (localRegistry) {
+    assertBuiltFlowLocalPackages(path.join(dir, '.workspace'), {
+      expectedEndTree: localRegistry.endTreeVersion,
+      expectedShellFlow: localRegistry.shellFlowVersion,
+      usesShell: true,
+      label: 'cli-ends-with-its-program',
+    });
+  }
 }, 180_000);
 
-afterAll(() => {
+afterAll(async () => {
   for (const pid of seen) if (alive(pid)) process.kill(pid, 'SIGKILL');
+  if (localRegistry) {
+    await localRegistry.close();
+    localRegistry = null;
+  }
   if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 

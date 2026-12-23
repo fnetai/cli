@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { startLocalRegistry } from './local-registry.mjs';
+import { assertBuiltFlowLocalPackages, assertNotNpmCache } from './assert-local-packages.mjs';
 
 if (process.platform !== 'win32') {
   console.error('run-windows.mjs must be run on Windows (win32).');
@@ -170,6 +171,14 @@ function buildFlow(name, runtime, files, localRegistry) {
   if (res.status !== 0) {
     throw new Error(`fnet build failed for ${name} (${runtime}):\n${res.stdout}\n${res.stderr}`);
   }
+  if (runtime === 'bun' && localRegistry) {
+    assertBuiltFlowLocalPackages(path.join(dir, '.workspace'), {
+      expectedEndTree: localRegistry.endTreeVersion,
+      expectedShellFlow: localRegistry.shellFlowVersion,
+      usesShell: Boolean(files['fnet/flows.yaml'] && files['fnet/flows.yaml'].includes('shell:')),
+      label: name,
+    });
+  }
   if (runtime === 'rust') {
     const ws = path.join(dir, '.workspace');
     const targetDir = path.join(tmpRoot, 'cargo-target');
@@ -206,6 +215,8 @@ async function main() {
 
   try {
     if (opts.localEndTree || opts.localShellFlow) {
+      assertNotNpmCache('@fnet/end-tree', FNET_CLI);
+      assertNotNpmCache('@fnet/shell-flow', FNET_CLI);
       localRegistry = await startLocalRegistry({
         endTreeDir: opts.localEndTree,
         shellFlowDir: opts.localShellFlow,
