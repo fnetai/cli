@@ -31,9 +31,15 @@ fn sig_press() -> &'static Mutex<SigPressState> {
 fn record_sig_press(sig: i32) {
     let mut st = sig_press().lock().unwrap_or_else(|e| e.into_inner());
     if sig == SIG_INT {
-        st.heard_group = Some(SIG_INT);
         match st.first_sigint_at {
-            None => st.first_sigint_at = Some(Instant::now()),
+            None => {
+                // Read foreground once at the moment of the FIRST SIGINT (#1175 B, #1177).
+                let fg = kernel::is_foreground();
+                if fg != Some(false) {
+                    st.heard_group = Some(SIG_INT);
+                }
+                st.first_sigint_at = Some(Instant::now());
+            }
             Some(at) if at.elapsed() >= TWICE => st.hurry = true,
             Some(_) => {} // faster than TWICE (500 ms): still the first press (G4)
         }

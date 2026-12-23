@@ -79,6 +79,19 @@ function carriers(pids, mark) {
   return lines.filter((line) => line.includes(mark)).map((line) => Number.parseInt(line, 10));
 }
 var hides = (pid) => knowsOrigins() && mac().start(pid)?.includes("PATH=") === false;
+function isForeground() {
+  if (process.platform === "win32")
+    return null;
+  if (process.platform === "linux") {
+    const fg = fgFromProc();
+    if (fg !== null)
+      return fg;
+    return fgFromPs();
+  }
+  if (process.platform === "darwin" && mac())
+    return mac().isForeground();
+  return fgFromPs();
+}
 function ignores(pid, number) {
   if (process.platform === "darwin")
     return mac()?.ignores(pid, number) ?? null;
@@ -109,6 +122,34 @@ function endOnWindowsNow(pid) {
   builtin("node:child_process").spawnSync("taskkill", TASKKILL(pid), { stdio: "ignore", windowsHide: true });
 }
 var TASKKILL = (pid) => ["/PID", String(pid), "/T", "/F"];
+function fgFromProc() {
+  try {
+    const stat = builtin("node:fs").readFileSync("/proc/self/stat", "utf8");
+    const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    if (rest.length < 6)
+      return null;
+    const pgrp = Number(rest[2]);
+    const tpgid = Number(rest[5]);
+    if (!Number.isFinite(pgrp) || !Number.isFinite(tpgid))
+      return null;
+    return tpgid > 0 && tpgid === pgrp;
+  } catch {
+    return null;
+  }
+}
+function fgFromPs() {
+  try {
+    const line = ps(["-o", "pid=,pgid=,tpgid=", "-p", String(process.pid)]).trim();
+    const match = /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s*$/.exec(line);
+    if (!match)
+      return null;
+    const pgid = Number(match[2]);
+    const tpgid = Number(match[3]);
+    return tpgid > 0 && tpgid === pgid;
+  } catch {
+    return null;
+  }
+}
 function statOf(pid) {
   let stat;
   try {
@@ -156,6 +197,7 @@ function openKernel(dlopen) {
     sysctl: { args: ["ptr", "u32", "ptr", "ptr", "ptr", "usize"], returns: "i32" }
   });
   const short = new Uint32Array(16);
+  const bsd = new DataView(new ArrayBuffer(136));
   const unique = new BigUint64Array(7);
   const about = new DataView(new ArrayBuffer(648));
   const ask = (mib, into) => {
@@ -189,6 +231,13 @@ function openKernel(dlopen) {
       if (ask([1, 14, 1, pid], about) !== 648)
         return null;
       return (about.getUint32(232, true) & 1 << number - 1) !== 0;
+    },
+    isForeground() {
+      if (symbols.proc_pidinfo(process.pid, 3, 0, bsd.buffer, 136) !== 136)
+        return null;
+      const pgid = bsd.getUint32(100, true);
+      const tpgid = bsd.getUint32(112, true);
+      return tpgid > 0 && tpgid === pgid;
     }
   };
   if (!all.row(process.pid))
@@ -228,7 +277,7 @@ var GRACE = SPEC.GRACE;
 var LOOK = SPEC.LOOK;
 var TABLE = Symbol("the next table");
 var endings = new Set;
-function* steps(tree, { grace = GRACE, heard = false, told, signalled = false, endedBySignal = () => false, speakers = () => [], hurry = {}, blind = () => {} }) {
+function* steps(tree, { grace = GRACE, heard = false, told, signalled = false, signalName = null, endedBySignal = () => false, speakers = () => [], hurry = {}, blind = () => {} }) {
   if (Number.isNaN(Number(grace)))
     grace = GRACE;
   const { roots } = tree;
@@ -238,7 +287,7 @@ function* steps(tree, { grace = GRACE, heard = false, told, signalled = false, e
   for (let tries = 0;tries < SPEC.HEARD_TRIES && signalled && !heard && running.length > 0; tries++) {
     yield SPEC.HEARD_POLL;
     if (running.some(({ pid, group }) => !group && endedBySignal(pid)))
-      heard = "SIGTERM";
+      heard = signalName || "SIGTERM";
   }
   let table = yield TABLE;
   if (!table) {
@@ -576,7 +625,7 @@ var treeOf = (children, { starts: before = [], mark: one = null, others = [], wh
 });
 var graceOf = (children) => children.length > 0 ? Math.max(...children.map((child) => running.get(child).grace)) : lastGrace;
 var blind = (children) => () => children.forEach((child) => running.get(child)?.blind?.());
-async function endAll({ heard, signalled }) {
+async function endAll({ heard, signalled, signalName = null }) {
   const children = [...running.keys()];
   for (const child of children)
     if (!child[OURS])
@@ -585,9 +634,17 @@ async function endAll({ heard, signalled }) {
     const { exitCode, signalCode } = children.find((child) => child.pid === pid);
     return signalCode in SIGNALS || Object.values(SIGNALS).includes(exitCode);
   };
-  await endTree(treeOf(children, { starts: shared.starts, mark: mark(), whole: leaving && isProgram() }), { grace: graceOf(children), heard, told: shared.told, signalled, endedBySignal, speakers, hurry: shared.hurry, blind: blind(children) });
-  for (const child of children)
+  await endTree(treeOf(children, { starts: shared.starts, mark: mark(), whole: leaving && isProgram() }), { grace: graceOf(children), heard, told: shared.told, signalled, signalName, endedBySignal, speakers, hurry: shared.hurry, blind: blind(children) });
+  for (const child of children) {
+    const entry = running.get(child);
+    if (entry?.seen) {
+      remember(entry.seen.living);
+      if (entry.starts)
+        rememberInto(entry.starts, entry.seen.starts);
+    }
+    running.delete(child);
     ownChildren.delete(child);
+  }
 }
 var OURS = Symbol("a command that asks whether it may go on");
 var isPipeline = (listener) => listener.name === "onSigInt" || listener.name === "onSigTerm";
@@ -609,7 +666,7 @@ function begin(name, { heard = false, signalled = name in SIGNALS, leaves, end }
     ends += 1;
   shared.hurry.now = false;
   const silent = speak();
-  const ended = endAll({ heard, signalled }).catch(() => {});
+  const ended = endAll({ heard, signalled, signalName: signalled ? name : null }).catch(() => {});
   shared.ending.add(ended);
   over = settle(ended).then(() => {
     silent();
@@ -661,8 +718,9 @@ function onSignal(name) {
     return;
   if (name === "SIGINT")
     pressed = Date.now();
+  const fg = name === "SIGINT" ? isForeground() : null;
   begin(name, {
-    heard: name === "SIGINT" || Date.now() - struck < SPEC.HEARD_WINDOW ? name : false,
+    heard: name === "SIGINT" && fg !== false || Date.now() - struck < SPEC.HEARD_WINDOW ? name : false,
     leaves: shared.rootLeaves || [...managers].some((manager) => manager.leaves) || !othersListen(name),
     end: () => leaveBy(name)
   });
@@ -987,4 +1045,4 @@ export {
   newMark
 };
 
-//# debugId=CDE1E313348D810164756E2164756E21
+//# debugId=F2A29E09FE38A56964756E2164756E21

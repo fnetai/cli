@@ -1,3 +1,4 @@
+import "./arm-root.js";
 import { divertStdoutToStderr } from "./divert.js";
 import argv, { argsParser } from "../default/input.args.js";
 import validateInput, {

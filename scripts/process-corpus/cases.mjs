@@ -1436,10 +1436,21 @@ export function createCases() {
       kind: 'fnode-cli',
       modes: ['no-tty'],
       oses: ['darwin', 'linux'],
-      projectKind: 'fnode-cli-bare-exit',
+      projectKind: 'fnode-cli-bare-exit-unref',
       action: 'normal',
       timeoutMs: 10000,
       check: (ctx) => defaultCheck('root-bare-spawn-normal-exit', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6000 }),
+    },
+    {
+      id: 'root-bare-spawn-process-exit',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-bare-exit-process-exit',
+      action: 'normal',
+      timeoutMs: 10000,
+      check: (ctx) => defaultCheck('root-bare-spawn-process-exit', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6000 }),
     },
     {
       id: 'root-own-sigterm-handler-preserved',
@@ -1543,7 +1554,7 @@ export function createCases() {
 `,
       check(ctx) {
         const base = defaultCheck(this.id, { ...ctx, expectExitCodes: [0], maxElapsedMs: 5000 });
-        const warned = /warning.*timeout.*fork/i.test(ctx.logText + (ctx.report?.stderr || ''));
+        const warned = /warning.*timeout.*fork/i.test(ctx.logText + (ctx.report?.output || ''));
         if (!warned) return { ok: false, leaked: base.leaked, detail: `missing fork: timeout: warning | ${base.detail}` };
         return base;
       },
@@ -1587,7 +1598,7 @@ export function createCases() {
       id: 'root-two-sigint-100ms-still-first',
       rule: 'G4',
       kind: 'fnode-cli',
-      modes: ['no-tty'],
+      modes: ['terminal'],
       oses: ['darwin', 'linux'],
       projectKind: 'fnode-cli-two-sigint-100ms',
       action: 'second-sigint',
@@ -1597,7 +1608,7 @@ export function createCases() {
       check(ctx) {
         const base = defaultCheck('root-two-sigint-100ms-still-first', { ...ctx, expectExitCodes: [130], maxElapsedMs: 7000 });
         if (!ctx.logText.includes('CLEAN_1S_EXIT:two100')) {
-          return { ok: false, leaked: base.leaked, detail: `2nd SIGINT at 100 ms cut grace early (missing CLEAN_1S_EXIT:two100) | ${base.detail}` };
+          return { ok: false, leaked: base.leaked, detail: `2nd SIGINT at 100 ms did not finish cleanly (missing CLEAN_1S_EXIT:two100) | ${base.detail}` };
         }
         return base;
       },
@@ -1792,6 +1803,112 @@ export function createCases() {
         const base = defaultCheck('shell-server-survives-step-with-fork', { ...ctx, expectExitCodes: [0], maxElapsedMs: 8000 });
         if (!ctx.logText.includes('SERVER_ALIVE')) {
           return { ok: false, leaked: base.leaked, detail: `server & died after step 1 with live fork | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    // =====================================================================
+    // #1175 B / #1177: SIGINT foreground-of-terminal check (tpgid === pgid)
+    // =====================================================================
+    {
+      id: 'sigint-pid-no-tty',
+      rule: 'G1',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'sigint',
+      signalAfterReadyMs: 120,
+      timeoutMs: 10000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} sigintpid ${marker} ${path.join(hbDir, `${marker}.sigintpid.alive`)} graceful-sigterm ${logFile} ${readyFile} 30000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('sigint-pid-no-tty', { ...ctx, expectExitCodes: [130], maxElapsedMs: 3000 });
+        if (!ctx.logText.includes('CLEAN_EXIT:sigintpid')) {
+          return { ok: false, leaked: base.leaked, detail: `single-PID SIGINT without terminal did not send SIGTERM (missing CLEAN_EXIT:sigintpid) | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'sigint-bg-in-terminal',
+      rule: 'G1',
+      kind: 'shell',
+      modes: ['terminal'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'bg-sigint',
+      signalAfterReadyMs: 150,
+      timeoutMs: 10000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} sigintbg ${marker} ${path.join(hbDir, `${marker}.sigintbg.alive`)} graceful-sigterm ${logFile} ${readyFile} 30000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('sigint-bg-in-terminal', { ...ctx, expectExitCodes: [130], maxElapsedMs: 3000 });
+        if (!ctx.logText.includes('CLEAN_EXIT:sigintbg')) {
+          return { ok: false, leaked: base.leaked, detail: `background kill -INT in terminal did not send SIGTERM (missing CLEAN_EXIT:sigintbg) | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'sigint-group-no-tty',
+      rule: 'G1',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'sigint-group',
+      signalAfterReadyMs: 150,
+      timeoutMs: 10000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} sigintgrp ${marker} ${path.join(hbDir, `${marker}.sigintgrp.alive`)} graceful-sigint ${logFile} ${readyFile} 30000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('sigint-group-no-tty', { ...ctx, expectExitCodes: [130], maxElapsedMs: 4000 });
+        if (!ctx.logText.includes('CLEAN_SIGINT_EXIT:sigintgrp')) {
+          return { ok: false, leaked: base.leaked, detail: `group SIGINT without terminal missed clean SIGINT exit | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'nested-frun-flow-kill-int-no-tty',
+      rule: 'G3',
+      kind: 'frun',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'frun-fnet-cli',
+      step: 'shell',
+      action: 'sigint',
+      signalAfterReadyMs: 200,
+      timeoutMs: 12000,
+      check(ctx) {
+        const base = defaultCheck('nested-frun-flow-kill-int-no-tty', { ...ctx, expectExitCodes: [130], maxElapsedMs: 7000 });
+        if (!ctx.logText.includes('CLEAN_1S_EXIT:frunfnet')) {
+          return { ok: false, leaked: base.leaked, detail: `nested frun->flow kill -INT without terminal lost 1s clean end | ${base.detail}` };
         }
         return base;
       },

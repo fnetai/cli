@@ -326,7 +326,7 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
   }, 180_000);
 
   test('B1 compatibility & Parity #1/#2/#3/#4/#5/#8 regressions (#498 review)', () => {
-    // 1. B1: Rust command: form preserves root+command env merge, ms bare-number timeout, TIMEOUT code & exit 1
+    // 1. B1: Rust command: form preserves root+command env merge, explicit "250ms" timeout, and code 124 (Design I #531 reverses #512)
     const b1Flows = `main:
   steps:
     - merged:
@@ -344,7 +344,7 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
           onError: continue
           commands:
             - command: ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
-              timeout: 250
+              timeout: "250ms"
         result: to_res
     - done:
         return:
@@ -360,8 +360,8 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
     const b1Json = JSON.parse(b1Run.stdout);
     expect(b1Json).toEqual({
       env_pair: 'root-cmd',
-      to_code: 'TIMEOUT',
-      to_msg: 'Shell command timed out after 250ms',
+      to_code: 124,
+      to_msg: 'Command timed out after 250ms',
     });
 
     const b1StopFlows = `main:
@@ -508,7 +508,8 @@ ${echoCmd}            - steps:
 
     const cmdWarn = runBuildWarn('w-cmd', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: 250\n`);
     expect(cmdWarn.match(/bare-number timeout 250 on command:/g) || []).toHaveLength(1);
-    expect(cmdWarn).toContain('"500ms"');
+    expect(cmdWarn).toContain('means 250 seconds');
+    expect(cmdWarn).toContain('"250ms" or "250s"');
     expect(cmdWarn).toContain('"5s"');
 
     const topWarn = runBuildWarn('w-top', `main:\n  steps:\n    - s:\n        shell:\n          timeout: 250\n          commands:\n            - ${yamlStr(bunPrint('ok'))}\n`);

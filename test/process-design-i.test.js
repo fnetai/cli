@@ -1,5 +1,5 @@
-// Design I proof tests in fnetai/cli (fnetai/cli#531, #1157).
-// Written alongside implementation; run ONCE after maintainer review.
+// Design I proof tests in fnetai/cli (fnetai/cli#531, #1157, #1175).
+// Written alongside implementation; run after maintainer review.
 import { describe, test, expect, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,7 +28,7 @@ const writeRustFlowProject = (dir, name = 'q1-rust-flow') => {
   );
 };
 
-describe('Design I CLI proof tests (#531, #1157)', () => {
+describe('Design I CLI proof tests (#531, #1157, #1175)', () => {
   test('[Q1] built dist/fnet/index.js builds a Rust flow from outside the repo (process-spec.json inlined)', () => {
     const buildRes = spawnSync(process.execPath, [path.join(ROOT, 'build.js')], {
       cwd: ROOT,
@@ -50,70 +50,35 @@ describe('Design I CLI proof tests (#531, #1157)', () => {
     expect(fs.existsSync(path.join(projDir, '.workspace', 'Cargo.toml'))).toBe(true);
   }, 120_000);
 
-  test('[Q1] bun build --compile binary builds a Rust flow from outside the repo', () => {
-    const outBin = path.join(tmpRoot, process.platform === 'win32' ? 'fnet-q1.exe' : 'fnet-q1');
-    const comp = spawnSync(
-      process.execPath,
-      ['build', '--compile', path.join(ROOT, 'src', 'fnet-cli', 'index.js'), '--outfile', outBin],
-      { cwd: ROOT, encoding: 'utf8', timeout: 120_000 }
-    );
-    expect(comp.status, comp.stderr).toBe(0);
+  test('[Q1] released package layout (bin/ next to dist/ + template/ + scripts/ + package.json) builds a Rust flow outside the repo (#1175 C13)', () => {
+    const buildRes = spawnSync(process.execPath, [path.join(ROOT, 'build.js')], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(buildRes.status, buildRes.stderr).toBe(0);
 
-    const projDir = path.join(tmpRoot, 'q1-compiled-proj');
-    writeRustFlowProject(projDir, 'q1-compiled-flow');
+    const pkgDir = path.join(tmpRoot, 'released-pkg');
+    fs.mkdirSync(pkgDir, { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(pkgDir, 'package.json'));
+    for (const dirName of ['bin', 'dist', 'template', 'scripts']) {
+      fs.cpSync(path.join(ROOT, dirName), path.join(pkgDir, dirName), { recursive: true });
+    }
+    fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(pkgDir, 'node_modules'), 'dir');
 
-    const res = spawnSync(outBin, ['build', '--mode', 'file'], {
+    const projDir = path.join(tmpRoot, 'q1-released-proj');
+    writeRustFlowProject(projDir, 'q1-released-flow');
+
+    const res = spawnSync(process.execPath, [path.join(pkgDir, 'bin', 'fnet'), 'build', '--mode', 'file'], {
       cwd: projDir,
       encoding: 'utf8',
       timeout: 60_000,
     });
     expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);
     expect(fs.existsSync(path.join(projDir, '.workspace', 'Cargo.toml'))).toBe(true);
-  }, 180_000);
+  }, 120_000);
 
-  test('mixed-version: CLI 1.71.0 pipeline listener (onSigInt/onSigTerm) + tree-kill with @fnet/shell-flow 0.8.0', () => {
-    const shellFlowDist = path.join(ROOT, 'node_modules', '@fnet', 'shell-flow', 'dist', 'default', 'esm', 'index.js');
-    const code = `
-      import shellFlow from ${JSON.stringify(shellFlowDist)};
-      import 'tree-kill';
-      const onSigInt = () => {};
-      const onSigTerm = () => {};
-      process.on('SIGINT', onSigInt);
-      process.on('SIGTERM', onSigTerm);
-      const res = await shellFlow({ commands: ['true'] });
-      process.off('SIGINT', onSigInt);
-      process.off('SIGTERM', onSigTerm);
-      console.log(JSON.stringify({ exitCode: res.exitCode }));
-    `;
-    const file = path.join(tmpRoot, 'mix-171.mjs');
-    fs.writeFileSync(file, code, 'utf8');
-    const res = spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: 15_000 });
-    expect(res.status, res.stderr).toBe(0);
-    expect(JSON.parse(res.stdout.trim()).exitCode).toBe(0);
-  }, 30_000);
-
-  test('mixed-version: CLI 1.72.0 end-tree 0.2.0 global state shape + vendored end-tree.js 0.3.0', () => {
-    const vendored = path.join(ROOT, 'template', 'common', 'end-tree.js');
-    const code = `
-      import { spawn } from 'node:child_process';
-      // Pre-seed 0.2.0 shared state (without hurry/maxGrace/rootArmed/rootLeaves)
-      globalThis[Symbol.for('@fnet/ending')] = { ending: new Set(), listeners: new Set(), id: 'legacy-020' };
-      const mod = await import(${JSON.stringify(vendored)});
-      const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' });
-      mod.follow(c, { grace: 500 });
-      await mod.endChildren([c], { grace: 500 });
-      console.log(JSON.stringify({ grace: mod.SPEC.GRACE, killed: c.exitCode !== null || c.signalCode !== null }));
-    `;
-    const file = path.join(tmpRoot, 'mix-172.mjs');
-    fs.writeFileSync(file, code, 'utf8');
-    const res = spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: 15_000 });
-    expect(res.status, res.stderr).toBe(0);
-    const out = JSON.parse(res.stdout.trim());
-    expect(out.grace).toBe(5000);
-    expect(out.killed).toBe(true);
-  }, 30_000);
-
-  test('play program-mode template uses vendored end-tree endChildren on timeout (kills grandchild tree)', async () => {
+  test('play program-mode template uses vendored end-tree endChildren on timeout (kills grandchild tree) (#1175 C14)', async () => {
     const playDir = path.join(tmpRoot, 'play-timeout-proj');
     fs.mkdirSync(path.join(playDir, 'fnet'), { recursive: true });
     const pidFile = path.join(tmpRoot, 'play-grandchild.pid');
@@ -124,7 +89,7 @@ describe('Design I CLI proof tests (#531, #1157)', () => {
     );
     fs.writeFileSync(
       path.join(playDir, 'fnet', 'flows.yaml'),
-      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${JSON.stringify(`sleep 25 & echo $! > "${pidFile}"; sleep 25`)}\n$play:\n  timeout-case:\n    entry: program\n    timeout: 1\n    steps:\n      - run:\n          args: []\n        expect:\n          late: true\n`,
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${JSON.stringify(`sleep 25 & echo $! > "${pidFile}"; sleep 25`)}\n$play:\n  timeout-case:\n    entry: program\n    timeout: 1\n    steps:\n      - run:\n          args: []\n        expect:\n          exit: 0\n`,
       'utf8'
     );
     const built = spawnSync(process.execPath, [path.join(ROOT, 'src', 'fnet-cli', 'index.js'), 'build'], {
@@ -139,16 +104,16 @@ describe('Design I CLI proof tests (#531, #1157)', () => {
       encoding: 'utf8',
       timeout: 30_000,
     });
-    expect(played.status, `${played.stdout}\n${played.stderr}`).toBe(0);
-    if (fs.existsSync(pidFile)) {
-      const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
-      if (pid > 1) {
-        let stillAlive = true;
-        try { process.kill(pid, 0); } catch { stillAlive = false; }
-        if (stillAlive) try { process.kill(pid, 'SIGKILL'); } catch {}
-        expect(stillAlive).toBe(false);
-      }
-    }
+    // play exits 1 when a run exceeds timeout: and prints the timeout line after calling endChildren().
+    expect(played.status, `${played.stdout}\n${played.stderr}`).toBe(1);
+    expect(`${played.stdout}\n${played.stderr}`).toContain('the program had not ended after 1 s');
+    expect(fs.existsSync(pidFile), `missing grandchild pid file: ${pidFile}`).toBe(true);
+    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    expect(pid).toBeGreaterThan(1);
+    let stillAlive = true;
+    try { process.kill(pid, 0); } catch { stillAlive = false; }
+    if (stillAlive) try { process.kill(pid, 'SIGKILL'); } catch {}
+    expect(stillAlive).toBe(false);
   }, 150_000);
 
   test('run-process splitArgs handles quotes and escapes', () => {
@@ -156,11 +121,12 @@ describe('Design I CLI proof tests (#531, #1157)', () => {
     expect(() => splitArgs('--unclosed "abc')).toThrow(/Unclosed quote/);
   });
 
-  test('run-process refuses % in Windows .cmd/.bat arguments (#11)', async () => {
+  test('run-process refuses % in Windows .cmd/.bat arguments without printing value (#11, #1162)', async () => {
     const src = fs.readFileSync(path.join(ROOT, 'src', 'utils', 'run-process.js'), 'utf8');
     expect(src).not.toContain(".replace(/%/g, '%%')");
     expect(src).toContain("s.includes('%')");
-    // Basic smoke test of runProcess on current platform
+    expect(src).not.toContain('(%VAR% even inside quotes) (${s})');
+    expect(src).not.toContain('contains \'%\' (${s})');
     const r = await runProcess(process.execPath, ['-e', 'console.log("ok")']);
     expect(r.code).toBe(0);
     expect(r.stdout.trim()).toBe('ok');

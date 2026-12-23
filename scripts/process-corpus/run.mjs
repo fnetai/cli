@@ -26,11 +26,13 @@ import {
   cleanupMarkerProcesses,
 } from './leftovers.mjs';
 
+import { startLocalRegistry } from './local-registry.mjs';
+
 const ROOT = path.resolve(import.meta.dir, '..', '..');
-const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
-const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
-const FRUN_CLI = path.join(ROOT, 'src', 'frun-cli', 'index.js');
-const FBIN_CLI = path.join(ROOT, 'src', 'fbin-cli', 'index.js');
+const FNET_CLI = process.env.FNET_CORPUS_FNET_CLI || path.join(ROOT, 'src', 'fnet-cli', 'index.js');
+const FNODE_CLI = process.env.FNET_CORPUS_FNODE_CLI || path.join(ROOT, 'src', 'fnode-cli', 'index.js');
+const FRUN_CLI = process.env.FNET_CORPUS_FRUN_CLI || path.join(ROOT, 'src', 'frun-cli', 'index.js');
+const FBIN_CLI = process.env.FNET_CORPUS_FBIN_CLI || path.join(ROOT, 'src', 'fbin-cli', 'index.js');
 const PTY_HELPER = path.join(import.meta.dir, 'pty-helper.py');
 const KNOWN_FAILURES_FILE = path.join(import.meta.dir, 'known-failures.yml');
 const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
@@ -46,6 +48,8 @@ function parseArgs(argv) {
     keepTemp: false,
     json: false,
     updateKnown: false,
+    localEndTree: process.env.FNET_CORPUS_LOCAL_END_TREE || '',
+    localShellFlow: process.env.FNET_CORPUS_LOCAL_SHELL_FLOW || '',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -57,6 +61,10 @@ function parseArgs(argv) {
     else if (a.startsWith('--mode=')) opts.mode = a.slice(7);
     else if (a === '--repeats' && argv[i + 1]) opts.repeats = Number(argv[++i]);
     else if (a.startsWith('--repeats=')) opts.repeats = Number(a.slice(10));
+    else if (a === '--local-end-tree' && argv[i + 1]) opts.localEndTree = path.resolve(argv[++i]);
+    else if (a.startsWith('--local-end-tree=')) opts.localEndTree = path.resolve(a.slice(17));
+    else if (a === '--local-shell-flow' && argv[i + 1]) opts.localShellFlow = path.resolve(argv[++i]);
+    else if (a.startsWith('--local-shell-flow=')) opts.localShellFlow = path.resolve(a.slice(19));
     else if (a === '--keep-temp') opts.keepTemp = true;
     else if (a === '--json') opts.json = true;
     else if (a === '--help' || a === '-h') {
@@ -193,8 +201,37 @@ function writeHelperDir(baseDir) {
   return map;
 }
 
+let activeRegistry = null;
+
+function cliArgv(entry, args) {
+  return activeRegistry ? ['--preload', activeRegistry.preloadPath, entry, ...args] : [entry, ...args];
+}
+
+function assertBuiltFlowPackageVersions(ws, name) {
+  if (!activeRegistry) return;
+  const sfPkgPath = path.join(ws, 'node_modules', '@fnet', 'shell-flow', 'package.json');
+  if (fs.existsSync(sfPkgPath)) {
+    const sfVer = JSON.parse(fs.readFileSync(sfPkgPath, 'utf8')).version;
+    if (sfVer !== activeRegistry.shellFlowVersion) {
+      throw new Error(`Built flow ${name} resolved @fnet/shell-flow@${sfVer} (expected ${activeRegistry.shellFlowVersion})!`);
+    }
+    const etCandidates = [
+      path.join(ws, 'node_modules', '@fnet', 'end-tree', 'package.json'),
+      path.join(ws, 'node_modules', '@fnet', 'shell-flow', 'node_modules', '@fnet', 'end-tree', 'package.json'),
+    ];
+    const etPkgPath = etCandidates.find((p) => fs.existsSync(p));
+    if (!etPkgPath) {
+      throw new Error(`Built flow ${name} has @fnet/shell-flow@${sfVer} but no resolvable @fnet/end-tree package.json!`);
+    }
+    const etVer = JSON.parse(fs.readFileSync(etPkgPath, 'utf8')).version;
+    if (etVer !== activeRegistry.endTreeVersion) {
+      throw new Error(`Built flow ${name} resolved @fnet/end-tree@${etVer} (expected ${activeRegistry.endTreeVersion})!`);
+    }
+  }
+}
+
 function makeEnv(fakeHome, cargoTargetDir, marker, extra = {}) {
-  return {
+  const base = {
     ...process.env,
     HOME: fakeHome,
     USERPROFILE: fakeHome,
@@ -206,6 +243,10 @@ function makeEnv(fakeHome, cargoTargetDir, marker, extra = {}) {
     FNET_CORPUS_MARKER: marker,
     ...extra,
   };
+  if (activeRegistry) {
+    return activeRegistry.envFor(base, fakeHome, activeRegistry.cacheDir);
+  }
+  return base;
 }
 
 function buildFlowProject({ projDir, name, runtime, flowsYaml, env, extraFnet = '' }) {
@@ -244,12 +285,14 @@ function buildFlowProject({ projDir, name, runtime, flowsYaml, env, extraFnet = 
     return { cmd: [binPath], projDir, ws, binPath };
   }
 
-  const built = spawnSync(process.execPath, [FNET_CLI, 'build'], {
+  const built = spawnSync(process.execPath, cliArgv(FNET_CLI, ['build']), {
     cwd: projDir, encoding: 'utf8', env, timeout: 120000,
   });
   if (built.status !== 0) throw new Error(`fnet build (bun, ${name}) failed:\n${built.stdout}\n${built.stderr}`);
-  const entry = path.join(projDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
-  return { cmd: [process.execPath, entry], projDir, ws: path.join(projDir, '.workspace'), entry };
+  const ws = path.join(projDir, '.workspace');
+  assertBuiltFlowPackageVersions(ws, name);
+  const entry = path.join(ws, 'dist', 'cli', 'esm', 'index.js');
+  return { cmd: [process.execPath, entry], projDir, ws, entry };
 }
 
 function buildNodeProject({ projDir, name, runtime, codeJs, codeRs, env, extraFnode = '' }) {
@@ -487,7 +530,7 @@ async function runSingleExecution({ testCase, runtime, mode, built, helpers, tmp
     marker,
     jobDir: tmpDir,
     action: testCase.action,
-    readyFile: ['sigint', 'sigterm', 'second-sigint', 'sighup', 'sigkill', 'sigkill-group'].includes(testCase.action) || testCase.sendBytesAfterReady ? readyFile : null,
+    readyFile: ['sigint', 'bg-sigint', 'sigint-group', 'sigterm', 'second-sigint', 'sighup', 'sigkill', 'sigkill-group'].includes(testCase.action) || testCase.sendBytesAfterReady ? readyFile : null,
     readyTimeoutMs: 8000,
     signalAfterReadyMs: testCase.signalAfterReadyMs ?? 120,
     secondSignalAfterMs: testCase.secondSignalAfterMs ?? 150,
@@ -562,11 +605,12 @@ export default async () => {
 `;
     return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs, codeRs, env });
   }
-  if (testCase.projectKind === 'fnode-cli-bare-exit') {
+  if (testCase.projectKind === 'fnode-cli-bare-exit-unref') {
     const hb = path.join(hbDir, `${marker}.bareexit.alive`);
     const codeJs = `import { spawn } from 'node:child_process';
 export default async () => {
-  spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(helpers.worker)}, 'bareexit', ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, 'sleep', ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, '30000'], { stdio: 'ignore', env: { ...process.env, FNET_CORPUS_MARKER: ${JSON.stringify(marker)} } });
+  const c = spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(helpers.worker)}, 'bareexit', ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, 'sleep', ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, '30000'], { stdio: 'ignore', env: { ...process.env, FNET_CORPUS_MARKER: ${JSON.stringify(marker)} } });
+  c.unref();
   await new Promise((resolve) => setTimeout(resolve, 250));
   return { ok: true };
 };
@@ -581,6 +625,29 @@ export default async () => {
         .spawn()?;
     std::thread::sleep(std::time::Duration::from_millis(250));
     Ok(serde_json::json!({ "ok": true }))
+}
+`;
+    return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs, codeRs, env });
+  }
+  if (testCase.projectKind === 'fnode-cli-bare-exit-process-exit') {
+    const hb = path.join(hbDir, `${marker}.bareexit.alive`);
+    const codeJs = `import { spawn } from 'node:child_process';
+export default async () => {
+  spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(helpers.worker)}, 'bareexitp', ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, 'sleep', ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, '30000'], { stdio: 'ignore', env: { ...process.env, FNET_CORPUS_MARKER: ${JSON.stringify(marker)} } });
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  process.exit(0);
+};
+`;
+    const codeRs = `pub fn default(_: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let _ = std::process::Command::new(${JSON.stringify(process.execPath)})
+        .args([${JSON.stringify(helpers.worker)}, "bareexitp", ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, "sleep", ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, "30000"])
+        .env("FNET_CORPUS_MARKER", ${JSON.stringify(marker)})
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    std::process::exit(0);
 }
 `;
     return buildNodeProject({ projDir: caseDir, name: slug, runtime, codeJs, codeRs, env });
@@ -648,7 +715,8 @@ pub fn default(_: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::e
   if (testCase.projectKind === 'fnode-cli-top-level-spawn') {
     const hb = path.join(hbDir, `${marker}.toplevel.alive`);
     const codeJs = `import { spawn } from 'node:child_process';
-spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(helpers.worker)}, 'toplevel', ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, 'sleep', ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, '30000'], { stdio: 'ignore', env: { ...process.env, FNET_CORPUS_MARKER: ${JSON.stringify(marker)} } });
+const _bg = spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(helpers.worker)}, 'toplevel', ${JSON.stringify(marker)}, ${JSON.stringify(hb)}, 'sleep', ${JSON.stringify(logFile)}, ${JSON.stringify(readyFile)}, '30000'], { stdio: 'ignore', env: { ...process.env, FNET_CORPUS_MARKER: ${JSON.stringify(marker)} } });
+_bg.unref();
 export default async () => {
   await new Promise((resolve) => setTimeout(resolve, 250));
   return { ok: true };
@@ -1017,6 +1085,16 @@ async function main() {
   fs.mkdirSync(hbDir, { recursive: true });
   const helpers = writeHelperDir(tmpRoot);
 
+  if (opts.localEndTree && opts.localShellFlow) {
+    activeRegistry = await startLocalRegistry({
+      endTreeDir: opts.localEndTree,
+      shellFlowDir: opts.localShellFlow,
+    });
+    activeRegistry.cacheDir = path.join(tmpRoot, 'bun-cache');
+    fs.mkdirSync(activeRegistry.cacheDir, { recursive: true });
+    console.log(`Local registry active at ${activeRegistry.url} (@fnet/end-tree@${activeRegistry.endTreeVersion}, @fnet/shell-flow@${activeRegistry.shellFlowVersion})`);
+  }
+
   const results = [];
   const skipped = [];
   const matchedKnown = new Set();
@@ -1179,6 +1257,10 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
+    if (activeRegistry) {
+      await activeRegistry.close();
+      activeRegistry = null;
+    }
     if (!opts.keepTemp) {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     } else {

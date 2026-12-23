@@ -93,6 +93,18 @@ mod kernel {
         pids.iter().copied().filter(carries).collect()
     }
 
+    /// Does this process lead the foreground process group of its controlling terminal?
+    pub fn is_foreground() -> Option<bool> {
+        let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+        let rest: Vec<&str> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
+        if rest.len() < 6 {
+            return None;
+        }
+        let pgrp: i64 = rest[2].parse().ok()?;
+        let tpgid: i64 = rest[5].parse().ok()?;
+        Some(tpgid > 0 && tpgid == pgrp)
+    }
+
     pub fn hides(_: u32) -> bool {
         false
     }
@@ -129,6 +141,7 @@ mod kernel {
     const KERN_PROC: i32 = 14;
     const KERN_PROC_PID: i32 = 1;
     const KERN_PROCARGS2: i32 = 49;
+    const PROC_PIDTBSDINFO: i32 = 3;
     const PROC_PIDT_SHORTBSDINFO: i32 = 13;
     const PROC_PIDUNIQIDENTIFIERINFO: i32 = 17;
     const SZOMB: u32 = 5;
@@ -188,6 +201,21 @@ mod kernel {
         pids.iter().copied().filter(|pid| carries(pid)).collect()
     }
 
+    /// Does this process lead the foreground process group of its controlling terminal?
+    /// Verified via `<sys/proc_info.h>`: sizeof(proc_bsdinfo)=136, pbi_pgid@100, e_tpgid@112.
+    pub fn is_foreground() -> Option<bool> {
+        let mut bsd = [0u8; 136];
+        let got = unsafe {
+            proc_pidinfo(std::process::id() as i32, PROC_PIDTBSDINFO, 0, bsd.as_mut_ptr().cast(), 136)
+        };
+        if got != 136 {
+            return None;
+        }
+        let pgid = u32::from_ne_bytes([bsd[100], bsd[101], bsd[102], bsd[103]]);
+        let tpgid = u32::from_ne_bytes([bsd[112], bsd[113], bsd[114], bsd[115]]);
+        Some(tpgid > 0 && tpgid == pgid)
+    }
+
     /// Is it one of the programs that hide their environment? Unsure is no.
     pub fn hides(pid: u32) -> bool {
         let mut bytes = vec![0u8; 1 << 20];
@@ -213,6 +241,9 @@ mod kernel {
     }
     pub fn carriers(_: &[u32], _: &str) -> Vec<u32> {
         Vec::new()
+    }
+    pub fn is_foreground() -> Option<bool> {
+        None
     }
     pub fn hides(_: u32) -> bool {
         false

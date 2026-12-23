@@ -8,6 +8,7 @@ import fnetConfig from '@fnet/config';
 import which from '../../common/which.js';
 import { findProjectReadme } from '../../../utils/readme-file.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
+import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
 import { projectRootOf } from '../../../utils/workspace.js';
 
 const CRATE_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
@@ -688,13 +689,15 @@ export function stageCrate({
       : (params.bin && typeof params.bin === 'object' && typeof params.bin.name === 'string' && params.bin.name.trim())
         ? params.bin.name.trim()
         : (rust.binName || atom?.doc?.features?.cli?.bin || crateName);
-    const cliSource = rewriteStagedCliSource(fs.readFileSync(wsCliRsPath, 'utf8'), {
-      version,
-      workspaceLibIdent,
-      stagedLibIdent,
+    stageRustBinDir({
+      workspaceDir,
+      destBinDir: path.join(outDir, 'src', 'bin'),
+      rewriteCli: (raw) => rewriteStagedCliSource(raw, {
+        version,
+        workspaceLibIdent,
+        stagedLibIdent,
+      }),
     });
-    fs.mkdirSync(path.join(outDir, 'src', 'bin'), { recursive: true });
-    fs.writeFileSync(path.join(outDir, 'src', 'bin', 'cli.rs'), cliSource, 'utf8');
   }
 
   // Allowlist of packaged files for Cargo.toml `include`

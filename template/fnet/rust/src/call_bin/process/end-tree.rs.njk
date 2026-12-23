@@ -27,7 +27,8 @@ async fn end_tree(mut tree: Tree, grace: Duration, mut heard: Option<i32>, signa
         }
         tokio::time::sleep(HEARD_POLL).await;
         if running.iter().any(|root| root.by_signal.load(Ordering::SeqCst)) {
-            heard = Some(SIG_TERM);
+            let incoming = program().leaving.load(Ordering::SeqCst);
+            heard = Some(if incoming > 0 { incoming } else { SIG_TERM });
             program().state().heard = heard;
         }
     }

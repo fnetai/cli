@@ -4,6 +4,7 @@ import { runProcess as sharedRunProcess } from '../../../utils/run-process.js';
 import semver from 'semver';
 
 import which from '../../common/which.js';
+import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
 import { sha256 } from '../../../utils/fbin/compile.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { findBuiltExecutable, getHostTarget } from '../../runtimes/rust/api/run-cargo-build.js';
@@ -434,12 +435,15 @@ function stageBinaryBuildCrate({
   );
   fs.writeFileSync(path.join(crateDir, 'src', 'lib.rs'), stagedLibRs, 'utf8');
 
-  const stagedCliRs = rewriteStagedCliSource(fs.readFileSync(wsCliRsPath, 'utf8'), {
-    version,
-    workspaceLibIdent: libIdent,
-    stagedLibIdent: libIdent,
+  stageRustBinDir({
+    workspaceDir,
+    destBinDir: path.join(crateDir, 'src', 'bin'),
+    rewriteCli: (raw) => rewriteStagedCliSource(raw, {
+      version,
+      workspaceLibIdent: libIdent,
+      stagedLibIdent: libIdent,
+    }),
   });
-  fs.writeFileSync(path.join(crateDir, 'src', 'bin', 'cli.rs'), stagedCliRs, 'utf8');
 
   const rust = atom?.doc?.features?.rust || {};
   const edition = String(rust.edition || '2021');

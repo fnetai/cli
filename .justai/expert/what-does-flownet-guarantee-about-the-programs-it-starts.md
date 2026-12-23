@@ -61,10 +61,21 @@ binaries (never plain library imports or browser/app bundles).
   terminal and are not told again; processes that ignore `SIGINT`, live in another group, or whose
   parent ended without passing it on receive `SIGTERM`. After half of `grace`, survivors not yet told
   receive `SIGTERM`. After `grace` (`5 s` by default), `SIGKILL` ends what is left.
+  - **B (`#1175`, `#1177`):** `SIGINT` counts as heard by the terminal group only when our process leads
+    the foreground group of its controlling terminal (`tpgid === pgid`, read once at the moment of the
+    signal). Without a terminal (`kill -INT <pid>`, CI cancel, supervisor) or as a background job of a
+    terminal, children receive `SIGTERM` at once (after `HEARD_TRIES` to detect `timeout -s INT` to a
+    group) and exit cleanly within `grace`, while our exit code stays `130`.
+  - **Limit of ours (kept identical across Bun and Rust):** `kill -INT <pid>` sent to a process that
+    *happens* to be in the foreground group of a terminal (e.g. `docker run -t` stopped with `SIGINT`)
+    cannot be distinguished from a tty Ctrl+C without `SA_SIGINFO` (not available in Bun), so it falls
+    back to `SIGKILL` after `grace`.
 - **G2 — Root rule.** What a program started is below it, and ends with it when the program exits.
   A program that your code starts and leaves behind ends with yours; give it `detached: true` if it
-  is to stay (for example, opening a browser with `xdg-open`). In generated programs (`fnet` flows
-  and `fnode` CLIs), `leaves` is `false` so user code keeps its own signal handlers.
+  is to stay (for example, opening a browser with `xdg-open`). **"Ends normally"** means the process
+  actually reaches exit (a program holding a live non-`unref()`'d child handle in Bun/Node has not
+  ended yet; call `child.unref()` or `process.exit()` to exit while a child runs). In generated
+  programs (`fnet` flows and `fnode` CLIs), `leaves` is `false` so user code keeps its own signal handlers.
   - **Bun limit:** started with `Bun.spawn`, `Bun.$` or a sync call: ends with the program at every
     end but a signal that nobody hears. Outside the program, `frun` and the CLI above, a cgroup of
     systemd, a container, or an avioos takes care then. Non-detached `node:child_process` spawns

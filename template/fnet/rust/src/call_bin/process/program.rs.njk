@@ -242,8 +242,18 @@ impl Program {
         if sig == SIG_INT {
             state.pressed = Some(now);
         }
+        // Read foreground once at the moment of the signal (not mid-end: shell may reclaim tty).
+        // Single-PID SIGINT without a terminal (is_foreground() == Some(false)) falls through to HEARD_TRIES/SIGTERM (#1175 B, #1177).
+        let fg = if sig == SIG_INT {
+            #[cfg(unix)]
+            { kernel::is_foreground() }
+            #[cfg(not(unix))]
+            { None }
+        } else {
+            None
+        };
         // A command that the same signal has just ended: it went to the whole group, and everybody has heard it.
-        let heard = sig == SIG_INT || state.struck.is_some_and(|at| now - at < HEARD_WINDOW);
+        let heard = (sig == SIG_INT && fg != Some(false)) || state.struck.is_some_and(|at| now - at < HEARD_WINDOW);
         state.heard = heard.then_some(sig);
         self.leaving.store(sig, Ordering::SeqCst);
         drop(state);
