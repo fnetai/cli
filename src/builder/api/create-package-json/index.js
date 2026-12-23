@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import fnetParseImports from '@fnet/parse-imports-js';
 import pickNpmVersions from '../common/pick-npm-versions.js';
-import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
+import { renderFromOverlay } from '../../common/render-template.js';
+import { buildPackageView } from '../../common/views/package.js';
 
 export default async function createPackageJson({ atom, context, packageDependencies, packageDevDependencies, setProgress }) {
 
@@ -133,21 +134,22 @@ export default async function createPackageJson({ atom, context, packageDependen
     if (!devDependenciesWritten.find(w => w.package === dep.package)) devDependenciesWritten.push({ ...dep });
   }
 
+  const kind = atom.type === 'workflow' ? 'flow' : 'node';
   const templateContext = {
     atom: atom,
+    packageView: buildPackageView(atom, { kind, runtime: 'bun' }),
     packageDependencies: dependenciesWritten,
     packageDevDependencies: devDependenciesWritten,
     packagePeerDependencies: packagePeerDependencies
   }
 
-  const templateDir = context.templateDir;
-  const env = createPartialEnv(templateDir);
-  const templateRender = await renderPartialFile(
-    path.resolve(templateDir, `package.json.njk`),
-    env,
-    templateContext,
-    "package.json.njk"
-  );
+  const dirs = context.templateDirs || [context.templateDir];
+  const templateRender = await renderFromOverlay({
+    dirs,
+    file: `package.json.njk`,
+    context: templateContext,
+    name: "package.json.njk",
+  });
 
   const projectDir = context.projectDir;
   const filePath = path.resolve(projectDir, `package.json`);

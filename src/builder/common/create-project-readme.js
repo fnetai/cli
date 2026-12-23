@@ -3,7 +3,8 @@ import path from 'node:path';
 import fnetYaml from "@fnet/yaml";
 
 import { PACKAGE_README } from '../../utils/readme-file.js';
-import { createPartialEnv, renderPartialFile } from './render-template.js';
+import { renderFromOverlay } from './render-template.js';
+import resolveTemplatePath from '../../utils/resolve-template-path.js';
 
 // The template keeps its name; the file it becomes is README.md (see utils/readme-file.js).
 const TEMPLATE = 'readme.md.njk';
@@ -44,9 +45,10 @@ export default async function createProjectReadme({ atom, context, setProgress }
 async function writeReadme({ context, setProgress, templateContext }) {
   await setProgress({ message: `Creating ${PACKAGE_README}` });
 
-  const templateDir = context.templateDir;
-  const env = createPartialEnv(templateDir);
-  const text = await renderPartialFile(path.resolve(templateDir, TEMPLATE), env, templateContext, TEMPLATE);
+  // Always fall back to template/common (not context.templateDirs) so fnet/rust uses the
+  // shared README instead of fnode/rust's distinct README.
+  const dirs = [context.templateDir, resolveTemplatePath('./template/common')];
+  const text = await renderFromOverlay({ dirs, file: TEMPLATE, context: templateContext, name: TEMPLATE });
 
   fs.writeFileSync(path.resolve(context.projectDir, PACKAGE_README), text, 'utf8');
 }

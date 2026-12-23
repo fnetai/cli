@@ -20,25 +20,25 @@ async function ensureDir(dir) {
 }
 
 {# Plain include tags (and the endif/include seam on main.js.njk) preserve the exact blank lines of the released build.js. -#}
-{% if atom.doc.features.css_enabled === true %}
+{% if buildView.cssEnabled === true %}
 {% include "./build/css-plugin.js.njk" %}
 {% endif %}
 
 {% include "./build/build-output.js.njk" %}
 
-{% if atom.doc.features.copy_enabled === true %}
+{% if buildView.copyEnabled === true %}
 {% include "./build/copy-targets.js.njk" %}
 {% endif %}
 
-{% if atom.doc.features.host_enabled === true %}
+{% if buildView.hostEnabled === true %}
 {% include "./build/host-bundle.js.njk" %}
 {% endif %}
 
-{% if atom.doc.features.dts_enabled === true %}
+{% if buildView.dtsEnabled === true %}
 {% include "./build/dts-types.js.njk" %}
 {% endif %}
 
-{% if atom.doc.features.library_cjs %}
+{% if buildView.cjsLibrary %}
 {% include "./build/cjs-import-meta.js.njk" %}
 
 {% endif %}{% include "./build/main.js.njk" %}

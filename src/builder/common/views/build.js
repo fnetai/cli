@@ -20,9 +20,12 @@ export function buildBuildView(atom, opts = {}) {
     hostFlows: Array.isArray(features.host_flows) ? features.host_flows : [],
     appEnabled: features.app?.enabled === true,
     appFormat: features.app?.format ?? 'esm',
+    appDir: features.app?.dir || './dist/app/esm',
+    appAsked: features.app?.asked === true,
     appIconFrom: features.app_icon?.from ?? null,
     appIconName: features.app_icon?.name ?? null,
     cliEnabled: project.cliEnabled,
+    cliDir: features.cli?.dir || './dist/cli/esm',
     cliOutputFile: features.cli?.output?.file ?? '',
     projectFormat: project.format,
   };

@@ -41,12 +41,14 @@ export async function createContext(argv, { build = false } = {}) {
     const project = await loadProject({ tags, flowsPath: argv.flows, report: build });
     const runtime = project.runtime.type;
     const templateDir = resolveTemplatePath(`./template/fnet/${runtime}`);
+    const nodeTemplateDir = resolveTemplatePath(`./template/fnode/${runtime}`);
     const workspaceDir = workspaceOf(project.projectDir);
     return {
       buildId: argv.buildId,
       mode: argv.mode,
       protocol: argv.protocol || 'src:',
       templateDir,
+      templateDirs: [templateDir, nodeTemplateDir],
       runtimeTemplateDir: templateDir,
       coreDir: resolveTemplatePath('./template/fnet/core'),
       projectDir: workspaceDir,

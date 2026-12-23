@@ -6,28 +6,31 @@
     "fnet/input.yaml",
     "fnet/output.yaml"
   ],
-  {% if atom.doc['npm::author'] %}
-    "author": {{atom.doc['npm::author'] | dump | safe}},
+  {%- if packageView.isFlow %}
+  {% endif %}
+  {% if packageView.npmAuthor %}
+    "author": {{ packageView.npmAuthor | dump | safe }},
   {% endif %}
 
-  {% if atom.doc['npm::description'] %}
-    "description": {{atom.doc['npm::description'] | dump | safe}},
-  {% endif %}
-  {% if atom.doc.features.project.format ==='cjs' %}
-    {% if atom.doc.features.esm_enabled === true %}
+  {% if packageView.npmDescription %}
+    "description": {{ packageView.npmDescription | dump | safe }},
+  {% endif %}{% if packageView.isFlow %}
+{% endif %}
+  {% if packageView.projectFormat === 'cjs' %}
+    {% if packageView.esmEnabled === true %}
       "main": "dist/default/esm/index.js",
       "type":"module",
     {% else %}
       "main": "dist/default/cjs/index.cjs",
     {% endif %}
 
-    {% if atom.doc.features.dts_enabled ===true %}
+    {% if packageView.dtsEnabled === true %}
     "types": "dist/default/types/index.d.ts",
     {% endif %}
 
     "exports":{
       ".":{
-        {% if atom.doc.features.dts_enabled ===true and atom.doc.features.esm_enabled === true %}
+        {% if packageView.dtsEnabled === true and packageView.esmEnabled === true %}
         "import":{
           "types":"./dist/default/types/index.d.ts",
           "default":"./dist/default/esm/index.js"
@@ -44,13 +47,13 @@
   },
   {% else %}
     "main": "dist/default/esm/index.js",
-    {% if atom.doc.features.dts_enabled ===true %}
+    {% if packageView.dtsEnabled === true %}
       "types": "dist/default/types/index.d.ts",
     {% endif %}
     "type":"module",
     "exports":{
       ".":{
-        {% if atom.doc.features.dts_enabled ===true %}
+        {% if packageView.dtsEnabled === true %}
         "import":{
           "types":"./dist/default/types/index.d.ts",
           "default":"./dist/default/esm/index.js"
@@ -59,7 +62,7 @@
         "import":"./dist/default/esm/index.js"
         {% endif %}
         {# The bun build writes ES modules only; the package names what was written. #}
-        {% if atom.doc.features.library_cjs %}
+        {% if packageView.cjsLibrary %}
         ,"require":"./dist/default/cjs/index.cjs"
         {% endif %}
       },
@@ -70,7 +73,7 @@
   },
   {% endif %}
   "flownet": {
-    "type": "node",
+    "type": {{ packageView.typeLabel | dump | safe }},
   },
   {% if atom.doc.repo.url %}
     "repository": {
@@ -85,48 +88,49 @@
       "watch": "bun --watch --watch-mode=poll --watch-ignore-dirs=node_modules,dist --watch-paths=./src ./build.js --dev",
       "serve": "bunx serve ./"
 
-    {% if atom.doc.features.cli.enabled %}
-      {% set _nodeOpts = atom.doc.features.cli.node_options or '' %}
-      {% set _cliOut = atom.doc.features.cli.output.file or '' %}
-      {% set _cliIn = atom.doc.features.cli.input.file or '' %}
-      {% set _cliBin = atom.doc.features.cli.bin or atom.doc['npm::bin'] or atom.doc['name'] or atom['id'] or '' %}
-      {% set _bunFlags = ' --protocol call/1 --runtime bun' %}
-      {% if atom.doc.features.project.format ==='cjs' %}
-        ,"cli": {{ ('bun ' + _nodeOpts + ' ' + _cliOut) | dump | safe }}
-        ,"cli:dev": {{ ('NODE_PRESERVE_SYMLINKS=1 bun ' + _nodeOpts + ' ' + _cliIn) | dump | safe }}
-        {% if atom.doc.features.cli.mcp.enabled === true %}
-          ,"mcp": {{ ('bun ' + _nodeOpts + ' ' + _cliOut + ' --cli-mode=mcp') | dump | safe }}
-          ,"mcp-inspect": {{ ('bunx @modelcontextprotocol/inspector bun ' + _nodeOpts + ' ' + _cliOut + ' --cli-mode=mcp') | dump | safe }}
+    {% if packageView.cliEnabled %}
+      {% if packageView.projectFormat === 'cjs' %}
+        ,"cli": {{ ('bun ' + packageView.cliNodeOptions + ' ' + packageView.cliOutputFile) | dump | safe }}
+        ,"cli:dev": {{ ('NODE_PRESERVE_SYMLINKS=1 bun ' + packageView.cliNodeOptions + ' ' + packageView.cliInputFile) | dump | safe }}
+        {% if packageView.mcpEnabled === true %}
+          ,"mcp": {{ ('bun ' + packageView.cliNodeOptions + ' ' + packageView.cliOutputFile + ' --cli-mode=mcp') | dump | safe }}
+          ,"mcp-inspect": {{ ('bunx @modelcontextprotocol/inspector bun ' + packageView.cliNodeOptions + ' ' + packageView.cliOutputFile + ' --cli-mode=mcp') | dump | safe }}
         {% endif %}
       {% else %}
-        ,"cli": {{ ('bun ' + _nodeOpts + ' ' + _cliOut) | dump | safe }}
-        ,"cli:dev": {{ ('NODE_PRESERVE_SYMLINKS=1 bun ' + _nodeOpts + ' ' + _cliIn) | dump | safe }}
-        {% if atom.doc.features.cli.mcp.enabled === true %}
-          ,"cli:mcp": {{ ('bun ' + _nodeOpts + ' ' + _cliOut + ' --cli-mode=mcp') | dump | safe }}
-          ,"cli:mcp:inspect": {{ ('bunx @modelcontextprotocol/inspector bun ' + _nodeOpts + ' ' + _cliOut + ' --cli-mode=mcp') | dump | safe }}
-          ,"cli:mcp:dev": {{ ('bun ' + _nodeOpts + ' ' + _cliIn + ' --cli-mode=mcp') | dump | safe }}
-          ,"cli:mcp:inspect:dev": {{ ('bunx @modelcontextprotocol/inspector bun ' + _nodeOpts + ' ' + _cliIn + ' --cli-mode=mcp') | dump | safe }}
+        ,"cli": {{ ('bun ' + packageView.cliNodeOptions + ' ' + packageView.cliOutputFile) | dump | safe }}
+        ,"cli:dev": {{ ('NODE_PRESERVE_SYMLINKS=1 bun ' + packageView.cliNodeOptions + ' ' + packageView.cliInputFile) | dump | safe }}
+        {% if packageView.mcpEnabled === true %}
+          ,"cli:mcp": {{ ('bun ' + packageView.cliNodeOptions + ' ' + packageView.cliOutputFile + ' --cli-mode=mcp') | dump | safe }}
+          ,"cli:mcp:inspect": {{ ('bunx @modelcontextprotocol/inspector bun ' + packageView.cliNodeOptions + ' ' + packageView.cliOutputFile + ' --cli-mode=mcp') | dump | safe }}
+          ,"cli:mcp:dev": {{ ('bun ' + packageView.cliNodeOptions + ' ' + packageView.cliInputFile + ' --cli-mode=mcp') | dump | safe }}
+          ,"cli:mcp:inspect:dev": {{ ('bunx @modelcontextprotocol/inspector bun ' + packageView.cliNodeOptions + ' ' + packageView.cliInputFile + ' --cli-mode=mcp') | dump | safe }}
         {% endif %}
       {% endif %}
-      ,"cli:compile": {{ ('fbin compile ' + _cliOut + ' -o .bin/' + _cliBin + _bunFlags + ' --yes') | dump | safe }}
-      ,"cli:compile:dev": {{ ('fbin compile ' + _cliIn + ' -o .bin/' + _cliBin + _bunFlags + ' --yes') | dump | safe }}    
-      ,"cli:install": {{ ('fbin install ./.bin/' + _cliBin + ' --yes') | dump | safe }}
-      ,"cli:install:symlink": {{ ('fbin install ./.bin/' + _cliBin + ' --yes --symlink') | dump | safe }}
-      ,"cli:uninstall": {{ ('fbin uninstall ' + _cliBin + ' --yes') | dump | safe }}
-    {% endif %}
+      ,"cli:compile": {{ ('fbin compile ' + packageView.cliOutputFile + ' -o .bin/' + packageView.cliBinResolved + ' --protocol call/1 --runtime bun --yes') | dump | safe }}
+      ,"cli:compile:dev": {{ ('fbin compile ' + packageView.cliInputFile + ' -o .bin/' + packageView.cliBinResolved + ' --protocol call/1 --runtime bun --yes') | dump | safe }}    
+      ,"cli:install": {{ ('fbin install ./.bin/' + packageView.cliBinResolved + ' --yes') | dump | safe }}
+      ,"cli:install:symlink": {{ ('fbin install ./.bin/' + packageView.cliBinResolved + ' --yes --symlink') | dump | safe }}
+      ,"cli:uninstall": {{ ('fbin uninstall ' + packageView.cliBinResolved + ' --yes') | dump | safe }}
+{% if packageView.isFlow %}
+{% endif %}    {% endif %}
 
-    {% if atom.doc.features.app.enabled %}
-      ,"app": {{ ('bunx serve ' + (atom.doc.features.app.dir or '') + '/') | dump | safe }}
+    {% if packageView.appEnabled %}
+      ,"app": {{ ('bunx serve ' + packageView.appDir + '/') | dump | safe }}
+    {% endif %}{% if packageView.isFlow %}
+
+    {% if packageView.playEnabled %}
+      ,"play": "bun ./play/index.js"
     {% endif %}
+  },{% else %}
   },
 
-  "devDependencies": {
+{% endif %}  "devDependencies": {
     {% for dep in packageDevDependencies %}
       "{{dep.package}}":"{{dep.version}}" {% if not loop.last%},{%endif%}
     {% endfor%}
   },
-
-  "dependencies": {
+{% if not packageView.isFlow %}
+{% endif %}  "dependencies": {
     {% for dep in packageDependencies %}
       "{{dep.package}}":"{{dep.version}}" {% if not loop.last%},{%endif%}
     {% endfor%}
@@ -140,13 +144,9 @@
   }
   {% endif %}
   
-  {% if atom.doc.features.cli.enabled and atom.doc['npm::bin'] %}
+  {% if packageView.cliEnabled and packageView.npmBin %}
     ,"bin":{
-      {% if atom.doc.features.project.format ==='cjs' %}
-        {{ atom.doc['npm::bin'] | dump | safe }}:{{ atom.doc.features.cli.output.file | dump | safe }}
-      {% else %}
-        {{ atom.doc['npm::bin'] | dump | safe }}:{{ atom.doc.features.cli.output.file | dump | safe }}
-      {% endif %}
+      {{ packageView.npmBin | dump | safe }}:{{ packageView.cliOutputFile | dump | safe }}
     }
   {% endif %}
 }

@@ -141,6 +141,17 @@ export async function renderPartialFile(templatePath, env, context, name = templ
   return renderTemplate(compilePartialFile(templatePath, env), context, name);
 }
 
+/**
+ * Resolves a single template file across an ordered overlay directory list and renders it
+ * through `createPartialEnv` + `renderPartialFile`.
+ */
+export async function renderFromOverlay({ dirs, file, context = {}, name = file, envOpts = {} }) {
+  const env = createPartialEnv(dirs, envOpts);
+  const full = env.loaders[0].findFile(file);
+  if (!full) throw new Error(`Template not found: ${file}`);
+  return renderPartialFile(full, env, context, name);
+}
+
 function assertDirsExist(dir) {
   const dirs = Array.isArray(dir) ? dir : [dir];
   for (const d of dirs) {
@@ -251,15 +262,13 @@ export async function renderTemplatesDir({
   outDir,
   context = {},
   copyUnmatchedAlso = false,
-  unmatched,
   overwriteExisting = false,
   ignore = [],
-  follow = false,
   stripPartialNewline = true,
   fallbackToRoot = false,
 } = {}) {
-  if (typeof unmatched !== 'undefined') {
-    copyUnmatchedAlso = unmatched;
+  if (typeof dir !== 'string' || !dir) {
+    throw new Error(`renderTemplatesDir requires a single directory path string (got ${Array.isArray(dir) ? 'array' : typeof dir}).`);
   }
 
   if (pattern !== undefined && pattern !== '**/*.njk') {
@@ -269,14 +278,16 @@ export async function renderTemplatesDir({
   }
 
   const ignoreMatchers = compileExactIgnoreMatchers(ignore);
-  const dirs = assertDirsExist(dir);
-  const rootDir = dirs[0];
+  if (!fs.existsSync(dir)) {
+    throw new Error(`Templates directory does not exist: ${dir}`);
+  }
+  const rootDir = dir;
 
   if (!fs.existsSync(outDir)) {
     fs.mkdirSync(outDir, { recursive: true });
   }
 
-  const env = createPartialEnv(dirs, { stripPartialNewline, fallbackToRoot });
+  const env = createPartialEnv(rootDir, { stripPartialNewline, fallbackToRoot });
 
   const templateFiles = [];
   const staticFiles = [];
@@ -300,7 +311,7 @@ export async function renderTemplatesDir({
 
       if (stat.isDirectory()) {
         dirEntries.push(relPosix);
-        if (!isSymlink || follow === true) {
+        if (!isSymlink) {
           walk(full);
         }
       } else if (stat.isFile()) {

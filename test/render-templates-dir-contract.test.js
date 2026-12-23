@@ -242,46 +242,36 @@ describe('renderTemplatesDir & renderTemplateFiles contract (fnetai/cli#531)', (
     });
   });
 
-  test('D: empty directories, dotfiles, unmatched alias, follow false/true, and missing dir', async () => {
+  test('D: empty directories, dotfiles, missing dir, and rejects array dir', async () => {
     await withTmp(async (tmp) => {
       const missing = path.join(tmp, 'does-not-exist');
       await expect(
         renderTemplatesDir({ dir: missing, outDir: path.join(tmp, 'o') })
       ).rejects.toThrow(`Templates directory does not exist: ${missing}`);
 
+      await expect(
+        renderTemplatesDir({ dir: [tmp], outDir: path.join(tmp, 'o') })
+      ).rejects.toThrow('renderTemplatesDir requires a single directory path string');
+
       const tpl = path.join(tmp, 'tpl');
       const target = path.join(tmp, 'target');
-      const outNoFollow = path.join(tmp, 'out-no');
-      const outFollow = path.join(tmp, 'out-yes');
+      const out = path.join(tmp, 'out');
       fs.mkdirSync(path.join(tpl, 'empty-dir'), { recursive: true });
       writeFile(tpl, '.gitignore.njk', 'node_modules');
       writeFile(tpl, '.env', 'FOO=bar');
       writeFile(target, 'linked.njk', 'L');
       fs.symlinkSync(target, path.join(tpl, 'sym'), 'dir');
 
-      const rNo = await renderTemplatesDir({
+      const r = await renderTemplatesDir({
         dir: tpl,
-        outDir: outNoFollow,
-        copyUnmatchedAlso: false,
-        unmatched: true,
-        follow: false,
-      });
-      expect(fs.statSync(path.join(outNoFollow, 'empty-dir')).isDirectory()).toBe(true);
-      expect(fs.readFileSync(path.join(outNoFollow, '.gitignore'), 'utf8')).toBe('node_modules');
-      expect(fs.readFileSync(path.join(outNoFollow, '.env'), 'utf8')).toBe('FOO=bar');
-      expect(fs.existsSync(path.join(outNoFollow, 'sym/linked'))).toBe(false);
-      expect(rNo.files).toEqual([{ from: '.gitignore.njk', to: '.gitignore' }]);
-
-      const rYes = await renderTemplatesDir({
-        dir: tpl,
-        outDir: outFollow,
-        unmatched: false,
+        outDir: out,
         copyUnmatchedAlso: true,
-        follow: true,
       });
-      expect(fs.readFileSync(path.join(outFollow, 'sym/linked'), 'utf8')).toBe('L');
-      expect(fs.existsSync(path.join(outFollow, '.env'))).toBe(false);
-      expect(rYes.unmatched).toEqual([]);
+      expect(fs.statSync(path.join(out, 'empty-dir')).isDirectory()).toBe(true);
+      expect(fs.readFileSync(path.join(out, '.gitignore'), 'utf8')).toBe('node_modules');
+      expect(fs.readFileSync(path.join(out, '.env'), 'utf8')).toBe('FOO=bar');
+      expect(fs.existsSync(path.join(out, 'sym/linked'))).toBe(false);
+      expect(r.files).toEqual([{ from: '.gitignore.njk', to: '.gitignore' }]);
     });
   });
 

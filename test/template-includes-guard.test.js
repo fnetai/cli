@@ -30,8 +30,6 @@ const TAG_FREE_PARTIALS = [
   'template/common/call-bin/sha-cache.js.njk',
   'template/common/call-bin/step-process.js.njk',
   'template/common/pipeline.js.njk',
-  'template/fnet/bun/build/cjs-import-meta.js.njk',
-  'template/fnet/bun/build/css-plugin.js.njk',
   'template/fnet/bun/play/core/bootstrap.njk',
   'template/fnet/bun/play/core/header.njk',
   'template/fnet/bun/play/core/secrets.njk',
@@ -423,12 +421,9 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/common/call-bin.js.njk',
       'template/common/end-tree.js',
       'template/common/pipeline.js.njk',
+      'template/common/readme.md.njk',
       'template/common/secrets.js.njk',
-      'template/fnet/bun/.gitignore.njk',
-      'template/fnet/bun/build.js.njk',
-      'template/fnet/bun/package.json.njk',
-      'template/fnet/bun/readme.md.njk',
-      'template/fnet/bun/tsconfig.json.njk',
+      'template/deploy/to-docker/.gitignore',
       'template/fnet/bun/play/index.js.njk',
       'template/fnet/bun/src/app/index.html.njk',
       'template/fnet/bun/src/app/index.js.njk',
@@ -440,7 +435,6 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/fnode/bun/.gitignore.njk',
       'template/fnode/bun/build.js.njk',
       'template/fnode/bun/package.json.njk',
-      'template/fnode/bun/readme.md.njk',
       'template/fnode/bun/tsconfig.json.njk',
       'template/fnode/bun/src/app/index.html.njk',
       'template/fnode/bun/src/app/index.js.njk',
@@ -455,7 +449,6 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/fnode/rust/readme.md.njk',
       'template/fnode/rust/src/lib.rs.njk',
       'template/fnode/rust/src/bin/cli.rs.njk',
-      'template/fnet/rust/readme.md.njk',
       'template/fnet/rust/src/call_bin.rs.njk',
       'template/fnet/rust/src/call_bin/process/root-standalone.rs.njk',
       'template/fnet/rust/src/call_bin/process/root-sync.rs.njk',
@@ -501,15 +494,6 @@ describe('Template include & git-tracking guard (#356)', () => {
     ]);
 
     const ALLOWED_DUPLICATE_GROUPS = [
-      'template/deploy/to-docker/aws/.gitignore|template/deploy/to-docker/docker/.gitignore|template/deploy/to-docker/gcloud/.gitignore|template/deploy/to-docker/podman/.gitignore',
-      'template/fnet/bun/.gitignore.njk|template/fnode/bun/.gitignore.njk',
-      'template/fnet/bun/build.js.njk|template/fnode/bun/build.js.njk',
-      'template/fnet/bun/build/cjs-import-meta.js.njk|template/fnode/bun/build/cjs-import-meta.js.njk',
-      'template/fnet/bun/build/copy-targets.js.njk|template/fnode/bun/build/copy-targets.js.njk',
-      'template/fnet/bun/build/css-plugin.js.njk|template/fnode/bun/build/css-plugin.js.njk',
-      'template/fnet/bun/build/dts-types.js.njk|template/fnode/bun/build/dts-types.js.njk',
-      'template/fnet/bun/build/main.js.njk|template/fnode/bun/build/main.js.njk',
-      'template/fnet/bun/readme.md.njk|template/fnet/rust/readme.md.njk|template/fnode/bun/readme.md.njk',
       'template/fnet/bun/src/cli/divert.js.njk|template/fnode/bun/src/cli/divert.js.njk',
       'template/fnet/bun/src/cli/index.js.njk|template/fnode/bun/src/cli/index.js.njk',
       'template/fnet/bun/src/cli/v2/core/args-parser.njk|template/fnode/bun/src/cli/v2/core/args-parser.njk',
@@ -524,7 +508,6 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/fnet/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk|template/fnode/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk',
       'template/fnet/bun/src/cli/v2/modes/webhook/imports.njk|template/fnode/bun/src/cli/v2/modes/webhook/imports.njk',
       'template/fnet/bun/src/cli/v2/modes/websocket/imports.njk|template/fnode/bun/src/cli/v2/modes/websocket/imports.njk',
-      'template/fnet/bun/tsconfig.json.njk|template/fnode/bun/tsconfig.json.njk',
     ];
 
     const tracked = execFileSync('git', ['ls-files', '-z', 'template'], { cwd: ROOT, encoding: 'utf8' })
@@ -555,28 +538,22 @@ describe('Template include & git-tracking guard (#356)', () => {
     const FEATURE_READ_CEILINGS = {
       'fnet/bun/app': 20,
       'fnet/bun/blocks': 8,
-      'fnet/bun/build': 29,
       'fnet/bun/cli': 125,
       'fnet/bun/default-other': 21,
       'fnet/bun/macros': 7,
       'fnet/bun/play': 3,
-      'fnet/bun/root': 28,
       'fnode/bun/app': 27,
-      'fnode/bun/build': 27,
       'fnode/bun/cli': 55,
       'fnode/bun/default': 10,
       'fnode/bun/host': 4,
-      'fnode/bun/root': 27,
     };
     const SET_TAG_CEILINGS = {
       'fnet/bun/blocks': 67,
       'fnet/bun/cli': 2,
       'fnet/bun/default-other': 3,
       'fnet/bun/macros': 3,
-      'fnet/bun/root': 5,
       'fnet/bun/types': 6,
       'fnode/bun/cli': 2,
-      'fnode/bun/root': 5,
     };
 
     const bucketOf = (rel) => {
@@ -634,17 +611,6 @@ describe('Template include & git-tracking guard (#356)', () => {
   test('overlay collisions between fnode/<rt>/ and fnet/<rt>/ must be explicitly allowlisted with a reason', () => {
     const ALLOWED_OVERLAY_COLLISIONS = {
       bun: {
-        '.gitignore.njk': 'pending Step 4a unification',
-        'build.js.njk': 'pending Step 4a unification',
-        'build/build-output.js.njk': 'pending Step 4a unification',
-        'build/cjs-import-meta.js.njk': 'pending Step 4a unification',
-        'build/copy-targets.js.njk': 'pending Step 4a unification',
-        'build/css-plugin.js.njk': 'pending Step 4a unification',
-        'build/dts-types.js.njk': 'pending Step 4a unification',
-        'build/host-bundle.js.njk': 'pending Step 4a unification',
-        'build/main.js.njk': 'pending Step 4a unification',
-        'package.json.njk': 'pending Step 4a unification',
-        'readme.md.njk': 'pending Step 4a unification',
         'src/app/index.html.njk': 'pending Step 4b unification',
         'src/app/index.js.njk': 'permanent: flow mounts Engine; node wraps React host',
         'src/cli/divert.js.njk': 'pending Step 4c unification',
@@ -681,11 +647,8 @@ describe('Template include & git-tracking guard (#356)', () => {
         'src/cli/v2/modes/websocket/index.njk': 'pending Step 4c unification',
         'src/default/engine.js.njk': 'permanent: flow engine vs node entry wrapper',
         'src/default/input.args.js.njk': 'pending Step 4b unification',
-        'tsconfig.json.njk': 'pending Step 4a unification',
       },
-      rust: {
-        'readme.md.njk': 'pending Step 4a move to template/common/readme.md.njk',
-      },
+      rust: {},
     };
 
     const tracked = execFileSync('git', ['ls-files', '-z', 'template'], { cwd: ROOT, encoding: 'utf8' })

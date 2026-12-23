@@ -30,6 +30,7 @@ export async function createContext(argv, { allowEntry = false } = {}) {
       mode: argv.mode,
       protocol: argv.protocol || 'src:',
       templateDir,
+      templateDirs: [templateDir],
       runtimeTemplateDir: templateDir,
       projectDir: workspaceDir,
       projectSrcDir: path.resolve(project.projectDir, './src'),

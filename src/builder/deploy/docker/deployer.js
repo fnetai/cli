@@ -122,6 +122,13 @@ export default async ({
     overwriteExisting: true,
   });
 
+  // Shared .gitignore across all Docker deploy variants (placed before additional_template_dir
+  // so user overrides still win).
+  fs.copyFileSync(
+    resolveTemplatePath('./template/deploy/to-docker/.gitignore'),
+    path.join(outDir, '.gitignore')
+  );
+
   // Render extra templates
   if (params.additional_template_dir) {
     const additionalTemplateDir = path.resolve(params.additional_template_dir);

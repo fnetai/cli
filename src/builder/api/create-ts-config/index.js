@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
+import { renderFromOverlay } from '../../common/render-template.js';
 
 export default async function createTsConfig({ atom, setProgress, context, packageDependencies }) {
     await setProgress({ message: "Creating tsconfig.json." });
@@ -11,14 +11,13 @@ export default async function createTsConfig({ atom, setProgress, context, packa
             packageDependencies
     }
 
-    const templateDir = context.templateDir;
-    const env = createPartialEnv(templateDir);
-    const templateRender = await renderPartialFile(
-        path.resolve(templateDir, `tsconfig.json.njk`),
-        env,
-        templateContext,
-        "tsconfig.json.njk"
-    );
+    const dirs = context.templateDirs || [context.templateDir];
+    const templateRender = await renderFromOverlay({
+        dirs,
+        file: `tsconfig.json.njk`,
+        context: templateContext,
+        name: "tsconfig.json.njk",
+    });
 
     const projectDir = context.projectDir;
     const filePath = path.resolve(projectDir, `tsconfig.json`);

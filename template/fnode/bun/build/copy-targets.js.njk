@@ -8,7 +8,7 @@
 import { cp } from 'node:fs/promises';
 import { basename } from 'node:path';
 
-const COPY_TARGETS = {{ atom.doc.features.copy_targets | dump | safe }};
+const COPY_TARGETS = {{ buildView.copyTargets | dump | safe }};
 
 const hasWildcard = (text) => /[*?[\]{}]/.test(text);
 
