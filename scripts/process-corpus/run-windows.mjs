@@ -99,6 +99,7 @@ fn log(msg: &str) {
 extern "system" {
     fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
     fn GetConsoleWindow() -> usize;
+    fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
 }
 
 extern "system" fn handler(ctrl_type: u32) -> i32 {
@@ -122,8 +123,10 @@ fn main() {
     let _ = LOG_FILE.set(log_file);
     unsafe { SetConsoleCtrlHandler(Some(handler), 1); }
     let hwnd = unsafe { GetConsoleWindow() };
+    let mut plist = [0u32; 8];
+    let proclist = unsafe { GetConsoleProcessList(plist.as_mut_ptr(), 8) };
     let _ = fs::write(ready, format!("{}\\n", std::process::id()));
-    log(&format!("READY:mode={mode}:pid={}:hwnd=0x{hwnd:x}", std::process::id()));
+    log(&format!("READY:mode={mode}:pid={}:hwnd=0x{hwnd:x}:proclist={proclist}", std::process::id()));
     if mode == "probe-console" { return; }
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
@@ -272,9 +275,12 @@ async function main() {
         const wpid = readPid(ready);
         if (wpid) trackedPids.add(wpid);
         Bun.sleepSync(250);
+        // Point 8: with a stubborn worker, Windows delivers CTRL_CLOSE_EVENT in reverse attachment
+        // order and force-kills the worker (~5 s) before the flow receives CTRL_CLOSE/SIGHUP.
+        // Do not compare exitCode here; what matters is that nothing is left behind.
         const txt = readLog(log).replace(/\r?\n/g, ' | ');
-        const ok = r.exitCode === 130 && wpid > 0 && !isAlive(wpid) && r.elapsedMs < 5500 && !r.timedOut;
-        record('G1-win-ctrl-close', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} wpid=${wpid} alive=${isAlive(wpid)} timedOut=${r.timedOut} log=[${txt}]`);
+        const ok = wpid > 0 && !isAlive(wpid) && !r.timedOut;
+        record('G1-win-ctrl-close', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} wpid=${wpid} alive=${isAlive(wpid)} timedOut=${r.timedOut} (stubborn worker killed by OS before flow hears close) log=[${txt}]`);
       }
 
       // G2-win-orphan-start-b (cmd /c start /B worker stays alive while flow runs, dead at normal end & TerminateProcess)
@@ -312,7 +318,7 @@ async function main() {
         }
       }
 
-      // G3-win-nested-frun-flow (frun -> flow -> pipeline worker, one Ctrl+C -> TIDY, 130, 0 leftovers)
+      // G3-win-nested-frun-flow (frun -> flow -> tidy pipeline worker, one Ctrl+C -> TIDY, 130, 0 leftovers)
       if (shouldRun('G3-win-nested-frun-flow')) {
         const ready = path.join(tmpRoot, `g3-nested-${runtime}.ready`);
         const log = path.join(tmpRoot, `g3-nested-${runtime}.log`);
@@ -333,6 +339,28 @@ async function main() {
         const txt = readLog(log);
         const ok = r.exitCode === 130 && wpid > 0 && txt.includes('TIDY:') && !isAlive(wpid) && !r.timedOut;
         record('G3-win-nested-frun-flow', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} wpid=${wpid} alive=${isAlive(wpid)} tidy=${txt.includes('TIDY:')}`);
+      }
+
+      // G3-win-nested-frun-flow-stubborn (frun -> flow -> stubborn worker, one Ctrl+C -> ~5.5s, NOT 10s, exit 130)
+      if (shouldRun('G3-win-nested-frun-flow-stubborn')) {
+        const ready = path.join(tmpRoot, `g3-stub-${runtime}.ready`);
+        const log = path.join(tmpRoot, `g3-stub-${runtime}.log`);
+        const proj = buildFlow(`g3-stub-${runtime}`, runtime, {
+          'fnet.yml': fnetBase(`g3-stub-${runtime}`),
+          'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline: ${q(workerExe)}\n        args: [${q(ready)}, ${q(log)}, stubborn, "0"]\n        format: text\n`,
+        }, localRegistry);
+        fs.writeFileSync(
+          path.join(proj.dir, 'fnet.yml'),
+          fs.readFileSync(path.join(proj.dir, 'fnet.yml'), 'utf8') + `commands:\n  nested:\n    - ${q(proj.cmd)}\n`,
+          'utf8'
+        );
+        const frunCmd = buildCmd(process.execPath, [FRUN_CLI, 'nested']);
+        const r = runHelper(helperExe, ['conpty', frunCmd, proj.dir, ready, 'ctrlc', '0', '12000']);
+        const wpid = readPid(ready);
+        if (wpid) trackedPids.add(wpid);
+        Bun.sleepSync(250);
+        const ok = r.exitCode === 130 && wpid > 0 && !isAlive(wpid) && !r.timedOut && r.elapsedMs >= 4500 && r.elapsedMs <= 7500;
+        record('G3-win-nested-frun-flow-stubborn', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} wpid=${wpid} alive=${isAlive(wpid)} timedOut=${r.timedOut}`);
       }
 
       // G4-win-second-ctrlc-hurry (Ctrl+C + 2nd Ctrl+C AND Ctrl+C + Ctrl+Break at 600ms)
@@ -368,18 +396,75 @@ async function main() {
         }
       }
 
-      // G5-win-no-console-hide (parent with CREATE_NO_WINDOW -> pipeline child reports hwnd=0x0)
-      if (shouldRun('G5-win-no-console-hide')) {
-        const ready = path.join(tmpRoot, `g5-hide-${runtime}.ready`);
-        const log = path.join(tmpRoot, `g5-hide-${runtime}.log`);
-        const proj = buildFlow(`g5-hide-${runtime}`, runtime, {
-          'fnet.yml': fnetBase(`g5-hide-${runtime}`),
+      // G5-win-hidden-console-ctrlc (Point 3: CREATE_NO_WINDOW hidden console -> shares console, AttachConsole + CTRL_C -> TIDY -> 130)
+      if (shouldRun('G5-win-hidden-console-ctrlc')) {
+        const ready = path.join(tmpRoot, `g5-hid-${runtime}.ready`);
+        const log = path.join(tmpRoot, `g5-hid-${runtime}.log`);
+        const proj = buildFlow(`g5-hid-${runtime}`, runtime, {
+          'fnet.yml': fnetBase(`g5-hid-${runtime}`),
+          'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline: ${q(workerExe)}\n        args: [${q(ready)}, ${q(log)}, tidy, "600"]\n        format: text\n`,
+        }, localRegistry);
+        const r = runHelper(helperExe, ['hidden-console-ctrlc', proj.cmd, proj.dir, ready, '8000']);
+        const wpid = readPid(ready);
+        if (wpid) trackedPids.add(wpid);
+        Bun.sleepSync(200);
+        const txt = readLog(log);
+        const proclistMatch = /proclist=(\d+)/.exec(txt);
+        const proclist = proclistMatch ? Number(proclistMatch[1]) : 0;
+        const ok = r.exitCode === 130 && wpid > 0 && txt.includes('hwnd=0x0') && proclist >= 2 && txt.includes('TIDY:') && !isAlive(wpid) && !r.timedOut;
+        record('G5-win-hidden-console-ctrlc', runtime, ok, `exit=${r.exitCode} ms=${r.elapsedMs} attach=${r.attachCode} proclist=${proclist} tidy=${txt.includes('TIDY:')} alive=${isAlive(wpid)}`);
+      }
+
+      // G5-win-detached-no-console (Point 3: DETACHED_PROCESS parent has no console -> child gets CREATE_NO_WINDOW, hwnd=0x0)
+      if (shouldRun('G5-win-detached-no-console')) {
+        const ready = path.join(tmpRoot, `g5-det-${runtime}.ready`);
+        const log = path.join(tmpRoot, `g5-det-${runtime}.log`);
+        const proj = buildFlow(`g5-det-${runtime}`, runtime, {
+          'fnet.yml': fnetBase(`g5-det-${runtime}`),
           'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        pipeline: ${q(workerExe)}\n        args: [${q(ready)}, ${q(log)}, probe-console, "0"]\n        format: text\n`,
         }, localRegistry);
-        const r = runHelper(helperExe, ['no-console', proj.cmd, proj.dir, '10000']);
-        const txt = readLog(log);
+        const r = runHelper(helperExe, ['detached-process', proj.cmd, proj.dir, '10000']);
+        const txt = readLog(log).trim();
         const ok = r.exitCode === 0 && txt.includes('hwnd=0x0') && !r.timedOut;
-        record('G5-win-no-console-hide', runtime, ok, `exit=${r.exitCode} log=${txt.trim()}`);
+        record('G5-win-detached-no-console', runtime, ok, `exit=${r.exitCode} log=${txt}`);
+      }
+
+      // G6-win-timeout-scope-kept (Point 2: timeout sweeps keptJobs of earlier step in SAME scope, leaves outside alive until flow ends)
+      if (shouldRun('G6-win-timeout-scope-kept')) {
+        const outReady = path.join(tmpRoot, `g6-out-${runtime}.ready`);
+        const outLog = path.join(tmpRoot, `g6-out-${runtime}.log`);
+        const inReady = path.join(tmpRoot, `g6-in-${runtime}.ready`);
+        const inLog = path.join(tmpRoot, `g6-in-${runtime}.log`);
+        const resFile = path.join(tmpRoot, `g6-scope-${runtime}.json`);
+        const checker = path.join(tmpRoot, `g6-check-${runtime}.mjs`);
+        fs.writeFileSync(checker, `
+          import fs from 'node:fs';
+          const alive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
+          const readPid = (f) => fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8').trim()) || 0 : 0;
+          const outPid = readPid(${q(outReady)});
+          const inPid = readPid(${q(inReady)});
+          fs.writeFileSync(${q(resFile)}, JSON.stringify({ outPid, inPid, outAliveAfter: alive(outPid), inAliveAfter: alive(inPid) }));
+        `, 'utf8');
+        const sleeper = path.join(tmpRoot, `g6-sleep-${runtime}.mjs`);
+        fs.writeFileSync(sleeper, `setTimeout(() => {}, 20000);\n`, 'utf8');
+        const proj = buildFlow(`g6-scope-${runtime}`, runtime, {
+          'fnet.yml': fnetBase(`g6-scope-${runtime}`),
+          'fnet/flows.yaml': `main:\n  steps:\n    - outside:\n        shell:\n          commands:\n            - ${q(`cmd /c start "" /B "${workerExe}" "${outReady}" "${outLog}" stubborn 0 >nul 2>&1`)}\n    - inner:\n        try:\n          shell:\n            commands:\n              - ${q(`cmd /c start "" /B "${workerExe}" "${inReady}" "${inLog}" stubborn 0 >nul 2>&1`)}\n              - ${q(`"${process.execPath}" "${sleeper}"`)}\n            timeout: 1\n        except:\n          shell:\n            commands:\n              - ${q(`"${process.execPath}" "${checker}"`)}\n`,
+        }, localRegistry);
+        const res = spawnSync(runtime === 'rust' ? proj.exe : process.execPath, runtime === 'rust' ? [] : [proj.runner], {
+          cwd: proj.dir,
+          encoding: 'utf8',
+          windowsHide: true,
+        });
+        let snap = { outPid: 0, inPid: 0, outAliveAfter: false, inAliveAfter: true };
+        try { snap = JSON.parse(fs.readFileSync(resFile, 'utf8')); } catch {}
+        if (snap.outPid) trackedPids.add(snap.outPid);
+        if (snap.inPid) trackedPids.add(snap.inPid);
+        Bun.sleepSync(250);
+        const outAliveEnd = isAlive(snap.outPid);
+        const inAliveEnd = isAlive(snap.inPid);
+        const ok = res.status === 0 && snap.outPid > 0 && snap.inPid > 0 && !snap.inAliveAfter && snap.outAliveAfter && !inAliveEnd && !outAliveEnd;
+        record('G6-win-timeout-scope-kept', runtime, ok, `exit=${res.status} out=${snap.outPid}(after=${snap.outAliveAfter},end=${outAliveEnd}) in=${snap.inPid}(after=${snap.inAliveAfter},end=${inAliveEnd})`);
       }
 
       // G6-win-timeout-immediate (shell timeout 1 -> 124, pipeline timeout 1000 -> TIMEOUT)

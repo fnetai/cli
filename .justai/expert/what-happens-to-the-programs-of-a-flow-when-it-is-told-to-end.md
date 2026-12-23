@@ -117,21 +117,30 @@ that must not get the signal of the terminal itself.
 
 Both Bun and Rust flows put each followed child in its own Windows Job Object
 (`KILL_ON_JOB_CLOSE | BREAKAWAY_OK`), never the root process itself. A program left behind by a
-step (such as `cmd /c start /B worker`) stays alive while the flow runs and ends when the flow ends
-— even if the flow is terminated with `TerminateProcess` — while a child started with
-`detached: true` is never assigned and lives on. `taskkill /T /F` is used only as a fallback when
-`bun:ffi` is unavailable (Node.js) or job assignment fails.
+step (such as `cmd /c start /B worker`) stays alive while the flow runs, ends on a `timeout:` of
+its enclosing scope (while steps outside that scope keep running), and ends when the flow ends —
+even if the flow is terminated with `TerminateProcess`. Descendant capture compares
+`GetProcessTimes` creation times (`child >= parent`) at every level so PID reuse never pulls an
+unrelated process into the job. `taskkill /T /F` is used only as a fallback when `bun:ffi` is
+unavailable (Node.js) or neither the child nor any verified descendant could be assigned.
 
-- **Ctrl+C, `CTRL_BREAK`, `CTRL_CLOSE`:** When the flow has a console (`GetConsoleWindow() != 0`),
-  `pipeline:` and `call: bin:` share it so one Ctrl+C reaches everyone (no `CREATE_NO_WINDOW` /
-  `windowsHide: true` unless running without a console). `CTRL_BREAK` after Ctrl+C (or a second
-  Ctrl+C `>= 500 ms` later) terminates immediately; `CTRL_BREAK` alone acts as the first signal;
-  heard console signals exit with code `130`. `CTRL_CLOSE_EVENT` is capped at `4 s` because Windows
-  kills the process around `5 s`.
-- **Named limits:** `timeout:` and normal ends call `TerminateJobObject` at once (no polite signal
-  on Windows); there is no unconditional `setsid` (only `detached: true` or
-  `CREATE_BREAKAWAY_FROM_JOB` leaves); and `cmd.exe` may still print `"Terminate batch job (Y/N)?"`
-  briefly before two consecutive polls confirm only `cmd.exe` remains and terminate the job.
+- **`detached: true` limit:** On Windows, `detached: true` keeps a child alive for the
+  **outermost** program only. Under `frun` or `fnet cli`, the flow itself runs inside its parent's
+  Job Object, so a `detached: true` child ends when `frun` / `fnet cli` ends. To outlive `frun`,
+  start it through the system (for a page: `explorer.exe <url>`) or with
+  `CREATE_BREAKAWAY_FROM_JOB`.
+- **Ctrl+C, `CTRL_BREAK`, `CTRL_CLOSE`:** Whenever the flow is attached to a console
+  (`GetConsoleProcessList() > 0`, including a hidden `CREATE_NO_WINDOW` console as CI runners use),
+  `pipeline:` and `call: bin:` share it so one Ctrl+C reaches everyone; `CREATE_NO_WINDOW` /
+  `windowsHide: true` is applied only when there is no console (`DETACHED_PROCESS`). `CTRL_BREAK`
+  after Ctrl+C (or a second Ctrl+C `>= 500 ms` later) terminates immediately; `CTRL_BREAK` alone
+  acts as the first signal. Heard `CTRL_C` / `CTRL_BREAK` exits `130`; heard `CTRL_CLOSE` exits
+  `129` (matching `SIGHUP`). `CTRL_CLOSE_EVENT` is capped at `4 s` because Windows kills the
+  process around `5 s` (and delivers close in reverse attachment order).
+- **Named limits:** `timeout:` and normal ends call `TerminateJobObject` at once and poll until
+  empty (max `1 s`, no polite signal on Windows); there is no unconditional `setsid`; and `cmd.exe`
+  may still print `"Terminate batch job (Y/N)?"` briefly before two consecutive polls confirm only
+  `cmd.exe` remains and terminate the job.
 
 ## Since when
 

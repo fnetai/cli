@@ -36,7 +36,8 @@ fn spawn_alone(cmd: &mut Command) -> std::io::Result<tokio::process::Child> {
 /// Follows the program of a step, so that it ends with the flow. It was started with `marks(mark)` as FNET_RUNS.
 /// `group`: it leads a process group of its own.
 fn follow(starting: Starting, child: &tokio::process::Child, mark: String, label: &str, group: bool, grace: Duration) -> Followed {
-    follow_in_groups(starting, child, mark, label, group, grace, Vec::new())
+    let all_marks = if mark.is_empty() { Vec::new() } else { vec![mark.clone()] };
+    follow_in_groups(starting, child, mark, label, group, grace, Vec::new(), &all_marks, None)
 }
 
 fn follow_in_groups(
@@ -47,10 +48,14 @@ fn follow_in_groups(
     group: bool,
     grace: Duration,
     group_starts: Vec<Arc<Mutex<HashSet<u64>>>>,
+    all_marks: &[String],
+    spawned_at: Option<u64>,
 ) -> Followed {
     let pid = child.id().unwrap_or(0);
     #[cfg(windows)]
-    follow_on_windows(pid);
+    follow_on_windows(pid, all_marks, spawned_at);
+    #[cfg(not(windows))]
+    let _ = (all_marks, spawned_at);
     #[cfg(unix)]
     let started = kernel::process(pid).map(|one| one.started);
     #[cfg(not(unix))]
@@ -119,7 +124,7 @@ impl StepProgram {
             end_tree(tree, self.grace, None, false, || self.say_blind()).await;
         }
         #[cfg(windows)]
-        end_on_windows(&self.root).await;
+        end_on_windows(&self.root, Some(self.mark.as_str())).await;
     }
 
     /// `started` of all that was ever seen below it.

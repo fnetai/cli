@@ -230,10 +230,8 @@ where
     }
     #[cfg(windows)]
     {
-        let _ = grace;
-        for one in &programs {
-            end_on_windows(&one.root).await;
-        }
+        let roots: Vec<Root> = programs.iter().map(|one| one.root.clone()).collect();
+        end_on_windows_many(&roots, grace, false, false, false, Some(group.mark.as_str())).await;
     }
     for one in &programs {
         one.release();

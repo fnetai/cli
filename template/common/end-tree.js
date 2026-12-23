@@ -34,6 +34,8 @@ var ERROR_MORE_DATA = 234;
 var INVALID_HANDLE_VALUE = 0xffffffffffffffffn;
 var WIN_CLOSE_GRACE_CAP = 4000;
 var WIN_POLL = 50;
+var WIN_KILL_POLL = 10;
+var WIN_KILL_MAX_WAIT = 1000;
 var WIN_EXIT_CTRL = 130;
 var TASKKILL = (pid) => ["/PID", String(pid), "/T", "/F"];
 var k32;
@@ -58,7 +60,9 @@ function win() {
       Process32FirstW: { args: [FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
       Process32NextW: { args: [FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
       QueryFullProcessImageNameW: { args: [FFIType.u64, FFIType.u32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
-      GetConsoleWindow: { args: [], returns: FFIType.u64 },
+      GetProcessTimes: { args: [FFIType.u64, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+      GetSystemTimeAsFileTime: { args: [FFIType.ptr], returns: FFIType.void },
+      GetConsoleProcessList: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
       GetLastError: { args: [], returns: FFIType.u32 }
     }).symbols;
   } catch {
@@ -71,11 +75,80 @@ var keptJobs = new Set;
 function isValidHandle(h) {
   return h !== 0n && h !== INVALID_HANDLE_VALUE;
 }
+function sleepSync(ms) {
+  if (globalThis.Bun)
+    Bun.sleepSync(ms);
+  else
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function currentWindowsFiletime() {
+  const api = win();
+  if (!api)
+    return null;
+  const buf = new Uint8Array(8);
+  api.GetSystemTimeAsFileTime(buf);
+  return new DataView(buf.buffer).getBigUint64(0, true);
+}
 function hasWindowsConsole() {
   const api = win();
   if (!api)
     return false;
-  return api.GetConsoleWindow() !== 0n;
+  const buf = new Uint32Array(8);
+  return api.GetConsoleProcessList(buf, buf.length) > 0;
+}
+function selectDescendants(rootPid, rootCreatedAt, entries) {
+  if (rootCreatedAt === null || rootCreatedAt === undefined)
+    return [];
+  const childrenByParent = new Map;
+  for (const entry of entries) {
+    if (!entry || entry.pid <= 0 || entry.ppid <= 0)
+      continue;
+    let list = childrenByParent.get(entry.ppid);
+    if (!list) {
+      list = [];
+      childrenByParent.set(entry.ppid, list);
+    }
+    list.push(entry);
+  }
+  const selected = [];
+  const seen = new Set([rootPid]);
+  const queue = [{ pid: rootPid, createdAt: rootCreatedAt }];
+  while (queue.length > 0) {
+    const parent = queue.shift();
+    if (parent.createdAt === null || parent.createdAt === undefined)
+      continue;
+    const kids = childrenByParent.get(parent.pid);
+    if (!kids)
+      continue;
+    for (const kid of kids) {
+      if (seen.has(kid.pid))
+        continue;
+      if (kid.createdAt === null || kid.createdAt === undefined)
+        continue;
+      if (kid.createdAt < parent.createdAt)
+        continue;
+      seen.add(kid.pid);
+      selected.push(kid.pid);
+      queue.push({ pid: kid.pid, createdAt: kid.createdAt });
+    }
+  }
+  return selected;
+}
+function readCreatedAt(api, pid) {
+  const h = api.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+  if (!isValidHandle(h))
+    return null;
+  try {
+    const c = new Uint8Array(8);
+    const e = new Uint8Array(8);
+    const k = new Uint8Array(8);
+    const u = new Uint8Array(8);
+    if (api.GetProcessTimes(h, c, e, k, u) === 0)
+      return null;
+    return new DataView(c.buffer).getBigUint64(0, true);
+  } finally {
+    api.CloseHandle(h);
+  }
 }
 function queryJobPids(api, job) {
   let cap = 64;
@@ -130,77 +203,131 @@ function onlyCmdLeft(api, pids) {
     return false;
   return pids.every((pid) => isCmdExe(api, pid));
 }
-function assignDescendantsViaToolhelp(api, job, rootPid) {
+function assignDescendantsViaToolhelp(api, job, rootPid, rootCreatedAt) {
+  if (rootCreatedAt === null || rootCreatedAt === undefined)
+    return 0;
   const snap = api.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (!isValidHandle(snap))
-    return;
+    return 0;
+  const raw = [];
   try {
     const entry = new Uint8Array(568);
     const view = new DataView(entry.buffer);
     view.setUint32(0, 568, true);
-    const children = new Map;
     let ok = api.Process32FirstW(snap, entry);
     while (ok !== 0) {
       const pid = view.getUint32(8, true);
       const ppid = view.getUint32(32, true);
-      if (pid > 0 && ppid > 0) {
-        let list = children.get(ppid);
-        if (!list) {
-          list = [];
-          children.set(ppid, list);
-        }
-        list.push(pid);
-      }
+      if (pid > 0 && ppid > 0)
+        raw.push({ pid, ppid });
       view.setUint32(0, 568, true);
       ok = api.Process32NextW(snap, entry);
-    }
-    const seen = new Set([rootPid]);
-    const queue = [rootPid];
-    while (queue.length > 0) {
-      const cur = queue.shift();
-      const kids = children.get(cur);
-      if (!kids)
-        continue;
-      for (const kid of kids) {
-        if (seen.has(kid))
-          continue;
-        seen.add(kid);
-        queue.push(kid);
-        const h = api.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, kid);
-        if (isValidHandle(h)) {
-          api.AssignProcessToJobObject(job, h);
-          api.CloseHandle(h);
-        }
-      }
     }
   } finally {
     api.CloseHandle(snap);
   }
+  const entries = raw.map(({ pid, ppid }) => ({ pid, ppid, createdAt: readCreatedAt(api, pid) }));
+  const descendants = selectDescendants(rootPid, rootCreatedAt, entries);
+  let assignedCount = 0;
+  for (const kid of descendants) {
+    const h = api.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, kid);
+    if (isValidHandle(h)) {
+      if (api.AssignProcessToJobObject(job, h) !== 0)
+        assignedCount += 1;
+      api.CloseHandle(h);
+    }
+  }
+  return assignedCount;
 }
 function closeJob(api, job) {
   try {
     api.CloseHandle(job);
   } catch {}
 }
-function terminateAndClose(api, job, code = 1) {
-  try {
-    api.TerminateJobObject(job, code);
-  } finally {
-    closeJob(api, job);
+function isConfirmedEmpty(api, job) {
+  const pids = queryJobPids(api, job);
+  return pids !== null && pids.length === 0;
+}
+async function terminateAndWaitAsync(api, entries, code = 1) {
+  if (entries.length === 0)
+    return;
+  for (const entry of entries) {
+    try {
+      api.TerminateJobObject(entry.handle, code);
+    } catch {}
   }
+  const deadline = Date.now() + WIN_KILL_MAX_WAIT;
+  let pending = [...entries];
+  while (pending.length > 0 && Date.now() < deadline) {
+    const next = [];
+    for (const entry of pending) {
+      if (isConfirmedEmpty(api, entry.handle))
+        closeJob(api, entry.handle);
+      else
+        next.push(entry);
+    }
+    pending = next;
+    if (pending.length > 0) {
+      await new Promise((resolve) => setTimeout(resolve, WIN_KILL_POLL));
+    }
+  }
+  for (const entry of pending)
+    closeJob(api, entry.handle);
+}
+function terminateAndWaitSync(api, entries, code = 1) {
+  if (entries.length === 0)
+    return;
+  for (const entry of entries) {
+    try {
+      api.TerminateJobObject(entry.handle, code);
+    } catch {}
+  }
+  const deadline = Date.now() + WIN_KILL_MAX_WAIT;
+  let pending = [...entries];
+  while (pending.length > 0 && Date.now() < deadline) {
+    const next = [];
+    for (const entry of pending) {
+      if (isConfirmedEmpty(api, entry.handle))
+        closeJob(api, entry.handle);
+      else
+        next.push(entry);
+    }
+    pending = next;
+    if (pending.length > 0)
+      sleepSync(WIN_KILL_POLL);
+  }
+  for (const entry of pending)
+    closeJob(api, entry.handle);
 }
 function pruneKept(api) {
-  for (const job of [...keptJobs]) {
-    const pids = queryJobPids(api, job);
-    if (!pids || pids.length === 0) {
-      keptJobs.delete(job);
-      closeJob(api, job);
+  for (const entry of [...keptJobs]) {
+    if (isConfirmedEmpty(api, entry.handle)) {
+      keptJobs.delete(entry);
+      closeJob(api, entry.handle);
     }
   }
 }
-function followOnWindows(pid) {
-  if (!pid || jobs.has(pid))
+function addMarks(targetSet, marks) {
+  if (!marks)
+    return;
+  if (typeof marks === "string") {
+    if (marks)
+      targetSet.add(marks);
+    return;
+  }
+  for (const m of marks) {
+    if (m)
+      targetSet.add(m);
+  }
+}
+function followOnWindows(pid, marks = null, spawnedAt = null) {
+  if (!pid)
     return false;
+  const existing = jobs.get(pid);
+  if (existing) {
+    addMarks(existing.marks, marks);
+    return true;
+  }
   const api = win();
   if (!api)
     return false;
@@ -213,33 +340,46 @@ function followOnWindows(pid) {
     closeJob(api, job);
     return false;
   }
-  const proc = api.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
-  if (!isValidHandle(proc)) {
+  let assigned = 0;
+  let rootCreatedAt = spawnedAt;
+  const proc = api.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+  if (isValidHandle(proc)) {
+    const c = new Uint8Array(8);
+    const e = new Uint8Array(8);
+    const k = new Uint8Array(8);
+    const u = new Uint8Array(8);
+    if (api.GetProcessTimes(proc, c, e, k, u) !== 0) {
+      rootCreatedAt = new DataView(c.buffer).getBigUint64(0, true);
+    }
+    assigned = api.AssignProcessToJobObject(job, proc);
+    api.CloseHandle(proc);
+  }
+  const descAssigned = assignDescendantsViaToolhelp(api, job, pid, rootCreatedAt);
+  if (assigned === 0 && descAssigned === 0) {
     closeJob(api, job);
     return false;
   }
-  const assigned = api.AssignProcessToJobObject(job, proc);
-  api.CloseHandle(proc);
-  if (assigned === 0) {
-    closeJob(api, job);
-    return false;
+  const markSet = new Set;
+  addMarks(markSet, marks);
+  const entry = { handle: job, marks: markSet };
+  if (assigned !== 0) {
+    jobs.set(pid, entry);
+  } else {
+    keptJobs.add(entry);
   }
-  jobs.set(pid, job);
-  assignDescendantsViaToolhelp(api, job, pid);
   return true;
 }
 function releaseOnWindows(pid) {
   const api = win();
   if (!api)
     return;
-  const job = jobs.get(pid);
-  if (job !== undefined) {
+  const entry = jobs.get(pid);
+  if (entry !== undefined) {
     jobs.delete(pid);
-    const pids = queryJobPids(api, job);
-    if (!pids || pids.length === 0)
-      closeJob(api, job);
+    if (isConfirmedEmpty(api, entry.handle))
+      closeJob(api, entry.handle);
     else
-      keptJobs.add(job);
+      keptJobs.add(entry);
   }
   if (keptJobs.size > 0)
     pruneKept(api);
@@ -250,9 +390,8 @@ function hasLiveWindowsJobs() {
     return false;
   if (keptJobs.size > 0)
     pruneKept(api);
-  for (const job of jobs.values()) {
-    const pids = queryJobPids(api, job);
-    if (pids && pids.length > 0)
+  for (const entry of jobs.values()) {
+    if (!isConfirmedEmpty(api, entry.handle))
       return true;
   }
   return keptJobs.size > 0;
@@ -273,26 +412,40 @@ function taskkill(pid) {
 function taskkillSync(pid) {
   builtin("node:child_process").spawnSync("taskkill", TASKKILL(pid), { stdio: "ignore", windowsHide: true });
 }
-function takeTargets(roots, whole) {
+function takeTargets(roots, { whole = false, mark = null } = {}) {
   const targetJobs = new Set;
   const fallbackPids = [];
   for (const root of roots) {
-    const job = jobs.get(root.pid);
-    if (job !== undefined) {
+    const entry = jobs.get(root.pid);
+    if (entry !== undefined) {
       jobs.delete(root.pid);
-      targetJobs.add(job);
+      targetJobs.add(entry);
     } else if (!root.ended && root.pid) {
       fallbackPids.push(root.pid);
     }
   }
-  if (whole) {
-    for (const [pid, job] of [...jobs.entries()]) {
-      jobs.delete(pid);
-      targetJobs.add(job);
+  if (mark) {
+    for (const [pid, entry] of [...jobs.entries()]) {
+      if (entry.marks.has(mark)) {
+        jobs.delete(pid);
+        targetJobs.add(entry);
+      }
     }
-    for (const job of [...keptJobs]) {
-      keptJobs.delete(job);
-      targetJobs.add(job);
+    for (const entry of [...keptJobs]) {
+      if (entry.marks.has(mark)) {
+        keptJobs.delete(entry);
+        targetJobs.add(entry);
+      }
+    }
+  }
+  if (whole) {
+    for (const [pid, entry] of [...jobs.entries()]) {
+      jobs.delete(pid);
+      targetJobs.add(entry);
+    }
+    for (const entry of [...keptJobs]) {
+      keptJobs.delete(entry);
+      targetJobs.add(entry);
     }
   }
   return { targetJobs, fallbackPids };
@@ -305,16 +458,15 @@ function isAliveWin(pid) {
     return err?.code === "EPERM";
   }
 }
-async function endOnWindows(roots, { grace = 5000, heard = false, hurry = {}, signalName = null, speakers = () => [], whole = false } = {}) {
+async function endOnWindows(roots, { grace = 5000, heard = false, hurry = {}, signalName = null, speakers = () => [], mark = null, whole = false } = {}) {
   const api = win();
   if (!api) {
     await Promise.all(roots.filter((root) => !root.ended).map((root) => taskkill(root.pid)));
     return;
   }
-  const { targetJobs, fallbackPids } = takeTargets(roots, whole);
+  const { targetJobs, fallbackPids } = takeTargets(roots, { whole, mark });
   if (!heard) {
-    for (const job of targetJobs)
-      terminateAndClose(api, job, 1);
+    await terminateAndWaitAsync(api, [...targetJobs], 1);
     await Promise.all(fallbackPids.map((pid) => taskkill(pid)));
     return;
   }
@@ -330,34 +482,46 @@ async function endOnWindows(roots, { grace = 5000, heard = false, hurry = {}, si
     const hurried = hurry.now === true;
     const expired = hurried || elapsed >= effectiveGrace;
     const activeSpeakers = new Set(typeof speakers === "function" ? speakers() : []);
-    for (const job of [...targetJobs]) {
-      const pids = queryJobPids(api, job);
-      if (!pids || pids.length === 0) {
-        targetJobs.delete(job);
-        cmdOnlyStreak.delete(job);
-        closeJob(api, job);
+    const toTerminate = [];
+    for (const entry of [...targetJobs]) {
+      const pids = queryJobPids(api, entry.handle);
+      if (pids === null) {
+        if (expired) {
+          targetJobs.delete(entry);
+          cmdOnlyStreak.delete(entry);
+          toTerminate.push(entry);
+        }
+        continue;
+      }
+      if (pids.length === 0) {
+        targetJobs.delete(entry);
+        cmdOnlyStreak.delete(entry);
+        closeJob(api, entry.handle);
         continue;
       }
       const hasActiveSpeaker = !hurried && activeSpeakers.size > 0 && pids.some((pid) => activeSpeakers.has(pid));
       const jobExpired = hurried || elapsed >= (hasActiveSpeaker ? speakerCushion : effectiveGrace);
       if (jobExpired) {
-        targetJobs.delete(job);
-        cmdOnlyStreak.delete(job);
-        terminateAndClose(api, job, WIN_EXIT_CTRL);
+        targetJobs.delete(entry);
+        cmdOnlyStreak.delete(entry);
+        toTerminate.push(entry);
         continue;
       }
       if (onlyCmdLeft(api, pids)) {
-        const streak = (cmdOnlyStreak.get(job) ?? 0) + 1;
+        const streak = (cmdOnlyStreak.get(entry) ?? 0) + 1;
         if (streak >= 2) {
-          targetJobs.delete(job);
-          cmdOnlyStreak.delete(job);
-          terminateAndClose(api, job, WIN_EXIT_CTRL);
+          targetJobs.delete(entry);
+          cmdOnlyStreak.delete(entry);
+          toTerminate.push(entry);
         } else {
-          cmdOnlyStreak.set(job, streak);
+          cmdOnlyStreak.set(entry, streak);
         }
       } else {
-        cmdOnlyStreak.set(job, 0);
+        cmdOnlyStreak.set(entry, 0);
       }
+    }
+    if (toTerminate.length > 0) {
+      await terminateAndWaitAsync(api, toTerminate, WIN_EXIT_CTRL);
     }
     remainingFallbacks = remainingFallbacks.filter((pid) => isAliveWin(pid));
     if (expired && remainingFallbacks.length > 0) {
@@ -369,7 +533,7 @@ async function endOnWindows(roots, { grace = 5000, heard = false, hurry = {}, si
     }
   }
 }
-function endOnWindowsNow(roots, { whole = false } = {}) {
+function endOnWindowsNow(roots, { whole = false, mark = null } = {}) {
   const api = win();
   if (!api) {
     for (const root of roots)
@@ -377,9 +541,8 @@ function endOnWindowsNow(roots, { whole = false } = {}) {
         taskkillSync(root.pid);
     return;
   }
-  const { targetJobs, fallbackPids } = takeTargets(roots, whole);
-  for (const job of targetJobs)
-    terminateAndClose(api, job, 1);
+  const { targetJobs, fallbackPids } = takeTargets(roots, { whole, mark });
+  terminateAndWaitSync(api, [...targetJobs], 1);
   for (const pid of fallbackPids)
     taskkillSync(pid);
 }
@@ -748,6 +911,7 @@ async function endTree(tree, options) {
         hurry: options?.hurry,
         signalName: options?.signalName,
         speakers: options?.speakers,
+        mark: options?.mark ?? null,
         whole: options?.whole === true
       });
       return;
@@ -769,7 +933,7 @@ function block(ms) {
 }
 function endTreeNow(tree, options) {
   if (process.platform === "win32") {
-    endOnWindowsNow(tree.roots, { whole: options?.whole === true });
+    endOnWindowsNow(tree.roots, { whole: options?.whole === true, mark: options?.mark ?? null });
     return;
   }
   const all = steps(tree, options);
@@ -1219,17 +1383,26 @@ function watchSpawns() {
     const errorMonitor = builtin3("events")?.errorMonitor;
     dc.tracingChannel("child_process.spawn").subscribe({
       start(message) {
-        if (message?.process)
-          spawnMeta.set(message.process, { detached: message.options?.detached === true });
+        if (message?.process) {
+          const rawEnv = message.options?.env;
+          const envRuns = rawEnv?.[SPEC.FNET_RUNS_ENV] ?? process.env[SPEC.FNET_RUNS_ENV] ?? "";
+          const envMarks = envRuns ? String(envRuns).split(SPEC.FNET_RUNS_SEP).filter(Boolean) : [];
+          spawnMeta.set(message.process, {
+            detached: message.options?.detached === true,
+            marks: envMarks,
+            spawnedAt: isWin() ? currentWindowsFiletime() : null
+          });
+        }
       },
       end(message) {
         const child = message?.process;
-        if (!child || spawnMeta.get(child)?.detached === true)
+        const meta = child ? spawnMeta.get(child) : null;
+        if (!child || meta?.detached === true)
           return;
         ownChildren.add(child);
         done = false;
         if (child.pid)
-          followOnWindows(child.pid);
+          followOnWindows(child.pid, meta?.marks, meta?.spawnedAt ?? null);
         listen();
         const doneOne = () => {
           child.off?.("exit", doneOne);
@@ -1315,7 +1488,7 @@ function atEnd(clean) {
   cleanups.add(clean);
   return () => cleanups.delete(clean);
 }
-function follow(child, { grace = GRACE, mark: step = null, group = false, ours = false, hold = false, blind: onBlind, starts = null } = {}) {
+function follow(child, { grace = GRACE, mark: step = null, marks: extraMarks = null, group = false, ours = false, hold = false, blind: onBlind, starts = null } = {}) {
   const release = () => forget(child);
   if (!child.pid)
     return release;
@@ -1323,7 +1496,21 @@ function follow(child, { grace = GRACE, mark: step = null, group = false, ours =
   lastGrace = grace;
   recordGrace(grace);
   done = false;
-  followOnWindows(child.pid);
+  const meta = spawnMeta.get(child);
+  const mergedMarks = new Set;
+  if (step)
+    mergedMarks.add(step);
+  if (extraMarks) {
+    for (const m of extraMarks)
+      if (m)
+        mergedMarks.add(m);
+  }
+  if (meta?.marks) {
+    for (const m of meta.marks)
+      if (m)
+        mergedMarks.add(m);
+  }
+  followOnWindows(child.pid, mergedMarks, meta?.spawnedAt ?? null);
   const root = rootOf(child, group);
   running.set(child, { grace, mark: step, blind: onBlind, root, starts, seen: knowsOrigins() ? new Tree({ roots: [root], allGroups: shared.groups }) : null });
   if (group)
@@ -1370,7 +1557,7 @@ async function endChildren(children, { grace = GRACE, mark: step = null, starts 
       child.removeAllListeners();
   watchExit();
   listen();
-  const ended = endTree(treeOf(children, { mark: step, starts: [...starts] }), { grace, told: shared.told, speakers, hurry: shared.hurry, blind: blind(children) });
+  const ended = endTree(treeOf(children, { mark: step, starts: [...starts] }), { grace, mark: step, told: shared.told, speakers, hurry: shared.hurry, blind: blind(children) });
   const kept = ended.catch(() => {});
   shared.ending.add(kept);
   await ended.finally(() => {
@@ -1449,7 +1636,8 @@ export {
   hasWindowsConsole,
   marks,
   newMark,
+  selectDescendants,
   windowsJobStats
 };
 
-//# debugId=2091B24AC4AEB50064756E2164756E21
+//# debugId=90284AF87F054FDC64756E2164756E21

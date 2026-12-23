@@ -1,4 +1,4 @@
-// Windows ConPTY, isolated-console Ctrl+C/Ctrl+Break, and CREATE_NO_WINDOW helper for run-windows.mjs (fnetai/cli#527).
+// Windows ConPTY, isolated-console Ctrl+C/Ctrl+Break, hidden-console Ctrl+C, and DETACHED_PROCESS helper for run-windows.mjs (fnetai/cli#527).
 // Compiled on Windows with: rustc -O win-pty-helper.rs -o win-pty-helper.exe
 
 use std::ffi::c_void;
@@ -15,6 +15,7 @@ const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
 const PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: usize = 0x0002_0016;
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CTRL_C_EVENT: u32 = 0;
 const CTRL_BREAK_EVENT: u32 = 1;
 
@@ -70,6 +71,7 @@ extern "system" {
     fn PeekNamedPipe(h: Handle, buf: *mut c_void, n: u32, read: *mut u32, avail: *mut u32, left: *mut u32) -> i32;
     fn FreeConsole() -> i32;
     fn AllocConsole() -> i32;
+    fn AttachConsole(pid: u32) -> i32;
     fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
     fn GenerateConsoleCtrlEvent(event: u32, pgid: u32) -> i32;
 }
@@ -173,7 +175,6 @@ fn run_conpty(cmdline: &str, cwd: &str, ready: &str, action: &str, delay_ms: u64
                 break;
             }
         }
-        // Small settle so signal handlers inside child finish installing after ready file write.
         std::thread::sleep(Duration::from_millis(120));
         drain(or_, &mut output);
 
@@ -256,8 +257,6 @@ fn run_isolated_sub(cmdline: &str, cwd: &str, ready: &str, result_file: &str, de
     unsafe {
         let _ = FreeConsole();
         let _ = AllocConsole();
-        // Install a handler that swallows CTRL_C/CTRL_BREAK ONLY in this supervisor process
-        // (unlike SetConsoleCtrlHandler(None, 1), custom handlers are NOT inherited by children!).
         SetConsoleCtrlHandler(Some(swallow_all_ctrl), 1);
         let mut si = [0u8; 104];
         si[0..4].copy_from_slice(&104u32.to_le_bytes());
@@ -332,7 +331,20 @@ fn run_isolated_parent(cmdline: &str, cwd: &str, ready: &str, result_file: &str,
     }
 }
 
-fn run_no_console(cmdline: &str, cwd: &str, timeout_ms: u64) {
+fn run_send_ctrlc_attached(target_pid: u32) {
+    unsafe {
+        let _ = FreeConsole();
+        if AttachConsole(target_pid) == 0 {
+            std::process::exit(3);
+        }
+        SetConsoleCtrlHandler(Some(swallow_all_ctrl), 1);
+        let ok = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+        std::thread::sleep(Duration::from_millis(100));
+        std::process::exit(if ok != 0 { 0 } else { 4 });
+    }
+}
+
+fn run_hidden_console_ctrlc(cmdline: &str, cwd: &str, ready: &str, timeout_ms: u64) {
     unsafe {
         let mut si = [0u8; 104];
         si[0..4].copy_from_slice(&104u32.to_le_bytes());
@@ -342,6 +354,58 @@ fn run_no_console(cmdline: &str, cwd: &str, timeout_ms: u64) {
         let cwd_ptr = cwd_w.as_ref().map(|v| v.as_ptr()).unwrap_or(null());
         if CreateProcessW(null(), cw.as_mut_ptr(), null(), null(), 0, CREATE_NO_WINDOW, null(), cwd_ptr, si.as_ptr(), &mut pi) == 0 {
             println!("{{\"error\":\"CreateProcessW CREATE_NO_WINDOW failed\"}}");
+            std::process::exit(2);
+        }
+        let ready_deadline = Instant::now() + Duration::from_secs(15);
+        while !ready.is_empty() && !Path::new(ready).exists() && Instant::now() < ready_deadline {
+            if WaitForSingleObject(pi.h_process, 20) == 0 {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(120));
+        let t_act = Instant::now();
+        // Attach to target's hidden console from a tiny subprocess (the way CI runners send Ctrl+C).
+        let self_exe = std::env::current_exe().unwrap();
+        let send_cmd = format!("\"{}\" send-ctrlc-attached {}", self_exe.display(), pi.pid);
+        let mut ssi = [0u8; 104];
+        ssi[0..4].copy_from_slice(&104u32.to_le_bytes());
+        let mut spi = ProcessInfo { h_process: null_mut(), h_thread: null_mut(), pid: 0, tid: 0 };
+        let mut scw = wide(&send_cmd);
+        let attach_ok = CreateProcessW(null(), scw.as_mut_ptr(), null(), null(), 0, DETACHED_PROCESS, null(), null(), ssi.as_ptr(), &mut spi) != 0;
+        let mut attach_code = 99u32;
+        if attach_ok {
+            WaitForSingleObject(spi.h_process, 5000);
+            GetExitCodeProcess(spi.h_process, &mut attach_code);
+            CloseHandle(spi.h_thread);
+            CloseHandle(spi.h_process);
+        }
+        let mut timed_out = false;
+        while WaitForSingleObject(pi.h_process, 25) != 0 {
+            if t_act.elapsed() >= Duration::from_millis(timeout_ms) {
+                timed_out = true;
+                TerminateProcess(pi.h_process, 124);
+                break;
+            }
+        }
+        let elapsed_ms = t_act.elapsed().as_millis();
+        let mut code = 0u32;
+        GetExitCodeProcess(pi.h_process, &mut code);
+        CloseHandle(pi.h_thread);
+        CloseHandle(pi.h_process);
+        println!("{{\"exitCode\":{code},\"elapsedMs\":{elapsed_ms},\"timedOut\":{timed_out},\"attachCode\":{attach_code}}}");
+    }
+}
+
+fn run_flagged(cmdline: &str, cwd: &str, flags: u32, timeout_ms: u64) {
+    unsafe {
+        let mut si = [0u8; 104];
+        si[0..4].copy_from_slice(&104u32.to_le_bytes());
+        let mut pi = ProcessInfo { h_process: null_mut(), h_thread: null_mut(), pid: 0, tid: 0 };
+        let mut cw = wide(cmdline);
+        let cwd_w = (!cwd.is_empty()).then(|| wide(cwd));
+        let cwd_ptr = cwd_w.as_ref().map(|v| v.as_ptr()).unwrap_or(null());
+        if CreateProcessW(null(), cw.as_mut_ptr(), null(), null(), 0, flags, null(), cwd_ptr, si.as_ptr(), &mut pi) == 0 {
+            println!("{{\"error\":\"CreateProcessW flagged failed\"}}");
             std::process::exit(2);
         }
         let t0 = Instant::now();
@@ -362,7 +426,7 @@ fn run_no_console(cmdline: &str, cwd: &str, timeout_ms: u64) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        eprintln!("usage: win-pty-helper <conpty|isolated-ctrlc-break|isolated-sub|no-console> ...");
+        eprintln!("usage: win-pty-helper <conpty|isolated-ctrlc-break|isolated-sub|hidden-console-ctrlc|send-ctrlc-attached|detached-process|no-console> ...");
         std::process::exit(2);
     }
     match args[1].as_str() {
@@ -393,11 +457,28 @@ fn main() {
             let timeout_ms: u64 = args.get(7).and_then(|s| s.parse().ok()).unwrap_or(8000);
             run_isolated_sub(cmd, cwd, ready, result_file, delay_ms, timeout_ms);
         }
+        "hidden-console-ctrlc" => {
+            let cmd = &args[2];
+            let cwd = &args[3];
+            let ready = &args[4];
+            let timeout_ms: u64 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(8000);
+            run_hidden_console_ctrlc(cmd, cwd, ready, timeout_ms);
+        }
+        "send-ctrlc-attached" => {
+            let target_pid: u32 = args[2].parse().unwrap_or(0);
+            run_send_ctrlc_attached(target_pid);
+        }
+        "detached-process" => {
+            let cmd = &args[2];
+            let cwd = &args[3];
+            let timeout_ms: u64 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(10_000);
+            run_flagged(cmd, cwd, DETACHED_PROCESS, timeout_ms);
+        }
         "no-console" => {
             let cmd = &args[2];
             let cwd = &args[3];
             let timeout_ms: u64 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(10_000);
-            run_no_console(cmd, cwd, timeout_ms);
+            run_flagged(cmd, cwd, CREATE_NO_WINDOW, timeout_ms);
         }
         other => {
             eprintln!("unknown mode: {other}");

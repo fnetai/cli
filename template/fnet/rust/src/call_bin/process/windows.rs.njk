@@ -24,6 +24,8 @@ mod win_proc {
     /// Windows terminates a console process ~5 s after `CTRL_CLOSE_EVENT` (measured 5009–5040 ms).
     pub const WIN_CLOSE_GRACE_CAP: Duration = Duration::from_millis(4000);
     const WIN_POLL: Duration = Duration::from_millis(50);
+    const WIN_KILL_POLL: Duration = Duration::from_millis(10);
+    const WIN_KILL_MAX_WAIT: Duration = Duration::from_millis(1000);
     const WIN_INVALID_HANDLE: usize = usize::MAX;
 
     #[repr(C)]
@@ -55,24 +57,38 @@ mod win_proc {
         fn TerminateJobObject(job: usize, exit_code: u32) -> i32;
         fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> usize;
         fn GetExitCodeProcess(process: usize, exit_code: *mut u32) -> i32;
+        fn GetProcessTimes(
+            process: usize,
+            creation: *mut u64,
+            exit: *mut u64,
+            kernel: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+        fn GetSystemTimeAsFileTime(filetime: *mut u64);
         fn CloseHandle(handle: usize) -> i32;
         fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> usize;
         fn Process32FirstW(snapshot: usize, entry: *mut ProcessEntry32W) -> i32;
         fn Process32NextW(snapshot: usize, entry: *mut ProcessEntry32W) -> i32;
         fn QueryFullProcessImageNameW(process: usize, flags: u32, exe_name: *mut u16, size: *mut u32) -> i32;
-        fn GetConsoleWindow() -> usize;
+        fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
         fn GetLastError() -> u32;
         fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+
+    struct TrackedJob {
+        handle: usize,
+        marks: HashSet<String>,
     }
 
     #[derive(Default)]
     struct WinJobRegistry {
         /// Active Job Objects keyed by the followed child's PID.
-        jobs: HashMap<u32, usize>,
-        /// Released children whose jobs were not empty at release. With `KILL_ON_JOB_CLOSE`, closing
-        /// the handle early would kill what a finished step left behind (e.g. `cmd /c start /B worker`);
-        /// keep it until the job empties or the root ends.
-        kept: Vec<usize>,
+        jobs: HashMap<u32, TrackedJob>,
+        /// Released children whose jobs were not empty (or unreadable) at release. With
+        /// `KILL_ON_JOB_CLOSE`, closing the handle early would kill what a finished step left
+        /// behind (e.g. `cmd /c start /B worker`); keep it until confirmed empty, its scope mark
+        /// times out, or the root ends.
+        kept: Vec<TrackedJob>,
     }
 
     fn registry() -> &'static Mutex<WinJobRegistry> {
@@ -87,15 +103,6 @@ mod win_proc {
     fn close_job(job: usize) {
         if is_valid_handle(job) {
             unsafe {
-                let _ = CloseHandle(job);
-            }
-        }
-    }
-
-    fn terminate_and_close(job: usize, code: u32) {
-        if is_valid_handle(job) {
-            unsafe {
-                let _ = TerminateJobObject(job, code);
                 let _ = CloseHandle(job);
             }
         }
@@ -144,6 +151,42 @@ mod win_proc {
         None
     }
 
+    fn is_confirmed_empty(job: usize) -> bool {
+        matches!(query_job_pids(job), Some(pids) if pids.is_empty())
+    }
+
+    async fn terminate_and_wait(jobs: Vec<TrackedJob>, code: u32) {
+        if jobs.is_empty() {
+            return;
+        }
+        for job in &jobs {
+            if is_valid_handle(job.handle) {
+                unsafe {
+                    let _ = TerminateJobObject(job.handle, code);
+                }
+            }
+        }
+        let deadline = Instant::now() + WIN_KILL_MAX_WAIT;
+        let mut pending = jobs;
+        while !pending.is_empty() && Instant::now() < deadline {
+            let mut next = Vec::with_capacity(pending.len());
+            for job in pending {
+                if is_confirmed_empty(job.handle) {
+                    close_job(job.handle);
+                } else {
+                    next.push(job);
+                }
+            }
+            pending = next;
+            if !pending.is_empty() {
+                tokio::time::sleep(WIN_KILL_POLL).await;
+            }
+        }
+        for job in pending {
+            close_job(job.handle);
+        }
+    }
+
     fn is_cmd_exe(pid: u32) -> bool {
         let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if !is_valid_handle(h) {
@@ -180,21 +223,79 @@ mod win_proc {
         ok != 0 && code == STILL_ACTIVE
     }
 
-    fn assign_descendants_via_toolhelp(job: usize, root_pid: u32) {
+    fn read_created_at(pid: u32) -> Option<u64> {
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if !is_valid_handle(h) {
+            return None;
+        }
+        let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
+        let ok = unsafe { GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u) };
+        unsafe {
+            let _ = CloseHandle(h);
+        }
+        (ok != 0).then_some(c)
+    }
+
+    /// Pure BFS descendant filter using parent PID and process creation time (`FILETIME`).
+    /// Prevents pulling an unrelated process into our Job Object after Windows reuses a PID:
+    /// accepts a child ONLY if both its own and its parent's creation times are readable and
+    /// `kid_created_at >= parent_created_at` at every level of the walk.
+    fn select_descendants(
+        root_pid: u32,
+        root_created_at: Option<u64>,
+        entries: &[(u32, u32, Option<u64>)],
+    ) -> Vec<u32> {
+        let Some(root_ts) = root_created_at else {
+            return Vec::new();
+        };
+        let mut by_parent: HashMap<u32, Vec<(u32, Option<u64>)>> = HashMap::new();
+        for &(pid, ppid, created) in entries {
+            if pid > 0 && ppid > 0 {
+                by_parent.entry(ppid).or_default().push((pid, created));
+            }
+        }
+        let mut selected = Vec::new();
+        let mut seen = HashSet::new();
+        seen.insert(root_pid);
+        let mut queue = std::collections::VecDeque::new();
+        queue.push_back((root_pid, root_ts));
+        while let Some((parent_pid, parent_ts)) = queue.pop_front() {
+            let Some(kids) = by_parent.get(&parent_pid) else {
+                continue;
+            };
+            for &(kid_pid, kid_ts_opt) in kids {
+                if seen.contains(&kid_pid) {
+                    continue;
+                }
+                let Some(kid_ts) = kid_ts_opt else {
+                    continue;
+                };
+                if kid_ts < parent_ts {
+                    continue;
+                }
+                seen.insert(kid_pid);
+                selected.push(kid_pid);
+                queue.push_back((kid_pid, kid_ts));
+            }
+        }
+        selected
+    }
+
+    fn assign_descendants_via_toolhelp(job: usize, root_pid: u32, root_created_at: Option<u64>) -> usize {
+        if root_created_at.is_none() {
+            return 0;
+        }
         let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if !is_valid_handle(snap) {
-            return;
+            return 0;
         }
-        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut raw: Vec<(u32, u32)> = Vec::new();
         let mut entry: ProcessEntry32W = unsafe { std::mem::zeroed() };
         entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
         let mut ok = unsafe { Process32FirstW(snap, &mut entry) };
         while ok != 0 {
             if entry.th32_process_id > 0 && entry.th32_parent_process_id > 0 {
-                children
-                    .entry(entry.th32_parent_process_id)
-                    .or_default()
-                    .push(entry.th32_process_id);
+                raw.push((entry.th32_process_id, entry.th32_parent_process_id));
             }
             entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
             ok = unsafe { Process32NextW(snap, &mut entry) };
@@ -202,41 +303,39 @@ mod win_proc {
         unsafe {
             let _ = CloseHandle(snap);
         }
-        let mut seen = HashSet::new();
-        seen.insert(root_pid);
-        let mut queue = std::collections::VecDeque::new();
-        queue.push_back(root_pid);
-        while let Some(cur) = queue.pop_front() {
-            let Some(kids) = children.get(&cur) else {
-                continue;
-            };
-            for &kid in kids {
-                if !seen.insert(kid) {
-                    continue;
-                }
-                queue.push_back(kid);
-                let h = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, kid) };
-                if is_valid_handle(h) {
-                    unsafe {
-                        let _ = AssignProcessToJobObject(job, h);
-                        let _ = CloseHandle(h);
+        let entries: Vec<(u32, u32, Option<u64>)> = raw
+            .into_iter()
+            .map(|(pid, ppid)| (pid, ppid, read_created_at(pid)))
+            .collect();
+        let descendants = select_descendants(root_pid, root_created_at, &entries);
+        let mut assigned_count = 0usize;
+        for kid in descendants {
+            let h = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, kid) };
+            if is_valid_handle(h) {
+                unsafe {
+                    if AssignProcessToJobObject(job, h) != 0 {
+                        assigned_count += 1;
                     }
+                    let _ = CloseHandle(h);
                 }
             }
         }
+        assigned_count
     }
 
     fn prune_kept(reg: &mut WinJobRegistry) {
-        reg.kept.retain(|&job| match query_job_pids(job) {
-            Some(pids) if !pids.is_empty() => true,
-            _ => {
-                close_job(job);
+        // Unknown (`None`) is NOT empty: keep the handle so KILL_ON_JOB_CLOSE cannot kill live orphans.
+        reg.kept.retain(|job| {
+            if is_confirmed_empty(job.handle) {
+                close_job(job.handle);
                 false
+            } else {
+                true
             }
         });
     }
 
-    fn take_targets(roots: &[Root], whole: bool) -> (Vec<usize>, Vec<u32>) {
+    fn take_targets(roots: &[Root], whole: bool, mark: Option<&str>) -> (Vec<TrackedJob>, Vec<u32>) {
         let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
         let mut target_jobs = Vec::new();
         let mut fallback_pids = Vec::new();
@@ -245,6 +344,30 @@ mod win_proc {
                 target_jobs.push(job);
             } else if !root.has_ended() && root.pid > 0 {
                 fallback_pids.push(root.pid);
+            }
+        }
+        if let Some(m) = mark {
+            if !m.is_empty() {
+                let matching_pids: Vec<u32> = reg
+                    .jobs
+                    .iter()
+                    .filter(|(_, job)| job.marks.contains(m))
+                    .map(|(&pid, _)| pid)
+                    .collect();
+                for pid in matching_pids {
+                    if let Some(job) = reg.jobs.remove(&pid) {
+                        target_jobs.push(job);
+                    }
+                }
+                let mut kept_left = Vec::with_capacity(reg.kept.len());
+                for job in reg.kept.drain(..) {
+                    if job.marks.contains(m) {
+                        target_jobs.push(job);
+                    } else {
+                        kept_left.push(job);
+                    }
+                }
+                reg.kept = kept_left;
             }
         }
         if whole {
@@ -266,26 +389,47 @@ mod win_proc {
             .await;
     }
 
-    /// Does this process currently have a console window (true in terminals & ConPTY, false with CREATE_NO_WINDOW)?
+    /// Current UTC system time as Windows 100-ns `FILETIME`.
+    pub fn current_win_filetime() -> Option<u64> {
+        let mut ft: u64 = 0;
+        unsafe {
+            GetSystemTimeAsFileTime(&mut ft);
+        }
+        (ft > 0).then_some(ft)
+    }
+
+    /// Does this process have a console attached?
+    /// Uses `GetConsoleProcessList` (> 0) rather than `GetConsoleWindow()`, because a hidden
+    /// console (`CREATE_NO_WINDOW`, as CI runners use) has no window (`hwnd=0`) yet still receives
+    /// `GenerateConsoleCtrlEvent`. Returns `false` only for `DETACHED_PROCESS` / no console.
     pub fn has_windows_console() -> bool {
-        unsafe { GetConsoleWindow() != 0 }
+        let mut buf = [0u32; 8];
+        unsafe { GetConsoleProcessList(buf.as_mut_ptr(), buf.len() as u32) > 0 }
     }
 
     /// One Job Object per followed child — NEVER on ourselves (the root process).
     /// Putting the root in a job would break G2 ("give it detached: true if it is to stay"),
     /// because on Windows a child spawned with `detached: true` stays inside its parent's
-    /// Job Object unless it asks for `CREATE_BREAKAWAY_FROM_JOB`.
+    /// Job Object unless it asks for `CREATE_BREAKAWAY_FROM_JOB`. (Under `frun` / `fnet cli`,
+    /// the flow itself is inside its parent's job, so `detached: true` holds for the outermost
+    /// program only.)
     ///
     /// Because `tokio::process::Child` does not expose the primary thread handle needed for
-    /// `CREATE_SUSPENDED` + `ResumeThread`, we mirror Bun by running one Toolhelp snapshot
-    /// after assigning `pid` to close the start-to-assign race.
-    pub fn follow_on_windows(pid: u32) -> bool {
+    /// `CREATE_SUSPENDED` + `ResumeThread`, we mirror Bun by running one Toolhelp +
+    /// `GetProcessTimes` snapshot after assigning `pid` (and even if `pid` exited first) to close
+    /// the start-to-assign race.
+    pub fn follow_on_windows(pid: u32, marks: &[String], spawned_at: Option<u64>) -> bool {
         if pid == 0 {
             return false;
         }
         {
-            let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
-            if reg.jobs.contains_key(&pid) {
+            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(existing) = reg.jobs.get_mut(&pid) {
+                for m in marks {
+                    if !m.is_empty() {
+                        existing.marks.insert(m.clone());
+                    }
+                }
                 return true;
             }
         }
@@ -308,35 +452,45 @@ mod win_proc {
             close_job(job);
             return false;
         }
-        let proc_h = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
-        if !is_valid_handle(proc_h) {
+        let mut assigned = 0i32;
+        let mut root_created_at = spawned_at;
+        let proc_h = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if is_valid_handle(proc_h) {
+            let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
+            if unsafe { GetProcessTimes(proc_h, &mut c, &mut e, &mut k, &mut u) } != 0 {
+                root_created_at = Some(c);
+            }
+            assigned = unsafe { AssignProcessToJobObject(job, proc_h) };
+            unsafe {
+                let _ = CloseHandle(proc_h);
+            }
+        }
+        let desc_assigned = assign_descendants_via_toolhelp(job, pid, root_created_at);
+        if assigned == 0 && desc_assigned == 0 {
             close_job(job);
             return false;
         }
-        let assigned = unsafe { AssignProcessToJobObject(job, proc_h) };
-        unsafe {
-            let _ = CloseHandle(proc_h);
+        let mark_set: HashSet<String> = marks.iter().filter(|m| !m.is_empty()).cloned().collect();
+        let tracked = TrackedJob { handle: job, marks: mark_set };
+        let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        if assigned != 0 {
+            reg.jobs.insert(pid, tracked);
+        } else {
+            // Fast shim already exited, but its descendants were captured into this job.
+            reg.kept.push(tracked);
         }
-        if assigned == 0 {
-            close_job(job);
-            return false;
-        }
-        {
-            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
-            reg.jobs.insert(pid, job);
-        }
-        assign_descendants_via_toolhelp(job, pid);
         true
     }
 
-    /// Releases a child's job handle when that child finishes. If empty, closes it immediately;
-    /// otherwise keeps it alive until empty or the root ends (preserving G2).
+    /// Releases a child's job handle when that child finishes. Closes it ONLY when confirmed empty;
+    /// if non-empty or unreadable (`None`), keeps it alive until empty, its mark times out, or root ends.
     pub fn release_on_windows(pid: u32) {
         let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(job) = reg.jobs.remove(&pid) {
-            match query_job_pids(job) {
-                Some(pids) if !pids.is_empty() => reg.kept.push(job),
-                _ => close_job(job),
+            if is_confirmed_empty(job.handle) {
+                close_job(job.handle);
+            } else {
+                reg.kept.push(job);
             }
         }
         if !reg.kept.is_empty() {
@@ -373,12 +527,17 @@ mod win_proc {
         }
     }
 
-    pub async fn end_on_windows_many(roots: &[Root], grace: Duration, heard: bool, is_close: bool, whole: bool) {
-        let (mut target_jobs, mut fallback_pids) = take_targets(roots, whole);
+    pub async fn end_on_windows_many(
+        roots: &[Root],
+        grace: Duration,
+        heard: bool,
+        is_close: bool,
+        whole: bool,
+        mark: Option<&str>,
+    ) {
+        let (mut target_jobs, mut fallback_pids) = take_targets(roots, whole, mark);
         if !heard {
-            for job in target_jobs {
-                terminate_and_close(job, 1);
-            }
+            terminate_and_wait(target_jobs, 1).await;
             for pid in fallback_pids {
                 taskkill(pid).await;
             }
@@ -404,15 +563,21 @@ mod win_proc {
             let active_speakers = Speaking::others();
 
             let mut still_jobs = Vec::with_capacity(target_jobs.len());
+            let mut to_terminate = Vec::new();
             for job in target_jobs {
-                let Some(pids) = query_job_pids(job) else {
-                    cmd_only_streak.remove(&job);
-                    close_job(job);
+                let Some(pids) = query_job_pids(job.handle) else {
+                    // Unknown (`None`) is NOT empty: wait until grace expires or hurry arrives.
+                    if expired {
+                        cmd_only_streak.remove(&job.handle);
+                        to_terminate.push(job);
+                    } else {
+                        still_jobs.push(job);
+                    }
                     continue;
                 };
                 if pids.is_empty() {
-                    cmd_only_streak.remove(&job);
-                    close_job(job);
+                    cmd_only_streak.remove(&job.handle);
+                    close_job(job.handle);
                     continue;
                 }
                 let has_active_speaker = !hurried
@@ -420,26 +585,29 @@ mod win_proc {
                     && pids.iter().any(|pid| active_speakers.contains(pid));
                 let job_expired = hurried || elapsed >= if has_active_speaker { speaker_cushion } else { effective_grace };
                 if job_expired {
-                    cmd_only_streak.remove(&job);
-                    terminate_and_close(job, EXIT_SIGINT as u32);
+                    cmd_only_streak.remove(&job.handle);
+                    to_terminate.push(job);
                     continue;
                 }
                 // Change 6: only terminate `cmd.exe` stuck on "Terminate batch job (Y/N)?" after two
                 // consecutive polls following a console signal.
                 if only_cmd_left(&pids) {
-                    let streak = cmd_only_streak.entry(job).or_insert(0);
+                    let streak = cmd_only_streak.entry(job.handle).or_insert(0);
                     *streak += 1;
                     if *streak >= 2 {
-                        cmd_only_streak.remove(&job);
-                        terminate_and_close(job, EXIT_SIGINT as u32);
+                        cmd_only_streak.remove(&job.handle);
+                        to_terminate.push(job);
                         continue;
                     }
                 } else {
-                    cmd_only_streak.insert(job, 0);
+                    cmd_only_streak.insert(job.handle, 0);
                 }
                 still_jobs.push(job);
             }
             target_jobs = still_jobs;
+            if !to_terminate.is_empty() {
+                terminate_and_wait(to_terminate, EXIT_SIGINT as u32).await;
+            }
 
             fallback_pids.retain(|&pid| is_alive_win(pid));
             if expired && !fallback_pids.is_empty() {
@@ -453,13 +621,14 @@ mod win_proc {
         }
     }
 
-    pub async fn end_on_windows(root: &Root) {
-        end_on_windows_many(std::slice::from_ref(root), Duration::ZERO, false, false, false).await;
+    pub async fn end_on_windows(root: &Root, mark: Option<&str>) {
+        end_on_windows_many(std::slice::from_ref(root), Duration::ZERO, false, false, false, mark).await;
     }
 }
 
 #[cfg(windows)]
 use win_proc::{
+    current_win_filetime,
     end_on_windows,
     end_on_windows_many,
     follow_on_windows,

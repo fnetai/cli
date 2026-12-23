@@ -271,11 +271,13 @@ impl Program {
             }
             return;
         }
+        let is_close = ctrl_type == CTRL_CLOSE_EVENT;
+        let exit_sig = if is_close { SIG_HUP } else { SIG_INT };
         state.pressed = Some(now);
         state.win_first_ctrl = Some(ctrl_type);
-        state.win_is_close = ctrl_type == CTRL_CLOSE_EVENT;
-        state.heard = Some(SIG_INT);
-        self.leaving.store(SIG_INT, Ordering::SeqCst);
+        state.win_is_close = is_close;
+        state.heard = Some(exit_sig);
+        self.leaving.store(exit_sig, Ordering::SeqCst);
         drop(state);
         tokio::spawn(async move {
             let silent = Speaking::begin();
@@ -284,7 +286,7 @@ impl Program {
             // What the commands wrote last
             tokio::time::sleep(SETTLE_WAIT).await;
             self.over.store(true, Ordering::SeqCst);
-            leave_by(SIG_INT);
+            leave_by(exit_sig);
         });
     }
 
@@ -371,7 +373,7 @@ impl Program {
             let _ = signalled;
             let is_close = self.state().win_is_close || self.win_closing.load(Ordering::SeqCst);
             let roots: Vec<Root> = running.iter().map(|one| one.root.clone()).collect();
-            end_on_windows_many(&roots, grace, heard.is_some(), is_close, true).await;
+            end_on_windows_many(&roots, grace, heard.is_some(), is_close, true, None).await;
         }
     }
 
