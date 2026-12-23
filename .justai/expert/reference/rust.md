@@ -494,8 +494,8 @@ This is the single reference for `shell:` in Rust flows (linked from `write-a-fl
 
 #### Differences from Bun
 
-- `each::` keeps loop variables in scope for strict `{{it!}}` and nested `each::` outer variables (upstream `@fnet/shell-flow` drops them).
-- On Windows, Rust runs `sleep:` natively via `tokio::time::sleep` and `useScript: true` via `.bat` with `cmd.exe /d /s /c` (upstream `@fnet/shell-flow@0.4.3` shelled out to POSIX `sleep` and hung invoking `cmd.exe` without `/C`).
+- Step 5b builtin processors (`json::`, `txt::`, `file::`, `http::`, `encode::`, `decode::`, `hash::`, `time::`, `assert::`, `env::`, `prompt::`, `filemap:`, `pause:`) are refused at build time on Rust.
+- `each::` nesting, `steps:`/`parallel:` loops, outer `context:`, `StepFormError` reporting, `sleep:`, `echo:`, and Windows `useScript: true` (`/d /s /c`) match `@fnet/shell-flow` 0.8.0.
 
 ## Updating Rust dependencies
 

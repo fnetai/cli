@@ -169,7 +169,7 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **`from:` without `import:`** | Refused at build time with a hint to use `import:` | Ignores `call: <fn>` and calls `default` / returns `null` |
 | **Default stdout (without `--stdout-format json`)** | Top-level `null` prints nothing; other non-strings print as 2-space pretty JSON | Top-level `null` prints `null`; other non-strings print via `console.log` (`util.inspect`, unquoted keys). Use `--stdout-format json` for byte-identical output. |
 | **`http:` TLS trust store & `User-Agent`** | Uses bundled `webpki-roots` only (private CAs via `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` are not trusted); default `User-Agent: flownet/<cli version> (rust)` unless overridden; requires Rust `1.88+` | Uses system / Bun trust store (honors `NODE_EXTRA_CA_CERTS`); default `User-Agent: Bun/<version>` |
-| **`shell:` `each::` scoping, timeout cleanup & Windows builtins** | See `reference/rust.md` (*`shell:` in a Rust flow* → *Differences from Bun*). | `@fnet/shell-flow` (Design I / `#531`) uses the same **seconds** convention on `steps:`/`parallel:`/`fork:`, cancels the active `Scope` in one tree and one grace, and aborts `http::`/`prompt::`/`retry:`. |
+| **`shell:` Step 5b builtins** | Step 5b builtin processors are refused at build time; core orchestration (`each::`, `sleep:`, `echo:`, Windows `useScript: true`) matches `@fnet/shell-flow` 0.8.0 (`reference/rust.md`). | Supports all Step 5b builtin processors in `@fnet/shell-flow`. |
 
 ## Related
 

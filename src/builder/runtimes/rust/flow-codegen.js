@@ -336,7 +336,7 @@ const ALLOWED_SHELL_TOP_KEYS = new Set([
 
 const ALLOWED_SHELL_CMD_KEYS = new Set([
   'command', 'steps', 'parallel', 'fork', 'useScript', 'sleep', 'echo', 'exit',
-  'when', 'retry', 'env', 'wdir', 'cwd', 'onError', 'timeout', 'captureName',
+  'when', 'retry', 'env', 'wdir', 'cwd', 'onError', 'timeout', 'captureName', 'context',
 ]);
 
 const SHELL_ACTION_KEYS = new Set([

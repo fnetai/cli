@@ -77,6 +77,9 @@ fn handle_shell_error(
     if err.err.name.as_deref() == Some("InputError") {
         return Err(err);
     }
+    if err.err.name.as_deref() == Some("StepFormError") {
+        eprintln!("{}", err.err.message);
+    }
     state.record_error(err.to_error_entry(on_error));
     if on_error == "throw" {
         return Err(err);

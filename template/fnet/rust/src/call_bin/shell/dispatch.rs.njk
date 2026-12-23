@@ -108,6 +108,11 @@ fn child_scope_from_obj(
     obj: &Map<String, Value>,
 ) -> Result<ShellExecScope, ShellRunErr> {
     let mut next = base.clone();
+    if let Some(Value::Object(ctx_map)) = obj.get("context") {
+        for (k, v) in ctx_map {
+            next.loop_ctx.insert(k.clone(), v.clone());
+        }
+    }
     if let Some(oe) = obj.get("onError").and_then(|v| v.as_str()) {
         next.on_error = oe.to_string();
     }
