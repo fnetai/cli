@@ -563,7 +563,7 @@ ${echoCmd}            - steps:
         result: env_res
     - top_timeout:
         shell:
-          timeout: 250
+          timeout: "250ms"
           onError: continue
           commands:
             - ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
@@ -586,8 +586,8 @@ ${echoCmd}            - steps:
     }
     expect(JSON.parse(edgeRes.stdout)).toEqual({
       env_val: '|from-root|cmd',
-      to_code: 'TIMEOUT',
-      to_msg: 'Shell command timed out after 250ms',
+      to_code: 124,
+      to_msg: 'Command timed out after 250ms',
     });
 
     // 4. when: {exists} against process cwd vs wdir + 5. Template edges ({{who.0}}, {{ }}, {{}}) twin vs Bun

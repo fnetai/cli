@@ -174,15 +174,12 @@ async function main() {
       const bunCache = path.join(tmpRoot, `cache-${cli.version}`);
       const env = reg.envFor(process.env, fakeHome, bunCache);
 
-      for (const variant of ['shell-alone', 'shell-with-page', 'shell-and-pipeline']) {
+      for (const variant of ['shell-implicit-app', 'shell-and-pipeline']) {
         const label = `${cli.version}+sf0.8.0/${variant}`;
         try {
           const projDir = path.join(tmpRoot, `${cli.version}-${variant}`);
-          const logFile = path.join(projDir, 'run.log');
-          const readyFile = path.join(projDir, 'ready');
-          const extraFnet = variant === 'shell-with-page' ? '  app:\n    enabled: true\n' : '';
           const pipeStep = variant === 'shell-and-pipeline'
-            ? `    - p:\n        pipeline: ${JSON.stringify(process.execPath)}\n        args: ["-e", "console.log('pipe-ok')"]\n`
+            ? `    - p:\n        pipeline: ${JSON.stringify(process.execPath)}\n        args: ["-e", "console.log(JSON.stringify({ ok: true }))"]\n`
             : '';
           const flowsYaml = `main:
   steps:
@@ -199,7 +196,7 @@ ${pipeStep}    - done:
             projDir,
             name: `mix-${cli.version.replace(/\./g, '')}-${variant}`,
             flowsYaml,
-            extraFnet,
+            extraFnet: '',
             env,
             preloadPath: reg.preloadPath,
           });
@@ -207,6 +204,9 @@ ${pipeStep}    - done:
             expectedShellFlow: reg.shellFlowVersion,
             expectedEndTree: reg.endTreeVersion,
           });
+          if (variant === 'shell-implicit-app' && fs.existsSync(path.join(built.ws, 'dist', 'app'))) {
+            throw new Error(`shell-implicit-app unexpectedly built dist/app`);
+          }
 
           const normal = spawnSync(process.execPath, [built.entry], { encoding: 'utf8', env, timeout: 15_000 });
           if (normal.status !== 0) throw new Error(`normal run failed (${normal.status}): ${normal.stderr}`);
@@ -226,14 +226,14 @@ ${pipeStep}    - done:
           const toLog = path.join(toDir, 'to.log');
           const toReady = path.join(toDir, 'ready');
           const toPipeStep = variant === 'shell-and-pipeline'
-            ? `    - p:\n        pipeline: ${JSON.stringify(process.execPath)}\n        args: ["-e", "console.log('pipe-to-ok')"]\n`
+            ? `    - p:\n        pipeline: ${JSON.stringify(process.execPath)}\n        args: ["-e", "console.log(JSON.stringify({ ok: true }))"]\n`
             : '';
           const toBuilt = buildFlow({
             cliEntry: cli.fnet,
             projDir: toDir,
             name: `mix-to-${cli.version.replace(/\./g, '')}-${variant}`,
             flowsYaml: `main:\n  steps:\n    - s:\n        shell:\n          onError: stop\n          commands:\n            - timeout: 0.4\n              steps:\n                - ${JSON.stringify(`${process.execPath} ${worker} to ${toLog} ${toReady} ${toMarker}`)}\n${toPipeStep}`,
-            extraFnet,
+            extraFnet: '',
             env: toEnv,
             preloadPath: reg.preloadPath,
           });
@@ -301,7 +301,7 @@ process.exit(res.status ?? 1);
             projDir: ccDir,
             name: `mix-cc-${cli.version.replace(/\./g, '')}-${variant}`,
             flowsYaml: ccFlowsYaml,
-            extraFnet,
+            extraFnet: '',
             env: ccEnv,
             preloadPath: reg.preloadPath,
           });
@@ -336,10 +336,43 @@ process.exit(res.status ?? 1);
             cleanupMarkerProcesses(ccMarker);
           }
 
-          record(label, true, 'build+normal+timeout(124,CLEAN)+ctrlc(130,CLEAN)+0-leftovers ok');
+          record(label, true, variant === 'shell-implicit-app' ? 'build(no-page)+normal+timeout(124,CLEAN)+ctrlc(130,CLEAN)+0-leftovers ok' : 'build+normal+timeout(124,CLEAN)+ctrlc(130,CLEAN)+0-leftovers ok');
         } catch (err) {
           record(label, false, err.message);
         }
+      }
+
+      // Explicit app: enabled: true must fail with "Node.js builtin" on BOTH local 0.8.0 and published 0.7.0.
+      const pageLabel = `${cli.version}/shell-with-explicit-app`;
+      try {
+        const tryExplicitApp = (sub, runEnv, preload, expectedSf) => {
+          const dir = path.join(tmpRoot, `${cli.version}-explicit-app-${sub}`);
+          fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+          fs.writeFileSync(
+            path.join(dir, 'fnet.yml'),
+            `name: mix-page-${cli.version.replace(/\./g, '')}-${sub}\nfeatures:\n  runtime:\n    type: bun\n  cli:\n    enabled: true\n  app:\n    enabled: true\n`,
+            'utf8'
+          );
+          fs.writeFileSync(
+            path.join(dir, 'fnet', 'flows.yaml'),
+            `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${JSON.stringify(`${process.execPath} -e "console.log('shell-ok')"`)} \n    - done:\n        return: ok\n`,
+            'utf8'
+          );
+          const argv = preload ? ['--preload', preload, cli.fnet, 'build'] : [cli.fnet, 'build'];
+          const res = spawnSync(process.execPath, argv, { cwd: dir, encoding: 'utf8', env: runEnv, timeout: 180_000 });
+          const out = `${res.stdout}\n${res.stderr}`;
+          const ws = path.join(dir, '.workspace');
+          assertInstalledVersions(ws, { expectedShellFlow: expectedSf });
+          return { status: res.status, hasBuiltinMsg: out.includes('Node.js builtin'), out };
+        };
+        const pubEnv = { ...process.env, HOME: path.join(tmpRoot, `pub-home-${cli.version}`), BUN_INSTALL_CACHE_DIR: path.join(tmpRoot, `pub-cache-${cli.version}`) };
+        fs.mkdirSync(pubEnv.HOME, { recursive: true });
+        const localRes = tryExplicitApp('local080', env, reg.preloadPath, reg.shellFlowVersion);
+        const pubRes = tryExplicitApp('pub070', pubEnv, null, '0.7.0');
+        const ok = localRes.status !== 0 && localRes.hasBuiltinMsg && pubRes.status !== 0 && pubRes.hasBuiltinMsg;
+        record(pageLabel, ok, `local(0.8.0) status=${localRes.status} builtinMsg=${localRes.hasBuiltinMsg}; published(0.7.0) status=${pubRes.status} builtinMsg=${pubRes.hasBuiltinMsg}`);
+      } catch (err) {
+        record(pageLabel, false, err.message);
       }
     }
 
