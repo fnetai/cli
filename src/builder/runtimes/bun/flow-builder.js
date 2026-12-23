@@ -222,7 +222,7 @@ class Builder {
     prepareWorkspace(projectDir, {
       keep: ['.cache', 'node_modules', '.conda', 'target', '.bin', '.dev'],
       marker: {
-        name: 'bun',
+        name: this.#context.workspaceName,
         kind: 'fnet',
         runtime: 'bun',
         projectRoot: this.#context.project.projectDir,

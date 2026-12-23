@@ -164,9 +164,9 @@ export async function startLocalRegistry({
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-local-reg-'));
   const resolvePkgDir = (rootDir) => {
     for (const rel of [
-      path.join('.workspace', 'package.json'),
       path.join('.workspace', 'bun', 'package.json'),
       path.join('.workspace', 'rust', 'package.json'),
+      path.join('.workspace', 'package.json'),
     ]) {
       if (fs.existsSync(path.join(rootDir, rel))) {
         return path.dirname(path.join(rootDir, rel));
@@ -176,6 +176,8 @@ export async function startLocalRegistry({
   };
   const etWs = resolvePkgDir(endTreeDir);
   const sfWs = resolvePkgDir(shellFlowDir);
+  console.error(`[local-registry] packed @fnet/end-tree@${endTreeVersion} from ${etWs}`);
+  console.error(`[local-registry] packed @fnet/shell-flow@${shellFlowVersion} from ${sfWs}`);
 
   const etPack = packWorkspace(etWs, path.join(tmpDir, `end-tree-${endTreeVersion}.tgz`), {
     name: '@fnet/end-tree',
@@ -319,6 +321,7 @@ globalThis.fetch = (input, init) => {
     preloadPath,
     endTreeVersion,
     shellFlowVersion,
+    packedFrom: { endTree: etWs, shellFlow: sfWs },
     configureHome(fakeHome) {
       fs.mkdirSync(fakeHome, { recursive: true });
       fs.writeFileSync(path.join(fakeHome, '.npmrc'), `registry=${serverUrl}/\n`, 'utf8');

@@ -383,7 +383,7 @@ class RustFlowBuilder {
     prepareWorkspace(projectDir, {
       keep: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
       marker: {
-        name: 'rust',
+        name: this.#context.workspaceName,
         kind: 'fnet',
         runtime: 'rust',
         projectRoot: this.#context.project.projectDir,

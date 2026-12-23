@@ -125,7 +125,7 @@ export function evaluateCopyTargetCapabilities({ runtime, kind, targets, warn = 
         enforceCapability(cap, {
           runtime,
           kind,
-          vars: { option: cap.option, target: JSON.stringify(target.src) },
+          vars: { option: cap.option, target: JSON.stringify(target.writtenSrc ?? target.src) },
           warn,
         });
       }

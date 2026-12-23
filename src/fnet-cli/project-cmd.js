@@ -19,6 +19,11 @@ const command = {
         default: false,
         alias: '-u',
         describe: 'Update project files'
+      })
+      .option('workspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
       });
   },
   handler: async (argv) => {
@@ -46,7 +51,9 @@ const command = {
           ignore: ['src/**']
         });
 
-        const shellResult = await runSelf(['build'], { cwd: outDir, stdio: 'stream' });
+        const buildArgs = ['build'];
+        if (argv.workspace !== undefined) buildArgs.push('--workspace', String(argv.workspace));
+        const shellResult = await runSelf(buildArgs, { cwd: outDir, stdio: 'stream' });
         if (shellResult.code !== 0) throw new Error('Failed to build project.');
 
         console.log('Updating project succeeded!');

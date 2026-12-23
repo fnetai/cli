@@ -24,6 +24,9 @@
  *   --no-fail-on-diff  Report diffs and base expectation failures without exiting non-zero
  *                      (head expectation failures still fail). Omits the ZERO_DIFF line when
  *                      diffs exist so preflight can flag the compare as differing.
+ *   --expect-depth     Verify line-by-line that every changed file differs ONLY by one extra
+ *                      workspace depth level (`../` -> `../../`, `..` -> `../..`,
+ *                      `.workspace` -> `.workspace/<runtime>`, or minified/map `debugId`).
  *   --write-diff <f>   Optional file path to write the full ungrouped diff list when diffs exist
  *                      (defaults to a temp file path printed on stdout).
  *   --concurrency <n>  Parallel build workers (default: 8)
@@ -56,6 +59,7 @@ function parseArgs(argv) {
     baseDir: '',
     coverage: false,
     codeOnly: false,
+    expectDepth: false,
     noFailOnDiff: false,
     writeDiff: '',
     concurrency: 8,
@@ -69,6 +73,7 @@ function parseArgs(argv) {
     else if (a === '--base-dir' && argv[i + 1]) opts.baseDir = path.resolve(argv[++i]);
     else if (a === '--coverage') opts.coverage = true;
     else if (a === '--code-only') opts.codeOnly = true;
+    else if (a === '--expect-depth') opts.expectDepth = true;
     else if (a === '--no-fail-on-diff') opts.noFailOnDiff = true;
     else if (a === '--write-diff' && argv[i + 1]) opts.writeDiff = path.resolve(argv[++i]);
     else if (a === '--concurrency' && argv[i + 1]) opts.concurrency = Math.max(1, Number(argv[++i]) || 8);
@@ -120,7 +125,7 @@ function hashJsCodeOnly(buf, ext) {
   }
 }
 
-function snapshotDir(dir, { includeOut = false, normalizeUuid = false, codeOnly = false } = {}) {
+function snapshotDir(dir, { includeOut = false, normalizeUuid = false, codeOnly = false, keepText = false } = {}) {
   const files = {};
   if (!fs.existsSync(dir)) return files;
   const skipDirs = new Set(BASE_SKIP_DIRS);
@@ -140,6 +145,9 @@ function snapshotDir(dir, { includeOut = false, normalizeUuid = false, codeOnly 
         }
         const rawSha = sha256(buf);
         const rec = { bytes: buf.length, sha256: rawSha };
+        if (keepText && !buf.includes(0)) {
+          rec.text = buf.toString('utf8');
+        }
         if (codeOnly) {
           const ext = path.extname(full).toLowerCase();
           if (JS_EXTS.has(ext)) {
@@ -2110,7 +2118,7 @@ function assertExpectations(fixture, result, files, outDir) {
   return errs;
 }
 
-async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, covDir = '', codeOnly = false }) {
+async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, covDir = '', codeOnly = false, keepText = false }) {
   const fnodeCli = path.join(cliRoot, 'src', 'fnode-cli', 'index.js');
   const fnetCli = path.join(cliRoot, 'src', 'fnet-cli', 'index.js');
   fs.mkdirSync(workDir, { recursive: true });
@@ -2162,6 +2170,7 @@ async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, cov
       includeOut: fixture.includeOut,
       normalizeUuid: fixture.normalizeUuid,
       codeOnly,
+      keepText,
     });
     const replacers = [
       [projDir, '<PROJ>'],
@@ -2275,6 +2284,127 @@ function formatGroupedDiffs(entries) {
   return sorted.map(
     (g) => `  ${g.fixtures.size}x  ${g.kind} ${g.rel}${g.delta ? ` ${g.delta}` : ''}  (e.g. ${g.example})`
   );
+}
+
+/**
+ * Check whether `headLine` equals `baseLine` modulo strictly allowed nested-workspace shifts:
+ * - inserting exactly ONE `../` into an existing `../` or `..` path run
+ * - expanding `.workspace` to `.workspace/<runtime>` (bun or rust)
+ * - regenerated `debugId` UUID in minified bundles / source maps
+ */
+function isDepthOnlyLinePair(baseLine, headLine) {
+  if (baseLine === headLine) return true;
+  const normDebug = (s) => s
+    .replace(/"debugId"\s*:\s*"[0-9a-fA-F-]{8,}"/g, '"debugId":"<DEBUG_ID>"')
+    .replace(/\/\/#\s*debugId=[0-9a-fA-F-]{8,}/g, '//# debugId=<DEBUG_ID>');
+  const a = normDebug(baseLine);
+  const b = normDebug(headLine);
+  if (a === b) return true;
+
+  // Walk both strings together, allowing at most one depth insertion per `../` run in `b`.
+  let i = 0;
+  let j = 0;
+  let insertedInRun = false;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      if (a[i] !== '.' && a[i] !== '/') insertedInRun = false;
+      i++;
+      j++;
+      continue;
+    }
+    // Allowed: `.workspace` -> `.workspace/bun` or `.workspace/rust`
+    if (a.slice(Math.max(0, i - 10), i) === '.workspace') {
+      const m = /^\/(?:bun|rust)(?=$|\/|["'`\s,);\]}])/.exec(b.slice(j));
+      if (m) {
+        j += m[0].length;
+        continue;
+      }
+    }
+    if (a.slice(Math.max(0, i - 11), i) === '.workspace/') {
+      const m = /^(?:bun|rust)\//.exec(b.slice(j));
+      if (m) {
+        j += m[0].length;
+        continue;
+      }
+    }
+    if (!insertedInRun) {
+      // Case 1: `base` matched preceding `../` and `head` has one extra `../` right after.
+      if (i >= 3 && a.slice(i - 3, i) === '../' && b.startsWith('../', j)) {
+        insertedInRun = true;
+        j += 3;
+        continue;
+      }
+      // Case 2: `base` has `..` and `head` has `../..` (first `..` matched before diverging at end vs `/..`).
+      if (i >= 2 && a.slice(i - 2, i) === '..' && b.startsWith('/..', j) && (a[i] === undefined || /["'`\s,);\]}]/.test(a[i]))) {
+        insertedInRun = true;
+        j += 3;
+        continue;
+      }
+      // Case 3: `head` inserts `../` immediately before `..` at the start of a run.
+      if (b.startsWith('../', j) && (b.startsWith('../../', j) || b.startsWith('../..', j))) {
+        insertedInRun = true;
+        j += 3;
+        continue;
+      }
+    }
+    return false;
+  }
+  return i === a.length && j === b.length;
+}
+
+function checkDepthOnly(baseResults, headResults) {
+  const bMap = new Map(baseResults.map((f) => [f.id, f]));
+  const hMap = new Map(headResults.map((f) => [f.id, f]));
+  const unexpected = [];
+  const uniquePairs = new Set();
+  let changedFiles = 0;
+
+  for (const [id, bf] of bMap) {
+    if (!hMap.has(id)) {
+      unexpected.push(`${id}: MISSING fixture`);
+      continue;
+    }
+    const hf = hMap.get(id);
+    if (bf.exitCode !== hf.exitCode) {
+      unexpected.push(`${id}: exitCode ${bf.exitCode} -> ${hf.exitCode}`);
+    }
+    const allPaths = new Set([...Object.keys(bf.files), ...Object.keys(hf.files)]);
+    for (const rel of [...allPaths].sort()) {
+      const bFile = bf.files[rel];
+      const hFile = hf.files[rel];
+      if (!bFile) {
+        unexpected.push(`${id}: ADDED ${rel}`);
+        continue;
+      }
+      if (!hFile) {
+        unexpected.push(`${id}: REMOVED ${rel}`);
+        continue;
+      }
+      if (bFile.bytes === hFile.bytes && bFile.sha256 === hFile.sha256) continue;
+      changedFiles++;
+      if (typeof bFile.text !== 'string' || typeof hFile.text !== 'string') {
+        unexpected.push(`${id}: BINARY diff in ${rel} (${bFile.bytes}B -> ${hFile.bytes}B)`);
+        continue;
+      }
+      const bLines = bFile.text.split('\n');
+      const hLines = hFile.text.split('\n');
+      if (bLines.length !== hLines.length) {
+        unexpected.push(`${id}: ${rel} line count changed (${bLines.length} -> ${hLines.length})`);
+        continue;
+      }
+      for (let ln = 0; ln < bLines.length; ln++) {
+        if (bLines[ln] === hLines[ln]) continue;
+        uniquePairs.add(`${bLines[ln]}\0${hLines[ln]}`);
+        if (!isDepthOnlyLinePair(bLines[ln], hLines[ln])) {
+          unexpected.push(`${id}: ${rel}:${ln + 1}: ${JSON.stringify(bLines[ln])} -> ${JSON.stringify(hLines[ln])}`);
+        }
+      }
+    }
+  }
+  for (const id of hMap.keys()) {
+    if (!bMap.has(id)) unexpected.push(`${id}: NEW fixture`);
+  }
+  return { changedFiles, uniquePairs: uniquePairs.size, unexpected };
 }
 
 function writeFullDiffFile(sections, writeDiffPath) {
@@ -2539,6 +2669,7 @@ async function main() {
           workDir: path.join(tmpRoot, 'base-work'),
           concurrency: Math.max(1, Math.floor(opts.concurrency / 2)),
           codeOnly: opts.codeOnly,
+          keepText: opts.expectDepth,
         }),
         runSuiteAgainstCli({
           cliRoot: ROOT,
@@ -2546,6 +2677,7 @@ async function main() {
           workDir: path.join(tmpRoot, 'head-work'),
           concurrency: Math.max(1, Math.ceil(opts.concurrency / 2)),
           codeOnly: opts.codeOnly,
+          keepText: opts.expectDepth,
         }),
       ]);
 
@@ -2554,7 +2686,20 @@ async function main() {
       if (reportExpectationErrors('head', headRun.results)) failed = true;
 
       const totalFiles = headRun.results.reduce((s, f) => s + Object.keys(f.files).length, 0);
-      if (opts.codeOnly) {
+      if (opts.expectDepth) {
+        const depth = checkDepthOnly(baseRun.results, headRun.results);
+        console.log(`Fixtures: ${headRun.results.length}, Files: ${totalFiles}`);
+        if (depth.unexpected.length > 0) {
+          console.error(`DEPTH_ONLY FAIL: ${depth.unexpected.length} non-depth diff(s) across ${depth.changedFiles} changed file(s):`);
+          for (const line of depth.unexpected.slice(0, 40)) console.error(`  ${line}`);
+          if (depth.unexpected.length > 40) console.error(`  ... (${depth.unexpected.length - 40} more)`);
+          const diffFile = writeFullDiffFile([{ label: 'DEPTH_UNEXPECTED', diffs: depth.unexpected }], opts.writeDiff);
+          if (diffFile) console.log(`Full unexpected diff list: ${diffFile}`);
+          if (!opts.noFailOnDiff) failed = true;
+        } else {
+          console.log(`DEPTH_ONLY_OK: ${depth.changedFiles} changed files (${depth.uniquePairs} unique line pairs), 0 unexpected file diffs.`);
+        }
+      } else if (opts.codeOnly) {
         const byteCmp = compareSuites(baseRun.results, headRun.results, { codeOnly: false });
         const codeCmp = compareSuites(baseRun.results, headRun.results, { codeOnly: true });
         const countUnparsed = (results) =>

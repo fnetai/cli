@@ -7,6 +7,7 @@ import {
   WORKSPACE,
   WORKSPACE_MARKER,
   WORKSPACE_MARKER_VERSION,
+  listWorkspaces,
   prepareWorkspace,
   projectRootOf,
   readWorkspaceMarker,
@@ -771,4 +772,167 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       expect(binArchiveFiles.some((f) => f.includes(WORKSPACE_MARKER))).toBe(false);
     });
   }, 180_000);
+
+  test('named workspaces (--workspace, features.workspace per-tag), symlinked child refusal, listWorkspaces, not-built-yet errors, and in-workspace marker dispatch', () => {
+    withTempDir('fnet-3c2-named-', (root) => {
+      // 1. features.workspace default + per-tag + --workspace override + listWorkspaces
+      const proj = path.join(root, 'named');
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), NODE_JS, 'utf8');
+      fs.writeFileSync(path.join(proj, 'src', 'index.rs'), NODE_RS, 'utf8');
+      fs.writeFileSync(
+        path.join(proj, 'fnode.yml'),
+        [
+          'name: named-demo',
+          'features:',
+          '  runtime:',
+          '    type: bun',
+          '  workspace: bun-main',
+          '  app: false',
+          '  cli: true',
+          't::rust::features:',
+          '  runtime:',
+          '    type: rust',
+          '  workspace: rust-a',
+          't::rust-b::features:',
+          '  runtime:',
+          '    type: rust',
+          '  workspace: rust-b',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], proj).status).toBe(0);
+      expect(readWorkspaceMarker(path.join(proj, WORKSPACE, 'bun-main')).marker).toMatchObject({ name: 'bun-main', runtime: 'bun' });
+
+      // Invalid --workspace names fail loudly
+      for (const bad of ['Bad', 'con', 'a/b', 'a.']) {
+        const rBad = runCli(FNODE_CLI, ['build', '--mode', 'file', '--workspace', bad], proj);
+        expect(rBad.status).not.toBe(0);
+        expect(rBad.stderr + rBad.stdout).toMatch(/Invalid --workspace/);
+      }
+
+      // Two named Rust workspaces coexist without touching each other
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'rust'], proj).status).toBe(0);
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'rust', '--ftag', 'rust-b'], proj).status).toBe(0);
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--workspace', 'custom-bun'], proj).status).toBe(0);
+      expect(listWorkspaces(proj).map((w) => `${w.name}:${w.runtime}`)).toEqual([
+        'bun-main:bun',
+        'custom-bun:bun',
+        'rust-a:rust',
+        'rust-b:rust',
+      ]);
+
+      // Symlinked .workspace/<name> is refused on build and invalid in readWorkspaceMarker
+      if (process.platform !== 'win32') {
+        const extTarget = path.join(root, 'ext-ws');
+        fs.mkdirSync(extTarget, { recursive: true });
+        const symChild = path.join(proj, WORKSPACE, 'sym-child');
+        fs.symlinkSync(extTarget, symChild);
+        expect(readWorkspaceMarker(symChild).status).toBe('invalid');
+        expect(readWorkspaceMarker(symChild).reason).toContain('must not be a symlink');
+        const rSym = runCli(FNODE_CLI, ['build', '--mode', 'file', '--workspace', 'sym-child'], proj);
+        expect(rSym.status).not.toBe(0);
+        expect(rSym.stderr + rSym.stdout).toContain('Refusing to use symlinked workspace folder');
+        fs.unlinkSync(symChild);
+      }
+
+      // Not built yet errors name the missing workspace and list existing workspaces
+      for (const cmdArgs of [
+        ['cli', '--workspace', 'missing-ws'],
+        ['bun', '--workspace', 'missing-ws', '-e', '1'],
+        ['cargo', '--workspace', 'missing-ws', '--version'],
+        ['cli:compile', '--workspace', 'missing-ws'],
+        ['cli:install', '--workspace', 'missing-ws'],
+        ['install', '--workspace', 'missing-ws', '--yes'],
+      ]) {
+        const rMiss = runCli(FNODE_CLI, cmdArgs, proj);
+        expect(rMiss.status).not.toBe(0);
+        const msg = rMiss.stderr + rMiss.stdout;
+        expect(msg).toContain('Workspace "missing-ws"');
+        expect(msg).toContain('is not built yet');
+        expect(msg).toContain('Existing workspaces:');
+        expect(msg).toContain('rust-a (rust)');
+      }
+
+      // Standing inside .workspace/rust-a without flags:
+      const rustADir = path.join(proj, WORKSPACE, 'rust-a');
+      // (a) Non-build command runs THAT workspace (rust-a, never bun-main!)
+      const rPwd = runCli(FNODE_CLI, ['bun', '-e', 'console.log(process.cwd())'], rustADir);
+      expect(rPwd.status).toBe(0);
+      expect(fs.realpathSync(rPwd.stdout.trim())).toBe(fs.realpathSync(rustADir));
+
+      // (b) Build command without flags STOPS because default project builds bun-main (bun)
+      const rBareBuild = runCli(FNODE_CLI, ['build', '--mode', 'file'], rustADir);
+      expect(rBareBuild.status).not.toBe(0);
+      const bareMsg = rBareBuild.stderr + rBareBuild.stdout;
+      expect(bareMsg).toContain('Inside workspace "rust-a" (rust)');
+      expect(bareMsg).toContain('bun-main');
+      expect(bareMsg).toContain('fnode build --ftag rust --workspace rust-a');
+
+      // (c) Build command with explicit --ftag rust succeeds inside .workspace/rust-a
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'rust'], rustADir).status).toBe(0);
+
+      // (d) Flow play --no-build with unbuilt --workspace stops with not-built-yet
+      const flowProj = path.join(root, 'flow-miss');
+      fs.mkdirSync(path.join(flowProj, 'fnet'), { recursive: true });
+      fs.writeFileSync(path.join(flowProj, 'fnet.yml'), 'name: flow-miss\nfeatures:\n  runtime:\n    type: bun\n', 'utf8');
+      fs.writeFileSync(path.join(flowProj, 'fnet', 'flows.yaml'), SIMPLE_FLOW, 'utf8');
+      const rPlay = runCli(FNET_CLI, ['play', '--no-build', '--workspace', 'nope'], flowProj);
+      expect(rPlay.status).not.toBe(0);
+      expect(rPlay.stderr + rPlay.stdout).toContain('Workspace "nope" (bun) is not built yet');
+    });
+  }, 120_000);
+
+  test('in-workspace fnode cli runs the Rust workspace program, not Bun, when inside .workspace/rust', () => {
+    withTempDir('fnet-3c2-dual-cli-', (root) => {
+      const proj = path.join(root, 'dual-cli');
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), 'export default async () => ({ from: "bun" });\n', 'utf8');
+      fs.writeFileSync(
+        path.join(proj, 'src', 'index.rs'),
+        'use serde::{Deserialize, Serialize};\n#[derive(Deserialize)] pub struct Input {}\n#[derive(Serialize)] pub struct Output { pub from: String }\npub fn default(_: Input) -> Result<Output, Box<dyn std::error::Error>> { Ok(Output { from: "rust".into() }) }\n',
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(proj, 'fnode.yml'),
+        'name: dual-cli\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\nt::rust::features:\n  runtime:\n    type: rust\n  app: false\n  cli: true\n',
+        'utf8'
+      );
+
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file'], proj).status).toBe(0);
+      expect(runCli(FNODE_CLI, ['build', '--mode', 'file', '--ftag', 'rust'], proj).status).toBe(0);
+
+      const rustWs = path.join(proj, WORKSPACE, 'rust');
+      const rWhich = runCli(FNODE_CLI, ['bun', '-e', 'const p = require("./package.json"); console.log(p.flownet.runtime + ":" + p.scripts.cli)'], rustWs);
+      expect(rWhich.status).toBe(0);
+      expect(rWhich.stdout.trim()).toBe(`rust:./.bin/dual-cli${process.platform === 'win32' ? '.exe' : ''}`);
+    });
+  }, 60_000);
+
+  test('local-registry.mjs prefers nested .workspace/bun over stale flat .workspace and prints packed paths', async () => {
+    const { startLocalRegistry } = await import('../scripts/process-corpus/local-registry.mjs');
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-reg-pref-')));
+    try {
+      const makePkg = (base, nestedVer, flatVer) => {
+        fs.mkdirSync(path.join(base, '.workspace', 'bun'), { recursive: true });
+        fs.writeFileSync(path.join(base, '.workspace', 'package.json'), JSON.stringify({ name: 'x', version: flatVer }), 'utf8');
+        fs.writeFileSync(path.join(base, '.workspace', 'bun', 'package.json'), JSON.stringify({ name: 'x', version: nestedVer }), 'utf8');
+      };
+      const et = path.join(root, 'et');
+      const sf = path.join(root, 'sf');
+      makePkg(et, '0.3.0', '0.1.0');
+      makePkg(sf, '0.8.0', '0.1.0');
+      const reg = await startLocalRegistry({ endTreeDir: et, shellFlowDir: sf });
+      try {
+        expect(reg.packedFrom.endTree).toBe(path.join(et, '.workspace', 'bun'));
+        expect(reg.packedFrom.shellFlow).toBe(path.join(sf, '.workspace', 'bun'));
+      } finally {
+        await reg.close();
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

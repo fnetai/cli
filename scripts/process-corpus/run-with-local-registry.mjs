@@ -100,7 +100,11 @@ syncBuiltinESMExports();
     'utf8'
   );
 
-  console.log(`Local registry active at ${reg.url} (@fnet/end-tree@${reg.endTreeVersion}, @fnet/shell-flow@${reg.shellFlowVersion})`);
+  console.log(
+    `Local registry active at ${reg.url} ` +
+    `(@fnet/end-tree@${reg.endTreeVersion} from ${reg.packedFrom.endTree}, ` +
+    `@fnet/shell-flow@${reg.shellFlowVersion} from ${reg.packedFrom.shellFlow})`
+  );
   try {
     const exitCode = await new Promise((resolve) => {
       const child = spawn(process.execPath, ['test', '--preload', wrapperPreload, ...testArgs], {

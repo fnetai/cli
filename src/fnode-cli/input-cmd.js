@@ -18,6 +18,11 @@ const command = {
         type: 'string',
         demandOption: false,
         describe: 'Input name'
+      })
+      .option('workspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
       });
   },
   handler: async (argv) => {

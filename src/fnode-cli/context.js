@@ -9,7 +9,7 @@ import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
 import { findProjectReadme } from '../utils/readme-file.js';
 import { loadTargets } from '../utils/project-targets.js';
-import { workspaceOf, resolveWorkspaceFromCwd } from '../utils/workspace.js';
+import { resolveWorkspaceContext, resolveWorkspaceFromCwd } from '../utils/workspace.js';
 import RuntimeFactory from '../builder/runtime-factory.js';
 
 /**
@@ -18,18 +18,26 @@ import RuntimeFactory from '../builder/runtime-factory.js';
  * @param {Object} argv - Command line arguments
  * @returns {Promise<Object>} Context object
  */
-export async function createContext(argv, { allowEntry = false } = {}) {
+export async function createContext(argv, { allowEntry = false, build = false } = {}) {
   const tags = withSystemTags(argv.ftag);
   try {
-    const project = await loadProject({ tags, allowEntry, entryPath: allowEntry ? argv.entry : undefined });
-    const runtime = project.runtime.type;
+    const { project, fromWs } = await loadProject({ tags, allowEntry, entryPath: allowEntry ? argv.entry : undefined });
+    const { workspaceName, runtime, workspaceDir } = resolveWorkspaceContext({
+      argv,
+      project,
+      fromWs,
+      kind: 'fnode',
+      build,
+    });
+    project.runtime.type = runtime;
+    project.runtime.template = runtime;
     const templateDir = resolveTemplatePath(`./template/fnode/${runtime}`);
-    const workspaceDir = workspaceOf(project.projectDir, runtime);
     return {
       buildId: argv.buildId,
       mode: argv.mode,
       protocol: argv.protocol || 'src:',
       kind: 'node',
+      workspaceName,
       templateDir,
       templateDirs: [templateDir],
       runtimeTemplateDir: templateDir,
@@ -49,7 +57,7 @@ export async function createContext(argv, { allowEntry = false } = {}) {
       bpmn: argv.bpmn === true
     };
   } catch (error) {
-    if (error?.isEntryError || error?.isRuntimeError || error?.isWorkspaceError) {
+    if (build || error?.isEntryError || error?.isRuntimeError || error?.isWorkspaceError) {
       throw error;
     }
     // If project loading fails, return a minimal context
@@ -173,5 +181,5 @@ async function loadProject({ tags, allowEntry = false, entryPath }) {
     };
   }
 
-  return project;
+  return { project, fromWs };
 }

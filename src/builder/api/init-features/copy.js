@@ -1,4 +1,5 @@
 import { evaluateCopyTargetCapabilities } from '../../common/capabilities.js';
+import { WRITTEN_COPY_SRC } from '../../../utils/project-paths.js';
 
 const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -34,10 +35,15 @@ export default function initCopyFeature(apiContext) {
   for (const key of Object.keys(isMap(said) ? said : {})) {
     if (key !== 'targets' && on) console.warn(`Warning: copy: the option "${key}" is not applied by the bun runtime; the targets are copied.`);
   }
+  const rawTargets = on && Array.isArray(said.targets) ? said.targets.filter(whole) : [];
+  const capTargets = rawTargets.map((target, i) => ({
+    ...targets[i],
+    writtenSrc: Object.hasOwn(target, WRITTEN_COPY_SRC) ? target[WRITTEN_COPY_SRC] : target.src,
+  }));
   evaluateCopyTargetCapabilities({
     runtime: 'bun',
     kind: context.kind,
-    targets,
+    targets: capTargets,
     warn: console.warn,
   });
 }

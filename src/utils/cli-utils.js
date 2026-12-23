@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import chalk from './color.js';
 import fnetConfig from '@fnet/config';
 import { runProcess } from './run-process.js';
+import { assertWorkspaceBuilt } from './workspace.js';
 
 /**
  * Runs a program in the place of this one: its terminal, its arguments, and it ends as the program ends.
@@ -73,6 +74,42 @@ export function withoutFtag(args) {
 }
 
 /**
+ * Take the CLI's own `--workspace` out of the arguments a pass-through command forwards.
+ * Only before a `--`: what follows it is the program's, as typed.
+ *
+ * @param {string[]} args - The arguments as typed after the command
+ * @returns {string[]} The arguments without `--workspace <name>` and `--workspace=<name>`
+ */
+export function withoutWorkspace(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') {
+      out.push(...args.slice(i));
+      break;
+    }
+    if (arg === '--workspace') {
+      i++;
+      continue;
+    }
+    if (arg.startsWith('--workspace=')) continue;
+    out.push(arg);
+  }
+  return out;
+}
+
+function assertContextWorkspaceBuilt(context) {
+  if (!context?.project) return;
+  assertWorkspaceBuilt({
+    projectRoot: context.project.projectDir,
+    workspaceDir: context.projectDir,
+    workspaceName: context.workspaceName,
+    runtime: context.project.runtime.type,
+    kind: context.kind === 'flow' ? 'fnet' : 'fnode',
+  });
+}
+
+/**
  * Bind a simple context command to a yargs builder
  *
  * @param {Object} builder - Yargs builder
@@ -90,18 +127,20 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
     `${name || bin} [commands..]`, `${bin} ${preArgs.join(' ')}`,
     (yargs) => {
       return yargs
+        .option('workspace', { type: 'string', nargs: 1, describe: 'Workspace name under .workspace/' })
         .help(false)
         .version(false);
     },
     async (argv) => {
       try {
         const context = await createContext(argv);
+        assertContextWorkspaceBuilt(context);
         const { projectDir } = context;
 
         // The arguments go to the program as they were typed. The program is started without a
         // shell, so an argument with a space needs no quoting: quotes added here would reach
         // the program as part of the value.
-        const rawArgs = withoutFtag(process.argv.slice(3));
+        const rawArgs = withoutWorkspace(withoutFtag(process.argv.slice(3)));
         const forwardedArgs =
           preArgs[preArgs.length - 1] === '--' && rawArgs[0] === '--'
             ? rawArgs.slice(1)
@@ -136,12 +175,14 @@ export function bindWithContextCommand(builder, { name, preArgs = [], createCont
       return yargs
         .positional('config', { type: 'string' })
         .positional('command', { type: 'string' })
+        .option('workspace', { type: 'string', nargs: 1, describe: 'Workspace name under .workspace/' })
         .help(false)
         .version(false);
     },
     async (argv) => {
       try {
         const context = await createContext(argv);
+        if (argv.workspace !== undefined) assertContextWorkspaceBuilt(context);
         const { projectDir } = context;
 
         // config name
@@ -152,7 +193,7 @@ export function bindWithContextCommand(builder, { name, preArgs = [], createCont
         // command name
         const commandName = argv.command;
 
-        const rawArgs = withoutFtag(process.argv.slice(5));
+        const rawArgs = withoutWorkspace(withoutFtag(process.argv.slice(3))).slice(2);
 
         const cwd = fs.existsSync(projectDir) ? projectDir : process.cwd();
         await runInPlace(commandName, [...preArgs, ...rawArgs], { cwd, env, processManager });
@@ -218,15 +259,17 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
     `${name} [commands..]`, `bun ${preArgs.join(' ')}`,
     (yargs) => {
       return yargs
+        .option('workspace', { type: 'string', nargs: 1, describe: 'Workspace name under .workspace/' })
         .help(false)
         .version(false);
     },
     async (argv) => {
       try {
         const context = await createContext(argv);
+        assertContextWorkspaceBuilt(context);
         const { projectDir } = context;
 
-        const rawArgs = withoutFtag(process.argv.slice(3));
+        const rawArgs = withoutWorkspace(withoutFtag(process.argv.slice(3)));
 
         const { readRustWorkspaceMeta, buildRustBinary } = await import('../builder/runtimes/rust/api/run-cargo-build.js');
         const rustMeta = readRustWorkspaceMeta(projectDir);
@@ -324,11 +367,17 @@ export function bindCliInstallCommand(builder, { name = 'cli:install', createCon
         .option('ftag', {
           type: 'array',
           describe: 'Tags for conditional configuration'
+        })
+        .option('workspace', {
+          type: 'string',
+          nargs: 1,
+          describe: 'Workspace name under .workspace/'
         });
     },
     async (argv) => {
       try {
         const context = await createContext(argv);
+        assertContextWorkspaceBuilt(context);
         const { projectDir } = context;
         const { resolveProjectBinName } = await import('./fbin/install-project.js');
         const { checkName, installBinary } = await import('./fbin/install.js');
@@ -399,11 +448,17 @@ export function bindInstallCommand(builder, { name, createContext }) {
         .option('ftag', {
           type: 'array',
           describe: 'Tags for conditional configuration'
+        })
+        .option('workspace', {
+          type: 'string',
+          nargs: 1,
+          describe: 'Workspace name under .workspace/'
         });
     },
     async (argv) => {
       try {
         const context = await createContext(argv);
+        assertContextWorkspaceBuilt(context);
         const { installProject } = await import('./fbin/install-project.js');
         await installProject(context, argv);
       } catch (error) {

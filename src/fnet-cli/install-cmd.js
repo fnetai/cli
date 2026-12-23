@@ -32,6 +32,11 @@ const command = {
         describe: 'Automatically answer yes to all prompts',
         type: 'boolean',
         default: false
+      })
+      .option('workspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
       });
   },
   handler: async (argv) => {

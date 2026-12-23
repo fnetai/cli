@@ -11,6 +11,7 @@ import path from 'node:path';
 import needBun from '../builder/common/need-bun.js';
 import RuntimeFactory from '../builder/runtime-factory.js';
 import { runInPlace } from '../utils/cli-utils.js';
+import { assertWorkspaceBuilt } from '../utils/workspace.js';
 import { getCliProcessManager } from '../utils/run-process.js';
 import { createContext } from './context.js';
 
@@ -29,6 +30,11 @@ const command = {
         type: 'array',
         nargs: 1,
         describe: 'Tags for conditional configuration (one for each --ftag)'
+      })
+      .option('workspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
       })
       .option('flows', {
         type: 'string',
@@ -50,6 +56,14 @@ const command = {
         const builder = await RuntimeFactory.createBuilder(context, { kind: 'fnet' });
         await builder.init();
         await builder.build();
+      } else if (context.project) {
+        assertWorkspaceBuilt({
+          projectRoot: context.project.projectDir,
+          workspaceDir: context.projectDir,
+          workspaceName: context.workspaceName,
+          runtime: context.project.runtime.type,
+          kind: 'fnet',
+        });
       }
 
       const { projectDir } = context;

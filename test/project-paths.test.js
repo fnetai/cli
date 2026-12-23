@@ -31,7 +31,8 @@ function project(files = {}) {
     fs.writeFileSync(path.join(outer, name), text);
   }
   const projectRoot = path.join(outer, 'project');
-  return { projectRoot, workspaceDir: workspaceUmbrellaOf(projectRoot) };
+  const umbrella = workspaceUmbrellaOf(projectRoot);
+  return { projectRoot, workspaceDir: umbrella, legacyWorkspaceDir: umbrella };
 }
 
 describe('the paths a project file writes (fnetai/cli#484)', () => {
@@ -107,11 +108,43 @@ describe('the paths a project file writes (fnetai/cli#484)', () => {
 
   test('are right for a workspace that lies one folder deeper', () => {
     const { projectRoot, workspaceDir } = project();
-    const deeper = { projectRoot, workspaceDir: path.join(workspaceDir, 'bun') };
+    const deeper = { projectRoot, workspaceDir: path.join(workspaceDir, 'bun'), legacyWorkspaceDir: workspaceDir };
     fs.mkdirSync(deeper.workspaceDir);
     expect(fromWorkspace('assets', deeper)).toEqual({ path: '../../assets' });
     expect(fromWorkspace('../sibling', deeper)).toEqual({ path: '../../../sibling' });
   });
+
+  test('require legacyWorkspaceDir in all three exported functions', () => {
+    const { projectRoot, workspaceDir } = project();
+    expect(() => fromWorkspace('assets', { projectRoot, workspaceDir })).toThrow(/legacyWorkspaceDir/);
+    expect(() => resolveValue('assets', 'src', { projectRoot, workspaceDir })).toThrow(/legacyWorkspaceDir/);
+    expect(() => resolveProjectPaths({}, { projectRoot, workspaceDir, kind: 'fnode' })).toThrow(/legacyWorkspaceDir/);
+    expect(() => fromWorkspace('assets', { projectRoot, workspaceDir, legacyWorkspaceDir: '  ' })).toThrow(/legacyWorkspaceDir/);
+  });
+
+  test('copy: "transform" warning reports the user-written src, not the rewritten workspace path', () => {
+    const { projectRoot, workspaceDir } = project();
+    const bunWs = path.join(workspaceDir, 'bun');
+    fs.mkdirSync(bunWs, { recursive: true });
+    const proj = path.join(projectRoot, 'warn-copy');
+    fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(proj, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(proj, 'assets', 'a.txt'), 'hi', 'utf8');
+    fs.writeFileSync(path.join(proj, 'src', 'index.js'), 'export default async () => 1;\n', 'utf8');
+    fs.writeFileSync(
+      path.join(proj, 'fnode.yml'),
+      'name: warn-copy\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n  copy:\n    options:\n      targets:\n        - src: assets/a.txt\n          dest: dist\n          transform: true\n',
+      'utf8'
+    );
+    const r = spawnSync(process.execPath, [path.join(REPO, 'src', 'fnode-cli', 'index.js'), 'build', '--mode', 'file'], {
+      cwd: proj,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(r.status).toBe(0);
+    expect(r.stderr).toContain('(target "assets/a.txt")');
+    expect(r.stderr).not.toContain('../../assets/a.txt');
+  }, 60_000);
 
   test('a whole document: copy, packages in a folder, crates; everything else is left alone', () => {
     const places = project({ 'crates/one/src/lib.rs': '', 'packages/two/package.json': '{}' });

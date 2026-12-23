@@ -45,7 +45,8 @@ export function migratePaths({ projectDir, kind, dryRun = false }) {
   const document = parseDocument(text, { lineCounter: lines, keepSourceTokens: true });
   if (document.errors.length > 0) return { file: found.path, changed: [], left: [] };
 
-  const places = { projectRoot: projectDir, workspaceDir: workspaceUmbrellaOf(projectDir) };
+  const umbrella = workspaceUmbrellaOf(projectDir);
+  const places = { projectRoot: projectDir, workspaceDir: umbrella, legacyWorkspaceDir: umbrella };
   const edits = [];
   const left = [];
   visit(document, {

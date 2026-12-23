@@ -145,7 +145,7 @@ class BuilderBase {
     prepareWorkspace(projectDir, {
       keep: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
       marker: {
-        name: 'bun',
+        name: this.#context.workspaceName,
         kind: 'fnode',
         runtime: 'bun',
         projectRoot: this.#context.project.projectDir,

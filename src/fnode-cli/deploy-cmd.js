@@ -22,6 +22,11 @@ const command = {
         type: 'array',
         describe: 'Tags for conditional configuration'
       })
+      .option('workspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
+      })
       .option('entry', {
         type: 'string',
         describe: 'Path to entry source file'
@@ -34,7 +39,7 @@ const command = {
   },
   handler: async (argv) => {
     try {
-      const context = await createContext({ ...argv, mode: "all" }, { allowEntry: true });
+      const context = await createContext({ ...argv, mode: "all" }, { allowEntry: true, build: true });
       const builder = await RuntimeFactory.createBuilder(context);
       await builder.init();
       await builder.build();

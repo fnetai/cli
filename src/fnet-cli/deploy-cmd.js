@@ -21,6 +21,11 @@ const command = {
         type: 'array',
         describe: 'Tags for conditional configuration'
       })
+      .option('workspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
+      })
       .option('flows', {
         type: 'string',
         describe: 'Path to flows file'

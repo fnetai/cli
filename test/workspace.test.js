@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { WORKSPACE, projectRootOf, workspaceOf, workspacePaths, workspaceUmbrellaOf } from '../src/utils/workspace.js';
+import { WORKSPACE, projectRootOf, validateWorkspaceName, workspaceOf, workspacePaths, workspaceUmbrellaOf } from '../src/utils/workspace.js';
 
 const REPO = path.resolve(import.meta.dir, '..');
 const ROOT = path.resolve('/tmp/some/project');
@@ -38,6 +38,7 @@ describe('where the workspace of a project is (fnetai/cli#484)', () => {
   // What a pattern cannot see (a computed path) is for own-entries.test.js and the compares.
   const HELP = [
     /describe: 'Write serialisable flow IR to \.workspace\/flow\.ir\.json'/,
+    /describe: 'Workspace name under \.workspace\/'/,
     /`Install the compiled CLI binary from \.workspace\/\.bin\/`/,
     /must stay inside \.workspace\/\.out\/|refuses symlinked \.workspace\/\.out directory/,
     /Do not edit inside \.workspace\//,
@@ -47,7 +48,8 @@ describe('where the workspace of a project is (fnetai/cli#484)', () => {
     const code = text.trim();
     if (/^(\/\/|\*|\/\*|\{#|#)/.test(code)) return false;
     if (rel.startsWith('src/')) {
-      return (/\.workspace\b/.test(code) && !HELP.some((one) => one.test(code)))
+      const noFlagProp = code.replace(/\bargv\.workspace\b/g, 'argv_ws');
+      return (/\.workspace\b/.test(noFlagProp) && !HELP.some((one) => one.test(noFlagProp)))
         || /typesRootDir = ['"`]\.\.['"`]/.test(code)
         || /dirname\((this\.)?#?(context\.projectDir|workspaceDir)\)/.test(code)
         || /(resolve|join)\((this\.)?#?(context\.projectDir|workspaceDir), *['"`]\.\./.test(code);
@@ -56,6 +58,22 @@ describe('where the workspace of a project is (fnetai/cli#484)', () => {
     const written = code.replace(/\{%-?\s*(include|import|from|extends)\b.*?%\}/g, '');
     return /['"`]\.\.\/\.\.\/\.\.(\/(src|cli|app)\b|['"`])/.test(written);
   }
+
+  test('validateWorkspaceName accepts safe lowercase names and rejects invalid or reserved ones', () => {
+    for (const ok of ['bun', 'rust', 'rust-alt', 'app_2', 'v1.2', '0a']) {
+      expect(validateWorkspaceName(ok)).toBe(ok);
+    }
+    const bad = [
+      '', ' ', 'Bun', 'ALT', 'a/b', 'a\\b', '.', '..', 'a.', 'a..', '-a', '_a', '.a',
+      'a b', 'a:b', 'con', 'prn', 'aux', 'nul', 'com1', 'com9', 'lpt1', 'lpt9', 'nul.txt',
+      true, false, null, undefined, 42, ['a', 'b'],
+    ];
+    for (const name of bad) {
+      expect(() => validateWorkspaceName(name, { source: '--workspace' })).toThrow(/Invalid --workspace/);
+    }
+    expect(() => workspaceOf(ROOT, 'BadName')).toThrow(/Invalid workspace name/);
+    expect(() => workspaceOf(ROOT, 'con')).toThrow(/reserved Windows device name/);
+  });
 
   test('no source or template writes the name or the depth of the workspace by hand', () => {
     const found = [];

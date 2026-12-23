@@ -28,6 +28,11 @@ const command = {
         type: 'array',
         describe: 'Tags for conditional configuration'
       })
+      .option('workspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
+      })
       .option('dev', {
         type: 'boolean',
         default: false,
@@ -51,7 +56,7 @@ const command = {
   handler: async (argv) => {
     try {
 
-      const context = await createContext(argv, { allowEntry: true });
+      const context = await createContext(argv, { allowEntry: true, build: true });
       const builder = await RuntimeFactory.createBuilder(context);
       await builder.init();
       await builder.build();

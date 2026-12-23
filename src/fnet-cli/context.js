@@ -9,7 +9,7 @@ import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
 import { findProjectReadme } from '../utils/readme-file.js';
 import { loadTargets } from '../utils/project-targets.js';
-import { workspaceOf, resolveWorkspaceFromCwd } from '../utils/workspace.js';
+import { resolveWorkspaceContext, resolveWorkspaceFromCwd } from '../utils/workspace.js';
 import RuntimeFactory from '../builder/runtime-factory.js';
 
 // Where the flows are when fnet.yml names no place (no flows:, no main:), in this order.
@@ -38,16 +38,23 @@ const DEFAULT_FLOWS_FILES = [
 export async function createContext(argv, { build = false } = {}) {
   const tags = withSystemTags(argv.ftag);
   try {
-    const project = await loadProject({ tags, flowsPath: argv.flows, report: build });
-    const runtime = project.runtime.type;
+    const { project, fromWs } = await loadProject({ tags, flowsPath: argv.flows, report: build });
+    const { workspaceName, runtime, workspaceDir } = resolveWorkspaceContext({
+      argv,
+      project,
+      fromWs,
+      kind: 'fnet',
+      build,
+    });
+    project.runtime.type = runtime;
     const templateDir = resolveTemplatePath(`./template/fnet/${runtime}`);
     const nodeTemplateDir = resolveTemplatePath(`./template/fnode/${runtime}`);
-    const workspaceDir = workspaceOf(project.projectDir, runtime);
     return {
       buildId: argv.buildId,
       mode: argv.mode,
       protocol: argv.protocol || 'src:',
       kind: 'flow',
+      workspaceName,
       templateDir,
       templateDirs: [templateDir, nodeTemplateDir],
       runtimeTemplateDir: templateDir,
@@ -232,5 +239,5 @@ async function loadProject({ tags, flowsPath, report }) {
     };
   }
 
-  return project;
+  return { project, fromWs };
 }
