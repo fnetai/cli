@@ -649,4 +649,47 @@ describe('Template include & git-tracking guard (#356)', () => {
     const missingFromTarball = tracked.filter((rel) => !packed.has(rel));
     expect(missingFromTarball).toEqual([]);
   }, 30_000);
+
+  // ---------------------------------------------------------------------------
+  // Guard 6 — fnode templates may only include fnet-only files behind an allowlisted guard
+  // ---------------------------------------------------------------------------
+  test('fnode templates do not include fnet-only partials unless allowlisted with their guard flag', () => {
+    const FNODE_FLOW_ONLY_INCLUDES = {
+      'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/a2a/imports.njk': 'cliView.a2aEnabled',
+      'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/a2a/index.njk': 'cliView.a2aEnabled',
+    };
+    const commentRe = /\{#[\s\S]*?#\}/g;
+    const directiveRe = /\{%-?\s*(?:include|import|from)\s+["']([^"']+)["']/g;
+    const found = {};
+
+    for (const rt of ['bun', 'rust']) {
+      const fnodeRoot = path.join(TEMPLATE_ROOT, 'fnode', rt);
+      if (!fs.existsSync(fnodeRoot)) continue;
+      for (const file of walkNjk(fnodeRoot)) {
+        const rawSrc = fs.readFileSync(file, 'utf8');
+        const src = rawSrc.replace(commentRe, (m) => m.replace(/[^\n]/g, ' '));
+        const relSource = toPosixRel(file);
+        for (const match of src.matchAll(directiveRe)) {
+          const target = match[1];
+          // Check strict ownRoot (fnode/<rt>) ONLY — never fall back to fnet/<rt>.
+          const candidate = (target.startsWith('./') || target.startsWith('../'))
+            ? path.resolve(path.dirname(file), target)
+            : (fs.existsSync(path.resolve(path.dirname(file), target))
+                ? path.resolve(path.dirname(file), target)
+                : path.resolve(fnodeRoot, target));
+          if (fs.existsSync(candidate)) continue;
+          const key = `${relSource} -> ${target}`;
+          const prefix = src.slice(0, match.index);
+          const ifs = [...prefix.matchAll(/\{%-?\s*if\s+([\s\S]*?)-?%\}/g)];
+          const guardLine = ifs.length > 0 ? ifs[ifs.length - 1][1].trim() : '';
+          found[key] = guardLine;
+        }
+      }
+    }
+
+    expect(Object.keys(found).sort()).toEqual(Object.keys(FNODE_FLOW_ONLY_INCLUDES).sort());
+    for (const [key, expectedGuard] of Object.entries(FNODE_FLOW_ONLY_INCLUDES)) {
+      expect(found[key], `${key} enclosing {% if %} must guard with ${expectedGuard}`).toContain(expectedGuard);
+    }
+  });
 });

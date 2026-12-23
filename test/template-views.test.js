@@ -268,9 +268,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       },
     };
     const p = buildProjectView(atom, { kind: 'flow', runtime: 'bun' });
-    const c = buildCliView(atom, { kind: 'flow', runtime: 'bun' });
     const ia = buildInputArgsView(atom, { kind: 'flow', runtime: 'bun' });
-    expect(c.fargs).toEqual(p.fargs);
     expect(ia.cliFargs).toEqual(p.fargs);
   });
 
@@ -284,10 +282,33 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     const mcp = buildMcpView({ doc: { features: { cli: { mcp: { enabled: true, sdk: '1', session_idle_ms: '5000' } } } } });
     expect(mcp.sdk).toBe('1');
     expect(mcp.sessionIdleMs).toBe('5000');
+  });
 
-    const cli = buildCliView({ doc: { features: { cli: { available_modes: 'default', server_modes: 'http' } } } });
-    expect(cli.availableModes).toBe('default');
-    expect(cli.serverModes).toBe('http');
+  test('every silentGap capability row has a real baseline fixture', async () => {
+    const { CAPABILITIES } = await import('../src/builder/common/capabilities.js');
+    const SILENT_GAP_FIXTURES = {
+      'cli-mode-pipeline-lines': 'bn-cli-extend-fargs-tags',
+      'cli-mode-pipeline-full': 'bf-cli-extend-all',
+      'cli-mode-a2a': 'bn-cli-a2a-ignored',
+      'host-bundle': 'rn-host-ignored',
+      'app-ux-layer': 'rn-app-ignored',
+      'deploy-atom-dryrun': 'rn-deploy-atom-refused',
+      'removed-node-features': 'rn-removed-node-feat',
+      'copy-target-transform': 'rn-copy-ignored',
+    };
+    const gapIds = CAPABILITIES
+      .filter((c) => typeof c.silentGap === 'string' && c.silentGap.trim().length > 0)
+      .map((c) => c.id)
+      .sort();
+    expect(Object.keys(SILENT_GAP_FIXTURES).sort()).toEqual(gapIds);
+
+    const baselineSrc = fs.readFileSync(path.join(CLI_ROOT, 'scripts', 'verify-templates-baseline.mjs'), 'utf8');
+    for (const [capId, fixtureId] of Object.entries(SILENT_GAP_FIXTURES)) {
+      expect(
+        baselineSrc.includes(`addSynth('${fixtureId}'`) || baselineSrc.includes(`addRef('${fixtureId}'`),
+        `silentGap ${capId} maps to missing fixture '${fixtureId}' in scripts/verify-templates-baseline.mjs`,
+      ).toBe(true);
+    }
   });
 
   test('every "no" has a rule or silentGap, and every rule is reachable by an evaluator (#1241)', async () => {

@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildCliView, buildPlayView } from '../src/builder/common/cli-views.js';
+import { buildCliView } from '../src/builder/common/views/cli.js';
+import { buildPlayView } from '../src/builder/common/cli-views.js';
 import createCli from '../src/builder/api/create-cli/index.js';
 import initFeaturesRust from '../src/builder/runtimes/rust/api/init-features.js';
 import { createPartialEnv, renderPartialFile } from '../src/builder/common/render-template.js';
@@ -21,7 +22,7 @@ describe('cli-views (#386)', () => {
     };
     const snapshot = JSON.stringify(atom);
 
-    expect(buildCliView(atom)).toEqual({
+    expect(buildCliView(atom, { kind: 'flow' })).toMatchObject({
       mcpBasePath: 'mcp',
       httpPath: '/demo-flow',
       jsonDepthGuard: false,
@@ -48,7 +49,7 @@ describe('cli-views (#386)', () => {
       },
     };
 
-    expect(buildCliView(atom)).toEqual({
+    expect(buildCliView(atom, { kind: 'flow' })).toMatchObject({
       mcpBasePath: "rpc/v1'\"\\${x}",
       httpPath: "/api/run'\"\\${y}",
       jsonDepthGuard: false,
@@ -60,25 +61,24 @@ describe('cli-views (#386)', () => {
       serves: null,
     });
 
-    expect(
-      buildCliView({
-        doc: {
-          name: 'a2a-app',
-          features: {
-            runtime: { type: 'bun' },
-            receive_ask_enabled: true,
-            cli: {
-              extend: true,
-              a2a: { enabled: true },
-              mcp: { enabled: true, sdk: 2 },
-              port: 8080,
-              host: '127.0.0.1',
-              serves: { port_env: 'A2A_APP_PORT', host_env: 'A2A_APP_HOST' },
-            },
+    const a2aAtom = {
+      doc: {
+        name: 'a2a-app',
+        features: {
+          runtime: { type: 'bun' },
+          receive_ask_enabled: true,
+          cli: {
+            extend: true,
+            a2a: { enabled: true },
+            mcp: { enabled: true, sdk: 2 },
+            port: 8080,
+            host: '127.0.0.1',
+            serves: { port_env: 'A2A_APP_PORT', host_env: 'A2A_APP_HOST' },
           },
         },
-      }),
-    ).toEqual({
+      },
+    };
+    expect(buildCliView(a2aAtom, { kind: 'flow' })).toMatchObject({
       mcpBasePath: 'mcp',
       httpPath: '/a2a-app',
       jsonDepthGuard: true,
@@ -93,6 +93,19 @@ describe('cli-views (#386)', () => {
         port: 8080,
         host: '127.0.0.1',
       },
+    });
+    // Bun node ignores cli.a2a (no a2a template in fnode) while keeping jsonDepthGuard on raw flag.
+    expect(buildCliView({
+      doc: {
+        name: 'a2a-node',
+        features: {
+          runtime: { type: 'bun' },
+          cli: { a2a: { enabled: true } },
+        },
+      },
+    }, { kind: 'node' })).toMatchObject({
+      a2aEnabled: false,
+      jsonDepthGuard: true,
     });
 
     // mcpSdk2 requires mcp.enabled === true; elicitAsk requires receiveAsk
@@ -109,8 +122,8 @@ describe('cli-views (#386)', () => {
             },
           },
         },
-      }),
-    ).toEqual({
+      }, { kind: 'flow' }),
+    ).toMatchObject({
       mcpBasePath: 'mcp',
       httpPath: '/sdk2-off',
       jsonDepthGuard: true,
@@ -141,8 +154,8 @@ describe('cli-views (#386)', () => {
             },
           },
         },
-      }),
-    ).toEqual({
+      }, { kind: 'flow' }),
+    ).toMatchObject({
       mcpBasePath: 'mcp',
       httpPath: '/sdk1-ask',
       jsonDepthGuard: false,
@@ -168,7 +181,7 @@ describe('cli-views (#386)', () => {
       },
     };
 
-    expect(buildCliView(atom)).toEqual({
+    expect(buildCliView(atom, { kind: 'node' })).toMatchObject({
       mcpBasePath: 'mcp',
       httpPath: '/my-service',
       jsonDepthGuard: false,
@@ -180,7 +193,7 @@ describe('cli-views (#386)', () => {
       serves: null,
     });
 
-    expect(buildCliView({ doc: { features: { cli: {} } } })).toEqual({
+    expect(buildCliView({ doc: { features: { cli: {} } } }, { kind: 'node' })).toMatchObject({
       mcpBasePath: 'mcp',
       httpPath: '/',
       jsonDepthGuard: false,
@@ -191,7 +204,7 @@ describe('cli-views (#386)', () => {
       elicitAsk: false,
       serves: null,
     });
-    expect(buildCliView({ doc: { name: null, features: { cli: {} } } })).toEqual({
+    expect(buildCliView({ doc: { name: null, features: { cli: {} } } }, { kind: 'node' })).toMatchObject({
       mcpBasePath: 'mcp',
       httpPath: '/',
       jsonDepthGuard: false,

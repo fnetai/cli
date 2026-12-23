@@ -1623,6 +1623,65 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'src/index.js': NODE_INDEX_JS,
   }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
 
+  // --- False coverage exception turned into fixture (engine.js.njk#1:F, project.format: umd) ---
+  addSynth('bn-format-umd', 'fnode', {
+    'fnode.yml': `name: bn-umd\nfeatures:\n  runtime:\n    type: bun\n  project:\n    format: umd\n  app: false\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/index.js'] });
+
+  // --- silentGap fixture coverage (capabilities.json) ---
+  addSynth('bn-cli-a2a-ignored', 'fnode', {
+    'fnode.yml': `name: bn-a2a-ign\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    a2a:\n      enabled: true\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, {
+    expectedRuntime: 'bun',
+    expectedExit: 0,
+    mustExist: ['src/cli/index.js'],
+    mustNotContain: { 'src/cli/index.js': "cliMode === 'a2a'" },
+  });
+
+  addSynth('rn-host-ignored', 'fnode', {
+    'fnode.yml': `name: rn-host-ign\nfeatures:\n  runtime:\n    type: rust\n  host: true\n`,
+    'src/lib.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', expectedExit: 0 });
+
+  addSynth('rn-app-ignored', 'fnode', {
+    'fnode.yml': `name: rn-app-ign\nfeatures:\n  runtime:\n    type: rust\n  app: true\n`,
+    'src/lib.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', expectedExit: 0 });
+
+  addSynth('rn-deploy-atom-refused', 'fnode', {
+    'fnode.yml': [
+      `name: rn-atom-ref`,
+      `features:`,
+      `  runtime:`,
+      `    type: rust`,
+      `targets:`,
+      `  at:`,
+      `    enabled: true`,
+      `    type: atom`,
+      `    dryRun: true`,
+      '',
+    ].join('\n'),
+    'src/lib.rs': NODE_INDEX_RS,
+  }, {
+    command: 'deploy',
+    args: [],
+    expectedRuntime: 'rust',
+    expectedExit: 1,
+  });
+
+  addSynth('rn-removed-node-feat', 'fnode', {
+    'fnode.yml': `name: rn-rem-nf\nfeatures:\n  runtime:\n    type: rust\n  rollup: true\n`,
+    'src/lib.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', expectedExit: 0 });
+
+  addSynth('rn-copy-ignored', 'fnode', {
+    'fnode.yml': `name: rn-copy-ign\nfeatures:\n  runtime:\n    type: rust\n  copy:\n    options:\n      targets:\n        - src: a.txt\n          dest: b.txt\n`,
+    'src/lib.rs': NODE_INDEX_RS,
+    'a.txt': `hello\n`,
+  }, { expectedRuntime: 'rust', expectedExit: 0 });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },

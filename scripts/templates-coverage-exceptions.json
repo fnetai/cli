@@ -149,7 +149,6 @@
   "fnode/bun/src/cli/v2/modes/mcp/v2/tools.njk#2": "OPTIONAL COMBO: Bun CLI/MCP flag combination (projectTool.{title,output,annotations}, cliExtend, receiveAsk); pending Step 4c/4d unification.",
   "fnode/bun/src/default/engine.js.njk#3": "CALLER-GUARDED: root fnode builds always set atom.relativePath (else branch is defensive fallback).",
   "fnode/bun/src/default/engine.js.njk#6": "CALLER-GUARDED: root fnode builds always set atom.relativePath (else branch is defensive fallback).",
-  "fnode/bun/src/default/engine.js.njk#1:F": "EXHAUSTIVE IF/ELIF: project.format is always esm or cjs (synthetic :F point with no else).",
   "fnode/project/fnet/targets.yaml.njk#1:F": "EXHAUSTIVE IF/ELIF: template uses {% if runtime === \"bun\" %}{% elif runtime === \"rust\" %} with no else; create-cmd only accepts bun|rust (synthetic :F point).",
   "fnode/project/fnode.yml.njk#1:F": "EXHAUSTIVE IF/ELIF: template uses {% if runtime === \"bun\" %}{% elif runtime === \"rust\" %} with no else; create-cmd only accepts bun|rust (synthetic :F point).",
   "fnode/rust/src/bin/cli.rs.njk#6:F": "RUST-CLI/MCP OPTIONAL EDGE: specific Rust MCP/CLI flag combination (description omitted, serverHelpersSite, cliHost, mcpWsEndpointEnabled, secretsEnabled in single-tool server/helpers, multi-element completion/resource loops, updates without every/list/templates).",
