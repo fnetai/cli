@@ -5,11 +5,12 @@ import which from '../../../common/which.js';
 import { sha256 } from '../../../../utils/fbin/compile.js';
 import { runProcess as sharedRunProcess } from '../../../../utils/run-process.js';
 import { toCrateName } from './init-features.js';
-import { projectRootOf } from '../../../../utils/workspace.js';
+import { cargoTargetDirOf, projectRootOf } from '../../../../utils/workspace.js';
 
-const runProcess = (cmd, args, { cwd, inherit = false, streamStderr = false, processManager } = {}) =>
+const runProcess = (cmd, args, { cwd, env, inherit = false, streamStderr = false, processManager } = {}) =>
   sharedRunProcess(cmd, args, {
     cwd,
+    ...(env !== undefined ? { env } : {}),
     stdio: inherit ? 'inherit' : streamStderr ? 'pipe-out-inherit-err' : 'capture',
     ...(processManager !== undefined ? { processManager } : {}),
   });
@@ -86,8 +87,13 @@ export async function buildRustBinary({
     cargoArgs.push(...extraArgs);
   }
 
+  const cargoEnv = typeof process.env.CARGO_TARGET_DIR === 'string' && process.env.CARGO_TARGET_DIR.trim()
+    ? { CARGO_TARGET_DIR: cargoTargetDirOf({ workspaceDir }) }
+    : undefined;
+
   const res = await runProcess('cargo', cargoArgs, {
     cwd: workspaceDir,
+    env: cargoEnv,
     inherit: false,
     streamStderr: inherit
   });

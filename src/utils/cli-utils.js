@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import chalk from './color.js';
 import fnetConfig from '@fnet/config';
 import { runProcess } from './run-process.js';
-import { assertWorkspaceBuilt } from './workspace.js';
+import { assertWorkspaceBuilt, cargoTargetDirOf } from './workspace.js';
 
 /**
  * Runs a program in the place of this one: its terminal, its arguments, and it ends as the program ends.
@@ -151,6 +151,9 @@ export function bindSimpleContextCommand(builder, { name, bin, preArgs = [], cre
 
         // Modules are looked up in the project's own node_modules, not in those of a folder above
         const env = { NODE_PATH: path.join(projectDir, 'node_modules'), NODE_PRESERVE_SYMLINKS: 1 };
+        if (bin === 'cargo' && typeof process.env.CARGO_TARGET_DIR === 'string' && process.env.CARGO_TARGET_DIR.trim()) {
+          env.CARGO_TARGET_DIR = cargoTargetDirOf({ workspaceDir: projectDir });
+        }
 
         await runInPlace(bin, [...preArgs, ...forwardedArgs], { cwd: projectDir, env, processManager });
       } catch (error) {

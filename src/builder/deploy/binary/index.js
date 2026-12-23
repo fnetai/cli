@@ -6,7 +6,7 @@ import semver from 'semver';
 import which from '../../common/which.js';
 import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
 import { sha256 } from '../../../utils/fbin/compile.js';
-import { projectRootOf } from '../../../utils/workspace.js';
+import { cargoTargetDirOf, projectRootOf } from '../../../utils/workspace.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { findBuiltExecutable, getHostTarget } from '../../runtimes/rust/api/run-cargo-build.js';
 import {
@@ -548,9 +548,7 @@ export default async function deployToBinary({
   ]);
   const buildTargets = resolveRustBinaryTargets(params.targets, hostRustTarget);
 
-  const sharedTargetDir = process.env.CARGO_TARGET_DIR
-    ? path.resolve(process.env.CARGO_TARGET_DIR)
-    : path.join(projectDir, 'target');
+  const sharedTargetDir = cargoTargetDirOf({ workspaceDir: projectDir });
   const cargoEnv = { CARGO_TARGET_DIR: sharedTargetDir };
 
   // Stage temporary build crate and outputs inside `.workspace/.out/` so Cargo's normal

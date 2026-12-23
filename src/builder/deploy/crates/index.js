@@ -9,7 +9,7 @@ import which from '../../common/which.js';
 import { findProjectReadme } from '../../../utils/readme-file.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
-import { projectRootOf } from '../../../utils/workspace.js';
+import { cargoTargetDirOf, projectRootOf } from '../../../utils/workspace.js';
 
 const CRATE_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 const WINDOWS_RESERVED_NAMES = new Set([
@@ -944,10 +944,8 @@ export default async function deployToCrates({
   });
 
   // Share the workspace Cargo target dir so already-compiled dependencies are reused
-  // (respecting an externally configured CARGO_TARGET_DIR if set).
-  const sharedTargetDir = process.env.CARGO_TARGET_DIR
-    ? path.resolve(process.env.CARGO_TARGET_DIR)
-    : path.join(projectDir, 'target');
+  // (isolating named workspaces and resolving relative CARGO_TARGET_DIR from the workspace).
+  const sharedTargetDir = cargoTargetDirOf({ workspaceDir: projectDir });
   const cargoEnv = { CARGO_TARGET_DIR: sharedTargetDir };
 
   // Always verify `cargo package --list` on the staged crate so the exact file manifest is known.

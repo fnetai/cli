@@ -6,6 +6,7 @@
  * and how deep it lies below the project. Everything else asks here, so that the layout can change
  * in one place (fnetai/cli#484).
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import fnetListFiles from '@fnet/list-files';
@@ -240,6 +241,39 @@ function realpathSafe(p) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Resolve the Cargo target directory for a Rust workspace.
+ *
+ * - When `CARGO_TARGET_DIR` is unset/empty: `<workspaceDir>/target`.
+ * - Relative `CARGO_TARGET_DIR` values are resolved from `workspaceDir` (not `process.cwd()`).
+ * - Default workspace (`workspaceName === runtime`, e.g. `rust`): returns the resolved dir verbatim
+ *   so CI / shared target caches stay fast.
+ * - Named workspace (`workspaceName !== runtime`): appends `<name>-<hash8>` below the resolved dir
+ *   so different workspaces never share one Cargo target directory.
+ */
+export function cargoTargetDirOf({ workspaceDir, workspaceName, runtime, env = process.env }) {
+  const fullWs = path.resolve(workspaceDir);
+  const raw = typeof env?.CARGO_TARGET_DIR === 'string' ? env.CARGO_TARGET_DIR.trim() : '';
+  if (!raw) return path.join(fullWs, 'target');
+
+  const base = path.resolve(fullWs, raw);
+  let name = workspaceName;
+  let rt = runtime;
+  if (!name || !rt) {
+    const markerRes = readWorkspaceMarker(fullWs);
+    if (markerRes.status === 'valid') {
+      name = name || markerRes.marker.name;
+      rt = rt || markerRes.marker.runtime;
+    } else {
+      name = name || path.basename(fullWs);
+      rt = rt || 'rust';
+    }
+  }
+  if (name === rt) return base;
+  const hash8 = crypto.createHash('sha256').update(fullWs).digest('hex').slice(0, 8);
+  return path.join(base, `${name}-${hash8}`);
 }
 
 /** The umbrella folder `.workspace` that holds a project's named workspaces. */
