@@ -1606,6 +1606,23 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'src/index.jsx': `import React from 'react';\nexport default function Comp() { return <div />; }\n`,
   }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js'] });
 
+  // --- Step 4c Rule 1 coverage fixtures (secrets+cli.extend, mcp v1 http serves with/without port) ---
+  addSynth('bn-secrets-cli-extend', 'fnode', {
+    'fnode.yml': `name: bn-sec-ext\nsecrets:\n  api_key:\n    description: Test secret\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli:\n    enabled: true\n    extend: true\n`,
+    'src/index.js': NODE_INDEX_JS,
+    'cli/index.js': `export default async function (input) { return input; }\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bn-mcp1-http-serves-port', 'fnode', {
+    'fnode.yml': `name: bn-mcp1-sp\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli:\n    enabled: true\n    port: 4123\n    mcp:\n      enabled: true\n      sdk: 1\n      http: true\n    serves:\n      port_env: MY_PORT\n      host_env: MY_HOST\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bn-mcp1-http-serves-noport', 'fnode', {
+    'fnode.yml': `name: bn-mcp1-snp\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 1\n      http: true\n    serves:\n      port_env: MY_PORT\n      host_env: MY_HOST\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },

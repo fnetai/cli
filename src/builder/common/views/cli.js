@@ -62,6 +62,21 @@ export function buildCliView(atom, opts = {}) {
     printRunners: features.print_runners === true,
     defaultEntryFile: project.cliDefaultEntryFile,
     mainDefaultEntryFile: project.mainDefaultEntryFile,
+    entryFile: features.cli_default_entry_file || features.main_default_entry_file || project.mainDefaultEntryFile,
+    // Guaranteed array by runtimes/bun/js-frontend-hooks.js:180.
+    offeredEntries: features.offered_entries ?? [],
+    a2a: {
+      path: cli.a2a?.path || 'a2a',
+      skills: features.a2a_skills ?? [],
+      agent: features.a2a_agent ?? null,
+      quietFlows: features.a2a_quiet_flows ?? [],
+      url: cli.a2a?.url || null,
+      name: cli.a2a?.name || doc.title || doc.name || null,
+      description: cli.a2a?.description || features.a2a_agent?.description || doc.description || '',
+      provider: cli.a2a?.provider || null,
+      hosts: cli.a2a?.hosts || null,
+      origins: cli.a2a?.origins || null,
+    },
     cliHasEntry: features.cli_has_entry === true,
   };
 }

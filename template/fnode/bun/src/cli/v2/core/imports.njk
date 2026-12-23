@@ -10,7 +10,7 @@ import './arm-root.js';
 import { divertStdoutToStderr } from './divert.js';
 import argv,{argsParser} from '../default/input.args.js';
 import validateInput, { schema as inputSchema } from '../default/validate_input.js';
-{% if atom.doc.features.secrets_enabled === true %}
+{% if cliView.secretsEnabled %}
 {# secrets: in the project file (fnetai/cli#215): every mode of the program calls the function
    of the node with secret(name) in its second argument, as a host: true file gives it. #}
 {% if cliView.cliExtend %}

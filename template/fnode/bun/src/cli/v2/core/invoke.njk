@@ -1,0 +1,14 @@
+{# Core invocation macros for Bun node CLI (overlay pair with fnet/bun/src/cli/v2/core/invoke.njk). #}
+{% macro runCore(arg, indent='', commentPrefix='') -%}
+{% if commentPrefix %}{{ indent }}// {{ commentPrefix }}Core
+{% endif %}{{ indent }}const result = await Node({{ arg }});
+{%- endmacro %}
+{% macro pipelineInvoke() -%}
+    invoke: (input) => Node(input),
+{%- endmacro %}
+{% macro runDefault() -%}
+  const result = await Node(await argv());
+{%- endmacro %}
+{% macro runDefaultExtend() -%}
+  return await Node(await argv());
+{%- endmacro %}

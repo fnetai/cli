@@ -31,43 +31,43 @@ if (cliMode === 'a2a') {
   const port = Number({{ portOr(cliView.serves) }});
   const configuredHost = {{ hostOr(cliView.serves) }};
   const host = String(configuredHost || '0.0.0.0');
-  const basePath = {{ (atom.doc.features.cli.a2a.path or 'a2a') | dump | safe }};
+  const basePath = {{ cliView.a2a.path | dump | safe }};
   const endpoint = `/${basePath}`;
   const verbose = !!(args['cli-verbose'] || args.cli_verbose);
   const log = (...values) => { if (verbose) console.log('[A2A]', new Date().toISOString(), ...values); };
 
   // The skills: the flows of the project that say skill:, in the order of the flows file.
   const skills = [
-{% for skill in atom.doc.features.a2a_skills %}
+{% for skill in cliView.a2a.skills %}
     { card: {{ skill.card | dump | safe }}, Engine: {{ skill.module }}, extended: {{ 'true' if (skill.entry and cliView.cliExtend) else 'false' }} },
 {% endfor %}
   ];
   // The front desk: the flow that says agent:. Every message that names no skill goes to it; it
   // routes it (a step that calls a skill), answers it, or asks.
-{% if atom.doc.features.a2a_agent %}
-  const desk = { flow: {{ atom.doc.features.a2a_agent.flow | dump | safe }}, Engine: {{ atom.doc.features.a2a_agent.module }}, extended: {{ 'true' if (atom.doc.features.a2a_agent.entry and cliView.cliExtend) else 'false' }} };
+{% if cliView.a2a.agent %}
+  const desk = { flow: {{ cliView.a2a.agent.flow | dump | safe }}, Engine: {{ cliView.a2a.agent.module }}, extended: {{ 'true' if (cliView.a2a.agent.entry and cliView.cliExtend) else 'false' }} };
 {% else %}
   const desk = null;
 {% endif %}
   // The flows that show no step (steps: false on the skill, or on the front desk). Each flow
   // decides for its own steps, also when the desk calls it: a step is known by the flow it is
   // in, the first name of its path (/order/size).
-  const quietFlows = new Set({{ atom.doc.features.a2a_quiet_flows | dump | safe }});
+  const quietFlows = new Set({{ cliView.a2a.quietFlows | dump | safe }});
 
   // Where clients reach the agent: the address the project file names (cli.a2a.url) when it is
   // served behind another (a proxy, a domain); else the address it is bound to; on every address
   // (0.0.0.0), the host the client asked for the card by.
-  const namedUrl = {{ (atom.doc.features.cli.a2a.url or null) | dump | safe }};
+  const namedUrl = {{ cliView.a2a.url | dump | safe }};
   const bracketed = (name) => (name.includes(':') && !name.startsWith('[') ? `[${name}]` : name);
   const everyAddress = ['0.0.0.0', '::', '[::]'].includes(host);
   const url = namedUrl || `http://${everyAddress ? 'localhost' : bracketed(host)}:${port}${endpoint}`;
   const urlFor = (request) => namedUrl || (everyAddress && request.headers.get('host') ? `http://${request.headers.get('host')}${endpoint}` : url);
   const card = {
-    name: {{ (atom.doc.features.cli.a2a.name or atom.doc.title or atom.doc.name) | dump | safe }},
-    description: {{ (atom.doc.features.cli.a2a.description or (atom.doc.features.a2a_agent.description if atom.doc.features.a2a_agent else null) or atom.doc.description or '') | dump | safe }},
+    name: {{ cliView.a2a.name | dump | safe }},
+    description: {{ cliView.a2a.description | dump | safe }},
     version: {{ (atom.doc.version or '0.0.1') | dump | safe }},
     supportedInterfaces: [{ url, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
-    provider: {{ (atom.doc.features.cli.a2a.provider or null) | dump | safe }} || undefined,
+    provider: {{ cliView.a2a.provider | dump | safe }} || undefined,
     capabilities: { streaming: true, pushNotifications: false, extensions: [] },
     securitySchemes: {},
     securityRequirements: [],

@@ -265,6 +265,7 @@ class RustFlowBuilder {
       context: {
         ...this.#context,
         templateDir: this.#nodeTemplateDir,
+        templateDirs: [this.#nodeTemplateDir],
       },
     };
 
@@ -472,6 +473,7 @@ class RustFlowBuilder {
         context: {
           ...this.#apiContext.context,
           templateDir: this.#flowTemplateDir,
+          templateDirs: [this.#flowTemplateDir],
         },
       });
 

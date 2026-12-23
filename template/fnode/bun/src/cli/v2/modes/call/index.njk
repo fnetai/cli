@@ -1,6 +1,7 @@
 {# ============================================================================
    CALL MODE (call/1 protocol — always compiled, fnetai/cli#317)
    ============================================================================ #}
+{%- from "../../core/invoke.njk" import runCore with context %}
 
 if (cliMode === 'call') {
   {# plain include: error-facts.njk has no blank line after header -#}
@@ -8,6 +9,14 @@ if (cliMode === 'call') {
 
   const protocolStdout = divertStdoutToStderr();
   let resultWritten = false;
+{%- if cliView.parallelEnabled %}
+  const __detached = (globalThis[Symbol.for('fnet.parallel.detached')] = new Set());
+  const drainDetached = async () => {
+    while (__detached.size > 0) {
+      await Promise.all([...__detached]);
+    }
+  };
+{%- endif %}
 
   const redactCallError = (err) => {
     let safeErr = err;
@@ -23,6 +32,9 @@ if (cliMode === 'call') {
   };
 
   const writeAndExit = async (payload, exitCode) => {
+{%- if cliView.parallelEnabled %}
+    if (resultWritten) return;
+{%- endif %}
     const raw = JSON.stringify(payload);
     const line = `${raw === undefined ? 'null' : raw}\n`;
     resultWritten = true;
@@ -34,6 +46,9 @@ if (cliMode === 'call') {
       } catch {}
       process.exit(2);
     }
+{%- if cliView.parallelEnabled %}
+    await drainDetached();
+{%- endif %}
     process.exit(exitCode);
   };
 
@@ -41,7 +56,17 @@ if (cliMode === 'call') {
     writeAndExit({ error: { message: String(message), ...(facts || {}) } }, 1);
 
   const handleUncaught = (err) => {
+{%- if cliView.parallelEnabled %}
+    if (resultWritten) {
+      const { message } = redactCallError(err);
+      try {
+        process.stderr.write(`[call/1] uncaught error during parallel drain: ${message}\n`);
+      } catch {}
+      return;
+    }
+{%- else %}
     if (resultWritten) return;
+{%- endif %}
     resultWritten = true;
     const { message, facts } = redactCallError(err);
     const line = `${JSON.stringify({ error: { message, ...(facts || {}) } })}\n`;
@@ -53,10 +78,19 @@ if (cliMode === 'call') {
       } catch {}
       process.exit(2);
     }
+{%- if cliView.parallelEnabled %}
+    drainDetached().then(() => process.exit(1), () => process.exit(1));
+{%- else %}
     process.exit(1);
+{%- endif %}
   };
+{%- if cliView.parallelEnabled %}
+  process.on('uncaughtException', handleUncaught);
+  process.on('unhandledRejection', handleUncaught);
+{%- else %}
   process.once('uncaughtException', handleUncaught);
   process.once('unhandledRejection', handleUncaught);
+{%- endif %}
 
   const parseHex4 = (src, pos) => {
     if (pos + 4 > src.length) return -1;
@@ -234,7 +268,7 @@ if (cliMode === 'call') {
   }
 
   try {
-    const result = await Node(parsed);
+{{ runCore('parsed', '    ') }}
     await writeAndExit(result, 0);
   } catch (err) {
     const { message, facts } = redactCallError(err);

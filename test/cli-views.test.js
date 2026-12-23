@@ -393,7 +393,11 @@ describe('cli-views (#386)', () => {
             setProgress: () => {},
             context: {
               projectDir: outDir,
+              kind: kind === 'fnet' ? 'flow' : 'node',
               templateDir: path.join(REPO_ROOT, 'template', kind, 'bun'),
+              templateDirs: kind === 'fnet'
+                ? [path.join(REPO_ROOT, 'template', 'fnet', 'bun'), path.join(REPO_ROOT, 'template', 'fnode', 'bun')]
+                : [path.join(REPO_ROOT, 'template', 'fnode', 'bun')],
               atom: bunAtom,
             },
             packageDependencies: [],
@@ -470,7 +474,11 @@ describe('cli-views (#386)', () => {
               setProgress: () => {},
               context: {
                 projectDir: outDir,
+                kind: kind === 'fnet' ? 'flow' : 'node',
                 templateDir: path.join(REPO_ROOT, 'template', kind, 'bun'),
+                templateDirs: kind === 'fnet'
+                  ? [path.join(REPO_ROOT, 'template', 'fnet', 'bun'), path.join(REPO_ROOT, 'template', 'fnode', 'bun')]
+                  : [path.join(REPO_ROOT, 'template', 'fnode', 'bun')],
                 atom: bunAtom,
               },
               packageDependencies: [],

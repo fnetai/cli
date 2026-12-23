@@ -1,10 +1,11 @@
-{# Pipeline mode dispatch for Bun node CLI; delegates to shared src/cli/pipeline.js #}
+{# Pipeline mode dispatch for Bun CLI; delegates to shared src/cli/pipeline.js #}
+{%- from "../../core/invoke.njk" import pipelineInvoke with context %}
 
 if (cliMode === 'pipeline') {
   await runPipelineMode({
     args,
     protocolStdout: divertStdoutToStderr(),
-    invoke: (input) => Node(input),
+{{ pipelineInvoke() }}
   });
   return;
 }

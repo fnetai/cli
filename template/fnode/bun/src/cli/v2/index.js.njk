@@ -20,7 +20,7 @@
 
    ============================================================================ #}
 
-{% if atom.doc.features.cli.enabled===true %}
+{% if cliView.enabled %}
 
 {# --------------------------------------------------------------------------
    CORE IMPORTS
@@ -33,12 +33,12 @@
    Shared dependencies used by multiple modes
    Prevents duplicate imports when multiple modes are enabled
    -------------------------------------------------------------------------- #}
-{% if atom.doc.features.cli.http.enabled===true or atom.doc.features.cli.webhook.enabled===true %}
+{% if cliView.httpEnabled or cliView.webhookEnabled %}
 // Shared: http module (used by HTTP and Webhook modes)
 import http from 'http';
 {% endif %}
 
-{% if atom.doc.features.cli.mcp.enabled === true or atom.doc.features.cli.webhook.enabled===true %}
+{% if cliView.mcpEnabled or cliView.webhookEnabled %}
 // Shared: crypto module (used by MCP and Webhook modes)
 import crypto from 'crypto';
 {% endif %}
@@ -49,23 +49,27 @@ import crypto from 'crypto';
    Import dependencies for ALL enabled CLI modes
    Multiple modes can be enabled simultaneously
    -------------------------------------------------------------------------- #}
-{% if atom.doc.features.cli.mcp.enabled === true %}
+{% if cliView.mcpEnabled %}
 {% include "./modes/mcp/imports.njk" %}
 {% endif %}
 
-{% if atom.doc.features.cli.http.enabled===true %}
+{% if cliView.a2aEnabled %}
+{% include "./modes/a2a/imports.njk" %}
+{% endif %}
+
+{% if cliView.httpEnabled %}
 {% include "./modes/http/imports.njk" %}
 {% endif %}
 
-{% if atom.doc.features.cli.pipeline.enabled===true %}
+{% if cliView.pipelineEnabled %}
 {% include "./modes/pipeline/imports.njk" %}
 {% endif %}
 
-{% if atom.doc.features.cli.websocket.enabled===true %}
+{% if cliView.websocketEnabled %}
 {% include "./modes/websocket/imports.njk" %}
 {% endif %}
 
-{% if atom.doc.features.cli.webhook.enabled===true %}
+{% if cliView.webhookEnabled %}
 {% include "./modes/webhook/imports.njk" %}
 {% endif %}
 
@@ -105,8 +109,17 @@ const run = async () => {
      --------------------------------------------------------------------------
      Model Context Protocol server with multiple transport options
      -------------------------------------------------------------------------- #}
-  {% if atom.doc.features.cli.mcp.enabled === true %}
+  {% if cliView.mcpEnabled %}
   {% include "./modes/mcp/index.njk" %}
+  {% endif %}
+
+  {# --------------------------------------------------------------------------
+     A2A MODE
+     --------------------------------------------------------------------------
+     The agent of the project (Agent2Agent): the flows that say skill:
+     -------------------------------------------------------------------------- #}
+  {% if cliView.a2aEnabled %}
+  {% include "./modes/a2a/index.njk" %}
   {% endif %}
 
   {# --------------------------------------------------------------------------
@@ -114,7 +127,7 @@ const run = async () => {
      --------------------------------------------------------------------------
      REST API server using built-in http module
      -------------------------------------------------------------------------- #}
-  {% if atom.doc.features.cli.http.enabled===true %}
+  {% if cliView.httpEnabled %}
   {% include "./modes/http/index.njk" %}
   {% endif %}
 
@@ -123,7 +136,7 @@ const run = async () => {
      --------------------------------------------------------------------------
      Unix pipeline integration via stdin/stdout
      -------------------------------------------------------------------------- #}
-  {% if atom.doc.features.cli.pipeline.enabled===true %}
+  {% if cliView.pipelineEnabled %}
   {% include "./modes/pipeline/index.njk" %}
   {% endif %}
 
@@ -132,7 +145,7 @@ const run = async () => {
      --------------------------------------------------------------------------
      Real-time bidirectional communication
      -------------------------------------------------------------------------- #}
-  {% if atom.doc.features.cli.websocket.enabled===true %}
+  {% if cliView.websocketEnabled %}
   {% include "./modes/websocket/index.njk" %}
   {% endif %}
 
@@ -141,7 +154,7 @@ const run = async () => {
      --------------------------------------------------------------------------
      Event-driven HTTP with HMAC signature verification
      -------------------------------------------------------------------------- #}
-  {% if atom.doc.features.cli.webhook.enabled===true %}
+  {% if cliView.webhookEnabled %}
   {% include "./modes/webhook/index.njk" %}
   {% endif %}
 
@@ -156,19 +169,11 @@ const run = async () => {
      - SSE mode for server-sent events
      -------------------------------------------------------------------------- #}
 
-  {# {% if atom.doc.features.cli.webhook.enabled===true %}
-  {% include "./modes/webhook/index.njk" %}
-  {% endif %} #}
-
-  {# {% if atom.doc.features.cli.grpc.enabled===true %}
-  {% include "./modes/grpc/index.njk" %}
-  {% endif %} #}
-
   {# --------------------------------------------------------------------------
      UNKNOWN MODE HANDLER
      -------------------------------------------------------------------------- #}
   console.error(`Unknown CLI mode: ${cliMode}`);
-  console.error(`Available modes: default, call{% if atom.doc.features.cli.mcp.enabled === true %}, mcp{% endif %}{% if atom.doc.features.cli.http.enabled===true %}, http{% endif %}{% if atom.doc.features.cli.pipeline.enabled===true %}, pipeline{% endif %}{% if atom.doc.features.cli.websocket.enabled===true %}, websocket{% endif %}{% if atom.doc.features.cli.webhook.enabled===true %}, webhook{% endif %}`);
+  console.error(`Available modes: default, call{% if cliView.mcpEnabled %}, mcp{% endif %}{% if cliView.a2aEnabled %}, a2a{% endif %}{% if cliView.httpEnabled %}, http{% endif %}{% if cliView.pipelineEnabled %}, pipeline{% endif %}{% if cliView.websocketEnabled %}, websocket{% endif %}{% if cliView.webhookEnabled %}, webhook{% endif %}`);
   process.exit(1);
 };
 

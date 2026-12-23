@@ -4,6 +4,7 @@
    Event-driven HTTP webhook server with HMAC signature verification
    ============================================================================ #}
 {%- from "../serves.njk" import portFind, hostOr %}
+{%- from "../../core/invoke.njk" import runCore with context %}
 
 if (cliMode === 'webhook') {
   const resolveWebhookFlag = (hyphenKey, underscoreKey) => {
@@ -105,8 +106,7 @@ if (cliMode === 'webhook') {
           return;
         }
         
-        // Process webhook with Core
-        const result = await Node(payload);
+{{ runCore('payload', '        ', 'Process webhook with ') }}
         
         // Send response
         res.writeHead(200, { 'Content-Type': 'application/json' });

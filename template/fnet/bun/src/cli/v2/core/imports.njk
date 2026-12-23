@@ -14,7 +14,7 @@ import './arm-root.js';
 import { divertStdoutToStderr } from './divert.js';
 import argv,{argsParser} from '../default/input.args.js';
 import validateInput, { schema as inputSchema } from '../default/validate_input.js';
-import { default as Engine } from {{ ('../default/' + (atom.doc.features.cli_default_entry_file or atom.doc.features.main_default_entry_file)) | jsSingleString | safe }};
+import { default as Engine } from {{ ('../default/' + cliView.entryFile) | jsSingleString | safe }};
 {% if cliView.cliExtend %}
 import * as extendedModule from {{ (atom.rootFromEntry + '/cli/index.js') | jsSingleString | safe }};
 // The function of the project's cli/index.js, however it gives it: export default,
@@ -22,7 +22,7 @@ import * as extendedModule from {{ (atom.rootFromEntry + '/cli/index.js') | jsSi
 const runExtended = [extendedModule.default?.default, extendedModule.default, extendedModule].find((one) => typeof one === 'function');
 {% endif %}
 {# The flows that are tools of the MCP server or skills of the A2A agent: each from an entry of its own. #}
-{% if atom.doc.features.cli.mcp.enabled === true or atom.doc.features.cli.a2a.enabled === true %}{% for offered in atom.doc.features.offered_entries %}
+{% if cliView.mcpEnabled or cliView.a2aEnabled %}{% for offered in cliView.offeredEntries %}
 import { default as {{ offered.module }} } from {{ ('../default/' + offered.entryFile) | jsSingleString | safe }};
 {% endfor %}{% endif %}{% if cliView.receiveAsk %}
 import { createTerminalAnswerAsk{% if cliView.elicitAsk %}, createElicitAnswerAsk{% endif %}{% if cliView.a2aEnabled %}, atTime{% endif %} } from '../default/ask.js';

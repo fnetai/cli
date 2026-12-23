@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
-import { buildCliView } from '../../common/cli-views.js';
+import { buildCliView } from '../../common/views/cli.js';
 
 export default async function createCli({ atom, setProgress, context, packageDependencies }) {
 
@@ -12,23 +12,27 @@ export default async function createCli({ atom, setProgress, context, packageDep
 
     const templateContext = {
         atom: atom,
-        cliView: buildCliView(atom),
+        cliView: buildCliView(atom, { kind: context.kind, runtime: 'bun' }),
         packageDependencies: packageDependencies
     };
 
-    const cliTemplateDir = path.resolve(context.templateDir, "src/cli");
+    const cliDirs = context.templateDirs.map((dir) => path.resolve(dir, "src/cli"));
 
     const outDir = path.resolve(context.projectDir, `src/cli`);
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
-    const patterns = ["index.js.njk"];
-    if (fs.existsSync(path.resolve(cliTemplateDir, "divert.js.njk"))) {
-        patterns.push("divert.js.njk");
-    }
+    const env = createPartialEnv(cliDirs);
+    const loader = env.loaders[0];
 
-    const env = createPartialEnv(cliTemplateDir);
-    for (const file of patterns) {
-        const from = path.resolve(cliTemplateDir, file);
+    const indexFrom = loader.findFile("index.js.njk");
+    if (!indexFrom) {
+        throw new Error(`Template not found: index.js.njk (searched: ${cliDirs.join(', ')})`);
+    }
+    const entries = [["index.js.njk", indexFrom]];
+    const divertFrom = loader.findFile("divert.js.njk");
+    if (divertFrom) entries.push(["divert.js.njk", divertFrom]);
+
+    for (const [file, from] of entries) {
         const text = await renderPartialFile(from, env, templateContext, `src/cli/${file}`);
         fs.writeFileSync(path.resolve(outDir, file.replace(/\.njk$/, "")), text, "utf8");
     }

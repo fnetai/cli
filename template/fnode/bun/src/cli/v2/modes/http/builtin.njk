@@ -5,6 +5,7 @@
    No external dependencies required
    ============================================================================ #}
 {%- from "../serves.njk" import portFind, hostOr %}
+{%- from "../../core/invoke.njk" import runCore with context %}
 
 const server = http.createServer(async (req, res) => {
   // CORS headers
@@ -52,7 +53,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const result = await Node(data);
+{{ runCore('data', '      ') }}
       
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(result ?? null));

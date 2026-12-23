@@ -5,6 +5,7 @@
    Supports connection handling, message processing, and heartbeat
    ============================================================================ #}
 {%- from "../serves.njk" import portFind, hostOr %}
+{%- from "../../core/invoke.njk" import runCore with context %}
 
 if (cliMode === 'websocket') {
   // WebSocket mode code
@@ -61,8 +62,7 @@ if (cliMode === 'websocket') {
         // Validate input
         // TODO: Add schema validation if needed
         
-        // Process with Core
-        const result = await Node(input);
+{{ runCore('input', '        ', 'Process with ') }}
         
         // Send response back to client
         ws.send(JSON.stringify(result ?? null));

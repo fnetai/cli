@@ -1,0 +1,25 @@
+{# Core invocation macros for Bun flow CLI (overlay pair with fnode/bun/src/cli/v2/core/invoke.njk). #}
+{% macro runCore(arg, indent='', commentPrefix='') -%}
+{% if commentPrefix %}{{ indent }}// {{ commentPrefix }}Engine
+
+{% endif %}{% if cliView.cliExtend %}{{ indent }}const result = await runExtended({{ arg }}, { Engine });{% else %}{{ indent }}const engine = new Engine();
+{{ indent }}const result = await engine.run({{ arg }});{% endif %}
+{% endmacro %}
+{% macro pipelineInvoke() -%}
+    invoke: async (input) => {
+      {% if cliView.cliExtend %}
+      return await runExtended(input, { Engine });
+      {% else %}
+      const engine = new Engine();
+      return await engine.run(input);
+      {% endif %}
+    },
+{%- endmacro %}
+{% macro runDefault() -%}
+  const engine = new Engine({% if cliView.receiveAsk %}{ answerAsk: createTerminalAnswerAsk() }{% endif %});
+  const result = await engine.run(await argv());
+{%- endmacro %}
+{% macro runDefaultExtend() -%}
+{% if cliView.receiveAsk %}  const TerminalEngine = class extends Engine { constructor(context) { super({ answerAsk: createTerminalAnswerAsk(), ...(context || {}) }); } };
+  return await runExtended(await argv(), { Engine: TerminalEngine });{% else %}  return await runExtended(await argv(), { Engine });{% endif %}
+{%- endmacro %}

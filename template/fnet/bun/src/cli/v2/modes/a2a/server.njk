@@ -5,8 +5,8 @@
   // every one when it names none.
   const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
   const localNames = ['localhost', '127.0.0.1', '[::1]', '::1'];
-  const namedHosts = {{ (atom.doc.features.cli.a2a.hosts or null) | dump | safe }};
-  const namedOrigins = {{ (atom.doc.features.cli.a2a.origins or null) | dump | safe }};
+  const namedHosts = {{ cliView.a2a.hosts | dump | safe }};
+  const namedOrigins = {{ cliView.a2a.origins | dump | safe }};
   const allowedHosts = loopback ? [...localNames, ...(namedHosts || [])] : namedHosts;
   const allowedOrigins = namedOrigins || null;
   const hostnameOf = (value) => { try { return new URL(`http://${value}`).hostname; } catch { return value; } };
