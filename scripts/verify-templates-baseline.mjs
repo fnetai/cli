@@ -1004,6 +1004,42 @@ prompt_b:
     }
   }
 
+  // Rust Flow `call: use:m::` and `use:e::` / `use:v::` (covers call/function.rs.njk — 380/380 templates)
+  addSynth('rf-call-function', 'fnet', {
+    'fnet.yml': `name: rf-call-fn\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
+    'fnet/flows.yaml': `main:
+  params:
+    - cb: null
+  steps:
+    - define:
+        modules:
+          double0:
+            export: true
+            return: e::21 * 2
+          add2:
+            export: true
+            return: 1
+    - m0:
+        call: use:m::double0
+        result: r0
+    - m2:
+        call: use:m::add2
+        args: [1, 2]
+        result: r1
+    - e_raw:
+        call: "use:e::|a: serde_json::Value, b: serde_json::Value| Ok::<_, String>(a)"
+        args: [1, 2]
+        result: r2
+    - e_val:
+        call: "use:v::cb"
+        args: [1, 2]
+        result: r3
+    - done:
+        return:
+          r0: v::r0
+`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   // Rust Flow single-tool MCP with subscriptions + process + secrets (hits server.rs.njk)
   addSynth('rf-single-mcp-sub-proc-sec', 'fnet', {
     'fnet.yml': `name: rf-single-mcp\nsecrets:\n  rs_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    mcp:\n      enabled: true\n      http: true\n      ws: false\n`,
