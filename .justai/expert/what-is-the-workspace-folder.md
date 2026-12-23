@@ -95,6 +95,10 @@ renames (no lock file). `.workspace/.bin/` and any unrecognized user files or fo
 kept and named in the output. Busy entries (for example an open file on Windows) are named
 and retried on the next build.
 
+If another project references this package with `bun link` or a `file:` / `link:` / `path:`
+dependency pointing at the old flat `.workspace/`, re-run `bun link` from inside
+`.workspace/<name>/` and update `file:` / `link:` / `path:` paths to `.workspace/<name>/`.
+
 ## The rules
 
 - Do not edit it. Every build writes it again; a change made there is lost.

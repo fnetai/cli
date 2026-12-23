@@ -196,22 +196,6 @@ if (cliMode === 'call') {
     return null;
   };
 
-  const formatAjvValidationErrors = (errors) => {
-    let out = 'Validation Errors:';
-    for (const err of errors || []) {
-      out += `\n- instancePath: ${err.instancePath || ''}\n  schemaPath: ${err.schemaPath || ''}\n  keyword: ${err.keyword || ''}`;
-      const entries = err.params && typeof err.params === 'object' ? Object.entries(err.params) : [];
-      if (entries.length > 0) {
-        out += '\n  params:';
-        for (const [k, v] of entries) {
-          const rendered = (v !== null && typeof v === 'object') ? JSON.stringify(v) : String(v);
-          out += `\n    ${k}: ${rendered}`;
-        }
-      }
-      out += `\n  message: ${err.message || 'invalid'}`;
-    }
-    return out;
-  };
 
   let rawBytes;
   try {

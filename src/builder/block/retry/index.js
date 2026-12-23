@@ -22,6 +22,9 @@ async function init({ node, initNode }) {
       maxDelay: null
     };
   } else if (typeof retryConfig === 'object') {
+    if (retryConfig.on !== undefined) {
+      console.warn(`Warning: retry.on at ${stepPath(node)} is ignored (not supported).`);
+    }
     // Full object: retry: { attempts: 3, delay: 1000, ... }
     retrySettings = {
       attempts: retryConfig.attempts || 3,

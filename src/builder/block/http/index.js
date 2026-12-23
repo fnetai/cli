@@ -31,6 +31,11 @@ async function init({ node, initNode }) {
       timeout: 30000
     };
   } else if (typeof httpConfig === 'object') {
+    for (const deadKey of ['responseType', 'followRedirects', 'validateStatus']) {
+      if (Object.hasOwn(httpConfig, deadKey) && httpConfig[deadKey] !== undefined) {
+        console.warn(`Warning: http.${deadKey} at ${stepPath(node)} is ignored (not supported).`);
+      }
+    }
     // Full object: http: { url: "...", method: "POST", ... }
     httpSettings = {
       url: httpConfig.url,

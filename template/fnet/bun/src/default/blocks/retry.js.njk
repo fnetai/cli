@@ -58,7 +58,8 @@
       }
 
       // Wait before retry
-      await new Promise(resolve => setTimeout(resolve, currentDelay));
+{% if context.transform.retry.onRetry %}      await ({{ context.transform.retry.onRetry | safe }});
+{% endif %}      await new Promise(resolve => setTimeout(resolve, currentDelay));
 
       // Calculate next delay based on backoff strategy
       if (backoff === 'exponential') {

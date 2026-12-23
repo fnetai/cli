@@ -712,6 +712,7 @@ or a regular expression, gives a different value.
 
 **`parallel` sibling lifecycle.**
 
+- **Branch order:** the results keep the order you wrote; when the branches start and what they write on the way has no order.
 - When a `parallel` step settles early — because a branch fails under `strategy: all` (the
   default) or `race`, or because a branch wins under `strategy: race` or `any` — the step
   settles at once with that first error or winner.

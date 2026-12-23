@@ -81,10 +81,8 @@ import crypto from 'crypto';
 
 {% include "./core/json-depth.njk" %}
 {%- endif %}
-{%- if cliView.validateInput and (cliView.httpEnabled or cliView.webhookEnabled or cliView.websocketEnabled or cliView.pipelineEnabled) %}
 
 {% include "./modes/validate.njk" %}
-{%- endif %}
 
 {# --------------------------------------------------------------------------
    MAIN RUN FUNCTION

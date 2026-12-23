@@ -1,6 +1,7 @@
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
 import hasEndModifiers from '../common/end-modifiers.js';
+import { stepPath } from '../../common/report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('try') && node.definition.hasOwnProperty('except');
@@ -60,6 +61,10 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
   if (node.context.except) {
     const child = node.context.except;
     child.context.transform = child.context.transform || structuredClone(child.definition);
+    if (child.definition && (Object.hasOwn(child.definition, 'as') || Object.hasOwn(child.definition, 'catchAs'))) {
+      const deadKeys = ['as', 'catchAs'].filter((k) => Object.hasOwn(child.definition, k));
+      console.warn(`Warning: except.${deadKeys.join('/')} at ${stepPath(node)} is ignored (the caught error is always bound to 'error').`);
+    }
     if (!child.context.transform.hasOwnProperty('as')) child.context.transform.as = 'error';
   }
 
