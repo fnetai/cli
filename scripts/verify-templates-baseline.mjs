@@ -24,6 +24,8 @@
  *   --no-fail-on-diff  Report diffs and base expectation failures without exiting non-zero
  *                      (head expectation failures still fail). Omits the ZERO_DIFF line when
  *                      diffs exist so preflight can flag the compare as differing.
+ *   --write-diff <f>   Optional file path to write the full ungrouped diff list when diffs exist
+ *                      (defaults to a temp file path printed on stdout).
  *   --concurrency <n>  Parallel build workers (default: 8)
  *   --write-miss <dir> Optional directory to write miss.txt / files-miss.txt during --coverage
  *   --skip-real        Skip optional ~/Desktop/flownet/* projects
@@ -55,6 +57,7 @@ function parseArgs(argv) {
     coverage: false,
     codeOnly: false,
     noFailOnDiff: false,
+    writeDiff: '',
     concurrency: 8,
     writeMiss: '',
     skipReal: false,
@@ -67,6 +70,7 @@ function parseArgs(argv) {
     else if (a === '--coverage') opts.coverage = true;
     else if (a === '--code-only') opts.codeOnly = true;
     else if (a === '--no-fail-on-diff') opts.noFailOnDiff = true;
+    else if (a === '--write-diff' && argv[i + 1]) opts.writeDiff = path.resolve(argv[++i]);
     else if (a === '--concurrency' && argv[i + 1]) opts.concurrency = Math.max(1, Number(argv[++i]) || 8);
     else if (a === '--write-miss' && argv[i + 1]) opts.writeMiss = path.resolve(argv[++i]);
     else if (a === '--skip-real') opts.skipReal = true;
@@ -2178,28 +2182,34 @@ function compareSuites(baseResults, headResults, { codeOnly = false } = {}) {
   const bMap = new Map(baseResults.map((f) => [f.id, f]));
   const hMap = new Map(headResults.map((f) => [f.id, f]));
   const diffs = [];
+  const entries = [];
   let added = 0;
   let removed = 0;
   let changed = 0;
 
+  const push = (fixture, kind, rel, delta, line) => {
+    diffs.push(line);
+    entries.push({ fixture, kind, rel, delta, line });
+  };
+
   for (const [id, bf] of bMap) {
     if (!hMap.has(id)) {
       removed++;
-      diffs.push(`MISSING fixture ${id}`);
+      push(id, 'MISSING_FIXTURE', id, '', `MISSING fixture ${id}`);
       continue;
     }
     const hf = hMap.get(id);
     if (bf.exitCode !== hf.exitCode) {
       changed++;
-      diffs.push(`${id}: exitCode ${bf.exitCode} -> ${hf.exitCode}`);
+      push(id, 'EXIT', 'exitCode', `${bf.exitCode}->${hf.exitCode}`, `${id}: exitCode ${bf.exitCode} -> ${hf.exitCode}`);
     }
     if (bf.stdout !== hf.stdout) {
       changed++;
-      diffs.push(`${id}: stdout changed (${firstLineDiff(bf.stdout, hf.stdout)})`);
+      push(id, 'STDOUT', 'stdout', '', `${id}: stdout changed (${firstLineDiff(bf.stdout, hf.stdout)})`);
     }
     if (bf.stderr !== hf.stderr) {
       changed++;
-      diffs.push(`${id}: stderr changed (${firstLineDiff(bf.stderr, hf.stderr)})`);
+      push(id, 'STDERR', 'stderr', '', `${id}: stderr changed (${firstLineDiff(bf.stderr, hf.stderr)})`);
     }
     const allPaths = new Set([...Object.keys(bf.files), ...Object.keys(hf.files)]);
     for (const rel of [...allPaths].sort()) {
@@ -2207,23 +2217,59 @@ function compareSuites(baseResults, headResults, { codeOnly = false } = {}) {
       const hFile = hf.files[rel];
       if (!bFile) {
         added++;
-        diffs.push(`${id}: ADDED ${rel} (${hFile.bytes}B)`);
+        push(id, 'ADDED', rel, `+${hFile.bytes}B`, `${id}: ADDED ${rel} (${hFile.bytes}B)`);
       } else if (!hFile) {
         removed++;
-        diffs.push(`${id}: REMOVED ${rel} (${bFile.bytes}B)`);
+        push(id, 'REMOVED', rel, `-${bFile.bytes}B`, `${id}: REMOVED ${rel} (${bFile.bytes}B)`);
       } else if (codeOnly ? bFile.codeSha256 !== hFile.codeSha256 : (bFile.bytes !== hFile.bytes || bFile.sha256 !== hFile.sha256)) {
+        const diffBytes = hFile.bytes - bFile.bytes;
+        const delta = `${diffBytes >= 0 ? '+' : ''}${diffBytes}B`;
         changed++;
-        diffs.push(`${id}: CHANGED ${rel} (${bFile.bytes}B -> ${hFile.bytes}B)`);
+        push(id, 'CHANGED', rel, delta, `${id}: CHANGED ${rel} (${bFile.bytes}B -> ${hFile.bytes}B)`);
       }
     }
   }
   for (const id of hMap.keys()) {
     if (!bMap.has(id)) {
       added++;
-      diffs.push(`NEW fixture ${id}`);
+      push(id, 'NEW_FIXTURE', id, '', `NEW fixture ${id}`);
     }
   }
-  return { added, removed, changed, diffs };
+  return { added, removed, changed, diffs, entries };
+}
+
+function formatGroupedDiffs(entries) {
+  const groups = new Map();
+  for (const e of entries) {
+    const key = `${e.kind}\0${e.rel}\0${e.delta}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { kind: e.kind, rel: e.rel, delta: e.delta, fixtures: new Set(), example: e.fixture };
+      groups.set(key, g);
+    }
+    g.fixtures.add(e.fixture);
+  }
+  const sorted = [...groups.values()].sort((a, b) => {
+    if (b.fixtures.size !== a.fixtures.size) return b.fixtures.size - a.fixtures.size;
+    if (a.kind !== b.kind) return a.kind.localeCompare(b.kind);
+    if (a.rel !== b.rel) return a.rel.localeCompare(b.rel);
+    return a.delta.localeCompare(b.delta);
+  });
+  return sorted.map(
+    (g) => `  ${g.fixtures.size}x  ${g.kind} ${g.rel}${g.delta ? ` ${g.delta}` : ''}  (e.g. ${g.example})`
+  );
+}
+
+function writeFullDiffFile(sections, writeDiffPath) {
+  const nonEmpty = sections.filter((s) => s.diffs.length > 0);
+  if (nonEmpty.length === 0) return null;
+  const outPath = writeDiffPath || path.join(os.tmpdir(), `fnet-tpl-diff-${Date.now()}-${process.pid}.txt`);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  const body = nonEmpty
+    .map((s) => `=== ${s.label} (${s.diffs.length} entries) ===\n${s.diffs.join('\n')}\n`)
+    .join('\n');
+  fs.writeFileSync(outPath, body, 'utf8');
+  return outPath;
 }
 
 function createCovClone(tmpRoot) {
@@ -2501,24 +2547,39 @@ async function main() {
         console.log(`Fixtures: ${headRun.results.length}, Files: ${totalFiles}`);
         console.log(`BYTES: Added: ${byteCmp.added}, Removed: ${byteCmp.removed}, Changed: ${byteCmp.changed}`);
         if (byteCmp.diffs.length > 0) {
-          for (const line of byteCmp.diffs.slice(0, 60)) console.log(`  ${line}`);
-          if (byteCmp.diffs.length > 60) console.log(`  ... (${byteCmp.diffs.length - 60} more)`);
+          const groups = formatGroupedDiffs(byteCmp.entries);
+          console.log(`BYTES groups (${groups.length}, most frequent first):`);
+          for (const line of groups) console.log(line);
         }
         console.log(`CODE_ONLY: Added: ${codeCmp.added}, Removed: ${codeCmp.removed}, Changed: ${codeCmp.changed}`);
         console.log(`Code-only unparsed JS files: ${baseUnparsed}/${headUnparsed}`);
         if (codeCmp.diffs.length > 0) {
-          for (const line of codeCmp.diffs.slice(0, 60)) console.error(`  ${line}`);
-          if (codeCmp.diffs.length > 60) console.error(`  ... (${codeCmp.diffs.length - 60} more)`);
+          const groups = formatGroupedDiffs(codeCmp.entries);
+          console.error(`CODE_ONLY groups (${groups.length}, most frequent first):`);
+          for (const line of groups) console.error(line);
           if (!opts.noFailOnDiff) failed = true;
         } else {
           console.log('CODE_ONLY: ZERO_DIFF (exact match on transpiled JS, non-JS files, exitCode, stdout, and stderr).');
         }
+        const diffFile = writeFullDiffFile(
+          [
+            { label: 'BYTES', diffs: byteCmp.diffs },
+            { label: 'CODE_ONLY', diffs: codeCmp.diffs },
+          ],
+          opts.writeDiff
+        );
+        if (diffFile) {
+          console.log(`Full diff list (${byteCmp.diffs.length} byte / ${codeCmp.diffs.length} code-only entries): ${diffFile}`);
+        }
       } else {
-        const { added, removed, changed, diffs } = compareSuites(baseRun.results, headRun.results);
-        console.log(`Fixtures: ${headRun.results.length}, Files: ${totalFiles}, Added: ${added}, Removed: ${removed}, Changed: ${changed}`);
-        if (diffs.length > 0) {
-          for (const line of diffs.slice(0, 60)) console.error(`  ${line}`);
-          if (diffs.length > 60) console.error(`  ... (${diffs.length - 60} more)`);
+        const cmp = compareSuites(baseRun.results, headRun.results);
+        console.log(`Fixtures: ${headRun.results.length}, Files: ${totalFiles}, Added: ${cmp.added}, Removed: ${cmp.removed}, Changed: ${cmp.changed}`);
+        if (cmp.diffs.length > 0) {
+          const groups = formatGroupedDiffs(cmp.entries);
+          console.error(`Diff groups (${groups.length}, most frequent first):`);
+          for (const line of groups) console.error(line);
+          const diffFile = writeFullDiffFile([{ label: 'BYTES', diffs: cmp.diffs }], opts.writeDiff);
+          if (diffFile) console.log(`Full diff list (${cmp.diffs.length} entries): ${diffFile}`);
           if (!opts.noFailOnDiff) failed = true;
         } else {
           console.log('ZERO_DIFF: exact match on files, exitCode, stdout, and stderr.');
