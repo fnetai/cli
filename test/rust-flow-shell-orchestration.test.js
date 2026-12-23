@@ -388,11 +388,14 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
         shell:
           commands:
             - command: ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
-              timeout: 250
+              timeout: "250ms"
 `;
     const rsB1Stop = buildRustFlow('sh5a-b1-stop', b1StopFlows);
+    const bnB1Stop = buildBunFlow('sh5a-b1-stop', b1StopFlows);
     const b1StopRun = runFlow('rust', rsB1Stop, ['--stdout-format', 'json']);
-    expect(b1StopRun.status).toBe(1);
+    const bnB1StopRun = spawnSync(process.execPath, [bnB1Stop.entry, '--stdout-format', 'json'], { encoding: 'utf8', env: makeChildEnv(), timeout: 30_000 });
+    expect(b1StopRun.status).toBe(bnB1StopRun.status);
+    expect(b1StopRun.status).toBe(124);
 
     // 2. Parity #1: nested fork: is aborted and tree-killed when run_shell returns (no 42s hang, no late print)
     const forkFlows = `main:

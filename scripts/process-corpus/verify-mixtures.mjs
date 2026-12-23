@@ -342,7 +342,7 @@ process.exit(res.status ?? 1);
         }
       }
 
-      // Explicit app: enabled: true must fail with "Node.js builtin" on BOTH local 0.8.0 and published 0.7.0.
+      // Explicit app: enabled: true must fail with "Node.js builtin" on BOTH local 0.8.0 and current npm latest.
       const pageLabel = `${cli.version}/shell-with-explicit-app`;
       try {
         const tryExplicitApp = (sub, runEnv, preload, expectedSf) => {
@@ -365,12 +365,20 @@ process.exit(res.status ?? 1);
           assertInstalledVersions(ws, { expectedShellFlow: expectedSf });
           return { status: res.status, hasBuiltinMsg: out.includes('Node.js builtin'), out };
         };
+        const latestMetaRes = await fetch('https://registry.npmjs.org/@fnet/shell-flow/latest', {
+          headers: { accept: 'application/json' },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!latestMetaRes.ok) {
+          throw new Error(`Failed to fetch latest @fnet/shell-flow from npm (${latestMetaRes.status})`);
+        }
+        const npmLatestSf = (await latestMetaRes.json()).version;
         const pubEnv = { ...process.env, HOME: path.join(tmpRoot, `pub-home-${cli.version}`), BUN_INSTALL_CACHE_DIR: path.join(tmpRoot, `pub-cache-${cli.version}`) };
         fs.mkdirSync(pubEnv.HOME, { recursive: true });
         const localRes = tryExplicitApp('local080', env, reg.preloadPath, reg.shellFlowVersion);
-        const pubRes = tryExplicitApp('pub070', pubEnv, null, '0.7.0');
+        const pubRes = tryExplicitApp('publatest', pubEnv, null, npmLatestSf);
         const ok = localRes.status !== 0 && localRes.hasBuiltinMsg && pubRes.status !== 0 && pubRes.hasBuiltinMsg;
-        record(pageLabel, ok, `local(0.8.0) status=${localRes.status} builtinMsg=${localRes.hasBuiltinMsg}; published(0.7.0) status=${pubRes.status} builtinMsg=${pubRes.hasBuiltinMsg}`);
+        record(pageLabel, ok, `local(${reg.shellFlowVersion}) status=${localRes.status} builtinMsg=${localRes.hasBuiltinMsg}; published(${npmLatestSf}) status=${pubRes.status} builtinMsg=${pubRes.hasBuiltinMsg}`);
       } catch (err) {
         record(pageLabel, false, err.message);
       }

@@ -105,7 +105,6 @@ describe.skipIf(IS_WIN)('a command that runs a program in its place', () => {
       const words = fs.readFileSync(said, 'utf8').trim().split(' ');
       const pid = Number(words[0]);
       seen.add(pid);
-      for (let i = 0; i < 40 && alive(pid); i++) await Bun.sleep(25);
       const by = rep.exitCode === 130 ? 'SIGINT' : rep.exitCode;
       expect({ by, left: alive(pid), heard: words.slice(1) }).toEqual({ by: 'SIGINT', left: false, heard: ['SIGINT', 'tidy'] });
     }, 60_000);
