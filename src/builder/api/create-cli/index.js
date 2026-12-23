@@ -3,6 +3,7 @@ import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { buildCliView } from '../../common/views/cli.js';
+import { buildMcpView } from '../../common/views/mcp.js';
 
 export default async function createCli({ atom, setProgress, context, packageDependencies }) {
 
@@ -13,6 +14,7 @@ export default async function createCli({ atom, setProgress, context, packageDep
     const templateContext = {
         atom: atom,
         cliView: buildCliView(atom, { kind: context.kind, runtime: 'bun' }),
+        mcpView: buildMcpView(atom, { kind: context.kind }),
         packageDependencies: packageDependencies
     };
 

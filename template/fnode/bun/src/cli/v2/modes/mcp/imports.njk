@@ -14,7 +14,7 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprot
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import express from "express";
-{% if atom.doc.features.cli.mcp.ws===true %}
+{% if mcpView.wsEnabled %}
 import expressWs from "express-ws";
 {% endif %}
 {# crypto imported in shared section #}
