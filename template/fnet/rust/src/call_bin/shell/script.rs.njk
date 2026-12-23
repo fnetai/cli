@@ -142,7 +142,8 @@ async fn execute_steps_with_script(
         let cmd_exe = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
         let mut c = Command::new(cmd_exe);
         c.args(["/d", "/s", "/c"]);
-        c.raw_arg(format!("\"{script_path_str}\""));
+        // cmd.exe /s /c strips the outer quote pair, so wrap the script path in an inner pair too.
+        c.raw_arg(format!("\"\"{script_path_str}\"\""));
         c
     };
     #[cfg(not(windows))]

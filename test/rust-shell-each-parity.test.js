@@ -80,15 +80,25 @@ describe('Rust shell: each:: nesting, outer context, and StepFormError parity', 
         code: 1,
         stderrContains: 'Required template variable not found: missing',
       },
+      {
+        name: 'use-script-spaced-temp',
+        yaml: '    - s:\n        shell:\n          commands:\n            - steps:\n                - echo RUST_SPACED_TMP_OK\n              useScript: true\n          onError: stop\n',
+        code: 0,
+        expected: ['RUST_SPACED_TMP_OK'],
+        spacedTemp: true,
+      },
     ];
 
     try {
       const binPath = path.join(flowDir, '.workspace', 'rust', '.bin', `rs-each-parity${EXE}`);
+      const spacedTmp = path.join(tmp, 'temp with space');
+      fs.mkdirSync(spacedTmp, { recursive: true });
       for (const c of cases) {
         fs.writeFileSync(path.join(flowDir, 'fnet', 'flows.yaml'), `main:\n  steps:\n${c.yaml}`, 'utf8');
         const b = spawnSync(process.execPath, [BIN_FNET, 'build', '--dev'], { cwd: flowDir, env, encoding: 'utf8', timeout: 180_000 });
         expect(b.status, `${c.name} build: ${b.stderr || b.stdout}`).toBe(0);
-        const r = spawnSync(binPath, [], { cwd: flowDir, env, encoding: 'utf8', timeout: 30_000 });
+        const runEnv = c.spacedTemp ? { ...env, TEMP: spacedTmp, TMP: spacedTmp, TMPDIR: spacedTmp } : env;
+        const r = spawnSync(binPath, [], { cwd: flowDir, env: runEnv, encoding: 'utf8', timeout: 30_000 });
         expect(r.status, `${c.name} run: stdout=${r.stdout} stderr=${r.stderr}`).toBe(c.code);
         if (c.expected) {
           const got = stripQuotes(r.stdout);
