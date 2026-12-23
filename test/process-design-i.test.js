@@ -82,6 +82,16 @@ describe('Design I CLI proof tests (#531)', () => {
     const playDir = path.join(tmpRoot, 'play-timeout-proj');
     fs.mkdirSync(path.join(playDir, 'fnet'), { recursive: true });
     const pidFile = path.join(tmpRoot, 'play-grandchild.pid');
+    const parentScript = path.join(playDir, 'spawn-grandchild.mjs');
+    fs.writeFileSync(
+      parentScript,
+      `import fs from 'node:fs';\n` +
+        `import { spawn } from 'node:child_process';\n` +
+        `const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });\n` +
+        `fs.writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));\n` +
+        `setInterval(() => {}, 1000);\n`,
+      'utf8'
+    );
     fs.writeFileSync(
       path.join(playDir, 'fnet.yml'),
       `name: play-timeout-test\nfeatures:\n  runtime:\n    type: bun\n  cli:\n    enabled: true\n`,
@@ -89,7 +99,7 @@ describe('Design I CLI proof tests (#531)', () => {
     );
     fs.writeFileSync(
       path.join(playDir, 'fnet', 'flows.yaml'),
-      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${JSON.stringify(`sleep 25 & echo $! > "${pidFile}"; sleep 25`)}\n$play:\n  timeout-case:\n    entry: program\n    timeout: 1\n    steps:\n      - run:\n          args: []\n        expect:\n          exit: 0\n`,
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${JSON.stringify(`"${process.execPath}" "${parentScript}"`)}\n$play:\n  timeout-case:\n    entry: program\n    timeout: 1\n    steps:\n      - run:\n          args: []\n        expect:\n          exit: 0\n`,
       'utf8'
     );
     const built = spawnSync(process.execPath, [path.join(ROOT, 'src', 'fnet-cli', 'index.js'), 'build'], {

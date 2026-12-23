@@ -224,7 +224,7 @@ export function typeIdOf({ atomName = '', codeKey, typeIdsMet }) {
 }
 
 export async function initNodeIndex({ node, index, atomName, typeIdsMet }) {
-  const indexKey = path.join(node.parent.indexKey, node.name);
+  const indexKey = path.posix.join(node.parent.indexKey, node.name);
   node.indexKey = indexKey;
   index[indexKey] = node;
 
