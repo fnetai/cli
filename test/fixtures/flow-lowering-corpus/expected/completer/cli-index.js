@@ -194,6 +194,16 @@ const run = async () => {
       if (resultWritten) return;
       resultWritten = true;
       const { message, facts } = redactCallError(err);
+      if (
+        err?.code === "ERR_FEATURE_REMOVED" ||
+        String(err?.message || "").includes("ERR_FEATURE_REMOVED")
+      ) {
+        try {
+          process.stderr.write(
+            "This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).\n",
+          );
+        } catch {}
+      }
       const line = `${JSON.stringify({ error: { message, ...(facts || {}) } })}\n`;
       try {
         protocolStdout.writeProtocolSync(line);
@@ -393,6 +403,16 @@ const run = async () => {
 
       await writeAndExit(result, 0);
     } catch (err) {
+      if (
+        err?.code === "ERR_FEATURE_REMOVED" ||
+        String(err?.message || "").includes("ERR_FEATURE_REMOVED")
+      ) {
+        try {
+          process.stderr.write(
+            "This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).\n",
+          );
+        } catch {}
+      }
       const { message, facts } = redactCallError(err);
       await failEnvelope(message, facts);
     }
@@ -1618,5 +1638,13 @@ const run = async () => {
 
 run().catch((error) => {
   console.error(error.message);
+  if (
+    error?.code === "ERR_FEATURE_REMOVED" ||
+    String(error?.message || "").includes("ERR_FEATURE_REMOVED")
+  ) {
+    console.error(
+      "This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).",
+    );
+  }
   process.exit(1);
 });

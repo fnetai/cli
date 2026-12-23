@@ -372,6 +372,7 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
         }
         checkName(binaryName);
         console.log(chalk.blue(`Compiling CLI (${binaryName})...`));
+        const cfgTrim = context.project?.projectFileParsed?.features?.cli?.trim;
         const [compiled] = await compileBinary({
           entry,
           outfile: path.join(projectDir, '.bin', binaryName),
@@ -379,8 +380,9 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
           inherit: true,
           protocols: ['call/1'],
           runtime: 'bun',
-          // features.cli.trim: true, or { locales: [...] } (#478): Bun's --trim.
-          trim: context.project?.projectFileParsed?.features?.cli?.trim,
+          // features.cli.trim: true/omitted (default on), false (off), or { locales: [...] }: Bun's --trim.
+          // cli:compile:dev stays untrimmed unless features.cli.trim is explicitly set.
+          trim: dev ? (cfgTrim !== undefined ? cfgTrim : false) : cfgTrim,
           processManager,
         });
         console.log(chalk.green(`Binary compiled successfully: ${path.relative(projectDir, compiled.file)}`));

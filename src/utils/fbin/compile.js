@@ -132,7 +132,7 @@ export function trimArgs(trim) {
  * @property {string|string[]} [targets='auto']
  * @property {boolean} [sourcemap=true]
  * @property {boolean} [bytecode=false]
- * @property {boolean|{locales?: string[]}} [trim=false] - leave out the Bun and Node.js APIs
+ * @property {boolean|{locales?: string[]}} [trim=true] - leave out the Bun and Node.js APIs
  *   the program never calls (Bun's --trim, experimental): about half the size. With locales,
  *   only those locales are kept (--trim-locales, which implies --trim). A call to an API that
  *   was left out throws ERR_FEATURE_REMOVED, so a trimmed binary is tested before it is shipped.
@@ -167,7 +167,8 @@ export const compileBinary = async (options) => {
   const project = readProject(cwd);
   const sourcemap = options.sourcemap !== false;
   const bytecode = options.bytecode === true;
-  const trim = trimArgs(options.trim);
+  const trimOption = options.trim === undefined ? true : options.trim;
+  const trim = trimArgs(trimOption);
 
   fs.mkdirSync(path.dirname(outfile), { recursive: true });
   const results = [];
@@ -236,7 +237,7 @@ export const compileBinary = async (options) => {
       builtAt: new Date().toISOString(),
       sourcemap,
       bytecode,
-      ...(trim.length ? { trim: options.trim?.locales ? { locales: options.trim.locales.map(String) } : true } : {}),
+      ...(trim.length ? { trim: trimOption?.locales ? { locales: trimOption.locales.map(String) } : true } : {}),
       autoload: {
         dotenv: options.autoloadDotenv ?? 'bun default (on)',
         // Bun loads bunfig.toml by default, but not from a binary compiled with --trim.

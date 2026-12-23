@@ -104,8 +104,8 @@
           ,"cli:mcp:inspect:dev": {{ ('bunx @modelcontextprotocol/inspector bun ' + packageView.cliNodeOptions + ' ' + packageView.cliInputFile + ' --cli-mode=mcp') | dump | safe }}
         {% endif %}
       {% endif %}
-      ,"cli:compile": {{ ('fbin compile ' + packageView.cliOutputFile + ' -o .bin/' + packageView.cliBinResolved + ' --protocol call/1 --runtime bun --yes') | dump | safe }}
-      ,"cli:compile:dev": {{ ('fbin compile ' + packageView.cliInputFile + ' -o .bin/' + packageView.cliBinResolved + ' --protocol call/1 --runtime bun --yes') | dump | safe }}    
+      ,"cli:compile": {{ ('fbin compile ' + packageView.cliOutputFile + ' -o .bin/' + packageView.cliBinResolved + ' --protocol call/1 --runtime bun' + packageView.cliCompileTrimFlag + ' --yes') | dump | safe }}
+      ,"cli:compile:dev": {{ ('fbin compile ' + packageView.cliInputFile + ' -o .bin/' + packageView.cliBinResolved + ' --protocol call/1 --runtime bun' + packageView.cliCompileDevTrimFlag + ' --yes') | dump | safe }}    
       ,"cli:install": {{ ('fbin install ./.bin/' + packageView.cliBinResolved + ' --yes') | dump | safe }}
       ,"cli:install:symlink": {{ ('fbin install ./.bin/' + packageView.cliBinResolved + ' --yes --symlink') | dump | safe }}
       ,"cli:uninstall": {{ ('fbin uninstall ' + packageView.cliBinResolved + ' --yes') | dump | safe }}

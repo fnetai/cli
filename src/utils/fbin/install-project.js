@@ -99,6 +99,7 @@ export const installProject = async (context, argv) => {
       inherit: true,
       protocols: ['call/1'],
       runtime: 'bun',
+      trim: parsed?.features?.cli?.trim,
     });
     compiledFile = compiled.file;
   }
