@@ -8,7 +8,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { startLocalRegistry } from './local-registry.mjs';
 
@@ -184,10 +183,9 @@ function buildFlow(name, runtime, files, localRegistry) {
     if (!fs.existsSync(exe)) throw new Error(`Missing built binary: ${exe}`);
     return { dir, cmd: `"${exe}"`, exe };
   }
-  const entry = path.join(dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
-  const runner = path.join(dir, 'run-flow.mjs');
-  fs.writeFileSync(runner, `import flow from ${q(pathToFileURL(entry).href)}; await flow({});\n`, 'utf8');
-  return { dir, cmd: `"${process.execPath}" "${runner}"`, exe: process.execPath, runner };
+  const entry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+  if (!fs.existsSync(entry)) throw new Error(`Missing built Bun CLI entry: ${entry}`);
+  return { dir, cmd: `"${process.execPath}" "${entry}"`, exe: process.execPath, runner: entry };
 }
 
 function buildCmd(bin, args) {
