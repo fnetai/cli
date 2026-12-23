@@ -3,6 +3,7 @@ import { isExprIR } from '../../flow-frontend/expr-ir.js';
 import { rustLiteralRanges } from './lower-ir.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
+import { evaluateIrNodeCapabilities } from '../../common/capabilities.js';
 import { buildParentMap, buildModView, buildFlowView } from './flow-views.js';
 import { escapeRustComment } from './api/init-features.js';
 
@@ -745,38 +746,13 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
 
   for (const [key, node] of Object.entries(ir.nodes || {})) {
     if (node.kind === 'workflow' || node.kind === 'subworkflow') {
-      const triggers = node.triggers || {};
-      if (triggers.skill) {
-        throw new Error(
-          `Flow '${node.name}' uses 'skill:' (A2A skill), which is not supported in the Rust flow runtime yet.`
-        );
-      }
-      if (triggers.agentDesk) {
-        throw new Error(
-          `Flow '${node.name}' uses 'agent:' (A2A front desk), which is not supported in the Rust flow runtime yet.`
-        );
-      }
+      evaluateIrNodeCapabilities({ runtime: 'rust', kind: 'flow', key, node, warn });
       continue;
     }
 
+    evaluateIrNodeCapabilities({ runtime: 'rust', kind: 'flow', key, node, warn });
+
     switch (node.kind) {
-      case 'form':
-        throw new Error(
-          `Step ${key} uses 'form:', which requires a browser UI and is not supported in the Rust runtime. ` +
-          `Use the Bun runtime for interactive form flows.`
-        );
-      case 'new':
-        throw new Error(
-          `Step ${key} uses 'new:' (JavaScript class instantiation), which is not supported in the Rust runtime.`
-        );
-      case 'receive':
-        throw new Error(
-          `Step ${key} uses 'receive:' (Atom durable wait), which is not supported in the Rust flow runtime yet.`
-        );
-      case 'schedule':
-        throw new Error(
-          `Step ${key} uses 'schedule:', which is not supported in the Rust flow runtime yet.`
-        );
       case 'http':
       case 'signal':
       case 'wait':
@@ -852,13 +828,6 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
       }
       default:
         break;
-    }
-
-    if (node.common && Object.hasOwn(node.common, 'page')) {
-      throw new Error(
-        `Step ${key} uses 'page:', which requires a browser UI and is not supported in the Rust runtime. ` +
-        `Use the Bun runtime for browser page flows.`
-      );
     }
   }
 }

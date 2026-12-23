@@ -1,25 +1,27 @@
 /**
  * Closed, pure, non-mutating package view for Bun `package.json.njk`.
  */
-export function buildPackageView(atom, { kind = 'node' } = {}) {
+import { buildProjectView } from './project.js';
+
+export function buildPackageView(atom, opts = {}) {
+  const project = opts.projectView || buildProjectView(atom, opts);
   const doc = atom?.doc || {};
   const features = doc.features || {};
-  const format = features.project?.format || features.project_format || 'esm';
   return {
-    isFlow: kind === 'flow',
-    projectFormat: format,
-    esmEnabled: features.esm_enabled !== false,
-    cjsLibrary: features.library_cjs === true,
-    dtsEnabled: features.dts_enabled === true,
+    isFlow: project.isFlow,
+    projectFormat: project.format,
+    esmEnabled: project.esmEnabled,
+    cjsLibrary: project.cjsLibrary,
+    dtsEnabled: project.dtsEnabled,
     appEnabled: features.app?.enabled === true,
     appFormat: features.app?.format ?? 'esm',
-    cliEnabled: features.cli?.enabled === true,
+    cliEnabled: project.cliEnabled,
     cliOutputFile: features.cli?.output?.file ?? '',
     cliBin: features.cli?.bin ?? null,
     mcpEnabled: features.cli?.mcp?.enabled === true,
-    secretsEnabled: features.secrets_enabled === true,
+    secretsEnabled: project.secretsEnabled,
     playEnabled: features.play?.enabled === true,
-    typeLabel: kind === 'flow' ? 'flow' : 'node',
+    typeLabel: project.kind,
     npmAuthor: doc['npm::author'] ?? null,
     npmDescription: doc['npm::description'] ?? null,
     npmBin: doc['npm::bin'] ?? null,

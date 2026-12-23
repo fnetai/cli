@@ -1,8 +1,7 @@
+import { evaluateCopyTargetCapabilities } from '../../common/capabilities.js';
+
 const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const clone = (value) => JSON.parse(JSON.stringify(value));
-
-// Target options not supported by the Bun copy runner.
-const NOT_UNDER_BUN = ['transform'];
 
 export default function initCopyFeature(apiContext) {
 
@@ -35,9 +34,10 @@ export default function initCopyFeature(apiContext) {
   for (const key of Object.keys(isMap(said) ? said : {})) {
     if (key !== 'targets' && on) console.warn(`Warning: copy: the option "${key}" is not applied by the bun runtime; the targets are copied.`);
   }
-  for (const target of targets) {
-    for (const key of NOT_UNDER_BUN) {
-      if (Reflect.has(target, key)) console.warn(`Warning: copy: "${key}" of a target is not applied by the bun runtime (target ${JSON.stringify(target.src)}).`);
-    }
-  }
+  evaluateCopyTargetCapabilities({
+    runtime: 'bun',
+    kind: atom.type === 'workflow' ? 'flow' : 'node',
+    targets,
+    warn: console.warn,
+  });
 }

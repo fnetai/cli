@@ -2,8 +2,10 @@
  * Closed, pure, non-mutating CLI view shared by Bun and Rust CLI/play templates.
  */
 import { assertValidCliServes } from '../cli-serves.js';
+import { buildProjectView } from './project.js';
 
-export function buildCliView(atom, { kind = 'node', runtime = 'bun' } = {}) {
+export function buildCliView(atom, opts = {}) {
+  const project = opts.projectView || buildProjectView(atom, opts);
   const doc = atom?.doc || {};
   const features = doc.features || {};
   const cli = features.cli || {};
@@ -28,18 +30,12 @@ export function buildCliView(atom, { kind = 'node', runtime = 'bun' } = {}) {
       host: cli.host ?? null,
     };
   }
-  const fargsRaw = cli.fargs && typeof cli.fargs === 'object' ? cli.fargs : null;
-  const fargs = {
-    enabled: Boolean(fargsRaw && fargsRaw.enabled !== false),
-    default: fargsRaw?.default ?? null,
-    tags: Array.isArray(fargsRaw?.tags) ? [...fargsRaw.tags] : [],
-  };
   const availableModes = Array.isArray(cli.available_modes) ? [...cli.available_modes] : [];
   const serverModes = Array.isArray(cli.server_modes) ? [...cli.server_modes] : [];
   return {
-    isFlow: kind === 'flow',
-    runtime: runtime === 'rust' ? 'rust' : 'bun',
-    enabled: cli.enabled === true,
+    isFlow: project.isFlow,
+    runtime: project.runtime,
+    enabled: project.cliEnabled,
     outputFile: cli.output?.file ?? '',
     availableModes,
     serverModes,
@@ -61,11 +57,11 @@ export function buildCliView(atom, { kind = 'node', runtime = 'bun' } = {}) {
     elicitAsk: receiveAsk && (mcpSdk2 || a2aEnabled),
     jsonDepthGuard,
     parallelEnabled: features.parallel_enabled === true,
-    secretsEnabled: features.secrets_enabled === true,
-    fargs,
+    secretsEnabled: project.secretsEnabled,
+    fargs: project.fargs,
     printRunners: features.print_runners === true,
-    defaultEntryFile: features.cli_default_entry_file ?? 'index.js',
-    mainDefaultEntryFile: features.main_default_entry_file ?? 'index.js',
+    defaultEntryFile: project.cliDefaultEntryFile,
+    mainDefaultEntryFile: project.mainDefaultEntryFile,
     cliHasEntry: features.cli_has_entry === true,
   };
 }

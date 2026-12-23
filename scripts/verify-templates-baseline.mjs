@@ -1218,6 +1218,53 @@ prompt_plain:
     'src/index.rs': NODE_INDEX_RS,
   }, { expectedExit: 0, expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  // Capability-table guarded refused/warned builds (exact exitCode + stderr locked vs fdeed827)
+  addSynth('bun-warn-copy-transform', 'fnode', {
+    'fnode.yml': `name: b-cp-tr\nfeatures:\n  runtime:\n    type: bun\n  copy:\n    enabled: true\n    options:\n      targets:\n        - src: assets/a.txt\n          dest: dist/a.txt\n          transform: x\n  app: false\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+    'assets/a.txt': 'hi\n',
+  }, { expectedExit: 0, expectedRuntime: 'bun', mustExist: ['package.json'] });
+
+  addSynth('rust-refuse-cli-a2a', 'fnet', {
+    'fnet.yml': `name: r-a2a\nfeatures:\n  s::runtime.type: rust\n  cli:\n    a2a: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\n`,
+  }, { expectedExit: 'nonzero' });
+
+  addSynth('rust-refuse-skill', 'fnet', {
+    'fnet.yml': `name: r-skill\nfeatures:\n  s::runtime.type: rust\n`,
+    'fnet/flows.yaml': `main:\n  skill: Demo skill\n  steps:\n    - d:\n        return: ok\n`,
+  }, { expectedExit: 'nonzero' });
+
+  addSynth('rust-refuse-agent', 'fnet', {
+    'fnet.yml': `name: r-agent\nfeatures:\n  s::runtime.type: rust\n`,
+    'fnet/flows.yaml': `main:\n  agent:\n    description: Demo desk\n  steps:\n    - d:\n        return: ok\n`,
+  }, { expectedExit: 'nonzero' });
+
+  addSynth('rust-refuse-form', 'fnet', {
+    'fnet.yml': `name: r-form\nfeatures:\n  s::runtime.type: rust\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - f:\n        form: npm:@fnet/form-dialog\n        props:\n          title: Hi\n`,
+  }, { expectedExit: 'nonzero' });
+
+  addSynth('rust-refuse-new', 'fnet', {
+    'fnet.yml': `name: r-new\nfeatures:\n  s::runtime.type: rust\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - n:\n        call: npm:some-pkg\n        new: true\n`,
+  }, { expectedExit: 'nonzero' });
+
+  addSynth('rust-refuse-receive', 'fnet', {
+    'fnet.yml': `name: r-recv\nfeatures:\n  s::runtime.type: rust\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - r:\n        receive:\n          message: ping\n          as: p\n`,
+  }, { expectedExit: 'nonzero' });
+
+  addSynth('rust-refuse-schedule', 'fnet', {
+    'fnet.yml': `name: r-sched\nfeatures:\n  s::runtime.type: rust\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        schedule: "* * * * * *"\n        assign:\n          - x: 1\n`,
+  }, { expectedExit: 'nonzero' });
+
+  addSynth('rust-refuse-page', 'fnet', {
+    'fnet.yml': `name: r-page\nfeatures:\n  s::runtime.type: rust\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - p:\n        page:\n          title: Hi\n        assign:\n          - x: 1\n`,
+  }, { expectedExit: 'nonzero' });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },

@@ -19,6 +19,9 @@ import {
   applyCapabilitiesToMatrix,
   supports,
   isDisablingOnlyFeatureValue,
+  evaluateFeatureCapabilities,
+  evaluateCopyTargetCapabilities,
+  evaluateIrNodeCapabilities,
 } from '../src/builder/common/capabilities.js';
 
 const CLI_ROOT = path.resolve(import.meta.dir, '..');
@@ -175,8 +178,11 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
   });
 
   test('supports() and isDisablingOnlyFeatureValue() behave accurately', () => {
-    expect(supports('cli-mode-http', 'bun')).toBe('yes');
-    expect(supports('host-bundle', 'rust')).toBe('no');
+    expect(supports('cli-mode-http', 'bun', 'node')).toBe('yes');
+    expect(supports('host-bundle', 'rust', 'node')).toBe('no');
+    expect(supports('cli-mode-a2a', 'bun', 'node')).toBe('no');
+    expect(supports('cli-mode-a2a', 'bun', 'flow')).toBe('yes');
+    expect(supports('cli-mode-a2a', 'rust', 'flow')).toBe('no');
     expect(() => supports('does-not-exist', 'bun')).toThrow(/Unknown capability id/);
 
     expect(isDisablingOnlyFeatureValue(false)).toBe(true);
@@ -186,5 +192,85 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(isDisablingOnlyFeatureValue(true)).toBe(false);
     expect(isDisablingOnlyFeatureValue([])).toBe(false);
     expect(isDisablingOnlyFeatureValue({ enabled: true })).toBe(false);
+  });
+
+  test('evaluate*Capabilities enforces moved builder guards word-for-word', () => {
+    const warnings = [];
+    evaluateFeatureCapabilities({
+      runtime: 'bun',
+      kind: 'node',
+      features: { rollup: true, babel: false },
+      warn: (m) => warnings.push(m),
+    });
+    expect(warnings).toEqual([
+      'Ignored Node/Rollup-only feature(s): rollup — removed with the Node.js runtime (fnetai/cli#470).',
+    ]);
+
+    expect(() =>
+      evaluateFeatureCapabilities({
+        runtime: 'rust',
+        kind: 'flow',
+        features: { cli: { a2a: true } },
+      })
+    ).toThrow("Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet.");
+
+    const copyWarnings = [];
+    evaluateCopyTargetCapabilities({
+      runtime: 'bun',
+      kind: 'node',
+      targets: [{ src: 'a.txt', dest: 'b.txt', transform: () => {} }],
+      warn: (m) => copyWarnings.push(m),
+    });
+    expect(copyWarnings).toEqual([
+      'Warning: copy: "transform" of a target is not applied by the bun runtime (target "a.txt").',
+    ]);
+
+    expect(() =>
+      evaluateIrNodeCapabilities({
+        runtime: 'rust',
+        kind: 'flow',
+        key: '/main/s1',
+        node: { kind: 'form' },
+      })
+    ).toThrow("Step /main/s1 uses 'form:'");
+    expect(() =>
+      evaluateIrNodeCapabilities({
+        runtime: 'rust',
+        kind: 'flow',
+        key: '/main',
+        node: { kind: 'workflow', name: 'main', triggers: { skill: {} } },
+      })
+    ).toThrow("Flow 'main' uses 'skill:'");
+    expect(() =>
+      evaluateIrNodeCapabilities({
+        runtime: 'rust',
+        kind: 'flow',
+        key: '/main/p1',
+        node: { kind: 'assign', common: { page: {} } },
+      })
+    ).toThrow("Step /main/p1 uses 'page:'");
+  });
+
+  test('project view is the single owner of shared defaults and matches template truthiness', () => {
+    const emptyProj = buildProjectView({}, { kind: 'node', runtime: 'bun' });
+    expect(emptyProj.esmEnabled).toBe(false);
+    const emptyBuild = buildBuildView({}, { kind: 'node', runtime: 'bun' });
+    const emptyPkg = buildPackageView({}, { kind: 'node', runtime: 'bun' });
+    expect(emptyBuild.esmEnabled).toBe(emptyProj.esmEnabled);
+    expect(emptyPkg.esmEnabled).toBe(emptyProj.esmEnabled);
+
+    const atom = {
+      doc: {
+        features: {
+          esm_enabled: true,
+          cli: { fargs: { enabled: true, default: 'dev', tags: ['dev'] } },
+        },
+      },
+    };
+    const p = buildProjectView(atom, { kind: 'flow', runtime: 'bun' });
+    const c = buildCliView(atom, { kind: 'flow', runtime: 'bun' });
+    const ia = buildInputArgsView(atom, { kind: 'flow', runtime: 'bun' });
+    expect(c.fargs).toEqual(p.fargs);
+    expect(ia.cliFargs).toEqual(p.fargs);
   });
 });

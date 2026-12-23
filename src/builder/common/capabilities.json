@@ -9,144 +9,256 @@
       "id": "fnode-create",
       "kind": "lifecycle",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "build-mode-file",
       "kind": "lifecycle",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "build-dev",
       "kind": "lifecycle",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "custom-entry",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "async-core",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "error-exit-message",
       "kind": "lifecycle",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "structured-error-format",
       "kind": "lifecycle",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "readme-generation",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "input-schema-flags",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "input-schema-validation",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "output-schema",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "partial",
-        "rust": "partial"
+        "bun": {
+          "node": "partial",
+          "flow": "partial"
+        },
+        "rust": {
+          "node": "partial",
+          "flow": "partial"
+        }
       }
     },
     {
       "id": "stdout-format-json",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "json-input-flag",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "cli-help-version",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "cli-help-from-schema",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "cli-mode-pipeline-lines",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       },
       "silentGap": "Bun pipeline mode does not validate input: or fill defaults yet (#269)."
     },
@@ -154,9 +266,16 @@
       "id": "cli-mode-pipeline-full",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       },
       "silentGap": "Bun pipeline mode does not validate input: or fill defaults yet (#269)."
     },
@@ -164,81 +283,154 @@
       "id": "cli-mode-pipeline-text",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "cli-mode-http",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "cli-mode-webhook",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "cli-mode-websocket",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "cli-mode-mcp-tools",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "cli-mode-mcp-resources",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "cli-mode-a2a",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "no",
-        "rust": "no"
+        "bun": {
+          "node": "no",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "configPath": "cli.a2a",
+      "whenUnsupported": {
+        "rust": {
+          "node": "refuse",
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet."
       }
     },
     {
       "id": "secrets",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "host-bundle",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "no"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
       },
       "silentGap": "Rust silently ignores features.host: true today (refusal belongs in silent-differences step)."
     },
@@ -246,9 +438,16 @@
       "id": "app-ux-layer",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "no"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
       },
       "silentGap": "Rust silently ignores features.app: true today (refusal belongs in silent-differences step)."
     },
@@ -256,135 +455,486 @@
       "id": "types-declarations",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "cjs-json-bundler",
       "kind": "feature",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "n/a"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "n/a"
+        }
       }
     },
     {
       "id": "cli-compile",
       "kind": "lifecycle",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "fnode-install-fbin",
       "kind": "lifecycle",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "unit-test-passthrough",
       "kind": "lifecycle",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "migrate-cmd",
       "kind": "lifecycle",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "n/a"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "n/a"
+        }
       }
     },
     {
       "id": "deploy-native-dryrun",
       "kind": "deploy_target",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "deploy-atom-dryrun",
       "kind": "deploy_target",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "no"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
       }
     },
     {
       "id": "fnet-flow-create",
       "kind": "flow_surface",
       "inMatrix": true,
+      "matrixKind": "flow",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "fnet-flow-build",
       "kind": "flow_surface",
       "inMatrix": true,
+      "matrixKind": "flow",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "fnet-flow-run",
       "kind": "flow_surface",
       "inMatrix": true,
+      "matrixKind": "flow",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "fnet-flow-mcp-tools",
       "kind": "flow_surface",
       "inMatrix": true,
+      "matrixKind": "flow",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "fnet-unsupported-runtime-guard",
       "kind": "flow_surface",
       "inMatrix": true,
+      "matrixKind": "flow",
       "support": {
-        "bun": "n/a",
-        "rust": "n/a"
+        "bun": {
+          "node": "n/a",
+          "flow": "n/a"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "n/a"
+        }
       }
     },
     {
       "id": "cross-runtime-pipeline",
       "kind": "flow_surface",
       "inMatrix": true,
+      "matrixKind": "flow",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
       }
     },
     {
       "id": "call-mode",
       "kind": "cli_mode",
       "inMatrix": true,
+      "matrixKind": "node",
       "support": {
-        "bun": "yes",
-        "rust": "yes"
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
+      }
+    },
+    {
+      "id": "removed-node-features",
+      "kind": "removed_node_feature",
+      "inMatrix": false,
+      "featureKeys": [
+        "analyzer",
+        "babel",
+        "babel_options",
+        "browsersync",
+        "browsersync_options",
+        "electron",
+        "gzip",
+        "iife",
+        "image",
+        "ios",
+        "macos",
+        "nextjs",
+        "nunjucks",
+        "polyfill",
+        "replace",
+        "replace_options",
+        "rollup",
+        "rollup_output",
+        "string",
+        "terser",
+        "visualizer",
+        "wasm",
+        "webos",
+        "workbox"
+      ],
+      "support": {
+        "bun": {
+          "node": "no",
+          "flow": "no"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "bun": {
+          "node": "warn",
+          "flow": "warn"
+        }
+      },
+      "message": {
+        "bun": "Ignored Node/Rollup-only feature(s): {keys} — removed with the Node.js runtime (fnetai/cli#470)."
+      },
+      "silentGap": "Rust does not warn on removed Node/Rollup-only feature keys today (belongs in Part IV)."
+    },
+    {
+      "id": "copy-target-transform",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "copy.options.targets[].transform",
+      "option": "transform",
+      "support": {
+        "bun": {
+          "node": "no",
+          "flow": "no"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "bun": {
+          "node": "warn",
+          "flow": "warn"
+        }
+      },
+      "message": {
+        "bun": "Warning: copy: \"{option}\" of a target is not applied by the bun runtime (target {target})."
+      },
+      "silentGap": "Rust silently ignores features.copy today (belongs in Part IV)."
+    },
+    {
+      "id": "ir-skill",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "trigger:skill",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Flow '{name}' uses 'skill:' (A2A skill), which is not supported in the Rust flow runtime yet."
+      }
+    },
+    {
+      "id": "ir-agent",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "trigger:agentDesk",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Flow '{name}' uses 'agent:' (A2A front desk), which is not supported in the Rust flow runtime yet."
+      }
+    },
+    {
+      "id": "ir-form",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "step:form",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} uses 'form:', which requires a browser UI and is not supported in the Rust runtime. Use the Bun runtime for interactive form flows."
+      }
+    },
+    {
+      "id": "ir-new",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "step:new",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} uses 'new:' (JavaScript class instantiation), which is not supported in the Rust runtime."
+      }
+    },
+    {
+      "id": "ir-receive",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "step:receive",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} uses 'receive:' (Atom durable wait), which is not supported in the Rust flow runtime yet."
+      }
+    },
+    {
+      "id": "ir-schedule",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "step:schedule",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} uses 'schedule:', which is not supported in the Rust flow runtime yet."
+      }
+    },
+    {
+      "id": "ir-page",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "common:page",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} uses 'page:', which requires a browser UI and is not supported in the Rust runtime. Use the Bun runtime for browser page flows."
       }
     }
   ]

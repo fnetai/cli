@@ -1,7 +1,10 @@
 /**
  * Closed, pure, non-mutating app view for Bun `src/app/<file>`.
  */
-export function buildAppView(atom, { kind = 'node' } = {}) {
+import { buildProjectView } from './project.js';
+
+export function buildAppView(atom, opts = {}) {
+  const project = opts.projectView || buildProjectView(atom, opts);
   const features = atom?.doc?.features || {};
   const app = features.app || {};
   const icon = features.app_icon && typeof features.app_icon === 'object'
@@ -12,7 +15,7 @@ export function buildAppView(atom, { kind = 'node' } = {}) {
       }
     : null;
   return {
-    isFlow: kind === 'flow',
+    isFlow: project.isFlow,
     enabled: app.enabled === true,
     react: app.react === true,
     reactVersion: typeof features.react_version === 'number' ? features.react_version : null,
@@ -25,7 +28,7 @@ export function buildAppView(atom, { kind = 'node' } = {}) {
     props: app.props ?? null,
     cssExtract: features.css?.options?.extract === true,
     icon,
-    defaultEntryFile: features.app_default_entry_file ?? 'index.js',
-    mainDefaultEntryFile: features.main_default_entry_file ?? 'index.js',
+    defaultEntryFile: project.appDefaultEntryFile,
+    mainDefaultEntryFile: project.mainDefaultEntryFile,
   };
 }

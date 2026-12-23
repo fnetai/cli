@@ -7,44 +7,9 @@ import cssFeatures from './css.js';
 import hostFeatures from './host.js';
 import { initSecrets } from '../../common/secrets.js';
 import { normalizeCliServes } from '../../common/cli-serves.js';
+import { evaluateFeatureCapabilities } from '../../common/capabilities.js';
 import sourcemapFeatures from './sourcemap.js';
 import appIconFeatures from './app-icon.js';
-
-const REMOVED_NODE_FEATURES = [
-  'analyzer',
-  'babel',
-  'babel_options',
-  'browsersync',
-  'browsersync_options',
-  'electron',
-  'gzip',
-  'iife',
-  'image',
-  'ios',
-  'macos',
-  'nextjs',
-  'nunjucks',
-  'polyfill',
-  'replace',
-  'replace_options',
-  'rollup',
-  'rollup_output',
-  'string',
-  'terser',
-  'visualizer',
-  'wasm',
-  'webos',
-  'workbox',
-];
-
-function isDisablingOnlyFeatureValue(value) {
-  if (value === false || value === undefined || value === null) return true;
-  if (Array.isArray(value)) return false;
-  if (typeof value === 'object') {
-    return Object.values(value).every(isDisablingOnlyFeatureValue);
-  }
-  return false;
-}
 
 function findEntryFile({ dir, name = 'index' }) {
   let entryFile = path.resolve(dir, `./${name}.tsx`);
@@ -70,14 +35,12 @@ export default async function initFeatures(apiContext) {
   atom.doc.features = atom.doc.features || {};
   const features = atom.doc.features;
 
-  const ignoredNodeFeatures = REMOVED_NODE_FEATURES.filter(
-    (key) => Object.hasOwn(features, key) && !isDisablingOnlyFeatureValue(features[key])
-  );
-  if (ignoredNodeFeatures.length > 0) {
-    console.warn(
-      `Ignored Node/Rollup-only feature(s): ${ignoredNodeFeatures.join(', ')} — removed with the Node.js runtime (fnetai/cli#470).`
-    );
-  }
+  evaluateFeatureCapabilities({
+    runtime: 'bun',
+    kind: atom.type === 'workflow' ? 'flow' : 'node',
+    features,
+    warn: console.warn,
+  });
 
   // project format
   features.project = features.project || {};

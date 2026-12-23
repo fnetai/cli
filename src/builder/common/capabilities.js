@@ -1,13 +1,11 @@
 /**
  * Single capability table shared by builders, view modules, and the Runtime x Feature Matrix.
  *
- * `capabilities.json` holds each capability's `id`, `kind`, `inMatrix` flag, and per-runtime
- * `support` status (`'yes' | 'partial' | 'no' | 'n/a'`) — with NO prose, probe, or note block.
- * `matrix/runtime-features.yml` holds the matrix presentation metadata (group, feature, probe,
- * level, note) keyed by the exact same `id`.
+ * `capabilities.json` holds each capability's `id`, `kind`, `inMatrix` flag, per-runtime AND
+ * per-kind (`node` | `flow`) `support` status (`'yes' | 'partial' | 'no' | 'n/a'`), and
+ * builder-enforced refusal/warning rules — with NO matrix prose, probe, or note block.
+ * `matrix/runtime-features.yml` holds matrix presentation metadata keyed by the exact same `id`.
  */
-import fs from 'node:fs';
-import path from 'node:path';
 import rawTable from './capabilities.json' with { type: 'json' };
 
 export const CAPABILITY_TABLE = rawTable;
@@ -23,15 +21,21 @@ export function getCapability(id) {
 }
 
 /**
- * Returns the recorded support status (`'yes' | 'partial' | 'no' | 'n/a'`) for `id` on `runtime`.
+ * Returns the recorded support status (`'yes' | 'partial' | 'no' | 'n/a'`) for `id` on `runtime`
+ * and project `kind` (`'node' | 'flow'`, defaulting to the entry's `matrixKind` or `'node'`).
  */
-export function supports(id, runtime) {
+export function supports(id, runtime, kind) {
   const cap = BY_ID.get(id);
   if (!cap) throw new Error(`Unknown capability id: '${id}'`);
-  if (!Object.hasOwn(cap.support, runtime)) {
+  const byRt = cap.support?.[runtime];
+  if (!byRt) {
     throw new Error(`Capability '${id}' has no support entry for runtime '${runtime}'`);
   }
-  return cap.support[runtime];
+  const effectiveKind = kind || cap.matrixKind || 'node';
+  if (!Object.hasOwn(byRt, effectiveKind)) {
+    throw new Error(`Capability '${id}' has no support entry for runtime '${runtime}' kind '${effectiveKind}'`);
+  }
+  return byRt[effectiveKind];
 }
 
 /**
@@ -52,6 +56,110 @@ export function isDisablingOnlyFeatureValue(value) {
     return Object.values(value).every(isDisablingOnlyFeatureValue);
   }
   return false;
+}
+
+function formatMessage(template, vars = {}) {
+  return String(template || '').replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) =>
+    Object.hasOwn(vars, k) ? String(vars[k]) : `{${k}}`
+  );
+}
+
+function enforceCapability(cap, { runtime, kind, vars = {}, warn = console.warn }) {
+  const status = cap.support?.[runtime]?.[kind];
+  if (status !== 'no') return;
+  const action = cap.whenUnsupported?.[runtime]?.[kind];
+  if (!action) return;
+  const text = formatMessage(cap.message?.[runtime], vars);
+  if (action === 'refuse') {
+    throw new Error(text);
+  }
+  if (action === 'warn' && typeof warn === 'function') {
+    warn(text);
+  }
+}
+
+function readConfigPath(obj, configPath) {
+  let cur = obj;
+  for (const part of configPath.split('.')) {
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+/**
+ * Evaluates feature-level capabilities (e.g., `cli.a2a`, `removed-node-features`) for the given
+ * runtime and kind (`'node' | 'flow'`), throwing on `refuse` and calling `warn` on `warn`.
+ * Preserves today's exact wording, timing, and silence (no new refusals/warnings added here).
+ */
+export function evaluateFeatureCapabilities({ runtime, kind, features, warn = console.warn }) {
+  const f = features || {};
+  for (const cap of CAPABILITIES) {
+    if (cap.kind === 'removed_node_feature' && Array.isArray(cap.featureKeys)) {
+      const hitKeys = cap.featureKeys.filter(
+        (key) => Object.hasOwn(f, key) && !isDisablingOnlyFeatureValue(f[key])
+      );
+      if (hitKeys.length > 0) {
+        enforceCapability(cap, { runtime, kind, vars: { keys: hitKeys.join(', ') }, warn });
+      }
+      continue;
+    }
+    if (cap.id === 'cli-mode-a2a' && cap.configPath) {
+      const raw = readConfigPath(f, cap.configPath);
+      if (raw === true || raw?.enabled === true) {
+        enforceCapability(cap, { runtime, kind, warn });
+      }
+    }
+  }
+}
+
+/**
+ * Evaluates unsupported `copy` target options (e.g., `transform` on Bun).
+ */
+export function evaluateCopyTargetCapabilities({ runtime, kind, targets, warn = console.warn }) {
+  if (!Array.isArray(targets) || targets.length === 0) return;
+  for (const cap of CAPABILITIES) {
+    if (!cap.option) continue;
+    for (const target of targets) {
+      if (target && typeof target === 'object' && Reflect.has(target, cap.option)) {
+        enforceCapability(cap, {
+          runtime,
+          kind,
+          vars: { option: cap.option, target: JSON.stringify(target.src) },
+          warn,
+        });
+      }
+    }
+  }
+}
+
+/**
+ * Evaluates IR-level construct capabilities (`trigger:*`, `step:*`, `common:*`) for a flow IR node.
+ */
+export function evaluateIrNodeCapabilities({ runtime, kind = 'flow', key, node, warn = console.warn }) {
+  if (!node) return;
+  if (node.kind === 'workflow' || node.kind === 'subworkflow') {
+    const triggers = node.triggers || {};
+    for (const cap of CAPABILITIES) {
+      if (!cap.irConstruct?.startsWith('trigger:')) continue;
+      const trigName = cap.irConstruct.slice('trigger:'.length);
+      if (triggers[trigName]) {
+        enforceCapability(cap, { runtime, kind, vars: { name: node.name, key }, warn });
+      }
+    }
+    return;
+  }
+
+  for (const cap of CAPABILITIES) {
+    if (cap.irConstruct === `step:${node.kind}`) {
+      enforceCapability(cap, { runtime, kind, vars: { key }, warn });
+    } else if (cap.irConstruct?.startsWith('common:')) {
+      const modName = cap.irConstruct.slice('common:'.length);
+      if (node.common && Object.hasOwn(node.common, modName)) {
+        enforceCapability(cap, { runtime, kind, vars: { key }, warn });
+      }
+    }
+  }
 }
 
 /**
@@ -84,22 +192,16 @@ export function applyCapabilitiesToMatrix(matrix) {
     ...matrix,
     features: (matrix.features || []).map((feat) => {
       const cap = BY_ID.get(feat.id);
+      const kind = cap.matrixKind || 'node';
       const cells = {};
       for (const rt of runtimes) {
         const base = feat.cells?.[rt.id] || {};
         cells[rt.id] = {
           ...base,
-          status: cap.support[rt.id],
+          status: cap.support[rt.id][kind],
         };
       }
       return { ...feat, cells };
     }),
   };
-}
-
-/**
- * Convenience loader for scripts outside `src/` that pass an explicit CLI root.
- */
-export function loadCapabilitiesFromRoot(cliRoot) {
-  return JSON.parse(fs.readFileSync(path.join(cliRoot, 'src', 'builder', 'common', 'capabilities.json'), 'utf8'));
 }

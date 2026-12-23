@@ -3,6 +3,7 @@ import path from 'node:path';
 import fnetYaml from '@fnet/yaml';
 import { initSecrets, secretsSaidOf } from '../../../common/secrets.js';
 import { normalizeCliServes } from '../../../common/cli-serves.js';
+import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
 import {
   resolveLocalRef,
   extractInputSchemaFields,
@@ -266,11 +267,12 @@ export default async function initFeaturesRust(apiContext) {
   const websocketEnabled = features.cli?.websocket?.enabled === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
 
-  if (features.cli?.a2a === true || features.cli?.a2a?.enabled === true) {
-    throw new Error(
-      `Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet.`
-    );
-  }
+  evaluateFeatureCapabilities({
+    runtime: 'rust',
+    kind: atom.type === 'workflow' ? 'flow' : 'node',
+    features,
+    warn: console.warn,
+  });
 
   // Project resources (cli.mcp.resources): for workflows, FlowFrontend.compile() already ran
   // readProjectResources(..., kind: 'flow') preserving readme/input/flows/bpmn. Only invoke
