@@ -172,18 +172,3 @@ async fn end_without_table(roots: &[Root], over: impl Fn() -> bool, heard: bool)
         tokio::time::sleep(LOOK).await;
     }
 }
-
-/// Windows ends a tree itself, and at once: its programs cannot be asked.
-#[cfg(windows)]
-async fn end_on_windows(root: &Root) {
-    if root.has_ended() {
-        return;
-    }
-    let _ = Command::new("taskkill")
-        .args(["/PID", &root.pid.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
-}

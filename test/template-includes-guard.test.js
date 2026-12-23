@@ -61,6 +61,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/rust/src/call_bin/process/speaking.rs.njk',
   'template/fnet/rust/src/call_bin/process/step-program.rs.njk',
   'template/fnet/rust/src/call_bin/process/tree.rs.njk',
+  'template/fnet/rust/src/call_bin/process/windows.rs.njk',
   'template/fnet/rust/src/call_bin/shell/builtins.rs.njk',
   'template/fnet/rust/src/call_bin/shell/concurrency.rs.njk',
   'template/fnet/rust/src/call_bin/shell/dispatch-expr.rs.njk',

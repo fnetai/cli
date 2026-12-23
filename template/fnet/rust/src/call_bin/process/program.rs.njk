@@ -8,6 +8,9 @@ struct Program {
     leaving: AtomicI32,
     /// The grace is over at once.
     hurry: AtomicBool,
+    /// Windows `CTRL_CLOSE_EVENT` received: cap remaining wait below OS 5 s limit.
+    #[cfg(windows)]
+    win_closing: AtomicBool,
     /// It has ended by itself, and nothing of it is left.
     over: AtomicBool,
     next: AtomicU64,
@@ -39,6 +42,10 @@ struct ProgramState {
     asked: Option<i32>,
     /// When a command was last ended by a signal.
     struck: Option<Instant>,
+    #[cfg(windows)]
+    win_first_ctrl: Option<u32>,
+    #[cfg(windows)]
+    win_is_close: bool,
 }
 
 impl ProgramState {
@@ -61,6 +68,8 @@ fn program() -> &'static Program {
         id: new_mark(),
         leaving: AtomicI32::new(0),
         hurry: AtomicBool::new(false),
+        #[cfg(windows)]
+        win_closing: AtomicBool::new(false),
         over: AtomicBool::new(false),
         next: AtomicU64::new(1),
         listening: Mutex::new(false),
@@ -166,11 +175,15 @@ impl Program {
         #[cfg(target_os = "macos")]
         tokio::spawn(self.look_around());
         #[cfg(windows)]
-        tokio::spawn(async move {
-            while tokio::signal::ctrl_c().await.is_ok() {
-                self.on_signal(SIG_INT);
-            }
-        });
+        {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+            install_windows_ctrl_handler(tx);
+            tokio::spawn(async move {
+                while let Some(ctrl_type) = rx.recv().await {
+                    self.on_windows_ctrl(ctrl_type);
+                }
+            });
+        }
     }
 
     /// From here on, and not only when the tasks have begun. On the runtime of the caller.
@@ -225,6 +238,57 @@ impl Program {
         }
     }
 
+    #[cfg(windows)]
+    fn on_windows_ctrl(&'static self, ctrl_type: u32) {
+        let now = Instant::now();
+        if ctrl_type == CTRL_CLOSE_EVENT {
+            self.win_closing.store(true, Ordering::SeqCst);
+        }
+        let mut state = self.state();
+        if self.is_leaving() {
+            state.asked.get_or_insert(SIG_INT);
+            match ctrl_type {
+                CTRL_C_EVENT => {
+                    if let Some(first) = state.pressed {
+                        if now - first >= TWICE {
+                            self.hurry.store(true, Ordering::SeqCst);
+                        }
+                    } else {
+                        state.pressed = Some(now);
+                    }
+                }
+                CTRL_BREAK_EVENT => {
+                    if state.win_first_ctrl != Some(CTRL_BREAK_EVENT)
+                        || state.pressed.is_some_and(|first| now - first >= TWICE)
+                    {
+                        self.hurry.store(true, Ordering::SeqCst);
+                    }
+                }
+                CTRL_CLOSE_EVENT => {
+                    state.win_is_close = true;
+                }
+                _ => {}
+            }
+            return;
+        }
+        state.pressed = Some(now);
+        state.win_first_ctrl = Some(ctrl_type);
+        state.win_is_close = ctrl_type == CTRL_CLOSE_EVENT;
+        state.heard = Some(SIG_INT);
+        self.leaving.store(SIG_INT, Ordering::SeqCst);
+        drop(state);
+        tokio::spawn(async move {
+            let silent = Speaking::begin();
+            self.end_all(true).await;
+            drop(silent);
+            // What the commands wrote last
+            tokio::time::sleep(SETTLE_WAIT).await;
+            self.over.store(true, Ordering::SeqCst);
+            leave_by(SIG_INT);
+        });
+    }
+
+    #[cfg(unix)]
     fn on_signal(&'static self, sig: i32) {
         let now = Instant::now();
         let mut state = self.state();
@@ -304,10 +368,10 @@ impl Program {
         }
         #[cfg(windows)]
         {
-            let _ = (grace, heard, signalled);
-            for one in running {
-                end_on_windows(&one.root).await;
-            }
+            let _ = signalled;
+            let is_close = self.state().win_is_close || self.win_closing.load(Ordering::SeqCst);
+            let roots: Vec<Root> = running.iter().map(|one| one.root.clone()).collect();
+            end_on_windows_many(&roots, grace, heard.is_some(), is_close, true).await;
         }
     }
 

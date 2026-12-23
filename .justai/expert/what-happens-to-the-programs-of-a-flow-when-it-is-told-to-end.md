@@ -115,8 +115,23 @@ that must not get the signal of the terminal itself.
 
 ## Windows
 
-Programs cannot be asked to end there: the tree is ended at once. That is so at Ctrl+C, too: the console
-has told the programs, but they are cut off while they clean up (fnetai/cli#527).
+Both Bun and Rust flows put each followed child in its own Windows Job Object
+(`KILL_ON_JOB_CLOSE | BREAKAWAY_OK`), never the root process itself. A program left behind by a
+step (such as `cmd /c start /B worker`) stays alive while the flow runs and ends when the flow ends
+— even if the flow is terminated with `TerminateProcess` — while a child started with
+`detached: true` is never assigned and lives on. `taskkill /T /F` is used only as a fallback when
+`bun:ffi` is unavailable (Node.js) or job assignment fails.
+
+- **Ctrl+C, `CTRL_BREAK`, `CTRL_CLOSE`:** When the flow has a console (`GetConsoleWindow() != 0`),
+  `pipeline:` and `call: bin:` share it so one Ctrl+C reaches everyone (no `CREATE_NO_WINDOW` /
+  `windowsHide: true` unless running without a console). `CTRL_BREAK` after Ctrl+C (or a second
+  Ctrl+C `>= 500 ms` later) terminates immediately; `CTRL_BREAK` alone acts as the first signal;
+  heard console signals exit with code `130`. `CTRL_CLOSE_EVENT` is capped at `4 s` because Windows
+  kills the process around `5 s`.
+- **Named limits:** `timeout:` and normal ends call `TerminateJobObject` at once (no polite signal
+  on Windows); there is no unconditional `setsid` (only `detached: true` or
+  `CREATE_BREAKAWAY_FROM_JOB` leaves); and `cmd.exe` may still print `"Terminate batch job (Y/N)?"`
+  briefly before two consecutive polls confirm only `cmd.exe` remains and terminate the job.
 
 ## Since when
 
@@ -124,7 +139,8 @@ has told the programs, but they are cut off while they clean up (fnetai/cli#527)
 program above, for "kill now"; a `timeout:` returned before a stubborn program was gone; and Ctrl+C left
 what an earlier step had put into the background. A Rust flow gave a program no time to clean up after Ctrl+C,
 and went on after a `timeout:` while the program was still ending. What a step had left in the background lived
-on when the flow was done; now it has to detach itself for that, or be a service of the system.
+on when the flow was done; now it has to detach itself for that, or be a service of the system. A program left
+behind by a step used to outlive the flow on Windows and now ends with it.
 
 ## Related
 

@@ -107,7 +107,7 @@ export async function runPipeline({
   const spawnOpts = {
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: isolated && process.platform !== 'win32',
-    windowsHide: true,
+    windowsHide: !hasWindowsConsole(),
     env: stepEnv(mergedEnv, mark),
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
   };

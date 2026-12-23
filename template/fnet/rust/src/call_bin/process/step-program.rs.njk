@@ -49,6 +49,8 @@ fn follow_in_groups(
     group_starts: Vec<Arc<Mutex<HashSet<u64>>>>,
 ) -> Followed {
     let pid = child.id().unwrap_or(0);
+    #[cfg(windows)]
+    follow_on_windows(pid);
     #[cfg(unix)]
     let started = kernel::process(pid).map(|one| one.started);
     #[cfg(not(unix))]
@@ -139,6 +141,8 @@ impl StepProgram {
         }
         let mut state = program().state();
         state.running.remove(&self.key);
+        #[cfg(windows)]
+        release_on_windows(self.root.pid);
         #[cfg(target_os = "macos")]
         {
             let seen_starts: HashSet<u64> = self.seen.lock().unwrap_or_else(|e| e.into_inner()).starts.clone();
@@ -158,7 +162,9 @@ impl Followed {
         let sig = std::os::unix::process::ExitStatusExt::signal(status);
         #[cfg(not(unix))]
         let sig: Option<i32> = None;
-        let by_signal = matches!(sig, Some(1 | 2 | 3 | 15)) || matches!(status.code(), Some(129 | 130 | 131 | 143));
+        let by_signal = matches!(sig, Some(1 | 2 | 3 | 15))
+            || matches!(status.code(), Some(129 | 130 | 131 | 143))
+            || (cfg!(windows) && status.code() == Some(-1073741510));
         root.by_signal.store(by_signal, Ordering::SeqCst);
         root.ended.store(true, Ordering::SeqCst);
         if by_signal {

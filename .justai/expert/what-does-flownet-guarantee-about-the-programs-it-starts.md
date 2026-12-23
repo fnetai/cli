@@ -142,9 +142,45 @@ binaries (never plain library imports or browser/app bundles).
   manager; `express enter` is owned by the user's terminal.
 - **Outside Flownet's reach:** `kill -9` (`SIGKILL`), out-of-memory kill, power loss, segfault, or
   abort.
-- **Known limits:** macOS fast shell exit for a system program (`/bin/sleep 60 &`) inside a script;
-  `SIGTERM` while only leftovers remain; worker threads; and `Bun.spawn` / `Bun.$` / sync calls in
-  Bun when terminated by an unheard signal.
+  - **Known limits:** macOS fast shell exit for a system program (`/bin/sleep 60 &`) inside a script;
+    `SIGTERM` while only leftovers remain; worker threads; and `Bun.spawn` / `Bun.$` / sync calls in
+    Bun when terminated by an unheard signal.
+
+## Windows (`fnetai/cli#527`)
+
+Both Bun (`@fnet/end-tree` via `bun:ffi` `kernel32.dll`) and Rust (pure `std` `kernel32` bindings)
+use **one Job Object per followed child** — never on the root process itself — with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK` and a single Toolhelp snapshot
+descendant pass to close the start-to-assign race. `taskkill /PID <pid> /T /F` stays only as a
+fallback when `bun:ffi` is unavailable (for example under Node.js) or when job assignment fails.
+
+- **What is promised on Windows:**
+  - Followed children and what they leave behind (including `cmd /c start /B` orphans) stay alive
+    while the flow runs (non-empty released job handles are kept until empty or the root ends;
+    empty handles close immediately so 10 000 quick commands do not leak handles).
+  - When the root ends — normally, by error, by Ctrl+C / `CTRL_BREAK` / `CTRL_CLOSE`, or when
+    killed with `TerminateProcess` — every followed and kept job ends with it.
+  - `pipeline:` and `call: bin:` share the caller's console when the flow has one
+    (`GetConsoleWindow() != 0`), so one Ctrl+C reaches everyone; `CREATE_NO_WINDOW` /
+    `windowsHide: true` is applied only when the flow runs without a console.
+  - `CTRL_C` followed by `CTRL_BREAK` (or a second `CTRL_C` at least `500 ms` later) hurries and
+    terminates jobs immediately. `CTRL_BREAK` alone acts as the first signal.
+  - Nested programs coordinate through `fnet-ending-<topmost>` just like Unix.
+  - If only `cmd.exe` remains in a job for two consecutive polls after a console signal, the job
+    is terminated so `.cmd` shims do not hang at `Terminate batch job (Y/N)?`.
+  - Release-note line: *a program left behind by a step used to outlive the flow on Windows and now
+    ends with it.*
+- **Named Windows limits:**
+  - **No polite `timeout:` or normal end:** `timeout:` and normal step/root ends terminate the job
+    immediately via `TerminateJobObject` (no safe polite request exists for arbitrary Windows
+    programs).
+  - **No unconditional `setsid`:** only a program started with `detached: true` (never assigned to a
+    job) or one that explicitly asks for `CREATE_BREAKAWAY_FROM_JOB` leaves the tree.
+  - **`"Terminate batch job (Y/N)?"` line may still be printed** by `cmd.exe` before the two-poll
+    cleanup terminates it.
+  - **Exit code is `130` when heard** (`CTRL_C`, `CTRL_BREAK`, or `CTRL_CLOSE`).
+  - **`CTRL_CLOSE_EVENT` grace cap:** Windows forcefully terminates a console process about `5 s`
+    after `CTRL_CLOSE_EVENT`, so Flownet caps close cleanup at `4 s` (`4000 ms`).
 
 ## Boundary to avioos
 
