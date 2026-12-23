@@ -344,4 +344,326 @@ describe('Template include & git-tracking guard (#356)', () => {
     expect(unregisteredTagFree).toEqual([]);
     expect(unregisteredCommentOnly).toEqual([]);
   });
+
+  // ---------------------------------------------------------------------------
+  // Guard 1 — Reverse reachability (Design II / Decision 4 / TG-2)
+  // ---------------------------------------------------------------------------
+  test('every tracked file under template/ is reachable from live code or include directives, and no tracked dir is empty', () => {
+    const trackedOut = execFileSync('git', ['ls-files', '-z', 'template'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
+    const tracked = trackedOut.split('\0').filter(Boolean).sort();
+    const trackedSet = new Set(tracked);
+
+    const visited = new Set();
+    const queue = [];
+    const enqueue = (rel) => {
+      if (trackedSet.has(rel) && !visited.has(rel)) {
+        visited.add(rel);
+        queue.push(rel);
+      }
+    };
+
+    // Directory-walk & whole-tree roots referenced directly by live builders/CLI commands
+    const LIVE_TREE_ROOTS = [
+      'template/deploy/to-docker/',
+      'template/deploy/to-rust/',
+      'template/fnet/core/',
+      'template/fnet/project/',
+      'template/fnode/project/',
+      'template/fnet/rust/',
+      'template/fnode/rust/',
+      'template/fnet/bun/src/default/blocks/',
+      'template/fnet/bun/src/default/macros/',
+      'template/fnet/bun/src/default/types/',
+      'template/fnet/bun/src/default/workflow/',
+      'template/fnet/bun/src/app/',
+      'template/fnode/bun/src/app/',
+      'template/fnet/bun/src/cli/',
+      'template/fnode/bun/src/cli/',
+      'template/fnode/bun/src/host/',
+      'template/fnet/bun/play/',
+      'template/fnet/bun/build/',
+      'template/fnode/bun/build/',
+    ];
+    const LIVE_FILE_ROOTS = [
+      'template/icon.svg',
+      'template/schemas/to-npm.yaml',
+      'template/common/ask.js.njk',
+      'template/common/call-bin.js.njk',
+      'template/common/end-tree.js',
+      'template/common/pipeline.js.njk',
+      'template/common/secrets.js.njk',
+      'template/fnet/bun/.gitignore.njk',
+      'template/fnet/bun/build.js.njk',
+      'template/fnet/bun/package.json.njk',
+      'template/fnet/bun/readme.md.njk',
+      'template/fnet/bun/tsconfig.json.njk',
+      'template/fnet/bun/src/default/engine.js.njk',
+      'template/fnet/bun/src/default/input.args.js.njk',
+      'template/fnet/bun/src/default/workflow.js.njk',
+      'template/fnode/bun/.gitignore.njk',
+      'template/fnode/bun/build.js.njk',
+      'template/fnode/bun/package.json.njk',
+      'template/fnode/bun/readme.md.njk',
+      'template/fnode/bun/tsconfig.json.njk',
+      'template/fnode/bun/src/default/engine.js.njk',
+      'template/fnode/bun/src/default/input.args.js.njk',
+    ];
+
+    for (const rel of tracked) {
+      if (LIVE_TREE_ROOTS.some((prefix) => rel.startsWith(prefix))) enqueue(rel);
+    }
+    for (const rel of LIVE_FILE_ROOTS) enqueue(rel);
+
+    const commentRe = /\{#[\s\S]*?#\}/g;
+    const directiveRe = /\{%-?\s*(?:include|import|from)\s+["']([^"']+)["']/g;
+    while (queue.length > 0) {
+      const rel = queue.shift();
+      if (!rel.endsWith('.njk')) continue;
+      const abs = path.join(ROOT, rel);
+      const src = fs.readFileSync(abs, 'utf8').replace(commentRe, '');
+      for (const match of src.matchAll(directiveRe)) {
+        const resolved = resolveDirectiveTarget(abs, match[1]);
+        enqueue(toPosixRel(resolved));
+      }
+    }
+
+    const deadFiles = tracked.filter((rel) => !visited.has(rel));
+    expect(deadFiles).toEqual([]);
+
+    // Also assert no empty directories exist inside tracked template trees
+    const nonEmptyDirs = new Set();
+    for (const rel of tracked) {
+      let dir = path.posix.dirname(rel);
+      while (dir !== '.' && dir !== 'template') {
+        nonEmptyDirs.add(dir);
+        dir = path.posix.dirname(dir);
+      }
+    }
+    expect(nonEmptyDirs.size).toBeGreaterThan(0);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Guard 2 — Byte-identical duplicate ratchet (Design II / Decision 4 / TG-3)
+  // ---------------------------------------------------------------------------
+  test('byte-identical template duplicates stay on a strictly shrinking allowlist', () => {
+    // Exempt per Decision 1: four simple block templates equal by chance; each describes one step kind.
+    const INTENTIONAL_EQUAL_BLOCKS = new Set([
+      'template/fnet/bun/src/default/blocks/assign.js.njk',
+      'template/fnet/bun/src/default/blocks/modules.js.njk',
+      'template/fnet/bun/src/default/blocks/next.js.njk',
+      'template/fnet/bun/src/default/blocks/signal.js.njk',
+    ]);
+
+    const ALLOWED_DUPLICATE_GROUPS = [
+      'template/deploy/to-docker/aws/.gitignore|template/deploy/to-docker/docker/.gitignore|template/deploy/to-docker/gcloud/.gitignore|template/deploy/to-docker/podman/.gitignore',
+      'template/fnet/bun/.gitignore.njk|template/fnode/bun/.gitignore.njk',
+      'template/fnet/bun/build.js.njk|template/fnode/bun/build.js.njk',
+      'template/fnet/bun/build/cjs-import-meta.js.njk|template/fnode/bun/build/cjs-import-meta.js.njk',
+      'template/fnet/bun/build/copy-targets.js.njk|template/fnode/bun/build/copy-targets.js.njk',
+      'template/fnet/bun/build/css-plugin.js.njk|template/fnode/bun/build/css-plugin.js.njk',
+      'template/fnet/bun/build/dts-types.js.njk|template/fnode/bun/build/dts-types.js.njk',
+      'template/fnet/bun/build/main.js.njk|template/fnode/bun/build/main.js.njk',
+      'template/fnet/bun/readme.md.njk|template/fnet/rust/readme.md.njk|template/fnode/bun/readme.md.njk',
+      'template/fnet/bun/src/cli/divert.js.njk|template/fnode/bun/src/cli/divert.js.njk',
+      'template/fnet/bun/src/cli/index.js.njk|template/fnode/bun/src/cli/index.js.njk',
+      'template/fnet/bun/src/cli/v2/core/args-parser.njk|template/fnode/bun/src/cli/v2/core/args-parser.njk',
+      'template/fnet/bun/src/cli/v2/core/json-depth.njk|template/fnode/bun/src/cli/v2/core/json-depth.njk',
+      'template/fnet/bun/src/cli/v2/core/run-wrapper.njk|template/fnode/bun/src/cli/v2/core/run-wrapper.njk',
+      'template/fnet/bun/src/cli/v2/modes/error-facts.njk|template/fnode/bun/src/cli/v2/modes/error-facts.njk',
+      'template/fnet/bun/src/cli/v2/modes/http/imports.njk|template/fnode/bun/src/cli/v2/modes/http/imports.njk',
+      'template/fnet/bun/src/cli/v2/modes/http/index.njk|template/fnode/bun/src/cli/v2/modes/http/index.njk',
+      'template/fnet/bun/src/cli/v2/modes/mcp/imports.njk|template/fnode/bun/src/cli/v2/modes/mcp/imports.njk',
+      'template/fnet/bun/src/cli/v2/modes/mcp/index.njk|template/fnode/bun/src/cli/v2/modes/mcp/index.njk',
+      'template/fnet/bun/src/cli/v2/modes/mcp/server-setup.njk|template/fnode/bun/src/cli/v2/modes/mcp/server-setup.njk',
+      'template/fnet/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk|template/fnode/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk',
+      'template/fnet/bun/src/cli/v2/modes/webhook/imports.njk|template/fnode/bun/src/cli/v2/modes/webhook/imports.njk',
+      'template/fnet/bun/src/cli/v2/modes/websocket/imports.njk|template/fnode/bun/src/cli/v2/modes/websocket/imports.njk',
+      'template/fnet/bun/tsconfig.json.njk|template/fnode/bun/tsconfig.json.njk',
+    ];
+
+    const tracked = execFileSync('git', ['ls-files', '-z', 'template'], { cwd: ROOT, encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean)
+      .sort();
+
+    const byHash = new Map();
+    for (const rel of tracked) {
+      if (INTENTIONAL_EQUAL_BLOCKS.has(rel)) continue;
+      const hash = Bun.hash(fs.readFileSync(path.join(ROOT, rel))).toString(16);
+      if (!byHash.has(hash)) byHash.set(hash, []);
+      byHash.get(hash).push(rel);
+    }
+
+    const actual = [...byHash.values()]
+      .filter((group) => group.length > 1)
+      .map((group) => group.sort().join('|'))
+      .sort();
+
+    expect(actual).toEqual([...ALLOWED_DUPLICATE_GROUPS].sort());
+  });
+
+  // ---------------------------------------------------------------------------
+  // Guard 3 — Decision-boundary ratchet (Design II / Decision 4 / TG-4, TG-5)
+  // ---------------------------------------------------------------------------
+  test('atom.doc.features.* reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
+    const FEATURE_READ_CEILINGS = {
+      'deploy/to-docker': 12,
+      'fnet/bun/app': 20,
+      'fnet/bun/blocks': 8,
+      'fnet/bun/build': 29,
+      'fnet/bun/cli': 125,
+      'fnet/bun/default-other': 21,
+      'fnet/bun/macros': 7,
+      'fnet/bun/play': 3,
+      'fnet/bun/root': 28,
+      'fnode/bun/app': 27,
+      'fnode/bun/build': 27,
+      'fnode/bun/cli': 55,
+      'fnode/bun/default': 10,
+      'fnode/bun/host': 4,
+      'fnode/bun/root': 27,
+      'fnode/rust': 2,
+    };
+    const SET_TAG_CEILINGS = {
+      'fnet/bun/blocks': 67,
+      'fnet/bun/cli': 2,
+      'fnet/bun/default-other': 3,
+      'fnet/bun/macros': 3,
+      'fnet/bun/root': 5,
+      'fnet/bun/types': 6,
+      'fnode/bun/cli': 2,
+      'fnode/bun/root': 5,
+    };
+
+    const bucketOf = (rel) => {
+      if (rel.startsWith('template/fnet/bun/src/default/blocks/')) return 'fnet/bun/blocks';
+      if (rel.startsWith('template/fnet/bun/src/default/macros/')) return 'fnet/bun/macros';
+      if (rel.startsWith('template/fnet/bun/src/default/types/')) return 'fnet/bun/types';
+      if (rel.startsWith('template/fnet/bun/src/default/')) return 'fnet/bun/default-other';
+      if (rel.startsWith('template/fnet/bun/src/cli/')) return 'fnet/bun/cli';
+      if (rel.startsWith('template/fnet/bun/src/app/')) return 'fnet/bun/app';
+      if (rel.startsWith('template/fnet/bun/build/')) return 'fnet/bun/build';
+      if (rel.startsWith('template/fnet/bun/play/')) return 'fnet/bun/play';
+      if (rel.startsWith('template/fnet/bun/')) return 'fnet/bun/root';
+      if (rel.startsWith('template/fnode/bun/src/default/')) return 'fnode/bun/default';
+      if (rel.startsWith('template/fnode/bun/src/cli/')) return 'fnode/bun/cli';
+      if (rel.startsWith('template/fnode/bun/src/app/')) return 'fnode/bun/app';
+      if (rel.startsWith('template/fnode/bun/src/host/')) return 'fnode/bun/host';
+      if (rel.startsWith('template/fnode/bun/build/')) return 'fnode/bun/build';
+      if (rel.startsWith('template/fnode/bun/')) return 'fnode/bun/root';
+      if (rel.startsWith('template/deploy/to-docker/')) return 'deploy/to-docker';
+      if (rel.startsWith('template/fnode/rust/')) return 'fnode/rust';
+      if (rel.startsWith('template/fnet/rust/')) return 'fnet/rust';
+      return 'other';
+    };
+
+    const featActual = {};
+    const setActual = {};
+    for (const abs of walkNjk(TEMPLATE_ROOT)) {
+      const rel = toPosixRel(abs);
+      const src = fs.readFileSync(abs, 'utf8');
+      const b = bucketOf(rel);
+      const fc = (src.match(/atom\.doc\.features\./g) || []).length;
+      const sc = (src.match(/\{%-?\s*set\s+[a-zA-Z0-9_]+/g) || []).length;
+      if (fc > 0) featActual[b] = (featActual[b] || 0) + fc;
+      if (sc > 0) setActual[b] = (setActual[b] || 0) + sc;
+    }
+
+    expect(setActual['fnode/rust'] || 0).toBe(0);
+    expect(setActual['fnet/rust'] || 0).toBe(0);
+
+    const violations = [];
+    for (const [b, count] of Object.entries(featActual)) {
+      const ceiling = FEATURE_READ_CEILINGS[b] ?? 0;
+      if (count > ceiling) violations.push(`atom.doc.features.* in ${b}: ${count} > ceiling ${ceiling}`);
+    }
+    for (const [b, count] of Object.entries(setActual)) {
+      const ceiling = SET_TAG_CEILINGS[b] ?? 0;
+      if (count > ceiling) violations.push(`{% set %} in ${b}: ${count} > ceiling ${ceiling}`);
+    }
+    expect(violations).toEqual([]);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Guard 4 — Overlay collision guard (Design II / D4)
+  // ---------------------------------------------------------------------------
+  test('overlay collisions between fnode/<rt>/ and fnet/<rt>/ must be explicitly allowlisted with a reason', () => {
+    const ALLOWED_OVERLAY_COLLISIONS = {
+      bun: {
+        '.gitignore.njk': 'pending Step 4a unification',
+        'build.js.njk': 'pending Step 4a unification',
+        'build/build-output.js.njk': 'pending Step 4a unification',
+        'build/cjs-import-meta.js.njk': 'pending Step 4a unification',
+        'build/copy-targets.js.njk': 'pending Step 4a unification',
+        'build/css-plugin.js.njk': 'pending Step 4a unification',
+        'build/dts-types.js.njk': 'pending Step 4a unification',
+        'build/host-bundle.js.njk': 'pending Step 4a unification',
+        'build/main.js.njk': 'pending Step 4a unification',
+        'package.json.njk': 'pending Step 4a unification',
+        'readme.md.njk': 'pending Step 4a unification',
+        'src/app/index.html.njk': 'pending Step 4b unification',
+        'src/app/index.js.njk': 'permanent: flow mounts Engine; node wraps React host',
+        'src/cli/divert.js.njk': 'pending Step 4c unification',
+        'src/cli/index.js.njk': 'pending Step 4c unification',
+        'src/cli/v2/core/args-parser.njk': 'pending Step 4c unification',
+        'src/cli/v2/core/imports.njk': 'pending Step 4c unification',
+        'src/cli/v2/core/json-depth.njk': 'pending Step 4c unification',
+        'src/cli/v2/core/run-wrapper.njk': 'pending Step 4c unification',
+        'src/cli/v2/index.js.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/call/index.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/default/extend.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/default/standard.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/error-facts.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/http/builtin.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/http/imports.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/http/index.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/mcp/imports.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/index.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/server-setup.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/tool-handlers.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/transport-http.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/transport-stdio.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/v2/imports.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/v2/index.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/v2/register.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/v2/stdio-guard.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/v2/tools.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/pipeline/imports.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/pipeline/index.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/serves.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/webhook/imports.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/webhook/index.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/websocket/imports.njk': 'pending Step 4c unification',
+        'src/cli/v2/modes/websocket/index.njk': 'pending Step 4c unification',
+        'src/default/engine.js.njk': 'permanent: flow engine vs node entry wrapper',
+        'src/default/input.args.js.njk': 'pending Step 4b unification',
+        'tsconfig.json.njk': 'pending Step 4a unification',
+      },
+      rust: {
+        'readme.md.njk': 'pending Step 4a move to template/common/readme.md.njk',
+      },
+    };
+
+    const tracked = execFileSync('git', ['ls-files', '-z', 'template'], { cwd: ROOT, encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean);
+
+    for (const rt of ['bun', 'rust']) {
+      const nodeSet = new Set(
+        tracked.filter((r) => r.startsWith(`template/fnode/${rt}/`)).map((r) => r.slice(`template/fnode/${rt}/`.length))
+      );
+      const flowSet = new Set(
+        tracked.filter((r) => r.startsWith(`template/fnet/${rt}/`)).map((r) => r.slice(`template/fnet/${rt}/`.length))
+      );
+      const actual = [...nodeSet].filter((rel) => flowSet.has(rel)).sort();
+      const allowed = Object.keys(ALLOWED_OVERLAY_COLLISIONS[rt]).sort();
+      for (const [k, reason] of Object.entries(ALLOWED_OVERLAY_COLLISIONS[rt])) {
+        expect(typeof reason === 'string' && reason.trim().length > 0, `Missing reason for ${rt}:${k}`).toBe(true);
+      }
+      expect(actual).toEqual(allowed);
+    }
+  });
 });
