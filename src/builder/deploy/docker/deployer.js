@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { runProcess } from "../../../utils/run-process.js";
-import { renderTemplatesDir } from "../../common/render-template.js";
+import { renderFromOverlay, renderTemplatesDir } from "../../common/render-template.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
@@ -123,11 +123,16 @@ export default async ({
   });
 
   // Shared .gitignore across all Docker deploy variants (placed before additional_template_dir
-  // so user overrides still win).
-  fs.copyFileSync(
-    resolveTemplatePath('./template/deploy/to-docker/.gitignore'),
-    path.join(outDir, '.gitignore')
-  );
+  // so user overrides still win). Stored as `.gitignore.njk` because npm never packs a literal
+  // `.gitignore` file into the published tarball.
+  const toDockerDir = resolveTemplatePath('./template/deploy/to-docker');
+  const gitignoreText = await renderFromOverlay({
+    dirs: [templateDir, toDockerDir],
+    file: '.gitignore.njk',
+    context: { atom, params, config, dockerView },
+    name: 'deploy/to-docker/.gitignore.njk',
+  });
+  fs.writeFileSync(path.join(outDir, '.gitignore'), gitignoreText, 'utf8');
 
   // Render extra templates
   if (params.additional_template_dir) {

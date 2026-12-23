@@ -423,7 +423,7 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/common/pipeline.js.njk',
       'template/common/readme.md.njk',
       'template/common/secrets.js.njk',
-      'template/deploy/to-docker/.gitignore',
+      'template/deploy/to-docker/.gitignore.njk',
       'template/fnet/bun/play/index.js.njk',
       'template/fnet/bun/src/app/index.html.njk',
       'template/fnet/bun/src/app/index.js.njk',
@@ -669,5 +669,29 @@ describe('Template include & git-tracking guard (#356)', () => {
       }
       expect(actual).toEqual(allowed);
     }
+  }, 30_000);
+
+  // ---------------------------------------------------------------------------
+  // Guard 5 — Released npm tarball parity (every tracked template/ file packs)
+  // ---------------------------------------------------------------------------
+  test('every tracked file under template/ is included in npm pack --dry-run --json', () => {
+    const tracked = execFileSync('git', ['ls-files', '-z', 'template'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    })
+      .split('\0')
+      .filter(Boolean)
+      .sort();
+    expect(tracked.length).toBeGreaterThan(100);
+
+    const raw = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const parsed = JSON.parse(raw);
+    const packed = new Set((parsed?.[0]?.files || []).map((f) => f.path));
+    const missingFromTarball = tracked.filter((rel) => !packed.has(rel));
+    expect(missingFromTarball).toEqual([]);
   }, 30_000);
 });
