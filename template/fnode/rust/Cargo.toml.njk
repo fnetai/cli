@@ -20,7 +20,6 @@ path = "src/bin/cli.rs"
 [profile.dist]
 inherits = "release"
 strip = true
-lto = "thin"
 codegen-units = 1
 {%- endif %}{%- if rust.flowNeedsCallBin %}
 

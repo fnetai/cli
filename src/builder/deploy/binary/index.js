@@ -479,7 +479,6 @@ function stageBinaryBuildCrate({
       '[profile.dist]',
       'inherits = "release"',
       'strip = true',
-      'lto = "thin"',
       'codegen-units = 1',
     );
   }

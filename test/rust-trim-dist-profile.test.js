@@ -52,8 +52,8 @@ describe('Rust [profile.dist] for default trim', () => {
       expect(toml1).toContain('[profile.dist]');
       expect(toml1).toContain('inherits = "release"');
       expect(toml1).toContain('strip = true');
-      expect(toml1).toContain('lto = "thin"');
       expect(toml1).toContain('codegen-units = 1');
+      expect(toml1).not.toContain('lto =');
       expect(toml1).not.toContain('[profile.release]');
       expect(toml1).not.toContain('opt-level = "s"');
       const pkg1 = JSON.parse(fs.readFileSync(path.join(ws, 'package.json'), 'utf8'));

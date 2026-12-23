@@ -477,6 +477,52 @@ function warnShellTimeout(stepKey, where, info) {
   );
 }
 
+const KNOWN_SHELL_WHEN_KEYS = ['equal', 'not', 'contains', 'gt', 'gte', 'lt', 'lte', 'exists'];
+const KNOWN_SHELL_WHEN_SET = new Set(KNOWN_SHELL_WHEN_KEYS);
+const KNOWN_SHELL_WHEN_LIST = KNOWN_SHELL_WHEN_KEYS.join(', ');
+const SHELL_WHEN_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+function formatSafeWhenKey(key) {
+  return SHELL_WHEN_IDENT_RE.test(key) ? `"${key}"` : '<non-identifier key>';
+}
+
+function warnRustShellWhen(stepKey, whenVal) {
+  if (whenVal === null || whenVal === undefined) return;
+  if (Array.isArray(whenVal)) {
+    const outcome = whenVal.length === 0 ? 'skips' : 'runs';
+    console.warn(`Warning: Step ${stepKey}: when: does not take a list, so the step ${outcome}. Known: ${KNOWN_SHELL_WHEN_LIST}.`);
+    return;
+  }
+  if (isExprIR(whenVal) && whenVal.$expr !== 'object' && whenVal.$expr !== 'array') return;
+  if (isExprIR(whenVal) && whenVal.$expr === 'array') {
+    const outcome = (whenVal.items?.length || 0) === 0 ? 'skips' : 'runs';
+    console.warn(`Warning: Step ${stepKey}: when: does not take a list, so the step ${outcome}. Known: ${KNOWN_SHELL_WHEN_LIST}.`);
+    return;
+  }
+  const entries = shellEntriesOf(whenVal);
+  if (!entries) return;
+  const wkeys = entries.map(([k]) => k);
+  for (const k of wkeys) {
+    if (!KNOWN_SHELL_WHEN_SET.has(k)) {
+      const outcome = wkeys.some((x) => KNOWN_SHELL_WHEN_SET.has(x)) ? 'is ignored' : 'runs';
+      console.warn(`Warning: Step ${stepKey}: when: does not know ${formatSafeWhenKey(k)}, so the step ${outcome}. Known: ${KNOWN_SHELL_WHEN_LIST}.`);
+    }
+  }
+  if (wkeys.length > 1) {
+    console.warn(`Warning: Step ${stepKey}: when: has multiple keys (${wkeys.map(formatSafeWhenKey).join(', ')}); only the first known key is checked. Known: ${KNOWN_SHELL_WHEN_LIST}.`);
+  }
+  const notEntry = entries.find(([k]) => k === 'not');
+  if (notEntry) {
+    const nv = notEntry[1];
+    const isObjOrList = Array.isArray(nv)
+      || (isExprIR(nv) && (nv.$expr === 'object' || nv.$expr === 'array'))
+      || (nv !== null && typeof nv === 'object' && !isExprIR(nv));
+    if (isObjOrList) {
+      console.warn(`Warning: Step ${stepKey}: when: "not" does not take an object or list, so the step never runs. Known: ${KNOWN_SHELL_WHEN_LIST}.`);
+    }
+  }
+}
+
 function validateShellCommandEntry(stepKey, entry, warn = true) {
   if (isExprIR(entry) && entry.$expr !== 'object') return; // Dynamic runtime expression
   if (typeof entry === 'string') {
@@ -565,6 +611,9 @@ function validateShellCommandEntry(stepKey, entry, warn = true) {
     for (const [k, v] of entries) {
       if (k === 'onError' && typeof v === 'string' && !containsTemplateBraces(v) && !['stop', 'continue', 'throw'].includes(v)) {
         throw new Error(`Step ${stepKey}: shell: invalid onError '${v}'. Expected 'stop', 'continue', or 'throw'.`);
+      }
+      if (warn && k === 'when') {
+        warnRustShellWhen(stepKey, v);
       }
       if (warn && k === 'timeout' && keys.includes('command')) {
         const info = shellTimeoutInfo(v);

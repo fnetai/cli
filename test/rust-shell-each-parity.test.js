@@ -115,4 +115,48 @@ describe('Rust shell: each:: nesting, outer context, and StepFormError parity', 
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   }, 180_000);
+
+  test('warns at build time on unknown/mistyped when: guards without leaking values', () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rs-when-warn-')));
+    const home = path.join(tmp, 'home');
+    fs.mkdirSync(home, { recursive: true });
+    const env = { ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1' };
+    const flowDir = path.join(tmp, 'flow');
+    fs.mkdirSync(path.join(flowDir, 'fnet'), { recursive: true });
+    fs.writeFileSync(
+      path.join(flowDir, 'fnet.yml'),
+      'name: rs-when-warn\nfeatures:\n  runtime:\n    type: rust\n  app: false\n  cli: true\n',
+      'utf8'
+    );
+    const cases = [
+      { yaml: 'when: { equals: ["SECRET_VAL", "2"] }', match: 'when: does not know "equals"' },
+      { yaml: 'when: { exist: "/nope-secret-path" }', match: 'when: does not know "exist"' },
+      { yaml: 'when: [{ equal: ["1", "2"] }]', match: 'when: does not take a list' },
+      { yaml: 'when: { equal: ["1", "1"], exits: "/nope-secret-path" }', match: 'multiple keys' },
+      { yaml: 'when: { not: { equal: ["1", "1"] } }', match: '"not" does not take an object or list' },
+    ];
+    try {
+      for (const c of cases) {
+        fs.writeFileSync(
+          path.join(flowDir, 'fnet', 'flows.yaml'),
+          `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - ${c.yaml}\n              command: echo RAN\n`,
+          'utf8'
+        );
+        const r = spawnSync(process.execPath, [BIN_FNET, 'build', '--mode', 'file'], {
+          cwd: flowDir,
+          env,
+          encoding: 'utf8',
+          timeout: 60_000,
+        });
+        expect(r.status, r.stderr + r.stdout).toBe(0);
+        const combined = r.stdout + r.stderr;
+        expect(combined, c.yaml).toContain(c.match);
+        expect(combined).toContain('Known: equal, not, contains, gt, gte, lt, lte, exists.');
+        expect(combined).not.toContain('SECRET_VAL');
+        expect(combined).not.toContain('/nope-secret-path');
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
