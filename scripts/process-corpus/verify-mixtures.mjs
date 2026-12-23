@@ -121,9 +121,12 @@ function buildFlow({ cliEntry, projDir, name, flowsYaml, extraFnet = '', env, pr
   if (res.status !== 0) {
     throw new Error(`build failed (${name}):\n${res.stdout}\n${res.stderr}`);
   }
+  const ws = fs.existsSync(path.join(projDir, '.workspace', 'bun', 'package.json'))
+    ? path.join(projDir, '.workspace', 'bun')
+    : path.join(projDir, '.workspace');
   return {
-    ws: path.join(projDir, '.workspace', 'bun'),
-    entry: path.join(projDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'),
+    ws,
+    entry: path.join(ws, 'dist', 'cli', 'esm', 'index.js'),
     stdout: `${res.stdout}\n${res.stderr}`,
   };
 }
