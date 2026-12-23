@@ -4,7 +4,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import { renderDirWithPartialEnv as fnetRender } from '../builder/common/render-template.js';
+import { renderTemplatesDir } from '../builder/common/render-template.js';
 import { runProcess, runSelf } from '../utils/run-process.js';
 import which from '../builder/common/which.js';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
@@ -54,7 +54,7 @@ const command = {
         platform: os.platform(),
       };
 
-      await fnetRender({
+      await renderTemplatesDir({
         dir: templateDir,
         outDir,
         context,

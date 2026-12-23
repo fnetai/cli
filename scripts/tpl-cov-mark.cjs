@@ -13,6 +13,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const ROOT = process.env.TPL_ROOT;
+const USER_ROOT = process.env.TPL_USER_ROOT;
 const OUT = process.env.TPL_OUT;
 
 const sha1 = (s) => crypto.createHash('sha1').update(String(s).replace(/\n$/, '')).digest('hex');
@@ -168,6 +169,11 @@ function instrument(src, name) {
   }
 
   if (!files || files.length === 0) {
+    // Skip user-provided additional_template_dir templates living inside the fixture project dir.
+    if (USER_ROOT && name && path.isAbsolute(String(name))) {
+      const userRel = path.relative(USER_ROOT, String(name));
+      if (userRel && !userRel.startsWith('..')) return src;
+    }
     fs.appendFileSync(
       OUT + '.unmatched',
       JSON.stringify({ name: String(name || ''), head: src.slice(0, 90) }) + '\n'

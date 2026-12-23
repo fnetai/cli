@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { runProcess } from "../../../utils/run-process.js";
-import { renderDirWithPartialEnv as fnetRenderTemplatesDir } from "../../common/render-template.js";
+import { renderTemplatesDir } from "../../common/render-template.js";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
@@ -114,7 +114,7 @@ export default async ({
   const dockerView = buildDockerView(atom);
 
   // Render templates with updated config
-  await fnetRenderTemplatesDir({
+  await renderTemplatesDir({
     dir: templateDir,
     outDir: outDir,
     context: { atom, params, config, dockerView },
@@ -127,12 +127,14 @@ export default async ({
     const additionalTemplateDir = path.resolve(params.additional_template_dir);
     if (!fs.existsSync(additionalTemplateDir)) throw new Error(`${additionalTemplateDir} doesn't exist`);
 
-    await fnetRenderTemplatesDir({
+    await renderTemplatesDir({
       dir: additionalTemplateDir,
       outDir: outDir,
       context: { atom, params, config, dockerView },
       copyUnmatchedAlso: true,
       overwriteExisting: true,
+      stripPartialNewline: false,
+      fallbackToRoot: true,
     });
   }
 

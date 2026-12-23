@@ -188,21 +188,55 @@ function toPosixRel(absPath) {
 }
 
 /**
- * Resolves a Nunjucks include/import/from target from `sourceFile`:
- * - Relative (`./`, `../`): resolved from `path.dirname(sourceFile)`.
- * - Root-relative (used by Bun templates via `nunjucks.configure(templateDir)`):
- *   resolved from the runtime root (`template/<kind>/<runtime>`).
+ * Computes overlay search roots for `sourceFile`, matching `PartialLoader` resolution:
+ * - `template/fnet/<rt>/...` searches `[fnet/<rt>, fnode/<rt>]`
+ * - `template/fnode/<rt>/...` searches `[fnode/<rt>, fnet/<rt>]`
+ * - anything else searches only its own root
  */
-function resolveDirectiveTarget(sourceFile, target) {
-  if (target.startsWith('./') || target.startsWith('../')) {
-    return path.resolve(path.dirname(sourceFile), target);
-  }
-  const sibling = path.resolve(path.dirname(sourceFile), target);
-  if (fs.existsSync(sibling)) return sibling;
+function overlayRootsFor(sourceFile) {
   const rel = toPosixRel(sourceFile);
   const parts = rel.split('/');
-  const runtimeRoot = path.join(ROOT, ...parts.slice(0, 3));
-  return path.resolve(runtimeRoot, target);
+  const ownRoot = path.join(ROOT, ...parts.slice(0, 3));
+  if (parts[0] === 'template' && parts[1] === 'fnet' && parts[2]) {
+    const peer = path.join(TEMPLATE_ROOT, 'fnode', parts[2]);
+    return { ownRoot, roots: fs.existsSync(peer) ? [ownRoot, peer] : [ownRoot] };
+  }
+  if (parts[0] === 'template' && parts[1] === 'fnode' && parts[2]) {
+    const peer = path.join(TEMPLATE_ROOT, 'fnet', parts[2]);
+    return { ownRoot, roots: fs.existsSync(peer) ? [ownRoot, peer] : [ownRoot] };
+  }
+  return { ownRoot, roots: [ownRoot] };
+}
+
+/**
+ * Resolves a Nunjucks include/import/from target from `sourceFile` using the exact same
+ * root-relative overlay rule as `PartialLoader.resolve`:
+ * - Relative (`./`, `../`): resolved relative to `sourceFile`, converted to root-relative
+ *   from `ownRoot`, then looked up across overlay `roots` in order.
+ * - Root-relative: checked as a sibling first, then across overlay `roots` in order.
+ *
+ * Returns `{ escaped: boolean, primary: string, existing: string[] }`.
+ */
+function resolveDirectiveTargets(sourceFile, target) {
+  const { ownRoot, roots } = overlayRootsFor(sourceFile);
+  if (target.startsWith('./') || target.startsWith('../')) {
+    const abs = path.resolve(path.dirname(sourceFile), target);
+    if (!abs.startsWith(ownRoot + path.sep)) {
+      return { escaped: !abs.startsWith(TEMPLATE_ROOT + path.sep), primary: abs, existing: fs.existsSync(abs) ? [abs] : [] };
+    }
+    const relFromRoot = path.relative(ownRoot, abs);
+    const candidates = roots.map((r) => path.resolve(r, relFromRoot));
+    const existing = candidates.filter((c) => fs.existsSync(c));
+    return { escaped: false, primary: candidates[0], existing };
+  }
+  const sibling = path.resolve(path.dirname(sourceFile), target);
+  if (fs.existsSync(sibling)) {
+    return { escaped: !sibling.startsWith(TEMPLATE_ROOT + path.sep), primary: sibling, existing: [sibling] };
+  }
+  const candidates = roots.map((r) => path.resolve(r, target));
+  const existing = candidates.filter((c) => fs.existsSync(c));
+  const escaped = candidates.some((c) => !c.startsWith(TEMPLATE_ROOT + path.sep));
+  return { escaped, primary: candidates[0], existing };
 }
 
 describe('Template include & git-tracking guard (#356)', () => {
@@ -229,19 +263,19 @@ describe('Template include & git-tracking guard (#356)', () => {
       for (const match of src.matchAll(directiveRe)) {
         directiveCount++;
         const rawTarget = match[1];
-        const resolved = resolveDirectiveTarget(file, rawTarget);
+        const { escaped: isEscaped, primary, existing } = resolveDirectiveTargets(file, rawTarget);
         const relSource = toPosixRel(file);
-        const relTarget = toPosixRel(resolved);
+        const relTarget = toPosixRel(primary);
 
-        if (!resolved.startsWith(TEMPLATE_ROOT + path.sep)) {
+        if (isEscaped) {
           escaped.push(`${relSource} -> ${rawTarget} (${relTarget})`);
           continue;
         }
-        if (!fs.existsSync(resolved)) {
+        if (existing.length === 0) {
           missing.push(`${relSource} -> ${rawTarget} (${relTarget})`);
           continue;
         }
-        referencedTargets.add(relTarget);
+        for (const hit of existing) referencedTargets.add(toPosixRel(hit));
       }
     }
 
@@ -445,8 +479,8 @@ describe('Template include & git-tracking guard (#356)', () => {
       const abs = path.join(ROOT, rel);
       const src = fs.readFileSync(abs, 'utf8').replace(commentRe, '');
       for (const match of src.matchAll(directiveRe)) {
-        const resolved = resolveDirectiveTarget(abs, match[1]);
-        enqueue(toPosixRel(resolved));
+        const { existing } = resolveDirectiveTargets(abs, match[1]);
+        for (const resolved of existing) enqueue(toPosixRel(resolved));
       }
     }
 

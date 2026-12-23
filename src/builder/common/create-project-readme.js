@@ -45,7 +45,7 @@ async function writeReadme({ context, setProgress, templateContext }) {
   await setProgress({ message: `Creating ${PACKAGE_README}` });
 
   const templateDir = context.templateDir;
-  const env = createPartialEnv(templateDir, { stripPartialNewline: false });
+  const env = createPartialEnv(templateDir);
   const text = await renderPartialFile(path.resolve(templateDir, TEMPLATE), env, templateContext, TEMPLATE);
 
   fs.writeFileSync(path.resolve(context.projectDir, PACKAGE_README), text, 'utf8');

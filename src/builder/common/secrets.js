@@ -194,7 +194,7 @@ export function secretsSaidOf(atom) {
 export async function createSecrets({ atom, projectDir }) {
   if (atom.doc.features?.secrets_enabled !== true) return;
   const from = resolveTemplatePath('./template/common/secrets.js.njk');
-  const env = createPartialEnv(path.dirname(from), { stripPartialNewline: false });
+  const env = createPartialEnv(path.dirname(from));
   const text = await renderPartialFile(from, env, { names: atom.doc.features.secret_names }, 'template/common/secrets.js.njk');
   const to = path.resolve(projectDir, 'src', 'default', 'secrets.js');
   fs.mkdirSync(path.dirname(to), { recursive: true });

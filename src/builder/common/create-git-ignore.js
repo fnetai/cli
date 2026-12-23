@@ -12,7 +12,7 @@ export default async function createGitIgnore({ atom, setProgress, context, pack
 
     const templateDir = context.templateDir;
     const templatePath = path.resolve(templateDir, `.gitignore.njk`);
-    const env = createPartialEnv(templateDir, { stripPartialNewline: false });
+    const env = createPartialEnv(templateDir);
     const templateRender = await renderPartialFile(templatePath, env, templateContext, ".gitignore.njk");
 
     const projectDir = context.projectDir;

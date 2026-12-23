@@ -12,7 +12,7 @@ export default async function createTsConfig({ atom, setProgress, context, packa
     }
 
     const templateDir = context.templateDir;
-    const env = createPartialEnv(templateDir, { stripPartialNewline: false });
+    const env = createPartialEnv(templateDir);
     const templateRender = await renderPartialFile(
         path.resolve(templateDir, `tsconfig.json.njk`),
         env,

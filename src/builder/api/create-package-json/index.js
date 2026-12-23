@@ -141,7 +141,7 @@ export default async function createPackageJson({ atom, context, packageDependen
   }
 
   const templateDir = context.templateDir;
-  const env = createPartialEnv(templateDir, { stripPartialNewline: false });
+  const env = createPartialEnv(templateDir);
   const templateRender = await renderPartialFile(
     path.resolve(templateDir, `package.json.njk`),
     env,

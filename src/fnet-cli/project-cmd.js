@@ -1,8 +1,7 @@
 /**
  * Project command for fnet CLI
  */
-import os from 'node:os';
-import { renderDirWithPartialEnv as fnetRender } from '../builder/common/render-template.js';
+import { renderTemplatesDir } from '../builder/common/render-template.js';
 import { runSelf } from '../utils/run-process.js';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 import { createContext } from './context.js';
@@ -37,13 +36,12 @@ const command = {
 
         // The entry flow of the template (src/index.yml) is for a new project. A project
         // that is updated has its flows already, wherever it keeps them.
-        await fnetRender({
+        await renderTemplatesDir({
           dir: templateDir,
           outDir,
           context: templateContext,
           copyUnmatchedAlso: true,
-          ignore: ['src/**'],
-          platform: os.platform()
+          ignore: ['src/**']
         });
 
         const shellResult = await runSelf(['build'], { cwd: outDir, stdio: 'stream' });

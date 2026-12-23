@@ -112,6 +112,20 @@ function normalizeText(text, replacers = []) {
       if (real !== needle) out = out.split(real).join(sub);
     } catch {}
   }
+  // Concurrent `bun install` runs inside deploy/project-update fixtures intermittently emit
+  // progress/lockfile status lines on stderr depending on cache timing while all output files
+  // stay byte-identical. Concurrent `cargo build` runs similarly emit lock-wait lines and
+  // reorder independent `Compiling ...` lines even with CARGO_BUILD_JOBS=1. Normalize only
+  // those nondeterministic status lines (sorting contiguous Compiling blocks so the exact
+  // crate set is still compared; real warnings and errors are preserved verbatim).
+  out = out.replace(/^Saved lockfile\r?\n?/gm, '');
+  out = out.replace(/^No packages! Deleted empty lockfile\r?\n?/gm, '');
+  out = out.replace(/^Resolving dependencies\r?\n?/gm, '');
+  out = out.replace(/^Resolved, downloaded and extracted \[\d+\]\r?\n?/gm, '');
+  out = out.replace(/^\s*Blocking waiting for file lock on [^\n]*\r?\n?/gm, '');
+  out = out.replace(/(?:^[ ]{3}Compiling [^\n]+\n)+/gm, (block) =>
+    block.trimEnd().split('\n').sort().join('\n') + '\n'
+  );
   out = out.replace(/\b\d+(?:\.\d+)?(?:ms|s)\b/g, '<TIME>');
   return out.trim();
 }
@@ -263,6 +277,11 @@ function buildFixtures({ skipReal = false } = {}) {
       expectedExit: opts.expectedExit ?? 0,
       expectedRuntime: opts.expectedRuntime ?? null,
       mustExist: opts.mustExist || [],
+      mustExistDir: opts.mustExistDir || [],
+      mustContain: opts.mustContain || {},
+      mustNotContain: opts.mustNotContain || {},
+      emptyDirs: opts.emptyDirs || [],
+      extraEnv: opts.extraEnv || {},
     });
   };
 
@@ -284,6 +303,11 @@ function buildFixtures({ skipReal = false } = {}) {
       expectedExit: opts.expectedExit ?? 0,
       expectedRuntime: opts.expectedRuntime ?? null,
       mustExist: opts.mustExist || [],
+      mustExistDir: opts.mustExistDir || [],
+      mustContain: opts.mustContain || {},
+      mustNotContain: opts.mustNotContain || {},
+      emptyDirs: opts.emptyDirs || [],
+      extraEnv: opts.extraEnv || {},
     });
   };
 
@@ -1307,6 +1331,218 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  steps:\n    - p:\n        page:\n          title: Hi\n        assign:\n          - x: 1\n`,
   }, { expectedExit: 'nonzero' });
 
+  // --- Existing-files contract fixtures (fnetai/cli#531) ---
+  // Guard against destructive overwrites on create/project --update, confirm .workspace
+  // and Docker deploy overwrite stale outputs, and exercise empty dirs/dotfiles/subtemplates
+  // in additional_template_dir.
+  const RUST_MIN_LIB_RS = `// USER_CUSTOM_RUST_SRC
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+pub struct Input {}
+
+#[derive(Serialize)]
+pub struct Output {
+    pub ok: bool,
+}
+
+pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
+    Ok(Output { ok: true })
+}
+`;
+
+  addSynth('exist-fnode-project-update-bun', 'fnode', {
+    'fnode.yml': `# USER_CUSTOM_FNODE_BUN\nname: exist-fn-bun\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli: false\n`,
+    '.gitignore': `# USER_CUSTOM_GITIGNORE\nnode_modules\n`,
+    'readme.md': `# USER_CUSTOM_README\n`,
+    'src/index.js': `// USER_CUSTOM_SRC\nexport default async () => ({ ok: true });\n`,
+    'fnet/targets.yaml': `# USER_CUSTOM_TARGETS\n{}\n`,
+  }, {
+    command: 'project',
+    args: ['--update'],
+    outSubdir: '.',
+    expectedRuntime: null,
+    mustExist: ['fnode.yml', '.gitignore', 'readme.md', 'src/index.js', 'fnet/targets.yaml'],
+    mustContain: {
+      'fnode.yml': 'USER_CUSTOM_FNODE_BUN',
+      '.gitignore': 'USER_CUSTOM_GITIGNORE',
+      'readme.md': 'USER_CUSTOM_README',
+      'src/index.js': 'USER_CUSTOM_SRC',
+      'fnet/targets.yaml': 'USER_CUSTOM_TARGETS',
+    },
+  });
+
+  addSynth('exist-fnode-project-update-rust', 'fnode', {
+    'fnode.yml': `# USER_CUSTOM_FNODE_RUST\nname: exist-fn-rust\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    '.gitignore': `# USER_CUSTOM_GITIGNORE\ntarget\n`,
+    'readme.md': `# USER_CUSTOM_README\n`,
+    'src/lib.rs': RUST_MIN_LIB_RS,
+  }, {
+    command: 'project',
+    args: ['--update'],
+    outSubdir: '.',
+    expectedRuntime: null,
+    extraEnv: { CARGO_BUILD_JOBS: '1' },
+    mustExist: ['fnode.yml', '.gitignore', 'readme.md', 'src/lib.rs', 'fnet/targets.yaml'],
+    mustContain: {
+      'fnode.yml': 'USER_CUSTOM_FNODE_RUST',
+      '.gitignore': 'USER_CUSTOM_GITIGNORE',
+      'readme.md': 'USER_CUSTOM_README',
+      'src/lib.rs': 'USER_CUSTOM_RUST_SRC',
+    },
+  });
+
+  addSynth('exist-fnet-project-update-bun', 'fnet', {
+    'fnet.yml': `# USER_CUSTOM_FNET_BUN\nname: exist-fl-bun\nflows: g::file://./src/index.yml\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli: false\n`,
+    '.gitignore': `# USER_CUSTOM_GITIGNORE\nnode_modules\n`,
+    'readme.md': `# USER_CUSTOM_README\n`,
+    'src/index.yml': `# USER_CUSTOM_FLOW_BUN\nmain:\n  steps:\n    - ok:\n        return: 1\n`,
+  }, {
+    command: 'project',
+    args: ['--update'],
+    outSubdir: '.',
+    expectedRuntime: null,
+    mustExist: ['fnet.yml', '.gitignore', 'readme.md', 'src/index.yml'],
+    mustContain: {
+      'fnet.yml': 'USER_CUSTOM_FNET_BUN',
+      '.gitignore': 'USER_CUSTOM_GITIGNORE',
+      'readme.md': 'USER_CUSTOM_README',
+      'src/index.yml': 'USER_CUSTOM_FLOW_BUN',
+    },
+  });
+
+  addSynth('exist-fnet-project-update-rust', 'fnet', {
+    'fnet.yml': `# USER_CUSTOM_FNET_RUST\nname: exist-fl-rust\nflows: g::file://./src/index.yml\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    '.gitignore': `# USER_CUSTOM_GITIGNORE\ntarget\n`,
+    'readme.md': `# USER_CUSTOM_README\n`,
+    'src/index.yml': `# USER_CUSTOM_FLOW_RUST\nmain:\n  steps:\n    - ok:\n        return: 1\n`,
+  }, {
+    command: 'project',
+    args: ['--update'],
+    outSubdir: '.',
+    expectedRuntime: null,
+    extraEnv: { CARGO_BUILD_JOBS: '1' },
+    mustExist: ['fnet.yml', '.gitignore', 'readme.md', 'src/index.yml'],
+    mustContain: {
+      'fnet.yml': 'USER_CUSTOM_FNET_RUST',
+      '.gitignore': 'USER_CUSTOM_GITIGNORE',
+      'readme.md': 'USER_CUSTOM_README',
+      'src/index.yml': 'USER_CUSTOM_FLOW_RUST',
+    },
+  });
+
+  addSynth('exist-fnode-create-nonempty', 'fnode', {
+    'myproj/fnode.yml': `# PREEXISTING_FNODE_YML\nname: myproj\n`,
+    'myproj/.gitignore': `# PREEXISTING_GITIGNORE\n`,
+    'myproj/notes.txt': `# PREEXISTING_NOTE\n`,
+  }, {
+    command: 'create',
+    args: ['--name', 'myproj', '--runtime', 'bun', '--no-build', '--no-git'],
+    outSubdir: 'myproj',
+    expectedRuntime: null,
+    mustExist: ['fnode.yml', '.gitignore', 'notes.txt', 'fnet/targets.yaml'],
+    mustContain: {
+      'fnode.yml': 'PREEXISTING_FNODE_YML',
+      '.gitignore': 'PREEXISTING_GITIGNORE',
+      'notes.txt': 'PREEXISTING_NOTE',
+    },
+  });
+
+  addSynth('exist-fnet-create-nonempty', 'fnet', {
+    'myproj/fnet.yml': `# PREEXISTING_FNET_YML\nname: myproj\n`,
+    'myproj/.gitignore': `# PREEXISTING_GITIGNORE\n`,
+    'myproj/src/index.yml': `# PREEXISTING_FLOW\n`,
+    'myproj/notes.txt': `# PREEXISTING_NOTE\n`,
+  }, {
+    command: 'create',
+    args: ['--name', 'myproj', '--runtime', 'bun', '--no-build', '--no-git'],
+    outSubdir: 'myproj',
+    expectedRuntime: null,
+    mustExist: ['fnet.yml', '.gitignore', 'src/index.yml', 'notes.txt'],
+    mustContain: {
+      'fnet.yml': 'PREEXISTING_FNET_YML',
+      '.gitignore': 'PREEXISTING_GITIGNORE',
+      'src/index.yml': 'PREEXISTING_FLOW',
+      'notes.txt': 'PREEXISTING_NOTE',
+    },
+  });
+
+  addSynth('exist-fnode-rebuild-workspace', 'fnode', {
+    'fnode.yml': `name: exist-fn-re\nfeatures:\n  s::runtime.type: bun\n  app:\n    enabled: true\n  host: true\n  cli: false\n`,
+    'src/index.js': NODE_INDEX_JS,
+    '.workspace/src/app/index.js': `STALE_WORKSPACE_SENTINEL\n`,
+    '.workspace/src/app/index.html': `STALE_WORKSPACE_SENTINEL\n`,
+    '.workspace/src/host/index.js': `STALE_WORKSPACE_SENTINEL\n`,
+  }, {
+    command: 'build',
+    args: ['--mode', 'file'],
+    outSubdir: '.workspace',
+    expectedRuntime: 'bun',
+    mustExist: ['src/app/index.js', 'src/app/index.html', 'src/host/index.js'],
+    mustNotContain: {
+      'src/app/index.js': 'STALE_WORKSPACE_SENTINEL',
+      'src/app/index.html': 'STALE_WORKSPACE_SENTINEL',
+      'src/host/index.js': 'STALE_WORKSPACE_SENTINEL',
+    },
+  });
+
+  addSynth('exist-fnet-rebuild-workspace', 'fnet', {
+    'fnet.yml': `name: exist-fl-re\nfeatures:\n  s::runtime.type: bun\n  app:\n    enabled: true\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - ok:\n        return: 1\n`,
+    '.workspace/src/app/index.js': `STALE_WORKSPACE_SENTINEL\n`,
+    '.workspace/src/app/index.html': `STALE_WORKSPACE_SENTINEL\n`,
+  }, {
+    command: 'build',
+    args: ['--mode', 'file'],
+    outSubdir: '.workspace',
+    expectedRuntime: 'bun',
+    mustExist: ['src/app/index.js', 'src/app/index.html'],
+    mustNotContain: {
+      'src/app/index.js': 'STALE_WORKSPACE_SENTINEL',
+      'src/app/index.html': 'STALE_WORKSPACE_SENTINEL',
+    },
+  });
+
+  addSynth('exist-deploy-docker-overwrite', 'fnode', {
+    'fnode.yml': [
+      `name: dk-over`,
+      `features:`,
+      `  runtime:`,
+      `    type: bun`,
+      `  app: false`,
+      `  cli: false`,
+      `targets:`,
+      `  dk:`,
+      `    enabled: true`,
+      `    type: docker`,
+      `    dryRun: true`,
+      `    params: ${JSON.stringify({ name: 'dk-over', template: 'docker', additional_template_dir: './extra-tpl' })}`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+    '.workspace/.out/dk-over/Dockerfile': `STALE_DOCKERFILE_SENTINEL\n`,
+    'extra-tpl/.extra-dot': `EXTRA_DOT\n`,
+    'extra-tpl/static.txt': `EXTRA_STATIC\n`,
+    'extra-tpl/root-part.njk': `FROM_ROOT_PART`,
+    'extra-tpl/sub/custom.txt.njk': `custom={{ atom.doc.name }}:{% include "./root-part.njk" %}\n`,
+  }, {
+    command: 'deploy',
+    args: [],
+    outSubdir: '.workspace/.out',
+    includeOut: true,
+    normalizeUuid: true,
+    expectedRuntime: null,
+    emptyDirs: ['extra-tpl/empty-sub'],
+    mustExist: ['dk-over/Dockerfile', 'dk-over/build.sh', 'dk-over/.extra-dot', 'dk-over/static.txt', 'dk-over/sub/custom.txt'],
+    mustExistDir: ['dk-over/empty-sub'],
+    mustNotContain: {
+      'dk-over/Dockerfile': 'STALE_DOCKERFILE_SENTINEL',
+    },
+    mustContain: {
+      'dk-over/sub/custom.txt': 'custom=dk-over:FROM_ROOT_PART',
+    },
+  });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },
@@ -1343,7 +1579,7 @@ prompt_plain:
   return { fixtures, realStatus };
 }
 
-function assertExpectations(fixture, result, files) {
+function assertExpectations(fixture, result, files, outDir) {
   const errs = [];
   if (result.timedOut) {
     errs.push(`TIMEOUT after ${DEFAULT_TIMEOUT_MS}ms`);
@@ -1371,6 +1607,40 @@ function assertExpectations(fixture, result, files) {
   for (const rel of fixture.mustExist || []) {
     if (!files[rel]) errs.push(`required output missing: ${rel}`);
   }
+  for (const rel of fixture.mustExistDir || []) {
+    const full = path.join(outDir, rel);
+    if (!fs.existsSync(full) || !fs.statSync(full).isDirectory()) {
+      errs.push(`required directory missing: ${rel}`);
+    }
+  }
+  for (const [rel, expected] of Object.entries(fixture.mustContain || {})) {
+    const full = path.join(outDir, rel);
+    if (!fs.existsSync(full)) {
+      errs.push(`mustContain file missing: ${rel}`);
+      continue;
+    }
+    const text = fs.readFileSync(full, 'utf8');
+    const needles = Array.isArray(expected) ? expected : [expected];
+    for (const needle of needles) {
+      if (!text.includes(needle)) {
+        errs.push(`mustContain missing ${JSON.stringify(needle)} in ${rel}`);
+      }
+    }
+  }
+  for (const [rel, forbidden] of Object.entries(fixture.mustNotContain || {})) {
+    const full = path.join(outDir, rel);
+    if (!fs.existsSync(full)) {
+      errs.push(`mustNotContain file missing: ${rel}`);
+      continue;
+    }
+    const text = fs.readFileSync(full, 'utf8');
+    const needles = Array.isArray(forbidden) ? forbidden : [forbidden];
+    for (const needle of needles) {
+      if (text.includes(needle)) {
+        errs.push(`mustNotContain found ${JSON.stringify(needle)} in ${rel}`);
+      }
+    }
+  }
   return errs;
 }
 
@@ -1386,6 +1656,9 @@ async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, cov
     const projDir = path.join(workDir, safeName);
     if (fixture.source === 'synth') {
       writeFiles(projDir, fixture.files);
+      for (const rel of fixture.emptyDirs || []) {
+        fs.mkdirSync(path.join(projDir, rel), { recursive: true });
+      }
     } else if (fixture.source === 'repo') {
       const srcAbs = path.join(cliRoot, fixture.srcDirRel);
       if (!fs.existsSync(srcAbs)) {
@@ -1397,9 +1670,10 @@ async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, cov
     }
 
     const cliEntry = fixture.kind === 'fnet' ? fnetCli : fnodeCli;
-    const env = { ...process.env, NO_COLOR: '1' };
+    const env = { ...process.env, NO_COLOR: '1', ...(fixture.extraEnv || {}) };
     if (covDir) {
       env.TPL_ROOT = path.join(cliRoot, 'template');
+      env.TPL_USER_ROOT = projDir;
       env.TPL_OUT = path.join(covDir, `${idx}.hit`);
     }
 
@@ -1417,7 +1691,7 @@ async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, cov
       [workDir, '<WORK>'],
       [cliRoot, '<CLI_ROOT>'],
     ];
-    const expectationErrors = assertExpectations(fixture, res, files);
+    const expectationErrors = assertExpectations(fixture, res, files, outDir);
     return {
       id: fixture.id,
       exitCode: res.exitCode,
@@ -1432,6 +1706,16 @@ async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, cov
 
   const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
   return { results, elapsedSec };
+}
+
+function firstLineDiff(a, b) {
+  const al = String(a || "").split("\n");
+  const bl = String(b || "").split("\n");
+  const n = Math.max(al.length, bl.length);
+  for (let i = 0; i < n; i++) {
+    if (al[i] !== bl[i]) return `line ${i + 1}: ${JSON.stringify(al[i] ?? "<EOF>")} -> ${JSON.stringify(bl[i] ?? "<EOF>")}`;
+  }
+  return "diff";
 }
 
 function compareSuites(baseResults, headResults) {
@@ -1455,11 +1739,11 @@ function compareSuites(baseResults, headResults) {
     }
     if (bf.stdout !== hf.stdout) {
       changed++;
-      diffs.push(`${id}: stdout changed`);
+      diffs.push(`${id}: stdout changed (${firstLineDiff(bf.stdout, hf.stdout)})`);
     }
     if (bf.stderr !== hf.stderr) {
       changed++;
-      diffs.push(`${id}: stderr changed`);
+      diffs.push(`${id}: stderr changed (${firstLineDiff(bf.stderr, hf.stderr)})`);
     }
     const allPaths = new Set([...Object.keys(bf.files), ...Object.keys(hf.files)]);
     for (const rel of [...allPaths].sort()) {
@@ -1494,8 +1778,7 @@ function createCovClone(tmpRoot) {
     if (!fs.existsSync(src)) continue;
     fs.cpSync(src, path.join(cloneRoot, item), { recursive: true });
   }
-  // Symlink every node_modules entry EXCEPT nunjucks and @fnet/render-templates-dir, which we copy
-  // so that @fnet/render-templates-dir resolves the clone's patched nunjucks instead of the worktree's.
+  // Symlink every node_modules entry EXCEPT nunjucks, which we copy and patch for coverage.
   const srcNm = path.join(ROOT, 'node_modules');
   const dstNm = path.join(cloneRoot, 'node_modules');
   fs.mkdirSync(dstNm, { recursive: true });
@@ -1504,17 +1787,6 @@ function createCovClone(tmpRoot) {
     const dst = path.join(dstNm, entry);
     if (entry === 'nunjucks') {
       fs.cpSync(src, dst, { recursive: true });
-    } else if (entry === '@fnet') {
-      fs.mkdirSync(dst, { recursive: true });
-      for (const sub of fs.readdirSync(src)) {
-        const sSub = path.join(src, sub);
-        const dSub = path.join(dst, sub);
-        if (sub === 'render-templates-dir') {
-          fs.cpSync(sSub, dSub, { recursive: true });
-        } else {
-          fs.symlinkSync(sSub, dSub);
-        }
-      }
     } else {
       fs.symlinkSync(src, dst);
     }

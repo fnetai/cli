@@ -2,7 +2,7 @@
  * Project command for fnode CLI
  */
 import os from 'node:os';
-import { renderDirWithPartialEnv as fnetRender } from '../builder/common/render-template.js';
+import { renderTemplatesDir } from '../builder/common/render-template.js';
 import { runSelf } from '../utils/run-process.js';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 import { createContext } from './context.js';
@@ -36,7 +36,7 @@ const command = {
           platform: os.platform(),
         };
 
-        await fnetRender({
+        await renderTemplatesDir({
           dir: templateDir,
           outDir,
           context: templateContext,

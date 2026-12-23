@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { runProcess } from "../../../utils/run-process.js";
-import { renderDirWithPartialEnv as fnetRenderTemplatesDir } from "../../common/render-template.js";
+import { renderTemplatesDir } from "../../common/render-template.js";
 import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 
@@ -66,7 +66,7 @@ export default async ({
   const packageDir = path.resolve(src, params.package_dir);
   if (!fs.existsSync(packageDir)) fs.mkdirSync(packageDir, { recursive: true });
 
-  await fnetRenderTemplatesDir({
+  await renderTemplatesDir({
     dir: templateDir,
     outDir: outDir,
     context: { atom, params, config },
