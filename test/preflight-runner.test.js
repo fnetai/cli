@@ -89,6 +89,7 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(compareFoundDifferences('')).toBe(true);
 
     const innerSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/inner.mjs'), 'utf8');
+    expect(innerSrc).toContain('scripts/check-undefined-names.mjs');
     expect(innerSrc).toContain('verify-templates-baseline.mjs');
     expect(innerSrc).toContain("'--base-dir'");
     expect(innerSrc).toContain("'--code-only'");

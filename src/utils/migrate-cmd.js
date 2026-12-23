@@ -6,6 +6,7 @@
 import path from 'node:path';
 import { migrateToBun } from './migrate-runtime.js';
 import { migratePaths } from './migrate-paths.js';
+import { resolveWorkspaceFromCwd } from './workspace.js';
 
 export function migrateCommand(kind) {
   return {
@@ -17,7 +18,9 @@ export function migrateCommand(kind) {
       .option('yes', { type: 'boolean', alias: 'y', default: false, hidden: true }),
     handler: async (argv) => {
       try {
-        const projectDir = process.cwd();
+        const cwd = process.cwd();
+        const fromWs = resolveWorkspaceFromCwd(cwd, kind);
+        const projectDir = fromWs ? fromWs.projectDir : cwd;
         const dryRun = argv.dryRun === true;
         let result;
         let otherRuntime;

@@ -1738,6 +1738,13 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'src/index.js': NODE_INDEX_JS,
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/index.js'] });
 
+  // --- features.symlinks regression fixture (fnetai/cli#484 Step 3b) ---
+  addSynth('bf-symlinks', 'fnet', {
+    'fnet.yml': `name: bf-symlinks\nfeatures:\n  runtime:\n    type: bun\n  symlinks: true\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - ok:\n        return: 1\n`,
+    'src/helper.js': `export const helper = true;\n`,
+  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/index.js'] });
+
   // --- silentGap fixture coverage (capabilities.json) ---
   addSynth('bn-cli-a2a-ignored', 'fnode', {
     'fnode.yml': `name: bn-a2a-ign\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    a2a:\n      enabled: true\n`,

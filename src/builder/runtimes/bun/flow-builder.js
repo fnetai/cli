@@ -234,7 +234,7 @@ class Builder {
 
     // create multi-platform symlink projectSrcDir to projectDir/src/ as src-core
     if (this.#atom.doc.features?.symlinks === true) {
-      target = this.#context.projectSrcDirSymlink;
+      const target = this.#context.projectSrcDirSymlink;
       if (!fs.existsSync(target)) {
         try {
           if (os.platform() === 'win32') {

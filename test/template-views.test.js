@@ -39,6 +39,7 @@ import {
 
 const CLI_ROOT = path.resolve(import.meta.dir, '..');
 const MATRIX_PATH = path.join(CLI_ROOT, 'matrix', 'runtime-features.yml');
+const FLAT_WS = { workspaceFromRoot: '.workspace', rootFromWorkspace: '..' };
 
 const FIXTURES = [
   { label: 'empty', atom: {}, opts: { kind: 'node', runtime: 'bun' } },
@@ -138,7 +139,7 @@ describe('Shared template views (Design II Step 2)', () => {
     ['project', (a, o) => buildProjectView(a, o)],
     ['cli', (a, o) => buildCliView(a, o)],
     ['mcp', (a, o) => buildMcpView(a, o)],
-    ['build', (a, o) => buildBuildView(a, o)],
+    ['build', (a, o) => buildBuildView(a, { ...o, workspacePaths: FLAT_WS })],
     ['package', (a, o) => buildPackageView(a, o)],
     ['app', (a, o) => buildAppView(a, o)],
     ['input-args', (a, o) => buildInputArgsView(a, o)],
@@ -267,7 +268,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
   test('project view is the single owner of shared defaults and matches template truthiness', () => {
     const emptyProj = buildProjectView({}, { kind: 'node', runtime: 'bun' });
     expect(emptyProj.esmEnabled).toBe(false);
-    const emptyBuild = buildBuildView({}, { kind: 'node', runtime: 'bun' });
+    const emptyBuild = buildBuildView({}, { kind: 'node', runtime: 'bun', workspacePaths: FLAT_WS });
     const emptyPkg = buildPackageView({}, { kind: 'node', runtime: 'bun' });
     expect(emptyBuild.esmEnabled).toBe(emptyProj.esmEnabled);
     expect(emptyPkg.esmEnabled).toBe(emptyProj.esmEnabled);
@@ -727,7 +728,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     const viewObjects = {
       cliView: buildCliView(richAtom, { kind: 'flow', runtime: 'bun' }),
       mcpView: buildMcpView(richAtom, { kind: 'flow' }),
-      buildView: buildBuildView(richAtom, { kind: 'flow', runtime: 'bun' }),
+      buildView: buildBuildView(richAtom, { kind: 'flow', runtime: 'bun', workspacePaths: FLAT_WS }),
       packageView: buildPackageView(richAtom, { kind: 'flow', runtime: 'bun' }),
       appView: buildAppView(richAtom, { kind: 'flow', runtime: 'bun' }),
       inputArgsView: buildInputArgsView(richAtom, { kind: 'flow', runtime: 'bun' }),

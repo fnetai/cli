@@ -1,0 +1,348 @@
+import { describe, test, expect } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import which from '../src/builder/common/which.js';
+import deployToGcs from '../src/builder/deploy/gcs/index.js';
+import deployToNpm from '../src/builder/deploy/npm/index.js';
+
+function createFakeBinDir(root) {
+  const fakeBinDir = path.join(root, 'fake-bin');
+  fs.mkdirSync(fakeBinDir, { recursive: true });
+
+  const recorderPath = path.join(fakeBinDir, 'record.mjs');
+  fs.writeFileSync(
+    recorderPath,
+    [
+      `import fs from 'node:fs';`,
+      `import path from 'node:path';`,
+      `const logPath = process.env.FAKE_LOG_PATH;`,
+      `const cwd = fs.realpathSync(process.cwd());`,
+      `const tool = process.argv[2];`,
+      `const argv = process.argv.slice(3);`,
+      `const pkgPath = path.join(cwd, 'package.json');`,
+      `const npmrcPath = path.join(cwd, '.npmrc');`,
+      `let packageJson = null;`,
+      `if (fs.existsSync(pkgPath)) packageJson = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));`,
+      `let npmrc = null;`,
+      `if (fs.existsSync(npmrcPath)) npmrc = fs.readFileSync(npmrcPath, 'utf8');`,
+      `// For gcs, --dir points to the workspace even if cwd is elsewhere.`,
+      `const dirArg = argv.find((a) => a.startsWith('--dir='));`,
+      `if (dirArg) {`,
+      `  const wsPkg = path.join(dirArg.slice('--dir='.length), 'package.json');`,
+      `  if (fs.existsSync(wsPkg)) packageJson = JSON.parse(fs.readFileSync(wsPkg, 'utf8'));`,
+      `}`,
+      `const entries = fs.existsSync(logPath) ? JSON.parse(fs.readFileSync(logPath, 'utf8')) : [];`,
+      `entries.push({ tool, argv, cwd, packageJson, npmrc });`,
+      `fs.writeFileSync(logPath, JSON.stringify(entries, null, 2), 'utf8');`,
+      `process.exit(Number(process.env.FAKE_EXIT_CODE || 0));`,
+      '',
+    ].join('\n'),
+    'utf8'
+  );
+
+  for (const name of ['fnet-files-to-gcs', 'bun']) {
+    if (process.platform === 'win32') {
+      const cmdPath = path.join(fakeBinDir, `${name}.cmd`);
+      fs.writeFileSync(
+        cmdPath,
+        `@echo off\r\n"${process.execPath}" "${recorderPath}" ${name} %*\r\n`,
+        'utf8'
+      );
+    } else {
+      const shPath = path.join(fakeBinDir, name);
+      fs.writeFileSync(
+        shPath,
+        `#!/bin/sh\nexec "${process.execPath}" "${recorderPath}" ${name} "$@"\n`,
+        'utf8'
+      );
+      fs.chmodSync(shPath, 0o755);
+    }
+  }
+
+  return fakeBinDir;
+}
+
+async function withFakeEnv(fn) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-fake-deploy-')));
+  const fakeBinDir = createFakeBinDir(root);
+  const logPath = path.join(root, 'invocations.json');
+  const origPath = process.env.PATH;
+  const origLog = process.env.FAKE_LOG_PATH;
+  const origExit = process.env.FAKE_EXIT_CODE;
+  const sep = process.platform === 'win32' ? ';' : ':';
+
+  process.env.PATH = `${fakeBinDir}${sep}${origPath || ''}`;
+  process.env.FAKE_LOG_PATH = logPath;
+  delete process.env.FAKE_EXIT_CODE;
+
+  const assertFakeTool = (toolName) => {
+    const resolved = which(toolName);
+    if (!resolved) {
+      throw new Error(`Safety stop: fake tool '${toolName}' did not resolve on PATH.`);
+    }
+    const realFakeDir = fs.realpathSync(fakeBinDir);
+    const realResolved = fs.realpathSync(resolved);
+    if (!realResolved.startsWith(realFakeDir + path.sep)) {
+      throw new Error(
+        `Safety stop: '${toolName}' resolved to '${realResolved}' instead of inside '${realFakeDir}'. ` +
+        `Refusing to invoke real tool.`
+      );
+    }
+    return realResolved;
+  };
+
+  const readLog = () => (fs.existsSync(logPath) ? JSON.parse(fs.readFileSync(logPath, 'utf8')) : []);
+  const resetLog = () => {
+    if (fs.existsSync(logPath)) fs.rmSync(logPath, { force: true });
+  };
+
+  try {
+    await fn({ root, fakeBinDir, assertFakeTool, readLog, resetLog });
+  } finally {
+    process.env.PATH = origPath;
+    if (origLog === undefined) delete process.env.FAKE_LOG_PATH;
+    else process.env.FAKE_LOG_PATH = origLog;
+    if (origExit === undefined) delete process.env.FAKE_EXIT_CODE;
+    else process.env.FAKE_EXIT_CODE = origExit;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function makeYamlTargetSpy() {
+  const calls = [];
+  return {
+    calls,
+    set(key, value) {
+      calls.push([key, value]);
+    },
+  };
+}
+
+function setupWorkspace(root, { name, pkg }) {
+  const projRoot = path.join(root, name);
+  const ws = path.join(projRoot, '.workspace');
+  fs.mkdirSync(path.join(projRoot, '.fnet'), { recursive: true });
+  fs.mkdirSync(ws, { recursive: true });
+  const initialPkgText = JSON.stringify(pkg, null, 2);
+  fs.writeFileSync(path.join(ws, 'package.json'), initialPkgText, 'utf8');
+  return { projRoot, ws, initialPkgText };
+}
+
+describe('critical deploy targets via fake tools (no real bucket or registry)', () => {
+  test('gcs: full arg list, dryRun vs dry_run, package.json restore, version write-back, and tool failure', async () => {
+    await withFakeEnv(async ({ root, assertFakeTool, readLog, resetLog }) => {
+      assertFakeTool('fnet-files-to-gcs');
+
+      const { projRoot, ws, initialPkgText } = setupWorkspace(root, {
+        name: 'gcs-proj',
+        pkg: {
+          name: 'orig-gcs',
+          version: '0.1.0',
+          scripts: { build: 'bun run build.js' },
+          devDependencies: { typescript: '5.9.3' },
+        },
+      });
+      const configPath = path.join(projRoot, '.fnet', 'gcs.fnet');
+      fs.writeFileSync(
+        configPath,
+        [
+          'env:',
+          '  GCS_PROJECT_ID: fake-proj-id',
+          '  GCS_BUCKET_NAME: fake-bucket',
+          '  GCS_UPLOADER_KEY_FILE: ./keys/sa.json',
+          '  DOMAIN: cdn.example.test',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+
+      const expectedKeyFile = path.resolve(path.dirname(configPath), './keys/sa.json');
+      const expectedBaseArgs = [
+        '--projectId=fake-proj-id',
+        '--bucketName=fake-bucket',
+        `--keyFilename=${expectedKeyFile}`,
+        `--dir=${ws}`,
+        '--pattern=dist/**/**',
+        '--pattern=bin/**/**',
+        '--pattern=test/**/**',
+        '--pattern=*.html',
+        '--destDir=@demo/gcs-pkg/1.2.4',
+        '--metadata.cacheControl=public, max-age=31536000, immutable',
+        '--domain=cdn.example.test',
+      ];
+
+      // 1. Plain live mode
+      const target1 = { name: 'gcs', version: '1.2.3', params: { name: '@demo/gcs-pkg' } };
+      const dp1 = { isDirty: false };
+      const yt1 = makeYamlTargetSpy();
+      await deployToGcs({
+        setProgress: async () => {},
+        context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+        deploymentProject: dp1,
+        deploymentProjectTarget: target1,
+        yamlTarget: yt1,
+      });
+
+      const log1 = readLog();
+      expect(log1).toHaveLength(1);
+      expect(log1[0].tool).toBe('fnet-files-to-gcs');
+      expect(log1[0].argv).toEqual(expectedBaseArgs);
+      expect(log1[0].packageJson.name).toBe('@demo/gcs-pkg');
+      expect(log1[0].packageJson.version).toBe('1.2.4');
+      expect(log1[0].packageJson.scripts).toBeUndefined();
+      expect(log1[0].packageJson.devDependencies).toBeUndefined();
+      expect(fs.readFileSync(path.join(ws, 'package.json'), 'utf8')).toBe(initialPkgText);
+      expect(dp1.isDirty).toBe(true);
+      expect(target1.version).toBe('1.2.4');
+      expect(yt1.calls).toEqual([['version', '1.2.4']]);
+
+      // 2. dryRun: true (exact current behavior: still invokes tool without --dryRun, skips version bump)
+      resetLog();
+      const target2 = { name: 'gcs', version: '1.2.3', dryRun: true, params: { name: '@demo/gcs-pkg' } };
+      const dp2 = { isDirty: false };
+      const yt2 = makeYamlTargetSpy();
+      await deployToGcs({
+        setProgress: async () => {},
+        context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+        deploymentProject: dp2,
+        deploymentProjectTarget: target2,
+        yamlTarget: yt2,
+      });
+
+      const log2 = readLog();
+      expect(log2).toHaveLength(1);
+      expect(log2[0].argv).toEqual(expectedBaseArgs);
+      expect(fs.readFileSync(path.join(ws, 'package.json'), 'utf8')).toBe(initialPkgText);
+      expect(dp2.isDirty).toBe(false);
+      expect(target2.version).toBe('1.2.3');
+      expect(yt2.calls).toEqual([]);
+
+      // 3. target.dry_run: true and params.dry_run: true append --dryRun
+      for (const t of [
+        { name: 'gcs', version: '1.2.3', dry_run: true, params: { name: '@demo/gcs-pkg' } },
+        { name: 'gcs', version: '1.2.3', params: { name: '@demo/gcs-pkg', dry_run: true } },
+      ]) {
+        resetLog();
+        await deployToGcs({
+          setProgress: async () => {},
+          context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+          deploymentProject: { isDirty: false },
+          deploymentProjectTarget: t,
+          yamlTarget: makeYamlTargetSpy(),
+        });
+        const log3 = readLog();
+        expect(log3).toHaveLength(1);
+        expect(log3[0].argv).toEqual([...expectedBaseArgs, '--dryRun']);
+      }
+
+      // 4. Tool failure propagates and leaves version/dirty untouched
+      resetLog();
+      process.env.FAKE_EXIT_CODE = '1';
+      const target4 = { name: 'gcs', version: '1.2.3', params: { name: '@demo/gcs-pkg' } };
+      const dp4 = { isDirty: false };
+      const yt4 = makeYamlTargetSpy();
+      await expect(
+        deployToGcs({
+          setProgress: async () => {},
+          context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+          deploymentProject: dp4,
+          deploymentProjectTarget: target4,
+          yamlTarget: yt4,
+        })
+      ).rejects.toThrow();
+      expect(dp4.isDirty).toBe(false);
+      expect(target4.version).toBe('1.2.3');
+      expect(yt4.calls).toEqual([]);
+    });
+  });
+
+  test('npm: fake bun publish checks cwd, argv, package.json, bin, .npmrc, restore, version write-back, dryRun, and failure', async () => {
+    await withFakeEnv(async ({ root, assertFakeTool, readLog, resetLog }) => {
+      assertFakeTool('bun');
+
+      const { projRoot, ws, initialPkgText } = setupWorkspace(root, {
+        name: 'npm-proj',
+        pkg: {
+          name: 'orig-npm',
+          version: '0.1.0',
+          scripts: { test: 'bun test' },
+          devDependencies: { typescript: '5.9.3' },
+        },
+      });
+      fs.writeFileSync(path.join(projRoot, '.fnet', 'npm.fnet'), 'env:\n  NPM_TOKEN: fake-npm-token\n', 'utf8');
+
+      const atom = { doc: { features: { runtime: { type: 'bun' } } } };
+
+      // 1. Live publish through fake bun
+      const target1 = { name: 'npm', version: '0.4.1', params: { name: '@demo/npm-pkg', bin: 'my-tool' } };
+      const dp1 = { isDirty: false };
+      const yt1 = makeYamlTargetSpy();
+      await deployToNpm({
+        atom,
+        setProgress: async () => {},
+        context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+        deploymentProject: dp1,
+        deploymentProjectTarget: target1,
+        yamlTarget: yt1,
+      });
+
+      const log1 = readLog();
+      expect(log1).toHaveLength(1);
+      expect(log1[0].tool).toBe('bun');
+      expect(log1[0].argv).toEqual(['publish', '--access', 'public']);
+      const normPath = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+      expect(normPath(log1[0].cwd)).toBe(normPath(fs.realpathSync(ws)));
+      expect(log1[0].packageJson).toEqual({
+        name: '@demo/npm-pkg',
+        version: '0.4.2',
+        bin: { 'my-tool': 'dist/cli/esm/index.js' },
+        scripts: { serve: 'bunx serve .' },
+      });
+      expect(log1[0].npmrc).toBe('//registry.npmjs.org/:_authToken=fake-npm-token');
+      expect(fs.readFileSync(path.join(ws, 'package.json'), 'utf8')).toBe(initialPkgText);
+      expect(dp1.isDirty).toBe(true);
+      expect(target1.version).toBe('0.4.2');
+      expect(yt1.calls).toEqual([['version', '0.4.2']]);
+
+      // 2. dryRun: true never calls bun publish and leaves version/dirty untouched
+      resetLog();
+      const target2 = { name: 'npm', version: '0.4.1', dryRun: true, params: { name: '@demo/npm-pkg', bin: 'my-tool' } };
+      const dp2 = { isDirty: false };
+      const yt2 = makeYamlTargetSpy();
+      await deployToNpm({
+        atom,
+        setProgress: async () => {},
+        context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+        deploymentProject: dp2,
+        deploymentProjectTarget: target2,
+        yamlTarget: yt2,
+      });
+      expect(readLog()).toEqual([]);
+      expect(dp2.isDirty).toBe(false);
+      expect(target2.version).toBe('0.4.1');
+      expect(yt2.calls).toEqual([]);
+
+      // 3. Tool failure rejects cleanly and leaves version/dirty untouched
+      resetLog();
+      fs.writeFileSync(path.join(ws, 'package.json'), initialPkgText, 'utf8');
+      process.env.FAKE_EXIT_CODE = '1';
+      const target3 = { name: 'npm', version: '0.4.1', params: { name: '@demo/npm-pkg', bin: 'my-tool' } };
+      const dp3 = { isDirty: false };
+      const yt3 = makeYamlTargetSpy();
+      await expect(
+        deployToNpm({
+          atom,
+          setProgress: async () => {},
+          context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+          deploymentProject: dp3,
+          deploymentProjectTarget: target3,
+          yamlTarget: yt3,
+        })
+      ).rejects.toThrow('Couldnt publish to npm');
+      expect(dp3.isDirty).toBe(false);
+      expect(target3.version).toBe('0.4.1');
+      expect(yt3.calls).toEqual([]);
+    });
+  });
+});

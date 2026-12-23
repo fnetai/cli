@@ -60,6 +60,9 @@ If you **do** run a command directly inside `.workspace/`, the CLI reads `.fnet-
 (before looking for a project file) to find the owning project root and verify the command kind
 (`fnode` vs `fnet`). Relative CLI arguments you pass (`--entry`, `--flows`, `-i`/`-o`) still count
 from where you stand (`cwd`). Subfolders inside `.workspace/` are not searched upward.
+`fnode migrate`, `fnet migrate`, `fnode project -u`, and `fnet project -u` also resolve back to
+the owning project root. `frun` is the exception on purpose: it reads the project file in `cwd`
+(the generated copy when run inside `.workspace/`).
 
 The arguments go to Bun as you typed them, and the command ends with Bun's exit code, so
 `fnode bun test ../tests && fnode deploy` stops when the tests fail. The same holds for `cli`,

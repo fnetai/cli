@@ -7,9 +7,10 @@ import { workspacePaths } from '../../../utils/workspace.js';
 export default async function createBuildJs({ atom, setProgress, context, packageDependencies }) {
   await setProgress({ message: "Creating build.js file." });
 
-  const wsPaths = context.project?.projectDir
-    ? workspacePaths({ workspaceDir: context.projectDir, projectRoot: context.project.projectDir })
-    : undefined;
+  if (!context?.project?.projectDir) {
+    throw new Error('createBuildJs requires context.project.projectDir to compute workspace paths.');
+  }
+  const wsPaths = workspacePaths({ workspaceDir: context.projectDir, projectRoot: context.project.projectDir });
   const templateContext = {
     atom,
     buildView: buildBuildView(atom, { kind: context.kind, runtime: 'bun', workspacePaths: wsPaths }),

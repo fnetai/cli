@@ -212,7 +212,7 @@ function givesNow(served, { version, letRun }) {
 
 
 // Re-exported for callers/tests (single source of truth lives in builder/common/secrets.js).
-export { secretsSaidOf };
+export { pack, secretsSaidOf };
 
 export default async function deployToAtom({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, hostFlows }) {
 

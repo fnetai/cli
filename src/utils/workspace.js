@@ -17,6 +17,10 @@ export const WORKSPACE_MARKER_VERSION = 1;
 
 const posix = (value) => value.split(path.sep).join('/');
 
+function isAbsoluteAny(p) {
+  return path.isAbsolute(p) || path.win32.isAbsolute(p);
+}
+
 function realpathSafe(p) {
   try {
     return fs.realpathSync(p);
@@ -84,26 +88,46 @@ export function readWorkspaceMarker(dir) {
   if (
     typeof data.projectRoot !== 'string' ||
     !data.projectRoot.trim() ||
-    path.isAbsolute(data.projectRoot) ||
-    path.win32.isAbsolute(data.projectRoot)
+    isAbsoluteAny(data.projectRoot)
   ) {
     return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} "projectRoot" must be a non-empty relative path.` };
   }
 
   const realDir = realpathSafe(full);
-  const realRoot = realpathSafe(path.resolve(full, data.projectRoot));
-  if (!realDir || !realRoot) {
+  if (!realDir) {
     return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} points to a missing projectRoot (${data.projectRoot}).` };
   }
-  if (!resolveProjectFile(realRoot, data.kind, { migrate: false })) {
-    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} projectRoot (${data.projectRoot}) has no ${data.kind} project file.` };
+
+  // Try realDir first (handles POSIX symlinks across asymmetric depths from either path),
+  // then logical `full` (handles Windows cross-drive junctions where projectRoot is `..`).
+  const baseCandidates = realDir === full ? [realDir] : [realDir, full];
+  let matchedRoot = null;
+  let failureReason = null;
+  for (const base of baseCandidates) {
+    const candidateRoot = realpathSafe(path.resolve(base, data.projectRoot));
+    if (!candidateRoot) {
+      if (!failureReason) {
+        failureReason = `Workspace marker ${WORKSPACE_MARKER} points to a missing projectRoot (${data.projectRoot}).`;
+      }
+      continue;
+    }
+    if (!resolveProjectFile(candidateRoot, data.kind, { migrate: false })) {
+      failureReason = `Workspace marker ${WORKSPACE_MARKER} projectRoot (${data.projectRoot}) has no ${data.kind} project file.`;
+      continue;
+    }
+    const expectedWs = realpathSafe(workspaceOf(candidateRoot));
+    if (!expectedWs || expectedWs !== realDir) {
+      failureReason = `Workspace marker ${WORKSPACE_MARKER} points to ${data.projectRoot}, whose workspace is not this folder (copied or moved workspace).`;
+      continue;
+    }
+    matchedRoot = candidateRoot;
+    break;
   }
-  const expectedWs = realpathSafe(workspaceOf(realRoot));
-  if (!expectedWs || expectedWs !== realDir) {
-    return { status: 'invalid', reason: `Workspace marker ${WORKSPACE_MARKER} points to ${data.projectRoot}, whose workspace is not this folder (copied or moved workspace).` };
+  if (!matchedRoot) {
+    return { status: 'invalid', reason: failureReason };
   }
 
-  return { status: 'valid', marker: data, projectRoot: realRoot, markerPath };
+  return { status: 'valid', marker: data, projectRoot: matchedRoot, markerPath };
 }
 
 /**
@@ -112,6 +136,7 @@ export function readWorkspaceMarker(dir) {
  */
 export function writeWorkspaceMarker(dir, { name, kind, runtime, projectRoot }) {
   const fullDir = path.resolve(dir);
+  const absRoot = path.resolve(projectRoot);
   const markerPath = path.join(fullDir, WORKSPACE_MARKER);
   let existing = null;
   try {
@@ -129,8 +154,19 @@ export function writeWorkspaceMarker(dir, { name, kind, runtime, projectRoot }) 
   }
 
   const realDir = realpathSafe(fullDir) || fullDir;
-  const realRoot = realpathSafe(path.resolve(projectRoot)) || path.resolve(projectRoot);
-  const relRoot = posix(path.relative(realDir, realRoot));
+  const realRoot = realpathSafe(absRoot) || absRoot;
+  let rel = path.relative(realDir, realRoot);
+  if (isAbsoluteAny(rel)) {
+    // On Windows, path.relative across different drives returns an absolute path (e.g. a
+    // .workspace junction pointing to another drive). Fall back to the logical relative path.
+    rel = path.relative(fullDir, absRoot);
+  }
+  if (!rel || isAbsoluteAny(rel)) {
+    throw new Error(
+      `Refusing to write workspace marker: projectRoot cannot be expressed as a relative path from workspace (${fullDir} -> ${absRoot}).`
+    );
+  }
+  const relRoot = posix(rel);
   const payload = {
     version: WORKSPACE_MARKER_VERSION,
     name,

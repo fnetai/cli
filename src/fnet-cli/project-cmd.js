@@ -24,9 +24,11 @@ const command = {
   handler: async (argv) => {
     try {
       const templateDir = resolveTemplatePath('./template/fnet/project');
-      const outDir = process.cwd();
-
       const context = await createContext(argv);
+      if (!context.project?.projectDir) {
+        throw new Error(context.projectError || 'Could not resolve fnet project directory.');
+      }
+      const outDir = context.project.projectDir;
 
       if (argv.update) {
         const templateContext = {

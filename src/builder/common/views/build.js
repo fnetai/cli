@@ -2,9 +2,20 @@
  * Closed, pure, non-mutating build view for Bun `build.js.njk` and `build/<part>.njk`.
  */
 import { buildProjectView } from './project.js';
-import { WORKSPACE } from '../../../utils/workspace.js';
 
 export function buildBuildView(atom, opts = {}) {
+  const wsPaths = opts.workspacePaths;
+  if (
+    !wsPaths ||
+    typeof wsPaths.workspaceFromRoot !== 'string' ||
+    !wsPaths.workspaceFromRoot.trim() ||
+    typeof wsPaths.rootFromWorkspace !== 'string' ||
+    !wsPaths.rootFromWorkspace.trim()
+  ) {
+    throw new Error(
+      'buildBuildView requires opts.workspacePaths with non-empty workspaceFromRoot and rootFromWorkspace strings.'
+    );
+  }
   const project = opts.projectView || buildProjectView(atom, opts);
   const features = atom?.doc?.features || {};
   return {
@@ -29,7 +40,7 @@ export function buildBuildView(atom, opts = {}) {
     cliEnabled: project.cliEnabled,
     cliDir: features.cli?.dir || './dist/cli/esm',
     projectFormat: project.format,
-    workspaceFromRoot: opts.workspacePaths?.workspaceFromRoot ?? atom?.workspaceFromRoot ?? WORKSPACE,
-    rootFromWorkspace: opts.workspacePaths?.rootFromWorkspace ?? atom?.rootFromWorkspace ?? '..',
+    workspaceFromRoot: wsPaths.workspaceFromRoot,
+    rootFromWorkspace: wsPaths.rootFromWorkspace,
   };
 }
