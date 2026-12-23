@@ -51,9 +51,6 @@ import { readFormatterError } from '../../api/format-files/read-error.js';
 import { workspacePaths } from '../../../utils/workspace.js';
 import { resolveProjectPaths } from '../../../utils/project-paths.js';
 
-// Whether a flow definition enables back-navigation (`features.back === true`).
-const backEnabledOf = (definition) => definition?.features?.back === true;
-
 // Whether a file still holds that empty function. Earlier releases named its argument `args`,
 // and a file they wrote is the same thing.
 const isEmptyFunction = (content) => /^export default async \((input|args)\)=>\{\s*\}$/.test(content.trim());
@@ -590,7 +587,7 @@ class Builder {
       // it for a client, without a page.
       const offered = flow.tool || flow.resource || flow.promptTemplate || flow.completer || flow.skill || flow.agentDesk;
       if (offered) {
-        const toolRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow, tool: true }), ui: { package: "@fnet/react-app" }, tool: true }, "src/default/engine.js.njk");
+        const toolRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow, tool: true }), ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
         fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');
       }
 
@@ -618,11 +615,10 @@ class Builder {
 
   async createTypeWorkflow({ node }) {
     const templatePath = path.resolve(this.#context.templateDir, `src/default/workflow.js.njk`);
-    const backEnabled = backEnabledOf(node.definition);
     const flowTemplateRender = await renderPartialFile(
       templatePath,
       this.#njEnv,
-      { ...node, backEnabled, flowView: buildFlowView(this.#atom, { flow: node }) },
+      { ...node, flowView: buildFlowView(this.#atom, { flow: node }) },
       "src/default/workflow.js.njk"
     );
 
@@ -672,10 +668,9 @@ class Builder {
 
   async createBlockFromTemplate({ node }) {
     const template = this.getBlockTemplate({ node });
-    const backEnabled = backEnabledOf(node.workflow?.definition);
     node.context.render = await renderTemplate(
       template,
-      { ...node, backEnabled, flowView: buildFlowView(this.#atom, { flow: node.workflow }) },
+      { ...node, flowView: buildFlowView(this.#atom, { flow: node.workflow }) },
       `of step ${node.indexKey} (${node.type})`
     );
     this.createStepFile({ node });

@@ -3,14 +3,11 @@
  *
  * Single owner of shared project facts (`format`, `esmEnabled`, `cjsLibrary`, `dtsEnabled`,
  * `cssEnabled`, `copyEnabled`, `hostEnabled`, `cliEnabled`, `secretsEnabled`, default entry
- * files, `fargs`, and `printSteps`) so sibling view modules derive from here instead of
- * recomputing rules independently.
+ * files, and `fargs`) so sibling view modules derive from here instead of recomputing rules
+ * independently.
  */
-import { resolvePrintSteps } from '../print-steps.js';
-
 export function buildProjectView(atom, { kind = 'node', runtime = 'bun' } = {}) {
   const features = atom?.doc?.features || {};
-  const ps = resolvePrintSteps(features.print_steps);
   const format = features.project?.format || features.project_format || 'esm';
   const fargsRaw = features.cli?.fargs ?? null;
   const fargsEnabled = Boolean(fargsRaw && fargsRaw.enabled !== false);
@@ -36,7 +33,5 @@ export function buildProjectView(atom, { kind = 'node', runtime = 'bun' } = {}) 
       default: fargsEnabled ? (fargsRaw.default ?? null) : null,
       tags: fargsEnabled ? (fargsRaw.tags ?? null) : null,
     },
-    printSteps: ps.enabled === true,
-    printStepsTimestamp: ps.timestamp === true,
   };
 }

@@ -14,14 +14,71 @@ import { registerJsEscapeFilters } from './js-escape.js';
  * @param {Object} context - What the template reads.
  * @param {string} name - The template, as the error names it.
  */
+const PROXY_PASSTHROUGH = new Set([
+  'toJSON',
+  'then',
+  '__keywords',
+  'constructor',
+  'prototype',
+  'valueOf',
+  'toString',
+  'inspect',
+]);
+
+function wrapStrictView(obj, viewPath, templateName) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+  const proto = Object.getPrototypeOf(obj);
+  if (proto !== Object.prototype && proto !== null) return obj;
+  const cache = new Map();
+  return new Proxy(obj, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'symbol' || PROXY_PASSTHROUGH.has(prop)) {
+        return Reflect.get(target, prop, receiver);
+      }
+      if (!Object.prototype.hasOwnProperty.call(target, prop)) {
+        throw new Error(`Unknown key "${String(prop)}" on ${viewPath} in template ${templateName}`);
+      }
+      const val = target[prop];
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        if (!cache.has(prop)) {
+          cache.set(prop, wrapStrictView(val, `${viewPath}.${String(prop)}`, templateName));
+        }
+        return cache.get(prop);
+      }
+      return val;
+    },
+  });
+}
+
+/**
+ * Wraps every top-level context key ending in `View` (and its nested plain objects) in a
+ * closed Proxy that throws on unknown property reads, naming the view, key, and template.
+ * Arrays are left unwrapped so loop items with optional keys and array methods work normally.
+ */
+export function sealStrictViews(context, templateName = '<template>') {
+  if (!context || typeof context !== 'object') return context;
+  let sealed = null;
+  for (const key of Object.keys(context)) {
+    if (!key.endsWith('View')) continue;
+    const val = context[key];
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    if (sealed === null) sealed = { ...context };
+    sealed[key] = wrapStrictView(val, key, templateName);
+  }
+  return sealed || context;
+}
+
 export function renderTemplate(template, context, name) {
+  const effectiveContext = template?.env?._strictUndefined
+    ? sealStrictViews(context, name)
+    : context;
   return new Promise((resolve, reject) => {
     // The callback can come more than once: an include inside an if first gives what was
     // rendered without it, then its error, both before the next timer. So every answer is
     // kept, and the first timer decides: an error if there was one, else the last text.
     let error;
     let text;
-    template.render(context, (failed, rendered) => {
+    template.render(effectiveContext, (failed, rendered) => {
       if (failed) error = error || failed;
       else text = rendered;
     });
@@ -118,6 +175,7 @@ export function createPartialEnv(dirs, opts = {}) {
     new PartialLoader(dirs, { watch: false, stripPartialNewline, fallbackToRoot }),
     { ...envOpts, throwOnUndefined: envOpts.throwOnUndefined ?? strictUndefined }
   );
+  env._strictUndefined = Boolean(strictUndefined);
   if (strictUndefined) {
     env.addFilter('dump', (obj, spaces) => {
       if (obj === undefined) throw new Error('dump filter received undefined value');

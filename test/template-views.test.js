@@ -2,6 +2,8 @@ import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import nunjucks from 'nunjucks';
+import { createPartialEnv, renderTemplate, sealStrictViews } from '../src/builder/common/render-template.js';
 import initFeatures from '../src/builder/api/init-features/index.js';
 import { readProjectResources } from '../src/builder/api/project-resources/index.js';
 import {
@@ -142,7 +144,7 @@ describe('Shared template views (Design II Step 2)', () => {
     ['input-args', (a, o) => buildInputArgsView(a, o)],
     ['host', (a) => buildHostView(a)],
     ['play', (a) => buildPlayView(a)],
-    ['flow', (a) => buildFlowView(a)],
+    ['flow', (a) => buildFlowView(a, { flow: { name: 'main', definition: {} } })],
     ['docker', (a) => buildDockerView(a)],
   ];
 
@@ -570,8 +572,10 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       });
 
       // Normal flow: formEnabled is true
-      expect(buildFlowView(flowAtom, { flow: { name: 'main', definition: {} } })).toEqual({
+      expect(buildFlowView(flowAtom, { flow: { name: 'main', definition: { features: { back: true, history: true } } } })).toEqual({
         formEnabled: true,
+        backEnabled: true,
+        historyEnabled: true,
         secretsEnabled: true,
         receiveAskEnabled: true,
         printSteps: true,
@@ -581,6 +585,8 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
         printModuleFinalNext: true,
         cjsCompat: true,
       });
+      // Missing flow throws loudly
+      expect(() => buildFlowView(flowAtom)).toThrow(/buildFlowView requires a flow object/);
       // Gated off for tool, cli flow, and server flow
       expect(buildFlowView(flowAtom, { flow: { name: 'main', definition: {} }, tool: true }).formEnabled).toBe(false);
       expect(buildFlowView(flowAtom, { flow: { name: 'cli', definition: {} } }).formEnabled).toBe(false);
@@ -589,13 +595,13 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       // print_steps object variants
       const psOffAtom = structuredClone(flowAtom);
       psOffAtom.doc.features.print_steps = { enabled: false, timestamp: true };
-      const psOff = buildFlowView(psOffAtom);
+      const psOff = buildFlowView(psOffAtom, { flow: { name: 'main', definition: {} } });
       expect(psOff.printSteps).toBe(false);
       expect(psOff.printStepsTimestamp).toBe(true);
 
       const psTsAtom = structuredClone(flowAtom);
       psTsAtom.doc.features.print_steps = { timestamp: true };
-      const psTs = buildFlowView(psTsAtom);
+      const psTs = buildFlowView(psTsAtom, { flow: { name: 'main', definition: {} } });
       expect(psTs.printSteps).toBe(true);
       expect(psTs.printStepsTimestamp).toBe(true);
 
@@ -603,7 +609,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       const libCjsAtom = structuredClone(flowAtom);
       libCjsAtom.doc.features.project = { format: 'esm' };
       libCjsAtom.doc.features.library_cjs = true;
-      expect(buildFlowView(libCjsAtom).cjsCompat).toBe(true);
+      expect(buildFlowView(libCjsAtom, { flow: { name: 'main', definition: {} } }).cjsCompat).toBe(true);
 
       // 2. buildPlayView through real initFeatures
       expect(buildPlayView(flowAtom)).toEqual({
@@ -815,5 +821,247 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
 
     expect(unknownRefs).toEqual([]);
     expect(unreadKeys).toEqual([]);
+  });
+
+  test('AST free-name guard locks free symbols per template tree and catches planted view/symbol mistakes', async () => {
+    const BUILTINS = new Set(['true', 'false', 'null', 'undefined', 'none', 'loop', 'super', 'range', 'cycler', 'joiner']);
+    const ALLOWED_FREE_BY_TREE = {
+      'bun/app': new Set(['appView', 'atom']),
+      'bun/build': new Set(['atom', 'buildView']),
+      'bun/cli': new Set(['atom', 'cliView', 'mcpView']),
+      'bun/play': new Set(['playView']),
+      'common/call-bin': new Set(['secretsEnabled']),
+      'common/readme': new Set(['content', 'howto', 'input', 'output']),
+      'common/secrets': new Set(['names']),
+      'common/static': new Set([]),
+      'deploy/to-docker': new Set(['config', 'dockerView', 'params']),
+      'deploy/to-rust': new Set(['params']),
+      'fnet/bun/blocks': new Set(['answers', 'assign', 'block', 'caller', 'childs', 'context', 'definesAfterWait', 'endIsPassed', 'endsWithChildren', 'flowView', 'hasEndModifiers', 'hasModules', 'indexKey', 'name', 'parent', 'resolve', 'result', 'signal', 'target', 'type', 'typeId', 'waitForNext', 'workflow']),
+      'fnet/bun/engine': new Set(['flow', 'flowView', 'library', 'ui']),
+      'fnet/bun/workflow': new Set(['context', 'fingerprint', 'flowView', 'indexKey', 'name', 'receiveDefines', 'receives', 'typeId']),
+      'fnet/project': new Set(['name', 'npm', 'runtime']),
+      'fnet/rust': new Set(['flow', 'flows', 'mainMod', 'rust', 'step', 'stepMacros']),
+      'fnode/bun/engine': new Set(['atom', 'projectFormat']),
+      'fnode/bun/gitignore': new Set([]),
+      'fnode/bun/host': new Set(['atom', 'hostView']),
+      'fnode/bun/input-args': new Set(['atom', 'enableJsonFlag', 'flowNonBooleanParams', 'inputArgsView']),
+      'fnode/bun/package': new Set(['atom', 'packageDependencies', 'packageDevDependencies', 'packagePeerDependencies', 'packageView']),
+      'fnode/bun/tsconfig': new Set(['atom']),
+      'fnode/project': new Set(['name', 'npm', 'runtime']),
+      'fnode/rust': new Set(['atom', 'cliCompileDevScript', 'cliCompileScript', 'content', 'exeExt', 'howto', 'input', 'output', 'rust']),
+    };
+
+    const collectFreeSymbols = (src) => {
+      const ast = nunjucks.parser.parse(src);
+      const free = new Set();
+      const visitList = (nodes, scope) => {
+        const local = new Set(scope);
+        for (const node of nodes || []) {
+          if (node && node.typename === 'Macro' && node.name?.value) local.add(node.name.value);
+        }
+        for (const node of nodes || []) visit(node, local);
+      };
+      const visit = (node, scope) => {
+        if (!node || typeof node !== 'object') return;
+        switch (node.typename) {
+          case 'Root':
+          case 'NodeList':
+            visitList(node.children, scope);
+            return;
+          case 'Symbol':
+            if (!scope.has(node.value) && !BUILTINS.has(node.value)) free.add(node.value);
+            return;
+          case 'LookupVal':
+            visit(node.target, scope);
+            if (node.val && node.val.typename !== 'Literal') visit(node.val, scope);
+            return;
+          case 'Filter':
+            visit(node.args, scope);
+            return;
+          case 'FunCall':
+            visit(node.name, scope);
+            visit(node.args, scope);
+            return;
+          case 'KeywordArgs':
+          case 'Dict':
+            for (const pair of node.children || []) visit(pair.value, scope);
+            return;
+          case 'Set':
+            visit(node.value, scope);
+            visit(node.body, scope);
+            for (const t of node.targets || []) if (t?.value) scope.add(t.value);
+            return;
+          case 'For': {
+            visit(node.arr, scope);
+            const loopScope = new Set(scope);
+            const addTargets = (n) => {
+              if (!n) return;
+              if (n.typename === 'Symbol') loopScope.add(n.value);
+              else if (n.children) n.children.forEach(addTargets);
+            };
+            addTargets(node.name);
+            visit(node.body, loopScope);
+            if (node.else_) visit(node.else_, scope);
+            return;
+          }
+          case 'Macro': {
+            if (node.name?.value) scope.add(node.name.value);
+            const mScope = new Set(scope);
+            for (const arg of node.args?.children || []) {
+              if (arg.typename === 'Symbol') mScope.add(arg.value);
+              else if (arg.typename === 'KeywordArgs') {
+                for (const pair of arg.children || []) {
+                  if (pair.key?.value) mScope.add(pair.key.value);
+                  visit(pair.value, scope);
+                }
+              }
+            }
+            visit(node.body, mScope);
+            return;
+          }
+          case 'Import':
+            if (node.target) scope.add(node.target);
+            return;
+          case 'FromImport':
+            for (const n of node.names?.children || []) {
+              if (typeof n === 'string') scope.add(n);
+              else if (n && typeof n === 'object') for (const alias of Object.values(n)) scope.add(alias);
+            }
+            return;
+          case 'Include':
+          case 'Extends':
+            return;
+          case 'Is':
+            visit(node.left, scope);
+            if (node.right?.typename === 'FunCall') visit(node.right.args, scope);
+            return;
+          default:
+            for (const [k, v] of Object.entries(node)) {
+              if (k === 'typename' || k === 'lineno' || k === 'colno') continue;
+              if (Array.isArray(v)) for (const item of v) visit(item, scope);
+              else if (v && typeof v === 'object' && v.typename) visit(v, scope);
+            }
+        }
+      };
+      visit(ast, new Set());
+      return [...free].sort();
+    };
+
+    const treeOf = (rel) => {
+      if (rel.startsWith('template/fnet/bun/src/app/') || rel.startsWith('template/fnode/bun/src/app/')) return 'bun/app';
+      if (rel.startsWith('template/fnode/bun/build')) return 'bun/build';
+      if (rel.startsWith('template/fnet/bun/src/cli/') || rel.startsWith('template/fnode/bun/src/cli/')) return 'bun/cli';
+      if (rel.startsWith('template/fnet/bun/play/')) return 'bun/play';
+      if (rel === 'template/fnet/bun/src/default/engine.js.njk') return 'fnet/bun/engine';
+      if (rel.startsWith('template/fnet/bun/src/default/workflow')) return 'fnet/bun/workflow';
+      if (rel.startsWith('template/fnet/bun/src/default/')) return 'fnet/bun/blocks';
+      if (rel === 'template/fnode/bun/src/default/engine.js.njk') return 'fnode/bun/engine';
+      if (rel === 'template/fnode/bun/src/default/input.args.js.njk') return 'fnode/bun/input-args';
+      if (rel.startsWith('template/fnode/bun/src/host/')) return 'fnode/bun/host';
+      if (rel === 'template/fnode/bun/package.json.njk') return 'fnode/bun/package';
+      if (rel === 'template/fnode/bun/tsconfig.json.njk') return 'fnode/bun/tsconfig';
+      if (rel === 'template/fnode/bun/.gitignore.njk') return 'fnode/bun/gitignore';
+      if (rel.startsWith('template/deploy/to-docker/')) return 'deploy/to-docker';
+      if (rel.startsWith('template/deploy/to-rust/')) return 'deploy/to-rust';
+      if (rel.startsWith('template/common/call-bin')) return 'common/call-bin';
+      if (rel === 'template/common/readme.md.njk') return 'common/readme';
+      if (rel === 'template/common/secrets.js.njk') return 'common/secrets';
+      if (rel.startsWith('template/common/')) return 'common/static';
+      if (rel.startsWith('template/fnet/project/')) return 'fnet/project';
+      if (rel.startsWith('template/fnode/project/')) return 'fnode/project';
+      if (rel.startsWith('template/fnet/rust/')) return 'fnet/rust';
+      if (rel.startsWith('template/fnode/rust/')) return 'fnode/rust';
+      throw new Error(`Unmapped template tree for ${rel}`);
+    };
+
+    const walkNjk = (dir) => {
+      const out = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walkNjk(full));
+        else if (entry.name.endsWith('.njk')) out.push(full);
+      }
+      return out.sort();
+    };
+
+    // 1. Check every tracked .njk file stays within its tree's allowed free symbols
+    const unexpected = [];
+    for (const full of walkNjk(path.join(CLI_ROOT, 'template'))) {
+      const rel = path.relative(CLI_ROOT, full).split(path.sep).join('/');
+      const tree = treeOf(rel);
+      const allowed = ALLOWED_FREE_BY_TREE[tree];
+      for (const sym of collectFreeSymbols(fs.readFileSync(full, 'utf8'))) {
+        if (!allowed.has(sym)) unexpected.push(`${rel} (${tree}): ${sym}`);
+      }
+    }
+    expect(unexpected).toEqual([]);
+
+    // 2. Closed Proxy views + AST guard catch planted mistakes; dump works cleanly; lenient mode stays unwrapped
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-views-10-'));
+    try {
+      const strictEnv = createPartialEnv(tmpDir);
+      const lenientEnv = createPartialEnv(tmpDir, { strictUndefined: false });
+      const ctx = {
+        flowView: { formEnabled: true, backEnabled: false },
+        cliView: { httpEnabled: true, serves: { port: 3000, host: '127.0.0.1' }, a2a: { path: 'a2a' } },
+        mcpView: {
+          tools: [{ module: 'Tool_0' }],
+          completions: { prompts: ['p'], resources: [] },
+          projectTool: { output: { type: 'object', properties: { ok: { type: 'boolean' } } } },
+        },
+      };
+
+      const renderStr = (env, src, tplName) => renderTemplate(new nunjucks.Template(src, env, tplName), ctx, tplName);
+
+      // dump works cleanly through closed Proxy views
+      expect(await renderStr(strictEnv, '{{ mcpView.projectTool.output | dump | safe }}', 'dump-out.njk')).toBe(
+        '{"type":"object","properties":{"ok":{"type":"boolean"}}}'
+      );
+      expect(await renderStr(strictEnv, '{{ cliView.serves | dump | safe }}', 'dump-serves.njk')).toBe(
+        '{"port":3000,"host":"127.0.0.1"}'
+      );
+
+      // Opt-out lenient mode does NOT wrap views in a throwing Proxy
+      expect(await renderStr(lenientEnv, '{% if flowView["typo"] %}bad{% else %}ok{% endif %}', 'lenient.njk')).toBe('ok');
+      expect(sealStrictViews({ flowView: ctx.flowView }, 'unit.njk').flowView).not.toBe(ctx.flowView);
+
+      // Ten planted mistakes:
+      // 1. Bracket typo on view -> closed Proxy
+      await expect(renderStr(strictEnv, '{% if flowView["typo"] %}{% endif %}', 'm1.njk')).rejects.toThrow(
+        /Unknown key "typo" on flowView in template m1\.njk/
+      );
+      // 2. Dot typo on view -> closed Proxy
+      await expect(renderStr(strictEnv, '{% if flowView.typo %}{% endif %}', 'm2.njk')).rejects.toThrow(
+        /Unknown key "typo" on flowView in template m2\.njk/
+      );
+      // 3. Typo in view name itself -> AST free-name guard
+      expect(collectFreeSymbols('{% if flowVeiw.formEnabled %}{% endif %}').filter((s) => !ALLOWED_FREE_BY_TREE['fnet/bun/engine'].has(s))).toEqual(['flowVeiw']);
+      // 4. Real view name used in a tree that does not pass it -> AST free-name guard
+      expect(collectFreeSymbols('{% if cliView.httpEnabled %}{% endif %}').filter((s) => !ALLOWED_FREE_BY_TREE['fnet/bun/engine'].has(s))).toEqual(['cliView']);
+      // 5. Nested typo on serves -> closed Proxy
+      await expect(renderStr(strictEnv, '{% set serves = cliView.serves %}{% if serves.portt %}{% endif %}', 'm5.njk')).rejects.toThrow(
+        /Unknown key "portt" on cliView\.serves in template m5\.njk/
+      );
+      // 6. Nested typo on mcpView.completions -> closed Proxy
+      await expect(renderStr(strictEnv, '{% for x in mcpView.completions.promptz %}{% endfor %}', 'm6.njk')).rejects.toThrow(
+        /Unknown key "promptz" on mcpView\.completions in template m6\.njk/
+      );
+      // 7. Loose symbol typo (and removed backEnabled) -> AST free-name guard
+      expect(collectFreeSymbols('{% if backEnabledd %}{% endif %}').filter((s) => !ALLOWED_FREE_BY_TREE['fnet/bun/blocks'].has(s))).toEqual(['backEnabledd']);
+      expect(collectFreeSymbols('{% if backEnabled %}{% endif %}').filter((s) => !ALLOWED_FREE_BY_TREE['fnet/bun/blocks'].has(s))).toEqual(['backEnabled']);
+      // 8. Loose symbol typo projectFormatt -> AST free-name guard
+      expect(collectFreeSymbols('{% if projectFormatt %}{% endif %}').filter((s) => !ALLOWED_FREE_BY_TREE['fnode/bun/engine'].has(s))).toEqual(['projectFormatt']);
+      // 9. Nested typo on cliView.a2a -> closed Proxy
+      await expect(renderStr(strictEnv, '{% if cliView.a2a.pathh %}{% endif %}', 'm9.njk')).rejects.toThrow(
+        /Unknown key "pathh" on cliView\.a2a in template m9\.njk/
+      );
+      // 10. Loop item typo: printing throws via strictUndefined; `{% if %}` on array item stays open by design (arrays are unwrapped).
+      await expect(renderStr(strictEnv, '{% for tool in mcpView.tools %}{{ tool.modulee }}{% endfor %}', 'm10a.njk')).rejects.toThrow(
+        /attempted to output null or undefined value/
+      );
+      expect(await renderStr(strictEnv, '{% for tool in mcpView.tools %}{% if tool.modulee %}bad{% else %}open{% endif %}{% endfor %}', 'm10b.njk')).toBe('open');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

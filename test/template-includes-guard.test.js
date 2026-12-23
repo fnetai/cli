@@ -507,7 +507,7 @@ describe('Template include & git-tracking guard (#356)', () => {
   // ---------------------------------------------------------------------------
   // Guard 3 — Decision-boundary ratchet (Design II / Decision 4 / TG-4, TG-5)
   // ---------------------------------------------------------------------------
-  test('atom.doc.features.* reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
+  test('template .features reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
     const FEATURE_READ_CEILINGS = {};
     const SET_TAG_CEILINGS = {
       'fnet/bun/blocks': 67,
@@ -539,11 +539,12 @@ describe('Template include & git-tracking guard (#356)', () => {
 
     const featActual = {};
     const setActual = {};
+    const commentRe = /\{#[\s\S]*?#\}/g;
     for (const abs of walkNjk(TEMPLATE_ROOT)) {
       const rel = toPosixRel(abs);
-      const src = fs.readFileSync(abs, 'utf8');
+      const src = fs.readFileSync(abs, 'utf8').replace(commentRe, '');
       const b = bucketOf(rel);
-      const fc = (src.match(/atom\.doc\.features\./g) || []).length;
+      const fc = (src.match(/\.features\b/g) || []).length;
       const sc = (src.match(/\{%-?\s*set\s+[a-zA-Z0-9_]+/g) || []).length;
       if (fc > 0) featActual[b] = (featActual[b] || 0) + fc;
       if (sc > 0) setActual[b] = (setActual[b] || 0) + sc;
@@ -555,7 +556,7 @@ describe('Template include & git-tracking guard (#356)', () => {
     const violations = [];
     for (const [b, count] of Object.entries(featActual)) {
       const ceiling = FEATURE_READ_CEILINGS[b] ?? 0;
-      if (count > ceiling) violations.push(`atom.doc.features.* in ${b}: ${count} > ceiling ${ceiling}`);
+      if (count > ceiling) violations.push(`.features reads in ${b}: ${count} > ceiling ${ceiling}`);
     }
     for (const [b, count] of Object.entries(setActual)) {
       const ceiling = SET_TAG_CEILINGS[b] ?? 0;
