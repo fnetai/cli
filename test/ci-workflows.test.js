@@ -196,9 +196,7 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(hasKey(rpDoc.on, 'push')).toBe(true);
     expect(rpDoc.on.push.branches).toContain('main');
     expect(rpDoc.on.push.paths).toContain('.release-please-manifest.json');
-    expect(hasKey(rpDoc.on, 'schedule')).toBe(true);
-    expect(Array.isArray(rpDoc.on.schedule)).toBe(true);
-    expect(rpDoc.on.schedule.some((entry) => typeof entry?.cron === 'string' && entry.cron.trim().length > 0)).toBe(true);
+    expect(hasKey(rpDoc.on, 'schedule')).toBe(false);
     expect(hasKey(rpDoc.on, 'workflow_dispatch')).toBe(true);
     expect(hasKey(rpDoc.on, 'pull_request')).toBe(false);
 
@@ -213,7 +211,7 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(rpDoc.permissions?.actions).toBe('read');
 
     // Uses release-please-action@v5 with secrets.GITHUB_TOKEN (no GitHub App token, keeping single publish path)
-    // and refreshes the Release PR only on schedule / workflow_dispatch (skipping PR updates on push to main).
+    // and refreshes the Release PR only on workflow_dispatch (skipping PR updates on push to main).
     const rpJob = rpDoc.jobs['release-please'];
     expect(String(rpJob.if || '')).toContain("github.ref == 'refs/heads/main'");
     const rpActionStep = rpJob.steps.find((s) => String(s.uses || '').startsWith('googleapis/release-please-action@'));
