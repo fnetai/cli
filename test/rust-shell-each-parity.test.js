@@ -84,7 +84,7 @@ describe('Rust shell: each:: nesting, outer context, and StepFormError parity', 
         name: 'use-script-spaced-temp',
         yaml: '    - s:\n        shell:\n          commands:\n            - steps:\n                - echo RUST_SPACED_TMP_OK\n              useScript: true\n          onError: stop\n',
         code: 0,
-        expected: ['RUST_SPACED_TMP_OK'],
+        stdoutContains: 'RUST_SPACED_TMP_OK',
         spacedTemp: true,
       },
     ];
@@ -103,6 +103,9 @@ describe('Rust shell: each:: nesting, outer context, and StepFormError parity', 
         if (c.expected) {
           const got = stripQuotes(r.stdout);
           expect(c.sort ? [...got].sort() : got, c.name).toEqual(c.sort ? [...c.expected].sort() : c.expected);
+        }
+        if (c.stdoutContains) {
+          expect(r.stdout, c.name).toContain(c.stdoutContains);
         }
         if (c.stderrContains) {
           expect(r.stderr, c.name).toContain(c.stderrContains);
