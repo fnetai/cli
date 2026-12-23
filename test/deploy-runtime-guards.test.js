@@ -35,7 +35,7 @@ describe('deploy runtime guards and unsupported runtime rejection (fnetai/cli#25
       .toThrow(/cannot publish a rust node.*type: npm/i);
 
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'pypi' } }))
-      .toThrow(/Unsupported deploy target type 'pypi'.*Supported: atom, npm, crates, binary, docker, gcs, gitlab, rust-warp/);
+      .toThrow(/Unsupported deploy target type 'pypi'.*Supported: atom, npm, crates, binary, docker, gcs, rust-warp/);
 
     // Disabled targets are skipped; bun/unspecified runtimes still pass.
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'npm' } }, { runtime: 'rust' })).not.toThrow();

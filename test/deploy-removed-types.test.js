@@ -17,13 +17,18 @@ describe('deploy types that are gone', () => {
     expect(said('nextjs')).toContain('which built a Next.js app');
   });
 
+  test('the gitlab target (removed)', () => {
+    expect(said('gitlab')).toBe("The target 'app' has type: gitlab, which pushed a project to GitLab and is no longer in the Flownet CLI. Remove the target or turn it off (enabled: false).");
+    expect(() => assertTargetsCanRun({ app: { enabled: false, type: 'gitlab' } })).not.toThrow();
+  });
+
   test('turned off, a removed type is passed over; the types that stay are not stopped; unknown types fail generically', () => {
     expect(() => assertTargetsCanRun({ app: { enabled: false, type: 'ios' } })).not.toThrow();
-    for (const type of ['npm', 'docker', 'gcs', 'gitlab', 'rust', 'rust-warp', 'crates', 'binary']) {
+    for (const type of ['npm', 'docker', 'gcs', 'rust', 'rust-warp', 'crates', 'binary']) {
       const runtime = (type === 'crates' || type === 'binary') ? 'rust' : 'bun';
       expect(() => assertTargetsCanRun({ app: { enabled: true, type } }, { runtime })).not.toThrow();
     }
     expect(said('pypi')).toContain("Unsupported deploy target type 'pypi'");
-    expect(said('pypi')).toContain('Supported: atom, npm, crates, binary, docker, gcs, gitlab, rust-warp');
+    expect(said('pypi')).toContain('Supported: atom, npm, crates, binary, docker, gcs, rust-warp');
   });
 });

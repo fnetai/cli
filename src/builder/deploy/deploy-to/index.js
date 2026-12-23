@@ -23,10 +23,11 @@ const REMOVED_TYPES = {
   'electron': PLATFORM,
   'ios': PLATFORM,
   'macos': PLATFORM,
+  'gitlab': () => `which pushed a project to GitLab and is no longer in the Flownet CLI. Remove the target or turn it off (enabled: false).`,
 };
 
-const SUPPORTED_TYPES = ['atom', 'npm', 'crates', 'binary', 'docker', 'gcs', 'gitlab', 'rust-warp', 'rust'];
-const SUPPORTED_TYPES_LABEL = 'atom, npm, crates, binary, docker, gcs, gitlab, rust-warp';
+const SUPPORTED_TYPES = ['atom', 'npm', 'crates', 'binary', 'docker', 'gcs', 'rust-warp', 'rust'];
+const SUPPORTED_TYPES_LABEL = 'atom, npm, crates, binary, docker, gcs, rust-warp';
 
 /**
  * Stops a deploy before any of its targets runs when an enabled one cannot run: nothing is
@@ -103,8 +104,6 @@ export default async (apiContext) => {
       await (await import('../npm/index.js')).default({ ...apiContext });
     } else if (type === "gcs") {
       await (await import('../gcs/index.js')).default({ ...apiContext });
-    } else if (type === "gitlab") {
-      await (await import('../gitlab/index.js')).default({ ...apiContext });
     }
     // Handle the second set of deployment types
     else if (type === 'docker') {
