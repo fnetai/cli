@@ -507,11 +507,11 @@ describe('Template include & git-tracking guard (#356)', () => {
   test('atom.doc.features.* reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
     const FEATURE_READ_CEILINGS = {
       'fnet/bun/blocks': 8,
-      'fnet/bun/cli': 64,
+      'fnet/bun/cli': 43,
       'fnet/bun/default-other': 13,
       'fnet/bun/macros': 7,
       'fnet/bun/play': 3,
-      'fnode/bun/cli': 22,
+      'fnode/bun/cli': 11,
       'fnode/bun/default': 2,
       'fnode/bun/host': 4,
     };
@@ -585,7 +585,6 @@ describe('Template include & git-tracking guard (#356)', () => {
         'src/cli/v2/modes/mcp/tool-handlers.njk': 'pending Step 4d unification',
         'src/cli/v2/modes/mcp/transport-stdio.njk': 'pending Step 4d unification',
         'src/cli/v2/modes/mcp/v2/imports.njk': 'pending Step 4d unification',
-        'src/cli/v2/modes/mcp/v2/index.njk': 'pending Step 4d unification',
         'src/cli/v2/modes/mcp/v2/register.njk': 'pending Step 4d unification',
         'src/cli/v2/modes/mcp/v2/tools.njk': 'pending Step 4d unification',
         'src/default/engine.js.njk': 'permanent: flow engine vs node entry wrapper',
@@ -646,6 +645,7 @@ describe('Template include & git-tracking guard (#356)', () => {
     const FNODE_FLOW_ONLY_INCLUDES = {
       'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/a2a/imports.njk': 'cliView.a2aEnabled',
       'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/a2a/index.njk': 'cliView.a2aEnabled',
+      'template/fnode/bun/src/cli/v2/modes/mcp/v2/index.njk -> ./subscriptions.njk': 'mcpView.subscriptions',
     };
     const commentRe = /\{#[\s\S]*?#\}/g;
     const directiveRe = /\{%-?\s*(?:include|import|from)\s+["']([^"']+)["']/g;
