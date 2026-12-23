@@ -43,7 +43,7 @@ function hasInFlightMarker(dirPath) {
  *   no PID check, no waiting). Busy entries (e.g. open handles on Windows) are reported and retried
  *   on the next build.
  */
-export function cleanFlatWorkspace(projectRoot, { targetName, warn = console.warn, info = console.log } = {}) {
+export function cleanFlatWorkspace(projectRoot, { targetName, runtime, warn = console.warn, info = console.log } = {}) {
   const umbrella = workspaceUmbrellaOf(projectRoot);
   if (!fs.existsSync(umbrella)) {
     return { cleaned: false, removed: [], busy: [], keptBin: false, unrecognized: [] };
@@ -95,7 +95,62 @@ export function cleanFlatWorkspace(projectRoot, { targetName, warn = console.war
   }
 
   const removed = [];
+  const carriedOver = [];
   const busy = [];
+
+  // Carry over .cache and the runtime's lock file into the replacement workspace
+  // BEFORE cleaning old flat entries, and only when the destination has none yet.
+  const carryNames = new Set(['.cache']);
+  if (runtime === 'bun') {
+    carryNames.add('bun.lock');
+    carryNames.add('bun.lockb');
+  } else if (runtime === 'rust') {
+    carryNames.add('Cargo.lock');
+  }
+  const remainingToRemove = [];
+  if (targetName && toRemove.length > 0) {
+    const targetDir = path.join(umbrella, targetName);
+    for (const item of toRemove) {
+      if (!carryNames.has(item.name)) {
+        remainingToRemove.push(item);
+        continue;
+      }
+      const destPath = path.join(targetDir, item.name);
+      let destExists = false;
+      try {
+        fs.lstatSync(destPath);
+        destExists = true;
+      } catch (err) {
+        if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') throw err;
+      }
+      if (destExists) {
+        remainingToRemove.push(item);
+        continue;
+      }
+      try {
+        fs.mkdirSync(targetDir, { recursive: true });
+        fs.renameSync(item.path, destPath);
+        carriedOver.push(item.name);
+      } catch (err) {
+        if (err?.code === 'ENOENT') continue;
+        if (err?.code === 'EEXIST' || err?.code === 'ENOTEMPTY') {
+          let raced = false;
+          try {
+            fs.lstatSync(destPath);
+            raced = true;
+          } catch {}
+          if (raced) continue;
+        }
+        if (isBusyFsError(err)) {
+          busy.push(item.name);
+          continue;
+        }
+        throw err;
+      }
+    }
+  } else {
+    remainingToRemove.push(...toRemove);
+  }
 
   for (const item of leftovers) {
     try {
@@ -111,7 +166,7 @@ export function cleanFlatWorkspace(projectRoot, { targetName, warn = console.war
     }
   }
 
-  for (const item of toRemove) {
+  for (const item of remainingToRemove) {
     const trashPath = path.join(umbrella, `.old-${process.pid}-${cleanSeq++}-${item.name}`);
     let moved = false;
     try {
@@ -141,24 +196,29 @@ export function cleanFlatWorkspace(projectRoot, { targetName, warn = console.war
   }
 
   const uniqRemoved = [...new Set(removed)].sort();
+  const uniqCarried = [...new Set(carriedOver)].sort();
   const uniqBusy = [...new Set(busy)].sort();
   const uniqUnrecognized = unrecognized.sort();
 
+  if (uniqCarried.length > 0) {
+    info(`Carried over from old flat ${WORKSPACE}/ to ${WORKSPACE}/${targetName}/: ${uniqCarried.join(', ')}.`);
+  }
   if (uniqRemoved.length > 0) {
     info(`Cleaned old flat ${WORKSPACE}/ layout (removed ${uniqRemoved.length} entries).`);
   }
   if (uniqBusy.length > 0) {
     warn(`Could not remove old flat ${WORKSPACE}/ entries (busy or in use, will retry on next build): ${uniqBusy.join(', ')}.`);
   }
-  if (hasBin && (uniqRemoved.length > 0 || uniqBusy.length > 0)) {
+  if (hasBin && (uniqRemoved.length > 0 || uniqBusy.length > 0 || uniqCarried.length > 0)) {
     info(`Kept ${WORKSPACE}/.bin/ (existing local binaries).`);
   }
-  if (uniqUnrecognized.length > 0 && (uniqRemoved.length > 0 || uniqBusy.length > 0)) {
+  if (uniqUnrecognized.length > 0 && (uniqRemoved.length > 0 || uniqBusy.length > 0 || uniqCarried.length > 0)) {
     warn(`Left unrecognized entries in ${WORKSPACE}/ untouched: ${uniqUnrecognized.join(', ')}.`);
   }
   return {
-    cleaned: uniqRemoved.length > 0,
+    cleaned: uniqRemoved.length > 0 || uniqCarried.length > 0,
     removed: uniqRemoved,
+    carriedOver: uniqCarried,
     busy: uniqBusy,
     keptBin: hasBin,
     unrecognized: uniqUnrecognized,
@@ -482,7 +542,7 @@ export function prepareWorkspace(dir, { keep = [], marker, mkdir = [] }) {
     );
   }
   if (marker?.projectRoot) {
-    cleanFlatWorkspace(marker.projectRoot, { targetName: marker.name });
+    cleanFlatWorkspace(marker.projectRoot, { targetName: marker.name, runtime: marker.runtime });
   }
   fs.mkdirSync(dir, { recursive: true });
   writeWorkspaceMarker(dir, marker);
