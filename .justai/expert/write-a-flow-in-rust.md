@@ -66,7 +66,7 @@ cd hello-rust-flow
 fnet cli --stdout-format json
 ```
 
-`fnet create --runtime rust` writes `fnet.yml` with `s::runtime.type: rust`, scaffolds `src/index.yml`, and builds the compiled binary under `.workspace/.bin/hello-rust-flow`.
+`fnet create --runtime rust` writes `fnet.yml` with `s::runtime.type: rust`, scaffolds `src/index.yml`, and builds the compiled binary under `.workspace/rust/.bin/hello-rust-flow`.
 
 To switch an existing flow project to Rust, set `runtime.type: rust` in `fnet.yml`:
 
@@ -89,7 +89,9 @@ fnet install --yes
 
 ## 2. How a Rust flow compiles
 
-Flownet compiles every flow through the shared `FlowProgramIR` v1 frontend (`fnet build --emit-ir` writes `.workspace/flow.ir.json`), emits byte-identical `fnet/flows.bpmn` diagrams across Bun and Rust, and lowers each flow and step into native async Rust modules inside `.workspace/src/flows/`.
+Flownet compiles every flow through the shared `FlowProgramIR` v1 frontend (`fnet build --emit-ir` writes `.workspace/rust/flow.ir.json`), emits byte-identical `fnet/flows.bpmn` diagrams across Bun and Rust, and lowers each flow and step into native async Rust modules inside `.workspace/rust/src/flows/`.
+
+User Rust helpers under `src/` referenced by `call: src:<module>` are mounted into `.workspace/rust/src/user_src/` with `#[path = "..."]` instead of being copied. Compiler errors name your own `src/<module>.rs` file directly, and `include_str!` / `include_bytes!` resolve relative to `src/`. Note that `fnet deploy` does not yet run deploy targets for Rust flows (planned separately in `fnetai/cli#532`).
 
 The generated crate uses the same Tokio + `cli.rs` shell as Rust nodes, so every compiled flow binary supports all 8 CLI modes out of the box:
 

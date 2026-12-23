@@ -63,7 +63,7 @@ It is the same command in a node project and in a flow project. When you open a 
 project you did not write, `frun --list` is the first thing to run.
 
 `frun` intentionally reads the project file in your current folder (`cwd`), including the
-generated copy if you run it inside `.workspace/`. Unlike `fnode` and `fnet` commands, it does
+generated copy if you run it inside `.workspace/<name>/`. Unlike `fnode` and `fnet` commands, it does
 not jump back to the owning project root via `.fnet-workspace.json`.
 
 The groups are run by the node `@fnet/shell-flow`; its documents describe everything a group

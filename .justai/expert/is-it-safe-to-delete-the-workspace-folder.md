@@ -46,7 +46,8 @@ queries:
 
 # Is it safe to delete `.workspace`?
 
-Yes.
+Yes. Delete the whole `.workspace/` folder, or just one named workspace such as
+`.workspace/rust/`:
 
 ```bash
 rm -rf .workspace
@@ -60,9 +61,9 @@ The folder is back. Your files are untouched.
 - **Nothing in it is an original.** Every file there comes from three things: the files you
   write, the tags of the build, and the CLI. None of the three is kept in `.workspace/`.
 - **The build does it anyway.** Each `fnode build` and `fnet build` first removes everything
-  in the folder except `.fnet-workspace.json`, `node_modules/`, `.bin/`, `.cache/` and `.dev/`
-  (plus `.conda/` for Bun flows and `target/` / `Cargo.lock` where kept), then writes the files
-  again. If you delete `.workspace/`, the next build recreates `.fnet-workspace.json` too.
+  in `.workspace/<name>/` except `.fnet-workspace.json`, `node_modules/`, `.bin/`, `.cache/`
+  and `.dev/` (plus `.conda/` for Bun flows and `target/` / `Cargo.lock` where kept), then
+  writes the files again. If you delete `.workspace/`, the next build recreates the marker too.
 - **What has to last is not stored there.** A deploy writes the new version number to
   where the targets are (`targets:` in the project file, or `fnet/targets.yaml`), beside
   your files.
@@ -73,16 +74,25 @@ The folder is back. Your files are untouched.
 | --- | --- |
 | the generated files and `dist/` | `fnode build` |
 | `node_modules/` | the same build; it installs the dependencies again |
-| `.bin/<name>` | `fnode cli:compile` |
+| `.workspace/<name>/.bin/<name>` | `fnode cli:compile` |
 
 The lock file is in the workspace too. After a delete the dependencies are resolved again, so
 one of them can come back in a newer version that its range allows.
 
 ## Until the next build
 
-Commands that run inside the workspace have nothing to run, and since 1.72.0 they say so and end
-with 1: `<project>/.workspace does not exist. Build the project first.` Up to 1.71.0 `fnode cli`
-ended without a word.
+Commands that run inside a missing workspace stop with exit 1 and name the workspace (plus
+any other workspaces that exist there):
+
+```text
+Workspace "bun" is not built yet. Run 'fnode build' first.
+```
+
+## Notes
+
+- Running an older CLI (`1.72.x`) against a project with nested `.workspace/<name>/` folders
+  wipes those nested folders.
+- Do not symlink `.workspace` to a folder at a different depth; generated relative paths break.
 
 ## When to do it
 
@@ -93,4 +103,5 @@ comes from your files alone.
 
 - `what-is-the-workspace-folder.md`
 - `what-is-the-workspace-folder-for.md`
+- `keep-several-workspaces-in-one-project.md`
 - `build-a-node-and-run-the-built-program.md`

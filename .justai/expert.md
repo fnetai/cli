@@ -71,7 +71,9 @@ examples were run with the Flownet CLI 1.72.0, in projects made with `fnode crea
 | `build-a-project-as-commonjs.md` | `project.format: cjs` and `cjs: true`: CommonJS libraries and programs on bun |
 | `write-your-own-command-line-or-page-for-a-project.md` | your own command line or page instead of the generated one: `cli/index.js` and `app/index.js` of a project (`cli.extend`, `app.extend`, `app.export`, `app.react`) |
 | `choose-the-entry-file-of-a-node.md` | `entry:` in `fnode.yml` and `--entry` on `fnode build` / `file` / `deploy` |
-| `build-a-bun-core-and-a-rust-core-from-one-project.md` | `src/index.js` and `src/index.rs` in one project behind `t::rust::`; `fnode build --ftag rust`; the shared `.workspace/` limits (#483, #484) |
+| `build-a-bun-core-and-a-rust-core-from-one-project.md` | `src/index.js` and `src/index.rs` in one project behind `t::rust::`; `.workspace/bun/` and `.workspace/rust/` coexist side by side |
+| `keep-several-workspaces-in-one-project.md` | `--fworkspace`, `features.workspace`, runtime ownership, running inside `.workspace/<name>/`, why `--fworkspace` leaves `cargo --workspace` and `fnode cli --workspace` alone |
+| `share-one-cargo-target-dir-across-workspaces.md` | `CARGO_TARGET_DIR`: default `rust` verbatim, named workspaces `<name>-<hash8>`, relative paths resolved from the workspace |
 | `what-is-fnode-reference.md` | the reference `fnode` project exercising bun, rust and runtime switching |
 
 ## The CLI
@@ -102,14 +104,15 @@ examples were run with the Flownet CLI 1.72.0, in projects made with `fnode crea
 | `what-does-create-write-into-a-new-project.md` | the files and steps of `create`, its options |
 | `update-the-files-of-an-existing-project.md` | `project -u`: missing template files, never an overwrite |
 | `upgrade-a-node-project-written-for-an-older-cli.md` | `node.yaml` and `node.devops.yaml`: what the CLI moves by itself, what is pinned and checked by hand |
-| `what-is-the-workspace-folder.md` | the generated folder and its contents |
-| `what-is-the-workspace-folder-for.md` | its two jobs, and why it is apart from your files |
-| `is-it-safe-to-delete-the-workspace-folder.md` | why a delete loses nothing, what a rebuild restores |
+| `what-is-the-workspace-folder.md` | `.workspace/<name>/` (`.workspace/bun/`, `.workspace/rust/`), `.fnet-workspace.json`, flat-layout cleanup |
+| `what-is-the-workspace-folder-for.md` | its two jobs, depth-2 `cwd` (`../../file`), and why it is apart from your files |
+| `is-it-safe-to-delete-the-workspace-folder.md` | why deleting `.workspace/` or `.workspace/<name>/` loses nothing, `1.72.x` note, no symlink advice |
 | `does-the-same-project-build-to-the-same-bytes.md` | reproducible builds: the same files give the same `dist/` and the same archive; what the ids in the generated code are |
 | `what-is-the-project-file-fnode-yml-or-fnet-yml.md` | `fnode.yml` and `fnet.yml` |
-| `from-which-folder-are-the-paths-of-a-project-file-read.md` | paths in the project file count from the project root (`copy:`, `file:`, crate `path:` since 1.72.0), what is found in `.workspace/`, the old `../` form and `migrate` |
+| `from-which-folder-are-the-paths-of-a-project-file-read.md` | paths in the project file (and `play` `write:`) count from the project root; old `../` is a hard error; `both` notice, bare `.workspace` check, `migrate` hints |
 | `where-are-the-deploy-targets-of-a-project.md` | `targets:` in the project file, `fnet/targets.yaml`, where a deploy writes the new version |
-| `run-npm-node-or-bun-inside-a-project.md` | `fnode bun …` inside the workspace; `fnode npm`, `node` and `npx` were removed (Bun does what they did) |
+| `run-npm-node-or-bun-inside-a-project.md` | `fnode bun …` inside `.workspace/<name>/`; `fnode npm`, `node` and `npx` removed; `--fworkspace` vs `--workspace` pass-through |
+| `how-do-i-run-the-tests-of-my-project.md` | `fnode bun test ../../tests` (and why no `*.test.mjs` glob pattern) |
 | `publish-a-project-into-an-atom.md` | `type: atom`: one version of a node or a flow into the registry of an Atom, with what it says of itself and the archive of the build; `ATOM_URL`, `ATOM_TOKEN` |
 | `build-the-one-file-an-atom-runs.md` | `features: host: true`: `dist/host/esm/index.js`, one file with every flow and package inside for an Atom to run at an address; `new Engine({ request, signal })`, `engine.request` and `engine.trigger` in a step, a node as the flow `main`, `entries.host`, why the file is not built, `entry: host` in a play list; letting a version run in an Atom, what the Atom answers for what a flow does, a page and its flow from one project |
 | `what-happens-to-the-programs-of-a-flow-when-it-is-told-to-end.md` | Ctrl+C, SIGTERM and `timeout:` for `pipeline:`, `call: bin:` and `shell:`: five seconds, a second Ctrl+C, exit codes, `isolate: true`, what lives on, Rust |

@@ -9,8 +9,8 @@ tags:
 
 summary: |
   `fnode-reference` is the single reference node project in `fnetai/cli` that exercises
-  `fnode` across Bun and Rust using `@fnet/yaml` tags and `entry:` files — including
-  switching runtimes inside one `.workspace/`.
+  `fnode` across Bun and Rust using `@fnet/yaml` tags and `entry:` files — keeping
+  `.workspace/bun/` and `.workspace/rust/` side by side.
 
 queries:
   # Questions
@@ -42,7 +42,7 @@ frun rust-02     # Dynamic serde_json::Value Rust Core
 frun rust-03     # Structured FlowError
 frun rust-04     # Async Rust Core (auto-detected tokio)
 frun rust-05     # External Cargo crate (hex) from fnode.yml dependencies
-frun switch      # Switch Bun <-> Rust in the same .workspace/
+frun switch      # Build Bun & Rust into .workspace/bun/ and .workspace/rust/
 frun all         # Run Bun, Rust, and switch checks
 ```
 

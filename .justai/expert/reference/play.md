@@ -268,7 +268,7 @@ $play:
 | `subscribe: <uri>` | subscribes to a resource (2025: `resources/subscribe`; 2026-07-28: a listen stream) |
 | `updated: [...]` | the resources the server said changed since the last call or subscription, each once, in any order (waits up to 3 s, or `within:` ms) |
 | `listChanged: true` | the server said the list of resources changed since the last call |
-| `write: { file, text }` | writes a file, from where the program runs (`.workspace`), for a resource that watches it |
+| `write: { file, text }` | writes a file (relative paths always count from the project root, whether the file exists yet or not), for a resource that watches it |
 
 A list of a server built with the SDK v2 is played twice, each time with a server of its own:
 as a 2025 client (`initialize`) and as a 2026-07-28 client (the SDK's own, pinned to the

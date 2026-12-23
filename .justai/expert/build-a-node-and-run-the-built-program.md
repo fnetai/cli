@@ -6,8 +6,9 @@ tags:
   - build
 
 summary: |
-  `fnode build` generates the Layers and builds the node into `.workspace/dist/`: a library
-  in ESM and CommonJS and a command line program. `fnode cli` runs the built program.
+  `fnode build` generates the Layers and builds the node into `.workspace/bun/dist/` (or
+  `.workspace/<name>/dist/`): a library in ESM (and CommonJS when enabled) and a command line
+  program. `fnode cli` runs the built program.
 
 queries:
   # Questions
@@ -20,7 +21,7 @@ queries:
   # Noun/keyword phrases
   - "fnode build"
   - "fnode cli"
-  - ".workspace/dist"
+  - ".workspace/bun/dist"
   - "ESM and CommonJS output"
 
   # Imperative/task forms
@@ -51,7 +52,7 @@ fnode cli --name Ada
 | `fnode cli:dev` | your source, no build needed |
 | `fnode cli` | the built program; build first |
 
-The build output is in `.workspace/dist/`:
+The build output is in `.workspace/bun/dist/` (or `.workspace/<name>/dist/`):
 
 | Folder | Is |
 | --- | --- |

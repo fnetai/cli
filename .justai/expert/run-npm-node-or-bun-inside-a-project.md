@@ -43,30 +43,40 @@ queries:
 
 # Run Bun inside a project
 
-The dependencies and the build of a project live in `.workspace/`, the project's workbench. To
-run Bun there, put `fnode` or `fnet` in front of it:
+The dependencies and the build of a project live in `.workspace/<name>/` (by default
+`.workspace/bun/` or `.workspace/rust/`). To run Bun there, put `fnode` or `fnet` in front of it:
 
 ```bash
 fnode bun pm ls                      # the installed dependencies
 fnode bun outdated                   # which dependencies have newer versions
-fnode bun test ../tests              # the tests, with Bun's test runner
+fnode bun test ../../tests           # the tests, with Bun's test runner
 fnode bun x <package>                # run a package's command (what npx did)
 fnode bun --version
 ```
 
-In a flow project use `fnet` the same way. You do not need to `cd` into `.workspace/`.
+Pass `--fworkspace <name>` to target a specific workspace (for example
+`fnode bun --fworkspace rust-alt pm ls`). You do not need to `cd` into `.workspace/<name>/`.
 
-If you **do** run a command directly inside `.workspace/`, the CLI reads `.fnet-workspace.json`
-(before looking for a project file) to find the owning project root and verify the command kind
-(`fnode` vs `fnet`). Relative CLI arguments you pass (`--entry`, `--flows`, `-i`/`-o`) still count
-from where you stand (`cwd`). Subfolders inside `.workspace/` are not searched upward.
+If you **do** run a command directly inside `.workspace/<name>/`, the CLI reads
+`.fnet-workspace.json` (before looking for a project file) to find the owning project root and
+verify the command kind (`fnode` vs `fnet`). Relative CLI arguments you pass (`--entry`,
+`--flows`, `-i`/`-o`) still count from where you stand (`cwd`). Subfolders inside
+`.workspace/<name>/` are not searched upward.
 `fnode migrate`, `fnet migrate`, `fnode project -u`, and `fnet project -u` also resolve back to
 the owning project root. `frun` is the exception on purpose: it reads the project file in `cwd`
-(the generated copy when run inside `.workspace/`).
+(the generated copy when run inside `.workspace/<name>/`).
 
 The arguments go to Bun as you typed them, and the command ends with Bun's exit code, so
-`fnode bun test ../tests && fnode deploy` stops when the tests fail. The same holds for `cli`,
+`fnode bun test ../../tests && fnode deploy` stops when the tests fail. The same holds for `cli`,
 `serve`, `compile` and the other commands that run the built program.
+
+Because Flownet's workspace flag is `--fworkspace` (not `--workspace`), Cargo's `--workspace`
+and your own program's `--workspace` pass straight through without `--`:
+
+```bash
+fnode cargo check --workspace --release --ftag rust
+fnode cli --workspace mine
+```
 
 ## `fnode npm`, `fnode node` and `fnode npx` are gone
 
@@ -77,7 +87,7 @@ with no stand-in. What they were used for:
 | Before | Now |
 | --- | --- |
 | `fnode npm ls`, `fnode npm outdated`, `fnode npm update` | `fnode bun pm ls`, `fnode bun outdated`, `fnode bun update` |
-| `fnode node --test ../tests/*.test.mjs` | `fnode bun test ../tests` (Bun runs `node:test` suites too) |
+| `fnode node --test ../tests/*.test.mjs` | `fnode bun test ../../tests` (pass a folder, not a glob; see `how-do-i-run-the-tests-of-my-project.md`) |
 | `fnode npx <package>` | `fnode bun x <package>` |
 
 The build's own tools run with Bun as well: it formats what it writes with `bun fmt` and runs
@@ -93,5 +103,7 @@ tool inside double quotes.
 ## Related
 
 - `what-is-the-workspace-folder.md`
+- `keep-several-workspaces-in-one-project.md`
+- `how-do-i-run-the-tests-of-my-project.md`
 - `what-is-fnode.md`
 - `reference/bun.md`

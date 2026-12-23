@@ -463,7 +463,7 @@ designed again, as templates and agents together; until then the older ones stay
   nodes up front before any target runs.
 - **`type: crates`** publishes a Rust node (`features.runtime.type: rust`) to crates.io (or a
   custom Cargo `params.registry`). It stages a self-contained crate under
-  `.workspace/.out/<crateName>/` (any `params.outDir` must stay inside `.workspace/.out/`),
+  `.workspace/<name>/.out/<crateName>/` (any `params.outDir` must also stay inside `.workspace/<name>/.out/`),
   staging the Core as `src/core/mod.rs` with sibling `.rs` files/subdirectories beside it,
   stripping external `#[path = "../../..."]`, copying `README.md` and `LICENSE*`, and writing
   an explicit `include` allowlist. `licenseFile`, `readme`, and `params.include` must stay
@@ -481,8 +481,8 @@ designed again, as templates and agents together; until then the older ones stay
   `target.version` is set it is patch-bumped and persisted on live publish; if omitted the
   project's `cargo::version` / `version` is used verbatim without touching `fnode.yml`.
 - **`type: binary`** compiles and stages release binaries for a Rust node (`features.runtime.type:
-  rust`, `features.cli.enabled !== false`) into `.workspace/.out/<bin>-binary/` (any
-  `params.outDir` must stay inside `.workspace/.out/`). Builds from a temporary staged crate
+  rust`, `features.cli.enabled !== false`) into `.workspace/<name>/.out/<bin>-binary/` (any
+  `params.outDir` must stay inside `.workspace/<name>/.out/`). Builds from a temporary staged crate
   carrying the bumped target version so `--version`, archive name, `manifest.json`, and
   `Formula/<bin>.rb` all agree. Accepts Flownet/`fbin` shorthands (`auto`, `darwin-arm64`,
   `darwin-x64`, `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `windows-x64`,

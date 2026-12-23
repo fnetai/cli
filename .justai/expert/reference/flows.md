@@ -914,7 +914,7 @@ fnetai/cli#113), and before 1.28.0 that path was printed HTML-escaped: `&gt;` fo
 
 ## Build, run and use
 
-- **Build.** `fnet build` compiles the flows into `.workspace/src/default/`:
+- **Build.** `fnet build` compiles the flows into `.workspace/<name>/src/default/`:
   - one file per flow, numbered by its place in the file: `B_0_workflow.js` is `main` when
     `main` comes first, and the other flows are `B_<n>_subworkflow.js`;
   - one file per step, under `blocks/`: `B_0_1_for.js` is the second step of the first flow;

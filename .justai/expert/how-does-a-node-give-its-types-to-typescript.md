@@ -63,7 +63,7 @@ The source stays JavaScript. The build makes the declarations from it.
 ## What the build writes
 
 1. `tsc` reads `src/**/*.js` with `allowJs` and `emitDeclarationOnly`, and writes one `.d.ts`
-   for each file into `.workspace/types/`. It is TypeScript 5.9.3, named with its version
+   for each file into `.workspace/bun/types/` (or `.workspace/<name>/types/`). It is TypeScript 5.9.3, named with its version
    (`bunx --package typescript@5.9.3 tsc`), so the declarations are the same on every machine and
    every way the CLI was installed (since 1.55.0; before, it was whichever TypeScript the CLI's
    own packages or the machine's cache held).

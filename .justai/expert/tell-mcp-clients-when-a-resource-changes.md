@@ -100,7 +100,7 @@ notes:
   resource:
     uri: notes://today
     updates:
-      watch: ../notes/today.md       # a file (or a folder) it is made of
+      watch: ../../notes/today.md    # a file (or a folder) it is made of
   steps: [...]
 ```
 
@@ -110,7 +110,8 @@ notes:
   subscribed to.
 - **`watch: <file or folder>`** (a resource whose URI has no variable). A change of the file,
   or of a file in the folder, is a change of the resource. The path is read from where the
-  program runs: in `.workspace`, the project is `../`.
+  program runs: in `.workspace/<name>/`, the project root is `../../`. A leading `../` prints
+  a warning.
 
 ## `every:` runs also when nobody is subscribed
 
@@ -141,7 +142,8 @@ subscriptions (the build warns).
 ## Try it
 
 `fnet play` plays a subscription: `subscribe:` a URI, do what changes it (`call:` a tool, or
-`write:` a file), and name what the client must be told with `updated:`.
+`write:` a file — `write.file` always counts from the project root, whether the file exists
+yet or not), and name what the client must be told with `updated:`.
 
 ```yaml
 $play:

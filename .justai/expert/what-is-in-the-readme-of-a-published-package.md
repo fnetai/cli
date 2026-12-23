@@ -9,7 +9,7 @@ tags:
 summary: |
   The readme of a published package is put together by the build: the project's `readme.md`,
   then `fnet/how-to.md`, then the input and output schemas. The build writes it to
-  `.workspace/README.md`, and the packer adds that file to the package. A project without a
+  `.workspace/<name>/README.md`, and the packer adds that file to the package. A project without a
   `readme.md` gives a package without a readme.
 
 queries:
@@ -25,7 +25,7 @@ queries:
   # Noun/keyword phrases
   - "readme.md"
   - "README.md"
-  - ".workspace/README.md"
+  - ".workspace/<name>/README.md"
   - "fnet/how-to.md"
   - "Input Schema in the readme"
   - "package readme"
@@ -61,11 +61,11 @@ hello/
 |- readme.md             the introduction; you write it
 |- fnet/how-to.md        optional
 |- fnet/input.yaml       optional
-'- .workspace/README.md  generated: all the parts, as the package carries them
+'- .workspace/<name>/README.md  generated: all the parts, as the package carries them
 ```
 
-`fnode build` and `fnet build` write `.workspace/README.md`. `fnode deploy` and `fnet deploy`
-publish from `.workspace/`, and the packer (`bun publish`, or `npm publish` when bun is not
+`fnode build` and `fnet build` write `.workspace/<name>/README.md`. `fnode deploy` and `fnet deploy`
+publish from `.workspace/<name>/`, and the packer (`bun publish`, or `npm publish` when bun is not
 installed) adds a file named `README.md` to the package without being told to.
 
 ## Without `readme.md`
