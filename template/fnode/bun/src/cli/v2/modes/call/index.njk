@@ -268,7 +268,7 @@ if (cliMode === 'call') {
   }
 
   try {
-{{ runCore('parsed', '    ') }}
+    {{ runCore('parsed') }}
     await writeAndExit(result, 0);
   } catch (err) {
     const { message, facts } = redactCallError(err);

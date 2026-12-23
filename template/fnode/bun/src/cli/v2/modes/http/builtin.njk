@@ -53,7 +53,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-{{ runCore('data', '      ') }}
+      {{ runCore('data') }}
       
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(result ?? null));

@@ -1,9 +1,12 @@
-{# Core invocation macros for Bun flow CLI (overlay pair with fnode/bun/src/cli/v2/core/invoke.njk). #}
-{% macro runCore(arg, indent='', commentPrefix='') -%}
-{% if commentPrefix %}{{ indent }}// {{ commentPrefix }}Engine
-
-{% endif %}{% if cliView.cliExtend %}{{ indent }}const result = await runExtended({{ arg }}, { Engine });{% else %}{{ indent }}const engine = new Engine();
-{{ indent }}const result = await engine.run({{ arg }});{% endif %}
+{# Core invocation macros for Bun flow CLI (overlay pair with fnode/bun/src/cli/v2/core/invoke.njk).
+   Contract:
+   - runCore(arg) declares `const result`, and in standard mode also `const engine`.
+   - pipelineInvoke() emits the `invoke:` property for runPipelineMode().
+   - runDefault() declares `const engine` and `const result` for default standard mode.
+   - runDefaultExtend() returns `await runExtended(...)` for default extend mode. #}
+{% macro runCore(arg) -%}
+{% if cliView.cliExtend %}const result = await runExtended({{ arg }}, { Engine });{% else %}const engine = new Engine();
+const result = await engine.run({{ arg }});{% endif %}
 {% endmacro %}
 {% macro pipelineInvoke() -%}
     invoke: async (input) => {

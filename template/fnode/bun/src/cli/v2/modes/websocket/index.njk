@@ -62,7 +62,8 @@ if (cliMode === 'websocket') {
         // Validate input
         // TODO: Add schema validation if needed
         
-{{ runCore('input', '        ', 'Process with ') }}
+        // Process message
+        {{ runCore('input') }}
         
         // Send response back to client
         ws.send(JSON.stringify(result ?? null));
