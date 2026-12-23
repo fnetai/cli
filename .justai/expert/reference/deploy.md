@@ -30,6 +30,7 @@ queries:
   - "How do I deploy only one target?"
   - "Which files of a project are published to npm?"
   - "Which target types does the Flownet CLI have?"
+  - "What does Docker deploy with template gcloud require in config?"
 
   # Noun/keyword phrases
   - "fnode deploy"
@@ -491,9 +492,14 @@ designed again, as templates and agents together; until then the older ones stay
   alongside `checksums.txt`, `manifest.json`, and an optional `Formula/<bin>.rb`
   (`params.homebrew`). Local/CI staging only (no network upload, no partial `outDir` on failure);
   `dryRun: true` skips bumping `version:` in `targets.yaml`.
-- **`type: docker`** renders a `Dockerfile` (`docker`, `gcloud`, `podman`, or `aws` template)
-  and runs `build.sh` (with `dryRun: true`, it stages `.out/<name>` without running `build.sh`
-  or bumping `version:`). When the project declares `cli.host` (such as `cli.host: 127.0.0.1`,
+- **`type: docker`** renders a `Dockerfile` (`docker`, `gcloud`, `podman`, or `aws` template),
+  a `.gitignore` (packed as `.gitignore.njk` so npm packing preserves it), and runs `build.sh`
+  (with `dryRun: true`, it stages `.out/<name>` without running `build.sh` or bumping `version:`).
+  When using the CLI's built-in `gcloud` template, `gcloud.project_id` is required as a non-empty
+  string in the deploy config; missing, blank, or non-string values stop the deploy before
+  removing `.package/<name>` or rendering templates (without echoing config values). A project's
+  own `template/deploy/to-docker/gcloud/` override is not gated by this check and renders
+  leniently. When the project declares `cli.host` (such as `cli.host: 127.0.0.1`,
   written by `fnode create` / `fnet create`), the generated `Dockerfile` emits
   `ENV <BIN>_HOST=0.0.0.0` so a server inside the container is reachable from outside without
   injecting CLI flags into default-mode runs; projects without `cli.host` keep their generated

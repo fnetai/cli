@@ -61,6 +61,13 @@ binaries (never plain library imports or browser/app bundles).
   terminal and are not told again; processes that ignore `SIGINT`, live in another group, or whose
   parent ended without passing it on receive `SIGTERM`. After half of `grace`, survivors not yet told
   receive `SIGTERM`. After `grace` (`5 s` by default), `SIGKILL` ends what is left.
+  - **`exit:` and `leave(code)`:** `exit:` goes through the same shutdown door as signals
+    (`leave(code)` in `@fnet/end-tree`). The **first `exit:` wins** (concurrent callers park, no
+    `ProcessManager disposed` race, no further step or `except:` runs, and the requested exit code
+    stays). A **signal arriving during `exit:` wins** — including during the `200 ms` output-flush
+    window before exiting — so the process leaves by that signal. **Limit:** when the host program
+    installs its own `SIGINT`/`SIGTERM` listener (`leaves: false`) and a signal arrives while
+    `exit:` is running, `leave()` rejects (`The run was ended by <signal>.`) instead of hanging.
   - **`SIGINT` without a terminal:** `SIGINT` counts as heard by the terminal group only when our
     process is in the foreground group of its controlling terminal (`tpgid === pgid`, read once at
     the moment of the signal). Without a terminal (`kill -INT <pid>`, CI cancel, supervisor) or as a
@@ -163,9 +170,9 @@ under Node.js) or when neither the child nor any verified descendant could be as
     so 10 000 quick commands do not leak handles).
   - When a scoped `timeout:` fires, kept jobs carrying that scope's mark end with it while jobs
     from steps outside that scope live on until the root ends.
-  - When the root ends — normally, by error, by Ctrl+C / `CTRL_BREAK` / `CTRL_CLOSE`, or when
-    killed with `TerminateProcess` — every followed and kept job ends with it. After
-    `TerminateJobObject`, Flownet polls until the job is empty (up to `1 s`) before closing the
+  - When the root ends — normally, by error, by `exit:` / `leave(code)`, by Ctrl+C / `CTRL_BREAK` /
+    `CTRL_CLOSE`, or when killed with `TerminateProcess` — every followed and kept job ends with it.
+    After `TerminateJobObject`, Flownet polls until the job is empty (up to `1 s`) before closing the
     handle.
   - `pipeline:` and `call: bin:` share the caller's console whenever the flow is attached to one
     (`GetConsoleProcessList() > 0`), including a hidden console (`CREATE_NO_WINDOW`, as CI runners
@@ -183,9 +190,9 @@ under Node.js) or when neither the child nor any verified descendant could be as
     itself runs inside its parent's Job Object, so a `detached: true` child lives on after the
     inner flow exits and **ends when the outer `frun` / `fnet cli` ends**. To outlive `frun`, launch
     through the OS (for a page: `explorer.exe <url>`) or with `CREATE_BREAKAWAY_FROM_JOB`.
-  - **No polite `timeout:` or normal end:** `timeout:` and normal step/root ends terminate the job
-    immediately via `TerminateJobObject` (no safe polite request exists for arbitrary Windows
-    programs).
+  - **No polite `timeout:`, `exit:`, or normal end:** `timeout:`, `exit:` / `leave(code)`, and
+    normal step/root ends terminate the job immediately via `TerminateJobObject` (no safe polite
+    request exists for arbitrary Windows programs).
   - **No unconditional `setsid`:** only a program started with `detached: true` (outermost process
     only) or one that explicitly asks for `CREATE_BREAKAWAY_FROM_JOB` leaves the tree.
   - **`"Terminate batch job (Y/N)?"` line may still be printed** by `cmd.exe` before the two-poll

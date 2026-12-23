@@ -24,6 +24,8 @@ queries:
   - "What exit code does a flow give after Ctrl+C?"
   - "What does a second Ctrl+C do in a flow?"
   - "Does a program that a step put into the background end with the flow?"
+  - "What happens when an exit: step runs while another process or signal is active?"
+  - "What does leave() in @fnet/end-tree do?"
   - "What happens to background programs when the flow is done?"
   - "What happens to a flow when the terminal window is closed?"
   - "What does isolate: true of a pipeline: step change?"
@@ -77,6 +79,14 @@ when no program is left.
 
 No `except:` and no further step runs. A command that a program starts to clean up is not cut off, and
 a flow inside a flow ends its own programs, so one Ctrl+C is one for all of them.
+
+An `exit:` step uses the same shutdown door as signals (`leave(code)` in `@fnet/end-tree`): the
+**first `exit:` wins** (concurrent branches park, no `ProcessManager disposed` race, and the
+requested exit code stays across `fork:`, `parallel:`, `retry:`, `timeout:`, `pipeline:`, and
+`call: bin:`), while a **signal arriving during `exit:` wins** (including during the `200 ms`
+output-flush window before exiting). If a host program installs its own `SIGINT`/`SIGTERM`
+listener (`leaves: false`) and a signal arrives during `exit:`, `leave()` rejects
+(`The run was ended by <signal>.`) instead of hanging.
 
 It is the same for `pipeline:`, `call: bin:` and `shell:`, and for flows built with Bun and with Rust. Under
 `shell:` the five seconds can be another time: `gracefulTimeout`, a number of milliseconds.
@@ -137,10 +147,10 @@ unavailable (Node.js) or neither the child nor any verified descendant could be 
   acts as the first signal. Heard `CTRL_C` / `CTRL_BREAK` exits `130`; heard `CTRL_CLOSE` exits
   `129` (matching `SIGHUP`). `CTRL_CLOSE_EVENT` is capped at `4 s` because Windows kills the
   process around `5 s` (and delivers close in reverse attachment order).
-- **Named limits:** `timeout:` and normal ends call `TerminateJobObject` at once and poll until
-  empty (max `1 s`, no polite signal on Windows); there is no unconditional `setsid`; and `cmd.exe`
-  may still print `"Terminate batch job (Y/N)?"` briefly before two consecutive polls confirm only
-  `cmd.exe` remains and terminate the job.
+- **Named limits:** `timeout:`, `exit:` / `leave(code)`, and normal ends call `TerminateJobObject`
+  at once and poll until empty (max `1 s`, no polite signal on Windows); there is no unconditional
+  `setsid`; and `cmd.exe` may still print `"Terminate batch job (Y/N)?"` briefly before two
+  consecutive polls confirm only `cmd.exe` remains and terminate the job.
 
 ## Since when
 
@@ -149,7 +159,9 @@ program above, for "kill now"; a `timeout:` returned before a stubborn program w
 what an earlier step had put into the background. A Rust flow gave a program no time to clean up after Ctrl+C,
 and went on after a `timeout:` while the program was still ending. What a step had left in the background lived
 on when the flow was done; now it has to detach itself for that, or be a service of the system. A program left
-behind by a step used to outlive the flow on Windows and now ends with it.
+behind by a step used to outlive the flow on Windows and now ends with it. `exit:` now goes through
+`leave(code)` in `@fnet/end-tree`, so it keeps its exit code across `fork:`, `parallel:`, `retry:`,
+`timeout:`, `pipeline:`, and `call: bin:` while letting an arriving signal win.
 
 ## Related
 

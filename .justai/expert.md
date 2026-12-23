@@ -92,7 +92,7 @@ examples were run with the Flownet CLI 1.72.0, in projects made with `fnode crea
 | `how-is-the-ending-of-processes-tested.md` | the process corpus: Ctrl+C, SIGTERM and `timeout:` in a real terminal and without one, what is left alive, the known failures |
 | `what-does-flownet-guarantee-about-the-programs-it-starts.md` | the process-tree contract (`G1`–`G10`), `Bun.spawn`/`Bun.$`/sync limits, `detached: true` own-code rule, `filemap` exception, `#512` seconds reversal, and avioos boundary |
 | `how-the-flownet-cli-is-released.md` | release trains (RT1–RT12): fast PR `ci`, merge queue full tier, nightly npm `next`, weekly `latest` via release-please, `main-red`, and workflow contract tests |
-| `how-templates-are-structured.md` | eleven rules for Nunjucks templates under `template/` (one job per partial, shared `core/` & `modes/` layout, `PartialLoader` + path-compiled rendering, builder flags, 0-diff proofs, `.justai` path sync, context-matched escaping) |
+| `how-templates-are-structured.md` | eleven rules for Nunjucks templates under `template/`, the 11 view modules and `capabilities.json`, `[flowDir, nodeDir]` overlays (8 Bun / 0 Rust), `render-template.js` and 4-step template lookup (`isCliTemplatePath`), strict mode (`strictUndefined` + `sealStrictViews`), and `verify-templates-baseline.mjs` |
 
 ## A project
 
