@@ -353,7 +353,7 @@
         }
       },
       "message": {
-        "rust": "Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet."
+        "rust": "Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.a2a: false"
       },
       "silentGap": "Bun node silently ignores cli.a2a: true today (belongs in Part IV)."
     },
@@ -816,6 +816,23 @@
       },
       "message": {
         "rust": "Feature 'features.cli.extend' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.extend: false"
+      }
+    },
+    {
+      "id": "feature-form",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "form",
+      "on": "enabled",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "rust": "Feature 'features.form' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.form: false"
       }
     },
     {

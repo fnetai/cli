@@ -111,8 +111,10 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
       for (const [yamlKey, expectedRef] of [
         ['host: true', 't::rust::s::features.host: false'],
         ['app: true', 't::rust::s::features.app: false'],
+        ['form: true', 't::rust::s::features.form: false'],
         ['copy:\n    options:\n      targets: [{ src: a, dest: b }]', 't::rust::s::features.copy: false'],
         ['cli:\n    extend: true', 't::rust::s::features.cli.extend: false'],
+        ['cli:\n    a2a: true', 't::rust::s::features.cli.a2a: false'],
         ['back: true', 't::rust::s::features.back: false'],
       ]) {
         fs.writeFileSync(path.join(tmp, 'fnode.yml'), `name: ftest\nfeatures:\n  s::runtime.type: rust\n  ${yamlKey}\n`, 'utf8');
@@ -131,12 +133,14 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
           '    options:',
           '      targets: [{ src: a, dest: b }]',
           '  app: true',
+          '  form: true',
           '  host: true',
           '  cli:',
           '    extend: true',
           't::rust::s::features.runtime.type: rust',
           't::rust::s::features.copy: false',
           't::rust::s::features.app: false',
+          't::rust::s::features.form: false',
           't::rust::s::features.host: false',
           't::rust::s::features.cli.extend: false',
         ].join('\n') + '\n',
@@ -186,8 +190,8 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
     }
   }, 120_000);
 
-  test('B3: checkRustSecretReads checks only Context-typed receivers and skips comments/strings/vault.secret', () => {
-    // Undeclared secret on Context param -> throws
+  test('B3: checkRustSecretReads accepts only Flownet crate::Context, handles char literals/Fn params, and runs in O(n)', () => {
+    // Undeclared secret on crate::Context param -> throws
     expect(() =>
       checkRustSecretReads({
         source: 'pub fn default(v: Value, ctx: &crate::Context) -> Result<Value, E> { let _ = ctx.secret("undeclared"); Ok(v) }',
@@ -196,16 +200,43 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
       })
     ).toThrow(/undeclared/);
 
-    // Missing secrets: block -> throws
+    // Missing secrets: block with `use crate::Context;` -> throws
     expect(() =>
       checkRustSecretReads({
-        source: 'pub fn default(v: Value, ctx: &Context) -> Result<Value, E> { let _ = ctx.secret("api_key"); Ok(v) }',
+        source: 'use crate::Context;\npub fn default(v: Value, ctx: &Context) -> Result<Value, E> { let _ = ctx.secret("api_key"); Ok(v) }',
         filePath: 'src/index.rs',
         names: undefined,
       })
     ).toThrow(/declares no secrets:/);
 
-    // Non-Context receiver `vault.secret("x")` -> MUST NOT throw
+    // Grouped import `use crate::{FlowError, Context};` -> throws
+    expect(() =>
+      checkRustSecretReads({
+        source: 'use crate::{FlowError, Context};\npub fn default(v: Value, cx: &Context) -> Result<Value, FlowError> { let _ = cx.secret("x"); Ok(v) }',
+        filePath: 'src/index.rs',
+        names: ['api_key'],
+      })
+    ).toThrow(/\bx\b/);
+
+    // User-defined `struct Context` without `use crate::Context` -> MUST stay silent
+    expect(() =>
+      checkRustSecretReads({
+        source: 'pub struct Context { m: std::collections::HashMap<String, String> }\nimpl Context { pub fn secret(&self, k: &str) -> String { self.m[k].clone() } }\nfn go(cx: &Context) -> String { cx.secret("x") }',
+        filePath: 'src/index.rs',
+        names: undefined,
+      })
+    ).not.toThrow();
+
+    // Foreign `vault::Context` -> MUST stay silent
+    expect(() =>
+      checkRustSecretReads({
+        source: 'fn go(cx: &vault::Context) -> String { cx.secret("x") }',
+        filePath: 'src/index.rs',
+        names: undefined,
+      })
+    ).not.toThrow();
+
+    // Non-Context receiver `vault.secret("x")` -> MUST stay silent
     expect(() =>
       checkRustSecretReads({
         source: 'pub fn default(v: Value) -> Result<Value, E> { let _ = vault.secret("x"); Ok(v) }',
@@ -214,14 +245,43 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
       })
     ).not.toThrow();
 
+    // Char literal `'"'` before ctx.secret(...) -> MUST still refuse
+    expect(() =>
+      checkRustSecretReads({
+        source: 'fn go(ctx: &crate::Context) { let q = \'"\'; let _ = (q, ctx.secret("undeclared")); }',
+        filePath: 'src/index.rs',
+        names: ['api_key'],
+      })
+    ).toThrow(/undeclared/);
+
+    // Parameter with nested parens `impl Fn(u8) -> u8` before ctx -> MUST still refuse
+    expect(() =>
+      checkRustSecretReads({
+        source: 'fn go(f: impl Fn(u8) -> u8, ctx: &crate::Context) { let _ = (f(1), ctx.secret("undeclared")); }',
+        filePath: 'src/index.rs',
+        names: ['api_key'],
+      })
+    ).toThrow(/undeclared/);
+
     // Commented or string-literal ctx.secret -> MUST NOT throw
     expect(() =>
       checkRustSecretReads({
-        source: 'pub fn default(v: Value, ctx: &Context) -> Result<Value, E> { /* ctx.secret("fake") */ // ctx.secret("fake2")\n let s = "ctx.secret(\\"fake3\\")"; let _ = ctx.secret("api_key"); Ok(serde_json::json!(s)) }',
+        source: 'pub fn default(v: Value, ctx: &crate::Context) -> Result<Value, E> { /* ctx.secret("fake") */ // ctx.secret("fake2")\n let s = "ctx.secret(\\"fake3\\")"; let _ = ctx.secret("api_key"); Ok(serde_json::json!(s)) }',
         filePath: 'src/index.rs',
         names: ['api_key'],
       })
     ).not.toThrow();
+
+    // 4,000-line Rust file must scan linearly (< 50ms)
+    const bigSource = [
+      'use crate::Context;',
+      ...Array.from({ length: 4000 }, (_, i) => `fn helper_${i}(x: i64) -> i64 { x + ${i} }`),
+      'pub fn run(ctx: &Context) { let _ = ctx.secret("api_key"); }',
+    ].join('\n');
+    const t0 = performance.now();
+    expect(() => checkRustSecretReads({ source: bigSource, filePath: 'src/big.rs', names: ['api_key'] })).not.toThrow();
+    const elapsedMs = performance.now() - t0;
+    expect(elapsedMs).toBeLessThan(50);
   });
 
   test('Bun initFeatures + views agree with capability `on` rule across all 6 forms', async () => {
@@ -265,6 +325,7 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
         },
         'host-bundle': async (val) => (await runBun({ host: val })).project.hostEnabled,
         'app-ux-layer': async (val) => (await runBun({ app: val })).atom.doc.features.app?.asked === true,
+        'feature-form': async (val) => (await runBun({ form: val })).atom.doc.features.form_enabled === true,
         'cli-fargs': async (val) => (await runBun({ cli: { fargs: val } })).project.fargs.enabled,
         'feature-copy': async (val) => (await runBun({ copy: val }, { copyTargets: true })).project.copyEnabled,
         'feature-cli-extend': async (val) => (await runBun({ cli: { extend: val } })).cli.cliExtend,

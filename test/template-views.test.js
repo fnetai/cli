@@ -226,7 +226,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
         kind: 'flow',
         features: { cli: { a2a: true } },
       })
-    ).toThrow("Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet.");
+    ).toThrow("Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.a2a: false");
 
     // Exact Bun activation parity: cli.a2a only activates on true or { enabled: true }, NOT { port: 8792 }
     expect(() =>

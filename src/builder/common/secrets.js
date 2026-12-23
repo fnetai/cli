@@ -184,125 +184,73 @@ export function secretsSaidOf(atom) {
   return said;
 }
 
-/**
- * Strip Rust line and nested block comments while keeping string/raw-string/char literals intact,
- * so string arguments inside `<ctx>.secret("literal")` remain readable.
- */
-function stripRustCommentsKeepStrings(source) {
-  let out = '';
-  let i = 0;
-  const n = source.length;
-  while (i < n) {
-    const ch = source[i];
-    const next = source[i + 1];
-    if (ch === '/' && next === '/') {
-      i += 2;
-      while (i < n && source[i] !== '\n') i++;
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      let depth = 1;
-      i += 2;
-      while (i < n && depth > 0) {
-        if (source[i] === '/' && source[i + 1] === '*') { depth++; i += 2; }
-        else if (source[i] === '*' && source[i + 1] === '/') { depth--; i += 2; }
-        else i++;
-      }
-      out += ' ';
-      continue;
-    }
-    if ((ch === 'r' || (ch === 'b' && next === 'r')) && (source[i + (ch === 'b' ? 2 : 1)] === '"' || source[i + (ch === 'b' ? 2 : 1)] === '#')) {
-      const start = i + (ch === 'b' ? 2 : 1);
-      let hashes = 0;
-      let j = start;
-      while (j < n && source[j] === '#') { hashes++; j++; }
-      if (j < n && source[j] === '"') {
-        const closing = '"' + '#'.repeat(hashes);
-        const end = source.indexOf(closing, j + 1);
-        const sliceEnd = end === -1 ? n : end + closing.length;
-        out += source.slice(i, sliceEnd);
-        i = sliceEnd;
-        continue;
-      }
-    }
-    if (ch === '"') {
-      const start = i++;
-      while (i < n) {
-        if (source[i] === '\\') { i += 2; continue; }
-        if (source[i] === '"') { i++; break; }
-        i++;
-      }
-      out += source.slice(start, i);
-      continue;
-    }
-    out += ch;
+import { stripRustWithStringTable } from './rust-strip.js';
+
+function skipBalanced(src, pos, openChar, closeChar) {
+  let depth = 1;
+  let i = pos + 1;
+  while (i < src.length && depth > 0) {
+    const ch = src[i];
+    if (ch === openChar) depth++;
+    else if (ch === closeChar) depth--;
     i++;
   }
-  return out;
+  return i;
+}
+
+function splitTopLevelParams(paramsText) {
+  const parts = [];
+  let start = 0;
+  let paren = 0;
+  let angle = 0;
+  let bracket = 0;
+  for (let i = 0; i < paramsText.length; i++) {
+    const ch = paramsText[i];
+    if (ch === '(') paren++;
+    else if (ch === ')' && paren > 0) paren--;
+    else if (ch === '<') angle++;
+    else if (ch === '>' && angle > 0) angle--;
+    else if (ch === '[') bracket++;
+    else if (ch === ']' && bracket > 0) bracket--;
+    else if (ch === ',' && paren === 0 && angle === 0 && bracket === 0) {
+      parts.push(paramsText.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(paramsText.slice(start));
+  return parts;
 }
 
 /**
- * Blank characters inside Rust string literals (keeping positions and `.secret("...")` intact)
- * by extracting matching `<receiver>.secret("literal")` calls only from code outside string literals.
+ * Extract parameter names whose type is Flownet's own `crate::Context` (or bare `Context`
+ * when imported from `crate` via `use crate::Context;` or `use crate::{..., Context, ...};`).
+ * Uses the shared single-pass O(n) Rust stripper and balanced parameter parsing.
  */
-function findRustSecretCallsForReceiver(source, receiver) {
-  const noComments = stripRustCommentsKeepStrings(source);
-  const reads = [];
-  const callRe = new RegExp(`(?<![\\w$])${receiver.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\.\\s*secret\\s*\\(\\s*"([^"\\\\]*)"\\s*\\)`, 'g');
-  // Walk noComments tracking whether we are inside a string literal so `"ctx.secret(\"fake\")"` is skipped.
-  let i = 0;
-  const n = noComments.length;
-  while (i < n) {
-    const ch = noComments[i];
-    const next = noComments[i + 1];
-    if ((ch === 'r' || (ch === 'b' && next === 'r')) && (noComments[i + (ch === 'b' ? 2 : 1)] === '"' || noComments[i + (ch === 'b' ? 2 : 1)] === '#')) {
-      const start = i + (ch === 'b' ? 2 : 1);
-      let hashes = 0;
-      let j = start;
-      while (j < n && noComments[j] === '#') { hashes++; j++; }
-      if (j < n && noComments[j] === '"') {
-        const closing = '"' + '#'.repeat(hashes);
-        const end = noComments.indexOf(closing, j + 1);
-        i = end === -1 ? n : end + closing.length;
-        continue;
-      }
-    }
-    if (ch === '"') {
-      i++;
-      while (i < n) {
-        if (noComments[i] === '\\') { i += 2; continue; }
-        if (noComments[i] === '"') { i++; break; }
-        i++;
-      }
-      continue;
-    }
-    callRe.lastIndex = i;
-    const m = callRe.exec(noComments);
-    if (m && m.index === i) {
-      reads.push(m[1]);
-      i = m.index + m[0].length;
-      continue;
-    }
-    i++;
-  }
-  return reads;
-}
-
-/**
- * Extract parameter names whose type mentions `Context` from Rust function signatures.
- * Strictly matches only parameters typed with `Context` (never unrelated receivers like `vault.secret(...)`).
- */
-function findRustContextReceivers(source) {
-  const noComments = stripRustCommentsKeepStrings(source);
+function findRustContextReceivers(stripped) {
+  const importsCrateContext = /\buse\s+(?:::)?crate\s*::\s*(?:Context\b(?!\s+as\b)|\{[^}]*\bContext\b(?!\s+as\b)[^}]*\})/.test(stripped);
   const receivers = new Set();
-  const fnRe = /\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>]*>)?\s*\(([^)]*)\)/g;
-  for (const m of noComments.matchAll(fnRe)) {
-    for (const part of m[1].split(',')) {
+  const fnRe = /\bfn\s+[A-Za-z_][A-Za-z0-9_]*/g;
+  let m;
+  while ((m = fnRe.exec(stripped)) !== null) {
+    let i = m.index + m[0].length;
+    while (i < stripped.length && /\s/.test(stripped[i])) i++;
+    if (stripped[i] === '<') {
+      i = skipBalanced(stripped, i, '<', '>');
+      while (i < stripped.length && /\s/.test(stripped[i])) i++;
+    }
+    if (stripped[i] !== '(') continue;
+    const end = skipBalanced(stripped, i, '(', ')');
+    const paramsText = stripped.slice(i + 1, end - 1);
+    for (const part of splitTopLevelParams(paramsText)) {
       const colon = part.indexOf(':');
       if (colon === -1) continue;
       const rawName = part.slice(0, colon).trim().replace(/^mut\s+/, '');
-      const rawType = part.slice(colon + 1).trim();
-      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName) && /\bContext\b/.test(rawType)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName)) continue;
+      const cleanType = part
+        .slice(colon + 1)
+        .replace(/&(?:\s*'[A-Za-z_][A-Za-z0-9_]*)?\s*(?:mut\s+)?/g, '')
+        .replace(/\s+/g, '');
+      if (cleanType === 'crate::Context' || cleanType === '::crate::Context' || (cleanType === 'Context' && importsCrateContext)) {
         receivers.add(rawName);
       }
     }
@@ -312,18 +260,26 @@ function findRustContextReceivers(source) {
 
 /**
  * Check `<ctx>.secret("literal")` reads in a Rust Core or referenced module source file.
- * Strictly scoped to receivers declared with a `Context` parameter type (never `vault.secret("x")`).
+ * Strictly scoped to receivers typed as Flownet's `crate::Context` (never user-defined
+ * `struct Context`, `vault::Context`, or `vault.secret("x")`). Runs in O(n) time.
  *
  * @param {{ source: string, filePath?: string, names?: string[] }} options
  */
 export function checkRustSecretReads({ source, filePath = '', names }) {
   if (!source) return;
-  const receivers = findRustContextReceivers(source);
+  const { stripped, strings } = stripRustWithStringTable(source);
+  const receivers = findRustContextReceivers(stripped);
   if (receivers.size === 0) return;
 
+  const esc = [...receivers].map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const callRe = new RegExp(`(?<![\\w$])(?:${esc})\\s*\\.\\s*secret\\s*\\(\\s*"\\u0000(\\d+)\\u0000"\\s*\\)`, 'g');
   const reads = [];
-  for (const receiver of receivers) {
-    reads.push(...findRustSecretCallsForReceiver(source, receiver));
+  let m;
+  while ((m = callRe.exec(stripped)) !== null) {
+    const val = strings[Number(m[1])];
+    if (val !== undefined && !val.includes('\\')) {
+      reads.push(val);
+    }
   }
   if (reads.length === 0) return;
 
