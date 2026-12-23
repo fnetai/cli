@@ -6,8 +6,6 @@ import { buildProjectView } from './project.js';
 export function buildHostView(atom, opts = {}) {
   const project = opts.projectView || buildProjectView(atom, opts);
   return {
-    enabled: project.hostEnabled,
-    defaultEntryFile: project.mainDefaultEntryFile,
     secretsEnabled: project.secretsEnabled,
   };
 }

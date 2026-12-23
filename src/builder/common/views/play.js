@@ -15,6 +15,5 @@ export function buildPlayView(atom) {
     mcpSdk: cli.mcp?.enabled === true ? (cli.mcp.sdk || 0) : 0,
     program: cli.enabled ? (cli.output?.file ?? null) : null,
     secretsEnabled: features.secrets_enabled === true,
-    a2aEnabled: cli.a2a?.enabled === true,
   };
 }

@@ -6,7 +6,6 @@ export function buildMcpView(atom, { kind = 'node' } = {}) {
   const doc = atom?.doc || {};
   const features = doc.features || {};
   const mcp = features.cli?.mcp || {};
-  const rawBase = String(mcp.path || 'mcp').replace(/^\/+/, '');
   const rawTool = mcp.tool || {};
 
   // Producer-guaranteed arrays/objects:
@@ -30,13 +29,10 @@ export function buildMcpView(atom, { kind = 'node' } = {}) {
   );
 
   return {
-    enabled: mcp.enabled === true,
-    sdk: mcp.sdk ?? 0,
     httpEnabled: mcp.http === true,
     httpRaw: mcp.http || false,
     wsEnabled: mcp.ws === true,
     wsRaw: mcp.ws || false,
-    basePath: rawBase || 'mcp',
     serverName: mcp.name || doc.name || '',
     serverVersion: doc.version || '0.0.1',
     hosts: mcp.hosts || null,
@@ -54,13 +50,10 @@ export function buildMcpView(atom, { kind = 'node' } = {}) {
     hasFlowTools: tools.length > 0,
     resources,
     hasResources: resources.length > 0,
-    hasResourceTemplates: resources.some((r) => Boolean(r?.template)),
-    hasResourceLists: resources.some((r) => Boolean(r?.list || r?.listModule)),
     prompts,
     hasPrompts: prompts.length > 0,
     projectResources,
     hasProjectResources: projectResources.length > 0,
-    hasInputResource: projectResources.some((r) => r?.kind === 'input'),
     subscriptions: isFlow && Boolean(features.mcp_subscriptions),
     updates: isFlow && Boolean(features.mcp_updates),
     completions,

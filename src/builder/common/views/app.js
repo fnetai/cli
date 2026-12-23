@@ -11,13 +11,10 @@ export function buildAppView(atom, opts = {}) {
   const icon = features.app_icon && typeof features.app_icon === 'object'
     ? {
         href: features.app_icon.href ?? null,
-        from: features.app_icon.from ?? null,
-        name: features.app_icon.name ?? null,
         type: features.app_icon.type ?? null,
       }
     : null;
   return {
-    isFlow: project.isFlow,
     enabled: app.enabled === true,
     react: app.react === true,
     reactVersion: features.react_version ?? null,
@@ -26,12 +23,9 @@ export function buildAppView(atom, opts = {}) {
     export: app.export === true,
     extend: app.extend === true,
     format: app.format ?? 'esm',
-    dir: app.dir ?? 'dist/app/esm',
     props: app.props ?? null,
     cssExtract: features.css?.options?.extract === true,
     icon,
-    defaultEntryFile: project.appDefaultEntryFile,
-    mainDefaultEntryFile: project.mainDefaultEntryFile,
     entryFile: features.app_default_entry_file || features.main_default_entry_file || project.mainDefaultEntryFile,
   };
 }

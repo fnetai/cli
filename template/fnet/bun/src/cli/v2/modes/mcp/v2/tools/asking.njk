@@ -1,19 +1,4 @@
-{# Flow-only MCP v2 answer/failure helpers, elicitation runAsking loop, and compileSchema helper. #}
-// What a run gives the client: the JSON of the value, and with an output schema the value
-// as structured content too. A failure is a result marked as an error, with its message.
-const answerOf = (result, structured, name) => {
-  if (structured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
-    return { content: [{ type: "text", text: `Error: the flow of ${name} returned ${JSON.stringify(result ?? null)}, and its output is an object` }], isError: true };
-  }
-  return { content: [{ type: "text", text: JSON.stringify(result ?? null) }], ...(structured ? { structuredContent: result } : {}) };
-};
-// The text is the message, as it always was; what else the error says of itself (its name, its
-// code, its status) goes beside it in _meta, for a client that acts on which failure it was.
-{# plain include: error-facts.njk has no blank line after header -#}
-{% include "../../../error-facts.njk" %}
-
-const failureOf = (error) => ({ content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true, ...(errorFactsOf(error) ? { _meta: { 'ai.flownet/error': errorFactsOf(error) } } : {}) });
-
+{# Flow-only MCP v2 elicitation question asker and runAsking loop. #}
 // QUESTIONS. A flow that runs as a tool asks its prompt: steps through the client, with
 // the elicitation of MCP: a form of flat fields. The tool answers that it needs input
 // (input_required); the client asks its person (or answers itself) and calls again with the
@@ -189,16 +174,4 @@ const runAsking = async (run, ctx) => {
     })
   };
   {% endif %}
-};
-
-// The schemas are compiled once, when the server starts, and every server the factory makes
-// shares them (createMcpHandler makes one for each HTTP request). A schema that cannot be
-// compiled stops the program with its name, instead of failing every request.
-const compileSchema = (schema, what) => {
-  try {
-    return fromJsonSchema(schema);
-  } catch (error) {
-    console.error(`The ${what} cannot be compiled: ${error?.message ?? error}`);
-    process.exit(1);
-  }
 };

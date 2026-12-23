@@ -291,7 +291,6 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(proj.fargs.tags).toBe('dev');
 
     const mcp = buildMcpView({ doc: { features: { cli: { mcp: { enabled: true, sdk: '1', session_idle: '900' } } } } });
-    expect(mcp.sdk).toBe('1');
     expect(mcp.sessionIdle).toBe('900');
   });
 
@@ -347,13 +346,10 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
 
       const nodeView = buildMcpView(nodeAtom, { kind: 'node' });
       expect(nodeView).toEqual({
-        enabled: true,
-        sdk: 2,
         httpEnabled: false,
         httpRaw: 'yes',
         wsEnabled: true,
         wsRaw: true,
-        basePath: 'my-mcp',
         serverName: 'srv-node',
         serverVersion: '2.3.4',
         hosts: ['example.com'],
@@ -371,13 +367,10 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
         hasFlowTools: false,
         resources: [],
         hasResources: false,
-        hasResourceTemplates: false,
-        hasResourceLists: false,
         prompts: [],
         hasPrompts: false,
         projectResources: nodeAtom.doc.features.mcp_project_resources,
         hasProjectResources: true,
-        hasInputResource: true,
         subscriptions: false,
         updates: false,
         completions: null,
@@ -463,20 +456,15 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       readProjectResources({ features: f, name: flowAtom.doc.name, kind: 'flow' });
 
       const flowView = buildMcpView(flowAtom, { kind: 'flow' });
-      expect(flowView.enabled).toBe(true);
-      expect(flowView.sdk).toBe(1); // coerced by init-features:178-179
       expect(flowView.sessionIdle).toBe('900'); // raw YAML string preserved
       expect(flowView.hasFlowTools).toBe(true);
       expect(flowView.tools[0].module).toBe('Tool_0');
       expect(flowView.hasResources).toBe(true);
-      expect(flowView.hasResourceTemplates).toBe(true);
-      expect(flowView.hasResourceLists).toBe(true);
       expect(flowView.resources[0].template).toBe(true);
       expect(flowView.resources[0].listModule).toBeTruthy();
       expect(flowView.hasPrompts).toBe(true);
       expect(flowView.prompts[0].module).toBe('Prompt_0');
       expect(flowView.hasProjectResources).toBe(true);
-      expect(flowView.hasInputResource).toBe(true);
       expect(flowView.subscriptions).toBe(true);
       expect(flowView.updates).toBe(true);
       expect(flowView.hasCompletions).toBe(true);
