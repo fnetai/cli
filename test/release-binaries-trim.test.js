@@ -118,9 +118,7 @@ describe('release binary trimming (#478 step 1)', () => {
     expect(compiled).toHaveLength(2);
 
     // Copy templates beside binDir so resolveTemplatePath finds `<work>/template`.
-    fs.cpSync(path.join(REPO_ROOT, 'template', 'common'), path.join(templateDir, 'common'), { recursive: true });
-    fs.cpSync(path.join(REPO_ROOT, 'template', 'fnet'), path.join(templateDir, 'fnet'), { recursive: true });
-    fs.cpSync(path.join(REPO_ROOT, 'template', 'fnode'), path.join(templateDir, 'fnode'), { recursive: true });
+    fs.cpSync(path.join(REPO_ROOT, 'template'), templateDir, { recursive: true });
 
     const maxBytes = 105 * 1024 * 1024;
     for (const item of compiled) {

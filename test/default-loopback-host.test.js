@@ -6,6 +6,7 @@ import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import nunjucks from 'nunjucks';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
+import { buildDockerView } from '../src/builder/common/views/docker.js';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_CLI = path.join(REPO_ROOT, 'src', 'fnode-cli', 'index.js');
@@ -122,10 +123,12 @@ describe('#288: loopback default on create, all-interface stderr notice, and doc
     for (const variant of ['docker', 'gcloud', 'podman', 'aws']) {
       const tplPath = path.join(REPO_ROOT, 'template', 'deploy', 'to-docker', variant, 'Dockerfile.njk');
       const raw = fs.readFileSync(tplPath, 'utf8');
+      const baseAtom = { doc: { features: { cli: { enabled: true } } } };
       const baseCtx = {
         params: { image_base: 'node:22-alpine', scripts: {} },
         config: { scripts: {} },
-        atom: { doc: { features: { cli: { enabled: true } } } },
+        atom: baseAtom,
+        dockerView: buildDockerView(baseAtom),
       };
       const renderedNoHost = nunjucks.renderString(raw, baseCtx);
       expect(renderedNoHost).toContain('CMD ["npm", "run", "cli" ]');
@@ -134,15 +137,17 @@ describe('#288: loopback default on create, all-interface stderr notice, and doc
 
       // When stripped of the conditional block, the template produces the exact same bytes as no-host render
       const mainEquivalent = raw.replace(
-        /\{% if atom\.doc\.features\.cli\.host and atom\.doc\.features\.cli\.serves\.host_env %\}[\s\S]*?\{% endif %\}/,
+        /\{% if dockerView\.bindAllHostEnv %\}[\s\S]*?\{% endif %\}/,
         ''
       );
       expect(renderedNoHost).toBe(nunjucks.renderString(mainEquivalent, baseCtx));
 
+      const withHostAtom = { doc: { features: { cli: { enabled: true, host: '127.0.0.1', serves: { host_env: 'MY_APP_HOST', port_env: 'MY_APP_PORT' } } } } };
       const renderedWithHost = nunjucks.renderString(raw, {
         params: { image_base: 'node:22-alpine', scripts: {} },
         config: { scripts: {} },
-        atom: { doc: { features: { cli: { enabled: true, host: '127.0.0.1', serves: { host_env: 'MY_APP_HOST', port_env: 'MY_APP_PORT' } } } } },
+        atom: withHostAtom,
+        dockerView: buildDockerView(withHostAtom),
       });
       expect(renderedWithHost).toContain('ENV MY_APP_HOST=0.0.0.0');
       expect(renderedWithHost).toContain('CMD ["npm", "run", "cli" ]');
