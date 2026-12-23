@@ -89,9 +89,10 @@ describe('Rust shell: each:: nesting, outer context, and StepFormError parity', 
       },
       {
         name: 'use-script-capture-exact',
-        yaml: '    - s:\n        shell:\n          commands:\n            - steps:\n                - echo CAPTURED_ONLY\n              useScript: true\n              captureName: cap\n            - echo "GOT={{cap.stdout}}"\n          onError: stop\n',
+        yaml: '    - s:\n        shell:\n          commands:\n            - steps:\n                - echo CAPTURED_ONLY\n              useScript: true\n              captureName: cap\n          onError: stop\n        result: res\n    - done:\n        return: v::res.cap.stdout\n',
         code: 0,
-        expected: ['GOT=CAPTURED_ONLY'],
+        args: ['--stdout-format', 'json'],
+        exactJsonTrimmed: 'CAPTURED_ONLY',
         spacedTemp: true,
       },
     ];
@@ -105,8 +106,11 @@ describe('Rust shell: each:: nesting, outer context, and StepFormError parity', 
         const b = spawnSync(process.execPath, [BIN_FNET, 'build', '--dev'], { cwd: flowDir, env, encoding: 'utf8', timeout: 180_000 });
         expect(b.status, `${c.name} build: ${b.stderr || b.stdout}`).toBe(0);
         const runEnv = c.spacedTemp ? { ...env, TEMP: spacedTmp, TMP: spacedTmp, TMPDIR: spacedTmp } : env;
-        const r = spawnSync(binPath, [], { cwd: flowDir, env: runEnv, encoding: 'utf8', timeout: 30_000 });
+        const r = spawnSync(binPath, c.args || [], { cwd: flowDir, env: runEnv, encoding: 'utf8', timeout: 30_000 });
         expect(r.status, `${c.name} run: stdout=${r.stdout} stderr=${r.stderr}`).toBe(c.code);
+        if (c.exactJsonTrimmed !== undefined) {
+          expect(JSON.parse(r.stdout).replace(/\r\n/g, '\n').trim(), c.name).toBe(c.exactJsonTrimmed);
+        }
         if (c.expected) {
           const got = stripQuotes(r.stdout);
           expect(c.sort ? [...got].sort() : got, c.name).toEqual(c.sort ? [...c.expected].sort() : c.expected);
