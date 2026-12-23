@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dir, '..');
+const PTY_HELPER = path.join(ROOT, 'scripts', 'process-corpus', 'pty-helper.py');
 const cli = (name) => path.join(ROOT, 'src', `${name}-cli`, 'index.js');
 const IS_WIN = process.platform === 'win32';
 let dir;
@@ -81,8 +82,32 @@ describe.skipIf(IS_WIN)('a command that runs a program in its place', () => {
     }, 60_000);
 
     test(`${what}: one Ctrl+C is one`, async () => {
-      const { by, left, heard } = await ends(name, args(), (run) => process.kill(-run.pid, 'SIGINT'));
-      expect({ by, left, heard }).toEqual({ by: 'SIGINT', left: false, heard: ['SIGINT', 'tidy'] });
+      const said = path.join(dir, 'said');
+      fs.rmSync(said, { force: true });
+      const specFile = path.join(dir, `pty-${name}-${Date.now()}.json`);
+      fs.writeFileSync(specFile, JSON.stringify({
+        cmd: [process.execPath, cli(name), ...args()],
+        cwd: dir,
+        env: process.env,
+        mode: 'terminal',
+        marker: `ENDS_${Date.now()}`,
+        jobDir: dir,
+        action: 'sigint',
+        readyFile: said,
+        readyTimeoutMs: 8000,
+        signalAfterReadyMs: 120,
+        timeoutMs: 15_000,
+      }), 'utf8');
+      const res = spawnSync('python3', [PTY_HELPER, specFile], { encoding: 'utf8', timeout: 25_000 });
+      try { fs.rmSync(specFile, { force: true }); } catch {}
+      expect(res.status, res.stderr || res.stdout).toBe(0);
+      const rep = JSON.parse(res.stdout.trim().split('\n').pop());
+      const words = fs.readFileSync(said, 'utf8').trim().split(' ');
+      const pid = Number(words[0]);
+      seen.add(pid);
+      await Bun.sleep(200);
+      const by = rep.exitCode === 130 ? 'SIGINT' : rep.exitCode;
+      expect({ by, left: alive(pid), heard: words.slice(1) }).toEqual({ by: 'SIGINT', left: false, heard: ['SIGINT', 'tidy'] });
     }, 60_000);
   }
 

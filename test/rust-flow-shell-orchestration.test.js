@@ -346,23 +346,41 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
             - command: ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
               timeout: "250ms"
         result: to_res
+    - timed_bare:
+        shell:
+          onError: continue
+          commands:
+            - command: ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
+              timeout: 0.5
+        result: to_bare
     - done:
         return:
           env_pair: v::env_res.env_out.items[0].stdout
           to_code: v::to_res.error.code
           to_msg: v::to_res.error.message
+          bare_code: v::to_bare.error.code
+          bare_msg: v::to_bare.error.message
 `;
     const rsB1 = buildRustFlow('sh5a-b1-compat', b1Flows);
+    const bnB1 = buildBunFlow('sh5a-b1-compat', b1Flows);
     const b1Run = runFlow('rust', rsB1, ['--stdout-format', 'json']);
     if (b1Run.status !== 0) {
       throw new Error(`rust b1 failed (${b1Run.status}):\nstdout=${b1Run.stdout}\nstderr=${b1Run.stderr}`);
     }
+    const bnB1Run = spawnSync(process.execPath, [bnB1.entry, '--stdout-format', 'json'], { encoding: 'utf8', env: makeChildEnv(), timeout: 30_000 });
+    if (bnB1Run.status !== 0) {
+      throw new Error(`bun b1 failed (${bnB1Run.status}):\nstdout=${bnB1Run.stdout}\nstderr=${bnB1Run.stderr}`);
+    }
     const b1Json = JSON.parse(b1Run.stdout);
+    const bnB1Json = JSON.parse(bnB1Run.stdout);
     expect(b1Json).toEqual({
       env_pair: 'root-cmd',
       to_code: 124,
       to_msg: 'Command timed out after 250ms',
+      bare_code: 124,
+      bare_msg: 'Command timed out after 0.5s',
     });
+    expect(bnB1Json).toEqual(b1Json);
 
     const b1StopFlows = `main:
   steps:
@@ -510,11 +528,12 @@ ${echoCmd}            - steps:
     expect(cmdWarn.match(/bare-number timeout 250 on command:/g) || []).toHaveLength(1);
     expect(cmdWarn).toContain('means 250 seconds');
     expect(cmdWarn).toContain('"250ms" or "250s"');
-    expect(cmdWarn).toContain('"5s"');
+    expect(cmdWarn).toContain('changed from milliseconds in #512');
 
     const topWarn = runBuildWarn('w-top', `main:\n  steps:\n    - s:\n        shell:\n          timeout: 250\n          commands:\n            - ${yamlStr(bunPrint('ok'))}\n`);
     expect(topWarn.match(/bare-number timeout 250 on top-level shell:/g) || []).toHaveLength(1);
-    expect(topWarn).toContain('"500ms"');
+    expect(topWarn).toContain('means 250 seconds');
+    expect(topWarn).toContain('"250ms" or "250s"');
 
     const zeroWarn = runBuildWarn('w-zero', `main:\n  steps:\n    - s:\n        shell:\n          timeout: 0\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "307"\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "0s"\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "5sec"\n`);
     expect(zeroWarn.match(/timeout 0 on top-level shell: has no effect/g) || []).toHaveLength(1);

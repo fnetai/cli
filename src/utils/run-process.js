@@ -193,7 +193,7 @@ export function runProcess(command, args = [], {
     });
 
     if (processManager) {
-      const trackOpts = grace !== undefined ? { mark, grace } : { mark };
+      const trackOpts = grace !== undefined ? { mark, grace, silent: false } : { mark, silent: false };
       processManager.track(child, trackOpts);
     }
 

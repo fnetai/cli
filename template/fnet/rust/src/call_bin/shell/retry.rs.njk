@@ -79,9 +79,9 @@ fn parse_shell_timeout_secs(val: &Value) -> Option<(String, u64)> {
             }
             let ms = ((secs * 1000.0).round() as u64).min(MAX_TIMEOUT_MS);
             let label = if secs.fract() == 0.0 {
-                format!("{}", secs as i64)
+                format!("{}s", secs as i64)
             } else {
-                format!("{secs}")
+                format!("{secs}s")
             };
             Some((label, ms))
         }
@@ -95,7 +95,7 @@ fn parse_shell_timeout_secs(val: &Value) -> Option<(String, u64)> {
                     return None;
                 }
                 let ms = ((secs * 1000.0).round() as u64).min(MAX_TIMEOUT_MS);
-                return Some((t.to_string(), ms));
+                return Some((format!("{t}s"), ms));
             }
             let ms = parse_duration_ms(val)?;
             if ms == 0 {
@@ -239,7 +239,7 @@ where
         one.release();
     }
     Err(ShellRunErr::shell(
-        format!("Command timed out after {secs_label}s"),
+        format!("Command timed out after {secs_label}"),
         "timeout",
         124,
     ))

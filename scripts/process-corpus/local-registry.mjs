@@ -5,15 +5,18 @@
  * of the local worktrees (never mutating the worktrees) and passes every other request
  * transparently to https://registry.npmjs.org.
  *
+ * Runs the HTTP server in a dedicated child Bun process watching its stdin pipe so:
+ *   1. `spawnSync` callers in `run.mjs` / `verify-mixtures.mjs` never deadlock the server.
+ *   2. If the parent process dies or is SIGKILLed, stdin EOF shuts the server down cleanly.
+ *
  * Also writes a Bun `--preload` script that redirects hardcoded
  * `https://registry.npmjs.org/` fetches inside `@fnet/npm-list-versions` to this server.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const UPSTREAM = 'https://registry.npmjs.org';
 
@@ -87,6 +90,71 @@ function makeMeta(baseMeta, { name, version, pkgJson, tarballUrl, shasum, integr
   return base;
 }
 
+const SERVER_SCRIPT = `
+import fs from 'node:fs';
+import http from 'node:http';
+
+const cfg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const { upstream, tarballs, metas } = cfg;
+const tarballMap = new Map(Object.entries(tarballs));
+let serverUrl = '';
+
+const shutdown = () => {
+  try { server.close(() => process.exit(0)); } catch { process.exit(0); }
+  setTimeout(() => process.exit(0), 500).unref?.();
+};
+process.stdin.resume();
+process.stdin.on('end', shutdown);
+process.stdin.on('close', shutdown);
+process.stdin.on('error', shutdown);
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const reqUrl = req.url || '/';
+    const pathname = reqUrl.split('?')[0];
+    if (tarballMap.has(pathname)) {
+      const file = tarballMap.get(pathname);
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      fs.createReadStream(file).pipe(res);
+      return;
+    }
+    const decoded = decodeURIComponent(pathname);
+    if (Object.prototype.hasOwnProperty.call(metas, decoded)) {
+      const meta = JSON.parse(metas[decoded].replaceAll('__SERVER_URL__', serverUrl));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(meta));
+      return;
+    }
+    const upstreamRes = await fetch(upstream + reqUrl, {
+      headers: { accept: req.headers.accept || '*/*' },
+      signal: AbortSignal.timeout(30_000),
+    });
+    const headers = {};
+    const ct = upstreamRes.headers.get('content-type');
+    if (ct) headers['content-type'] = ct;
+    res.writeHead(upstreamRes.status, headers);
+    const body = Buffer.from(await upstreamRes.arrayBuffer());
+    res.end(body);
+  } catch (err) {
+    res.writeHead(502, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: String(err?.message || err) }));
+  }
+});
+
+server.on('error', (err) => {
+  console.error(String(err?.stack || err));
+  process.exit(1);
+});
+
+server.listen(0, '127.0.0.1', () => {
+  const port = server.address().port;
+  serverUrl = 'http://127.0.0.1:' + port;
+  process.stdout.write(JSON.stringify({ url: serverUrl }) + '\\n');
+});
+`;
+
 export async function startLocalRegistry({
   endTreeDir,
   shellFlowDir,
@@ -118,76 +186,84 @@ export async function startLocalRegistry({
     fetchUpstreamMeta('@fnet/shell-flow'),
   ]);
 
-  const tarballs = new Map([
-    [`/_tarballs/end-tree-${endTreeVersion}.tgz`, etPack.tgzPath],
-    [`/_tarballs/shell-flow-${shellFlowVersion}.tgz`, sfPack.tgzPath],
-  ]);
-
-  let serverUrl = '';
-
-  const server = http.createServer(async (req, res) => {
-    try {
-      const reqUrl = req.url || '/';
-      const pathname = reqUrl.split('?')[0];
-      if (tarballs.has(pathname)) {
-        const file = tarballs.get(pathname);
-        res.writeHead(200, { 'content-type': 'application/octet-stream' });
-        fs.createReadStream(file).pipe(res);
-        return;
-      }
-
-      const decoded = decodeURIComponent(pathname);
-      if (decoded === '/@fnet/end-tree') {
-        const meta = makeMeta(etUpstream, {
-          name: '@fnet/end-tree',
-          version: endTreeVersion,
-          pkgJson: etPack.pkgJson,
-          tarballUrl: `${serverUrl}/_tarballs/end-tree-${endTreeVersion}.tgz`,
-          shasum: etPack.shasum,
-          integrity: etPack.integrity,
-        });
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(meta));
-        return;
-      }
-      if (decoded === '/@fnet/shell-flow') {
-        const meta = makeMeta(sfUpstream, {
-          name: '@fnet/shell-flow',
-          version: shellFlowVersion,
-          pkgJson: sfPack.pkgJson,
-          tarballUrl: `${serverUrl}/_tarballs/shell-flow-${shellFlowVersion}.tgz`,
-          shasum: sfPack.shasum,
-          integrity: sfPack.integrity,
-        });
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(meta));
-        return;
-      }
-
-      const upstreamRes = await fetch(`${UPSTREAM}${reqUrl}`, {
-        headers: {
-          accept: req.headers.accept || '*/*',
-        },
-        signal: AbortSignal.timeout(30_000),
-      });
-      const headers = {};
-      const ct = upstreamRes.headers.get('content-type');
-      if (ct) headers['content-type'] = ct;
-      res.writeHead(upstreamRes.status, headers);
-      const body = Buffer.from(await upstreamRes.arrayBuffer());
-      res.end(body);
-    } catch (err) {
-      res.writeHead(502, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: String(err?.message || err) }));
-    }
+  const etMeta = makeMeta(etUpstream, {
+    name: '@fnet/end-tree',
+    version: endTreeVersion,
+    pkgJson: etPack.pkgJson,
+    tarballUrl: `__SERVER_URL__/_tarballs/end-tree-${endTreeVersion}.tgz`,
+    shasum: etPack.shasum,
+    integrity: etPack.integrity,
+  });
+  const sfMeta = makeMeta(sfUpstream, {
+    name: '@fnet/shell-flow',
+    version: shellFlowVersion,
+    pkgJson: sfPack.pkgJson,
+    tarballUrl: `__SERVER_URL__/_tarballs/shell-flow-${shellFlowVersion}.tgz`,
+    shasum: sfPack.shasum,
+    integrity: sfPack.integrity,
   });
 
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
+  const serverScriptPath = path.join(tmpDir, 'registry-server.mjs');
+  const serverCfgPath = path.join(tmpDir, 'registry-config.json');
+  fs.writeFileSync(serverScriptPath, SERVER_SCRIPT, 'utf8');
+  fs.writeFileSync(
+    serverCfgPath,
+    JSON.stringify({
+      upstream: UPSTREAM,
+      tarballs: {
+        [`/_tarballs/end-tree-${endTreeVersion}.tgz`]: etPack.tgzPath,
+        [`/_tarballs/shell-flow-${shellFlowVersion}.tgz`]: sfPack.tgzPath,
+      },
+      metas: {
+        '/@fnet/end-tree': JSON.stringify(etMeta),
+        '/@fnet/shell-flow': JSON.stringify(sfMeta),
+      },
+    }),
+    'utf8'
+  );
+
+  const child = spawn(process.execPath, [serverScriptPath, serverCfgPath], {
+    stdio: ['pipe', 'pipe', 'inherit'],
   });
-  const port = server.address().port;
-  serverUrl = `http://127.0.0.1:${port}`;
+
+  const serverUrl = await new Promise((resolve, reject) => {
+    let buf = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { child.kill('SIGKILL'); } catch {}
+      reject(new Error('local-registry child server timed out starting'));
+    }, 10_000);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      if (settled) return;
+      buf += chunk;
+      const nl = buf.indexOf('\n');
+      if (nl >= 0) {
+        settled = true;
+        clearTimeout(timer);
+        try {
+          const parsed = JSON.parse(buf.slice(0, nl).trim());
+          resolve(parsed.url);
+        } catch (err) {
+          reject(new Error(`local-registry bad startup line: ${buf.slice(0, 200)}`));
+        }
+      }
+    });
+    child.once('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.once('exit', (code, sig) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`local-registry exited early (code=${code}, sig=${sig})`));
+    });
+  });
 
   // Redirect hardcoded `https://registry.npmjs.org/` inside @fnet/npm-list-versions to our local proxy.
   const preloadPath = path.join(tmpDir, 'registry-preload.js');
@@ -208,8 +284,30 @@ globalThis.fetch = (input, init) => {
     'utf8'
   );
 
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    try { child.stdin.end(); } catch {}
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise((resolve) => {
+        const killTimer = setTimeout(() => {
+          try { child.kill('SIGKILL'); } catch {}
+          resolve();
+        }, 2000);
+        child.once('exit', () => {
+          clearTimeout(killTimer);
+          resolve();
+        });
+        try { child.kill('SIGTERM'); } catch {}
+      });
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  };
+
   return {
     url: serverUrl,
+    pid: child.pid,
     preloadPath,
     endTreeVersion,
     shellFlowVersion,
@@ -229,9 +327,6 @@ globalThis.fetch = (input, init) => {
         BUN_CONFIG_REGISTRY: `${serverUrl}/`,
       };
     },
-    async close() {
-      await new Promise((resolve) => server.close(() => resolve()));
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    },
+    close,
   };
 }
