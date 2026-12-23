@@ -1,0 +1,204 @@
+{# Flow-only MCP v2 answer/failure helpers, elicitation runAsking loop, and compileSchema helper. #}
+// What a run gives the client: the JSON of the value, and with an output schema the value
+// as structured content too. A failure is a result marked as an error, with its message.
+const answerOf = (result, structured, name) => {
+  if (structured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
+    return { content: [{ type: "text", text: `Error: the flow of ${name} returned ${JSON.stringify(result ?? null)}, and its output is an object` }], isError: true };
+  }
+  return { content: [{ type: "text", text: JSON.stringify(result ?? null) }], ...(structured ? { structuredContent: result } : {}) };
+};
+// The text is the message, as it always was; what else the error says of itself (its name, its
+// code, its status) goes beside it in _meta, for a client that acts on which failure it was.
+{# plain include: error-facts.njk has no blank line after header -#}
+{% include "../../../error-facts.njk" %}
+
+const failureOf = (error) => ({ content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true, ...(errorFactsOf(error) ? { _meta: { 'ai.flownet/error': errorFactsOf(error) } } : {}) });
+
+// QUESTIONS. A flow that runs as a tool asks its prompt: steps through the client, with
+// the elicitation of MCP: a form of flat fields. The tool answers that it needs input
+// (input_required); the client asks its person (or answers itself) and calls again with the
+// answer, and the flow runs again from the start with the answers it has, until it asks no
+// more. A 2025 client gets the same questions as elicitation/create requests (the SDK does
+// it). The answers of the earlier rounds travel in requestState.
+{% include "../../../questions.njk" %}
+
+const toolAsker = {
+  secret: 'a tool does not ask its client for one, as MCP keeps secrets out of its forms.',
+  flat: 'which a tool cannot ask its client: MCP asks with flat fields',
+  again: 'A tool runs its flow again with each answer'
+};
+
+// The checks of the answers, by their fields (not their texts), and not without end.
+const answerChecks = new Map();
+const checkAnswer = (schema, content) => {
+  const key = JSON.stringify(schema, (name, value) => (name === 'title' ? undefined : value));
+  if (!answerChecks.has(key)) {
+    if (answerChecks.size >= 256) answerChecks.clear();
+    answerChecks.set(key, fromJsonSchema(schema));
+  }
+  const checked = answerChecks.get(key)['~standard'].validate(content);
+  return checked.issues ? checked.issues.map((issue) => issue.message).join('; ') : null;
+};
+
+// Runs the flow of a tool: gives `run` what the engine takes from the one who runs it (the
+// asker of its questions, the signal that stops it, the hearer of its steps), and gives back
+// what the flow returned, or the input the tool needs (input_required).
+const runAsking = async (run, ctx) => {
+  let state = { answers: [], asking: undefined, progressed: 0 };
+  try {
+    const raw = ctx?.mcpReq?.requestState?.();
+    if (typeof raw === 'string' && raw) state = { ...state, ...JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) };
+  } catch {}
+  const known = Array.isArray(state.answers) ? state.answers : [];
+  for (const [key, response] of Object.entries(ctx?.mcpReq?.inputResponses || {})) {
+    {% if cliView.receiveAsk %}
+    if (key === `q${known.length}`) {
+      const expired = state.askingUntil !== undefined && Date.now() >= Date.parse(state.askingUntil);
+      known.push(expired
+        ? { action: 'timeout', message: state.asking, until: state.askingUntil }
+        : { ...response, message: state.asking, ...(state.askingUntil !== undefined ? { until: state.askingUntil } : {}) });
+    }
+    {% else %}
+    if (key === `q${known.length}`) known.push({ ...response, message: state.asking });
+    {% endif %}
+  }
+
+  {% if cliView.receiveAsk %}
+  let progressed = Number.isInteger(state.progressed) && state.progressed > 0 ? state.progressed : 0;
+  const cancelled = ctx?.mcpReq?.signal;
+  const token = ctx?.mcpReq?._meta?.progressToken;
+
+  while (true) {
+    const { ask, elicitAsk, waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker });
+    const answerAsk = createElicitAnswerAsk({ elicit: elicitAsk, by: 'mcp' });
+
+    // The run can be stopped: when the client cancels the call, and when it is left at a question
+    // (no step of it starts again; a step that runs ends as it would).
+    const controller = new AbortController();
+    const onCancel = () => controller.abort();
+    if (cancelled?.aborted) controller.abort();
+    else cancelled?.addEventListener?.('abort', onCancel, { once: true });
+    let sent = Promise.resolve();
+    const step = token === undefined ? undefined : (path) => {
+      const params = { progressToken: token, progress: ++progressed, message: path };
+      sent = sent.then(() => ctx.mcpReq.notify({ method: 'notifications/progress', params })).catch(() => {});
+    };
+
+    const running = run({ ask, answerAsk, signal: controller.signal, step }).then((value) => ({ value }));
+    // A run that is left, and stopped later, ends with an error nobody waits for.
+    running.catch(() => {});
+    const outcome = await Promise.race([running, waiting.then((question) => ({ question }))]);
+    await sent;
+    cancelled?.removeEventListener?.('abort', onCancel);
+    if (!outcome.question) return outcome;
+    controller.abort();
+    const { index, message, shown, requestedSchema, until } = outcome.question;
+
+    // On 2025-06-18 with until:, send elicitation/create directly with an abort timer so an open
+    // elicitation is cancelled at until and the flow continues with null (fnetai/cli#221).
+    // On 2026-07-28 there is no open request: elicitInput throws MethodNotSupportedByProtocolVersion
+    // and we fall through to inputRequired (until is checked when the reply arrives).
+    if (until !== undefined && typeof ctx?.mcpReq?.elicitInput === 'function') {
+      const remaining = Date.parse(until) - Date.now();
+      if (remaining <= 0) {
+        known.push({ action: 'timeout', message, until });
+        continue;
+      }
+      const elicitCtrl = new AbortController();
+      let timedOut = false;
+      const onOuterCancel = () => elicitCtrl.abort();
+      if (cancelled?.aborted) elicitCtrl.abort();
+      else cancelled?.addEventListener?.('abort', onOuterCancel, { once: true });
+      // setTimeout reaches at most 2^31 - 1 ms (about 24.8 days), and takes a longer delay as 1 ms:
+      // armed in steps, the timer fires only when until has come.
+      const MOST_DELAY = 2 ** 31 - 1;
+      let timer = null;
+      const arm = () => {
+        const left = Date.parse(until) - Date.now();
+        if (left <= 0) { timedOut = true; elicitCtrl.abort(); return; }
+        timer = setTimeout(arm, Math.min(left, MOST_DELAY));
+        timer.unref?.();
+      };
+      arm();
+      try {
+        const response = await ctx.mcpReq.elicitInput(
+          { mode: 'form', message: shown, requestedSchema },
+          { signal: elicitCtrl.signal, timeout: Math.min(remaining + 1000, MOST_DELAY) }
+        );
+        clearTimeout(timer);
+        cancelled?.removeEventListener?.('abort', onOuterCancel);
+        if (timedOut || Date.now() >= Date.parse(until)) known.push({ action: 'timeout', message, until });
+        else known.push({ ...response, message, until });
+        continue;
+      } catch (err) {
+        clearTimeout(timer);
+        cancelled?.removeEventListener?.('abort', onOuterCancel);
+        if (timedOut || (!cancelled?.aborted && Date.now() >= Date.parse(until))) {
+          known.push({ action: 'timeout', message, until });
+          continue;
+        }
+        const errCode = String(err?.code ?? '');
+        const errMsg = String(err?.message ?? '');
+        if (errCode !== 'MethodNotSupportedByProtocolVersion' && !errMsg.includes('Return inputRequired')) {
+          throw err;
+        }
+      }
+    }
+
+    return {
+      asking: inputRequired({
+        inputRequests: { [`q${index}`]: inputRequired.elicit({ message: shown, requestedSchema }) },
+        requestState: Buffer.from(JSON.stringify({ answers: known, asking: message, ...(until !== undefined ? { askingUntil: until } : {}), progressed })).toString('base64url')
+      })
+    };
+  }
+  {% else %}
+  const { ask, waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker });
+
+  // The run can be stopped: when the client cancels the call, and when it is left at a question
+  // (no step of it starts again; a step that runs ends as it would).
+  const controller = new AbortController();
+  const cancelled = ctx?.mcpReq?.signal;
+  if (cancelled?.aborted) controller.abort();
+  else cancelled?.addEventListener?.('abort', () => controller.abort(), { once: true });
+  // Each step the run starts is progress for the client, when it asked for it (a progress token).
+  const token = ctx?.mcpReq?._meta?.progressToken;
+  // The count goes on from the round before (a call that asks runs its flow again): progress
+  // only goes up for one call.
+  let progressed = Number.isInteger(state.progressed) && state.progressed > 0 ? state.progressed : 0;
+  // The notifications go out in order, and all of them before the result: a client drops the
+  // progress of a call that has ended, so the last step would be lost.
+  let sent = Promise.resolve();
+  const step = token === undefined ? undefined : (path) => {
+    const params = { progressToken: token, progress: ++progressed, message: path };
+    sent = sent.then(() => ctx.mcpReq.notify({ method: 'notifications/progress', params })).catch(() => {});
+  };
+
+  const running = run({ ask, signal: controller.signal, step }).then((value) => ({ value }));
+  // A run that is left, and stopped later, ends with an error nobody waits for.
+  running.catch(() => {});
+  const outcome = await Promise.race([running, waiting.then((question) => ({ question }))]);
+  await sent;
+  if (!outcome.question) return outcome;
+  controller.abort();
+  const { index, message, shown, requestedSchema } = outcome.question;
+  return {
+    asking: inputRequired({
+      inputRequests: { [`q${index}`]: inputRequired.elicit({ message: shown, requestedSchema }) },
+      requestState: Buffer.from(JSON.stringify({ answers: known, asking: message, progressed })).toString('base64url')
+    })
+  };
+  {% endif %}
+};
+
+// The schemas are compiled once, when the server starts, and every server the factory makes
+// shares them (createMcpHandler makes one for each HTTP request). A schema that cannot be
+// compiled stops the program with its name, instead of failing every request.
+const compileSchema = (schema, what) => {
+  try {
+    return fromJsonSchema(schema);
+  } catch (error) {
+    console.error(`The ${what} cannot be compiled: ${error?.message ?? error}`);
+    process.exit(1);
+  }
+};

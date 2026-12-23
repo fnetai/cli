@@ -44,6 +44,8 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/bun/src/cli/v2/modes/a2a/task-store.njk',
   'template/fnet/bun/src/cli/v2/modes/mcp/transport-stdio.njk',
   'template/fnet/bun/src/cli/v2/modes/mcp/v2/imports.njk',
+  'template/fnet/bun/src/cli/v2/modes/mcp/v2/register/completions.njk',
+  'template/fnet/bun/src/cli/v2/modes/mcp/v2/register/subscriptions.njk',
   'template/fnet/rust/src/call_bin/call/resolve.rs.njk',
   'template/fnet/rust/src/call_bin/call/value-type.rs.njk',
   'template/fnet/rust/src/call_bin/process/end-tree.rs.njk',
@@ -88,6 +90,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnode/bun/src/cli/v2/modes/error-facts.njk',
   'template/fnode/bun/src/cli/v2/modes/mcp/transport-stdio.njk',
   'template/fnode/bun/src/cli/v2/modes/mcp/v2/imports.njk',
+  'template/fnode/bun/src/cli/v2/modes/mcp/v2/register/project-resources.njk',
   'template/fnode/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk',
   'template/fnode/bun/src/cli/v2/modes/pipeline/imports.njk',
   'template/fnode/bun/src/cli/v2/modes/websocket/imports.njk',
@@ -507,21 +510,21 @@ describe('Template include & git-tracking guard (#356)', () => {
   test('atom.doc.features.* reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
     const FEATURE_READ_CEILINGS = {
       'fnet/bun/blocks': 8,
-      'fnet/bun/cli': 43,
+      'fnet/bun/cli': 8,
       'fnet/bun/default-other': 13,
       'fnet/bun/macros': 7,
       'fnet/bun/play': 3,
-      'fnode/bun/cli': 11,
+      'fnode/bun/cli': 5,
       'fnode/bun/default': 2,
       'fnode/bun/host': 4,
     };
     const SET_TAG_CEILINGS = {
       'fnet/bun/blocks': 67,
-      'fnet/bun/cli': 2,
+      'fnet/bun/cli': 1,
       'fnet/bun/default-other': 3,
       'fnet/bun/macros': 3,
       'fnet/bun/types': 6,
-      'fnode/bun/cli': 2,
+      'fnode/bun/cli': 1,
     };
 
     const bucketOf = (rel) => {
@@ -583,10 +586,10 @@ describe('Template include & git-tracking guard (#356)', () => {
         'src/cli/v2/core/imports.njk': 'permanent: flow imports Engine/offeredEntries/ask; node imports Node/Secrets',
         'src/cli/v2/core/invoke.njk': 'permanent: flow invokes Engine/runExtended; node invokes Node',
         'src/cli/v2/modes/mcp/tool-handlers.njk': 'pending Step 4d unification',
-        'src/cli/v2/modes/mcp/transport-stdio.njk': 'pending Step 4d unification',
-        'src/cli/v2/modes/mcp/v2/imports.njk': 'pending Step 4d unification',
-        'src/cli/v2/modes/mcp/v2/register.njk': 'pending Step 4d unification',
-        'src/cli/v2/modes/mcp/v2/tools.njk': 'pending Step 4d unification',
+        'src/cli/v2/modes/mcp/transport-stdio.njk': 'permanent: flow stdio comment mentions print_steps',
+        'src/cli/v2/modes/mcp/v2/imports.njk': 'permanent: flow imports ResourceTemplate/UriTemplate/ProtocolError/inputRequired',
+        'src/cli/v2/modes/mcp/v2/register.njk': 'permanent: flow registers tools/resources/prompts/completions/subscriptions vs node single tool',
+        'src/cli/v2/modes/mcp/v2/tools.njk': 'permanent: flow uses per-schema compileSchema and questions/resources/prompts/completions vs node shared try/catch',
         'src/default/engine.js.njk': 'permanent: flow engine vs node entry wrapper',
       },
       rust: {},

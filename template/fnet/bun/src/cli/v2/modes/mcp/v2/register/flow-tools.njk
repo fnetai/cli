@@ -1,0 +1,30 @@
+{# Flow-only MCP v2 flow-tools registration loop, included when mcpView.hasFlowTools. #}
+for (const tool of mcpTools) {
+  server.registerTool(tool.name, tool.config, async (args, ctx) => {
+    try {
+      const outcome = await runAsking(async (given) => {
+        // The engine of the flow, with what the tool gives it: its prompt: steps ask the client,
+        // a cancelled call stops it, and each step it starts is progress.
+        const Engine = class extends tool.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
+        {% if cliView.cliExtend %}
+        // The flow the program runs goes through cli/index.js of the project, as its own runs do.
+        return tool.extended ? await runExtended(args || {}, { Engine }) : await new Engine().run(args || {});
+        {% else %}
+        return await new Engine().run(args || {});
+        {% endif %}
+      }, ctx);
+      if (outcome.asking) return outcome.asking;
+      {% if mcpView.subscriptions %}
+      // The call succeeded: those who subscribe to what it changes are told, before its answer.
+      // A telling that fails does not make the call fail: what the call did is done.
+      if (tool.changes.length) {
+        try { await announceChanges(tool.changes, args || {}); }
+        catch (error) { console.error(`The changes of ${tool.name} could not be told: ${error?.message ?? error}`); }
+      }
+      {% endif %}
+      return answerOf(outcome.value, tool.structured, tool.name);
+    } catch (error) {
+      return failureOf(error);
+    }
+  });
+}

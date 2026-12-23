@@ -1,0 +1,7 @@
+{# Shared MCP v2 project resource registration loop, included when mcpView.hasProjectResources. #}
+// The resources of the project itself: what it is, what it takes, its flows and their diagram.
+for (const resource of projectResources) {
+  server.registerResource(resource.name, resource.uri, resource.metadata, async (uri) => ({
+    contents: [{ uri: uri.href, mimeType: resource.metadata.mimeType, text: resource.input ? JSON.stringify(inputSchema ?? {}, null, 2) : resource.text }]
+  }));
+}

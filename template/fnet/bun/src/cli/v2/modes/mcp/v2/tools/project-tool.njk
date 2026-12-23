@@ -1,0 +1,12 @@
+{# Flow-only MCP v2 single project-tool config (per-schema compileSchema errors). #}
+// The one tool of the project: its main (or cli) flow, with the input: of the project file,
+// and what cli.mcp.tool says of it (title, annotations, output).
+const mcpToolName = {{ mcpView.projectTool.name | dump | safe }};
+const mcpToolStructured = {{ 'true' if mcpView.projectTool.hasOutput else 'false' }};
+const mcpToolConfig = {
+  {% if mcpView.projectTool.title %}title: {{ mcpView.projectTool.title | dump | safe }},
+  {% endif %}description: {{ mcpView.projectTool.description | dump | safe }},
+  inputSchema: compileSchema(inputSchema, `input schema of the project (input:)`){% if mcpView.projectTool.hasOutput %},
+  outputSchema: compileSchema({{ mcpView.projectTool.output | dump | safe }}, `output schema of the project's tool (cli.mcp.tool.output)`){% endif %}{% if mcpView.projectTool.annotations %},
+  annotations: {{ mcpView.projectTool.annotations | dump | safe }}{% endif %}
+};

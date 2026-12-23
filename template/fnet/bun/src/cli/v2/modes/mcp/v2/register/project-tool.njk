@@ -1,0 +1,17 @@
+{# Flow-only MCP v2 single project-tool registration, included when not mcpView.hasFlowTools. #}
+server.registerTool(mcpToolName, mcpToolConfig, async (args, ctx) => {
+  try {
+    const outcome = await runAsking(async (given) => {
+      const AskingEngine = class extends Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
+      {% if cliView.cliExtend %}
+      return await runExtended(args, { Engine: AskingEngine });
+      {% else %}
+      return await new AskingEngine().run(args);
+      {% endif %}
+    }, ctx);
+    if (outcome.asking) return outcome.asking;
+    return answerOf(outcome.value, mcpToolStructured, mcpToolName);
+  } catch (error) {
+    return failureOf(error);
+  }
+});

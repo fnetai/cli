@@ -1,0 +1,8 @@
+{# Shared MCP v2 project resources table (cli.mcp.resources), included when mcpView.hasProjectResources. #}
+// The resources of the project itself (cli.mcp.resources): written into the program when it was
+// built, and the input schema it checks its arguments against.
+const projectResources = [
+{% for resource in mcpView.projectResources %}
+  { name: {{ resource.name | dump | safe }}, uri: {{ resource.uri | dump | safe }}, metadata: {{ resource.metadata | dump | safe }}, {% if resource.kind === 'input' %}input: true{% else %}text: {{ resource.text | dump | safe }}{% endif %} },
+{% endfor %}
+];

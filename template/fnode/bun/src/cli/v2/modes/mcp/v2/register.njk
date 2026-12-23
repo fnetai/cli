@@ -11,11 +11,6 @@ server.registerTool(mcpToolName, mcpToolConfig, async (args) => {
   }
 });
 
-{% if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
-// The resources of the project itself: what it is, what it takes, its flows and their diagram.
-for (const resource of projectResources) {
-  server.registerResource(resource.name, resource.uri, resource.metadata, async (uri) => ({
-    contents: [{ uri: uri.href, mimeType: resource.metadata.mimeType, text: resource.input ? JSON.stringify(inputSchema ?? {}, null, 2) : resource.text }]
-  }));
-}
+{% if mcpView.hasProjectResources %}
+{% include "./register/project-resources.njk" %}
 {% endif %}
