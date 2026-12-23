@@ -72,10 +72,6 @@ async function withFakeEnv(fn) {
   const origExit = process.env.FAKE_EXIT_CODE;
   const sep = process.platform === 'win32' ? ';' : ':';
 
-  process.env.PATH = `${fakeBinDir}${sep}${origPath || ''}`;
-  process.env.FAKE_LOG_PATH = logPath;
-  delete process.env.FAKE_EXIT_CODE;
-
   const assertFakeTool = (toolName) => {
     const resolved = which(toolName);
     if (!resolved) {
@@ -96,9 +92,22 @@ async function withFakeEnv(fn) {
   const resetLog = () => {
     if (fs.existsSync(logPath)) fs.rmSync(logPath, { force: true });
   };
+  const withExitCode = async (code, run) => {
+    const prev = process.env.FAKE_EXIT_CODE;
+    try {
+      process.env.FAKE_EXIT_CODE = String(code);
+      return await run();
+    } finally {
+      if (prev === undefined) delete process.env.FAKE_EXIT_CODE;
+      else process.env.FAKE_EXIT_CODE = prev;
+    }
+  };
 
   try {
-    await fn({ root, fakeBinDir, assertFakeTool, readLog, resetLog });
+    process.env.PATH = `${fakeBinDir}${sep}${origPath || ''}`;
+    process.env.FAKE_LOG_PATH = logPath;
+    delete process.env.FAKE_EXIT_CODE;
+    await fn({ root, fakeBinDir, assertFakeTool, readLog, resetLog, withExitCode });
   } finally {
     process.env.PATH = origPath;
     if (origLog === undefined) delete process.env.FAKE_LOG_PATH;
@@ -131,7 +140,7 @@ function setupWorkspace(root, { name, pkg }) {
 
 describe('critical deploy targets via fake tools (no real bucket or registry)', () => {
   test('gcs: full arg list, dryRun vs dry_run, package.json restore, version write-back, and tool failure', async () => {
-    await withFakeEnv(async ({ root, assertFakeTool, readLog, resetLog }) => {
+    await withFakeEnv(async ({ root, assertFakeTool, readLog, resetLog, withExitCode }) => {
       assertFakeTool('fnet-files-to-gcs');
 
       const { projRoot, ws, initialPkgText } = setupWorkspace(root, {
@@ -238,19 +247,20 @@ describe('critical deploy targets via fake tools (no real bucket or registry)', 
 
       // 4. Tool failure propagates and leaves version/dirty untouched
       resetLog();
-      process.env.FAKE_EXIT_CODE = '1';
       const target4 = { name: 'gcs', version: '1.2.3', params: { name: '@demo/gcs-pkg' } };
       const dp4 = { isDirty: false };
       const yt4 = makeYamlTargetSpy();
-      await expect(
-        deployToGcs({
-          setProgress: async () => {},
-          context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
-          deploymentProject: dp4,
-          deploymentProjectTarget: target4,
-          yamlTarget: yt4,
-        })
-      ).rejects.toThrow();
+      await withExitCode(1, async () => {
+        await expect(
+          deployToGcs({
+            setProgress: async () => {},
+            context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+            deploymentProject: dp4,
+            deploymentProjectTarget: target4,
+            yamlTarget: yt4,
+          })
+        ).rejects.toThrow();
+      });
       expect(dp4.isDirty).toBe(false);
       expect(target4.version).toBe('1.2.3');
       expect(yt4.calls).toEqual([]);
@@ -258,7 +268,7 @@ describe('critical deploy targets via fake tools (no real bucket or registry)', 
   });
 
   test('npm: fake bun publish checks cwd, argv, package.json, bin, .npmrc, restore, version write-back, dryRun, and failure', async () => {
-    await withFakeEnv(async ({ root, assertFakeTool, readLog, resetLog }) => {
+    await withFakeEnv(async ({ root, assertFakeTool, readLog, resetLog, withExitCode }) => {
       assertFakeTool('bun');
 
       const { projRoot, ws, initialPkgText } = setupWorkspace(root, {
@@ -326,20 +336,21 @@ describe('critical deploy targets via fake tools (no real bucket or registry)', 
       // 3. Tool failure rejects cleanly and leaves version/dirty untouched
       resetLog();
       fs.writeFileSync(path.join(ws, 'package.json'), initialPkgText, 'utf8');
-      process.env.FAKE_EXIT_CODE = '1';
       const target3 = { name: 'npm', version: '0.4.1', params: { name: '@demo/npm-pkg', bin: 'my-tool' } };
       const dp3 = { isDirty: false };
       const yt3 = makeYamlTargetSpy();
-      await expect(
-        deployToNpm({
-          atom,
-          setProgress: async () => {},
-          context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
-          deploymentProject: dp3,
-          deploymentProjectTarget: target3,
-          yamlTarget: yt3,
-        })
-      ).rejects.toThrow('Couldnt publish to npm');
+      await withExitCode(1, async () => {
+        await expect(
+          deployToNpm({
+            atom,
+            setProgress: async () => {},
+            context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+            deploymentProject: dp3,
+            deploymentProjectTarget: target3,
+            yamlTarget: yt3,
+          })
+        ).rejects.toThrow('Couldnt publish to npm');
+      });
       expect(dp3.isDirty).toBe(false);
       expect(target3.version).toBe('0.4.1');
       expect(yt3.calls).toEqual([]);
