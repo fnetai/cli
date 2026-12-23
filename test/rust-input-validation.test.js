@@ -127,9 +127,9 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     expect(fnodeYml).toContain('s::runtime.validate_input: true');
   }, 60_000);
 
-  test('existing Rust project without validate_input omits jsonschema and does NOT resolve $ref in schema_type', () => {
+  test('existing Rust project with validate_input: false omits jsonschema and does NOT resolve $ref in schema_type', () => {
     const dir = makeTempDir('fnet-rust-no-val-', {
-      'fnode.yml': `name: rust-legacy\nfeatures:\n  s::runtime.type: rust\ninput:\n  type: object\n  $defs:\n    Tag: { type: string }\n    Node:\n      type: object\n      properties:\n        child: { $ref: "#/$defs/Node" }\n  required: [name]\n  properties:\n    name: { type: string }\n    tag: { $ref: "#/$defs/Tag" }\n    tree: { $ref: "#/$defs/Node" }\n`,
+      'fnode.yml': `name: rust-legacy\nfeatures:\n  s::runtime.type: rust\n  s::runtime.validate_input: false\ninput:\n  type: object\n  $defs:\n    Tag: { type: string }\n    Node:\n      type: object\n      properties:\n        child: { $ref: "#/$defs/Node" }\n  required: [name]\n  properties:\n    name: { type: string }\n    tag: { $ref: "#/$defs/Tag" }\n    tree: { $ref: "#/$defs/Node" }\n`,
       'src/index.rs': ECHO_CORE_RS,
     });
 
@@ -143,13 +143,13 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     expect(cliRs).not.toContain('"tag" => Some("string")');
   }, 60_000);
 
-  test('existing Rust project without validate_input keeps >16 levels of non-$ref nested schema_type entries', () => {
+  test('existing Rust project with validate_input: false keeps >16 levels of non-$ref nested schema_type entries', () => {
     let nested = { type: 'string' };
     for (let i = 19; i >= 1; i--) {
       nested = { type: 'object', properties: { [`l${i}`]: nested } };
     }
     const dir = makeTempDir('fnet-rust-deep-', {
-      'fnode.yml': `name: rust-deep\nfeatures:\n  s::runtime.type: rust\ninput: ${JSON.stringify(nested)}\n`,
+      'fnode.yml': `name: rust-deep\nfeatures:\n  s::runtime.type: rust\n  s::runtime.validate_input: false\ninput: ${JSON.stringify(nested)}\n`,
       'src/index.rs': ECHO_CORE_RS,
     });
 

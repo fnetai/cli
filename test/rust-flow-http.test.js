@@ -26,6 +26,7 @@ function makeChildEnv(extra = {}) {
   const bunBinDir = path.dirname(process.execPath);
   return {
     ...baseEnv,
+    FNET_CLI_VERSION: CLI_VERSION,
     PATH: [bunBinDir, existingPath].filter(Boolean).join(path.delimiter),
     ...extra,
   };

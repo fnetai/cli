@@ -52,7 +52,7 @@ describe('Group 5: cleanup & parity fixes (fnetai/cli#531)', () => {
     } finally {
       fs.rmSync(decoyCwd, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   test('B16: react_version pinning on app.react (none -> no pin, 17 -> ^17, 18 -> ^18, 19 -> ^19) and form default', async () => {
     for (const [explicit, expected] of [

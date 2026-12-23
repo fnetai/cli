@@ -64,6 +64,7 @@ version: "0.4.0"
 description: Help demo tool
 features:
   s::runtime.type: rust
+  s::runtime.validate_input: false
 input:
   type: object
   $defs:
