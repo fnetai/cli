@@ -115,9 +115,11 @@ if (cliMode === 'call') {
       const ch = src.charCodeAt(i);
       if (inString) {
         if (ch === 92) {
+          // Escape sequence
           if (i + 1 < n && src.charCodeAt(i + 1) === 117) {
             const code = parseHex4(src, i + 2);
             if (code >= 0xd800 && code <= 0xdbff) {
+              // High surrogate must be paired with \uDC00..\uDFFF
               if (i + 7 < n && src.charCodeAt(i + 6) === 92 && src.charCodeAt(i + 7) === 117) {
                 const low = parseHex4(src, i + 8);
                 if (low >= 0xdc00 && low <= 0xdfff) {
