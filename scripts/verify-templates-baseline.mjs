@@ -45,6 +45,7 @@ function parseArgs(argv) {
   const opts = {
     base: '',
     coverage: false,
+    codeOnly: false,
     concurrency: 8,
     writeMiss: '',
     skipReal: false,
@@ -54,6 +55,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--base' && argv[i + 1]) opts.base = argv[++i];
     else if (a === '--coverage') opts.coverage = true;
+    else if (a === '--code-only') opts.codeOnly = true;
     else if (a === '--concurrency' && argv[i + 1]) opts.concurrency = Math.max(1, Number(argv[++i]) || 8);
     else if (a === '--write-miss' && argv[i + 1]) opts.writeMiss = path.resolve(argv[++i]);
     else if (a === '--skip-real') opts.skipReal = true;
@@ -76,7 +78,28 @@ function normalizeRelPath(rel, normalizeUuid = false) {
   return out;
 }
 
-function snapshotDir(dir, { includeOut = false, normalizeUuid = false } = {}) {
+const JS_EXTS = new Set(['.js', '.mjs', '.cjs', '.jsx']);
+const JS_TRANSPILERS = {
+  js: new Bun.Transpiler({ loader: 'js', minifyWhitespace: true, deadCodeElimination: false }),
+  jsx: new Bun.Transpiler({ loader: 'jsx', minifyWhitespace: true, deadCodeElimination: false }),
+};
+
+function hashJsCodeOnly(buf, ext) {
+  const src = buf.toString('utf8');
+  const primary = ext === '.jsx' ? 'jsx' : 'js';
+  try {
+    return { codeSha256: sha256(Buffer.from(JS_TRANSPILERS[primary].transformSync(src), 'utf8')), unparsed: false };
+  } catch {
+    if (primary === 'js') {
+      try {
+        return { codeSha256: sha256(Buffer.from(JS_TRANSPILERS.jsx.transformSync(src), 'utf8')), unparsed: false };
+      } catch {}
+    }
+    return { codeSha256: sha256(buf), unparsed: true };
+  }
+}
+
+function snapshotDir(dir, { includeOut = false, normalizeUuid = false, codeOnly = false } = {}) {
   const files = {};
   if (!fs.existsSync(dir)) return files;
   const skipDirs = new Set(BASE_SKIP_DIRS);
@@ -94,7 +117,20 @@ function snapshotDir(dir, { includeOut = false, normalizeUuid = false } = {}) {
         if (normalizeUuid && path.basename(full) === 'Dockerfile') {
           buf = Buffer.from(buf.toString('utf8').replace(UUID_RE, '<UUID>'), 'utf8');
         }
-        files[rel] = { bytes: buf.length, sha256: sha256(buf) };
+        const rawSha = sha256(buf);
+        const rec = { bytes: buf.length, sha256: rawSha };
+        if (codeOnly) {
+          const ext = path.extname(full).toLowerCase();
+          if (JS_EXTS.has(ext)) {
+            const { codeSha256, unparsed } = hashJsCodeOnly(buf, ext);
+            rec.codeSha256 = codeSha256;
+            rec.unparsed = unparsed;
+          } else {
+            rec.codeSha256 = rawSha;
+            rec.unparsed = false;
+          }
+        }
+        files[rel] = rec;
       }
     }
   };
@@ -1827,7 +1863,7 @@ function assertExpectations(fixture, result, files, outDir) {
   return errs;
 }
 
-async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, covDir = '' }) {
+async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, covDir = '', codeOnly = false }) {
   const fnodeCli = path.join(cliRoot, 'src', 'fnode-cli', 'index.js');
   const fnetCli = path.join(cliRoot, 'src', 'fnet-cli', 'index.js');
   fs.mkdirSync(workDir, { recursive: true });
@@ -1868,6 +1904,7 @@ async function runSuiteAgainstCli({ cliRoot, fixtures, workDir, concurrency, cov
     const files = snapshotDir(outDir, {
       includeOut: fixture.includeOut,
       normalizeUuid: fixture.normalizeUuid,
+      codeOnly,
     });
     const replacers = [
       [projDir, '<PROJ>'],
@@ -1901,7 +1938,7 @@ function firstLineDiff(a, b) {
   return "diff";
 }
 
-function compareSuites(baseResults, headResults) {
+function compareSuites(baseResults, headResults, { codeOnly = false } = {}) {
   const bMap = new Map(baseResults.map((f) => [f.id, f]));
   const hMap = new Map(headResults.map((f) => [f.id, f]));
   const diffs = [];
@@ -1938,7 +1975,7 @@ function compareSuites(baseResults, headResults) {
       } else if (!hFile) {
         removed++;
         diffs.push(`${id}: REMOVED ${rel} (${bFile.bytes}B)`);
-      } else if (bFile.bytes !== hFile.bytes || bFile.sha256 !== hFile.sha256) {
+      } else if (codeOnly ? bFile.codeSha256 !== hFile.codeSha256 : (bFile.bytes !== hFile.bytes || bFile.sha256 !== hFile.sha256)) {
         changed++;
         diffs.push(`${id}: CHANGED ${rel} (${bFile.bytes}B -> ${hFile.bytes}B)`);
       }
@@ -2193,12 +2230,14 @@ async function main() {
           fixtures,
           workDir: path.join(tmpRoot, 'base-work'),
           concurrency: Math.max(1, Math.floor(opts.concurrency / 2)),
+          codeOnly: opts.codeOnly,
         }),
         runSuiteAgainstCli({
           cliRoot: ROOT,
           fixtures,
           workDir: path.join(tmpRoot, 'head-work'),
           concurrency: Math.max(1, Math.ceil(opts.concurrency / 2)),
+          codeOnly: opts.codeOnly,
         }),
       ]);
 
@@ -2206,15 +2245,39 @@ async function main() {
       if (reportExpectationErrors(`base:${opts.base}`, baseRun.results)) failed = true;
       if (reportExpectationErrors('head', headRun.results)) failed = true;
 
-      const { added, removed, changed, diffs } = compareSuites(baseRun.results, headRun.results);
       const totalFiles = headRun.results.reduce((s, f) => s + Object.keys(f.files).length, 0);
-      console.log(`Fixtures: ${headRun.results.length}, Files: ${totalFiles}, Added: ${added}, Removed: ${removed}, Changed: ${changed}`);
-      if (diffs.length > 0) {
-        for (const line of diffs.slice(0, 60)) console.error(`  ${line}`);
-        if (diffs.length > 60) console.error(`  ... (${diffs.length - 60} more)`);
-        failed = true;
+      if (opts.codeOnly) {
+        const byteCmp = compareSuites(baseRun.results, headRun.results, { codeOnly: false });
+        const codeCmp = compareSuites(baseRun.results, headRun.results, { codeOnly: true });
+        const countUnparsed = (results) =>
+          results.reduce((s, f) => s + Object.values(f.files).filter((x) => x.unparsed).length, 0);
+        const baseUnparsed = countUnparsed(baseRun.results);
+        const headUnparsed = countUnparsed(headRun.results);
+        console.log(`Fixtures: ${headRun.results.length}, Files: ${totalFiles}`);
+        console.log(`BYTES: Added: ${byteCmp.added}, Removed: ${byteCmp.removed}, Changed: ${byteCmp.changed}`);
+        if (byteCmp.diffs.length > 0) {
+          for (const line of byteCmp.diffs.slice(0, 60)) console.log(`  ${line}`);
+          if (byteCmp.diffs.length > 60) console.log(`  ... (${byteCmp.diffs.length - 60} more)`);
+        }
+        console.log(`CODE_ONLY: Added: ${codeCmp.added}, Removed: ${codeCmp.removed}, Changed: ${codeCmp.changed}`);
+        console.log(`Code-only unparsed JS files: ${baseUnparsed}/${headUnparsed}`);
+        if (codeCmp.diffs.length > 0) {
+          for (const line of codeCmp.diffs.slice(0, 60)) console.error(`  ${line}`);
+          if (codeCmp.diffs.length > 60) console.error(`  ... (${codeCmp.diffs.length - 60} more)`);
+          failed = true;
+        } else {
+          console.log('CODE_ONLY: ZERO_DIFF (exact match on transpiled JS, non-JS files, exitCode, stdout, and stderr).');
+        }
       } else {
-        console.log('ZERO_DIFF: exact match on files, exitCode, stdout, and stderr.');
+        const { added, removed, changed, diffs } = compareSuites(baseRun.results, headRun.results);
+        console.log(`Fixtures: ${headRun.results.length}, Files: ${totalFiles}, Added: ${added}, Removed: ${removed}, Changed: ${changed}`);
+        if (diffs.length > 0) {
+          for (const line of diffs.slice(0, 60)) console.error(`  ${line}`);
+          if (diffs.length > 60) console.error(`  ... (${diffs.length - 60} more)`);
+          failed = true;
+        } else {
+          console.log('ZERO_DIFF: exact match on files, exitCode, stdout, and stderr.');
+        }
       }
     }
 
