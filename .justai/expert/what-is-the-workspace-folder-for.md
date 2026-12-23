@@ -6,10 +6,10 @@ tags:
   - concept
 
 summary: |
-  `.workspace/` is where the generated side of a project lives and where every tool runs:
-  dependencies are installed there, the build runs there, `fnode cli` starts the program
-  there, and the published package is taken from there. Keeping all of it in one generated
-  folder leaves the project root with nothing but what the author decided.
+  `.workspace/` is the project itself in full — its Core and its Layers, where every tool runs.
+  Each `.workspace/<name>/` is one complete project, and the source folder beside it holds only
+  what it is made from. Dependencies live in the workspace, the build runs there, `fnode cli`
+  starts the program there, and the published package is taken from there.
 
 queries:
   # Questions
@@ -42,14 +42,16 @@ queries:
 
 # What is the `.workspace` folder for?
 
-It has two jobs: it holds everything the CLI generates, and it is the place where every tool
-of the project runs.
+`.workspace/` holds the project itself in full — its **Core** and its **Layers**, where every
+tool runs. Each `.workspace/<name>/` is one such complete project, and the source folder is
+what it is made from.
 
 ## Every tool runs there
 
 | You type, in the project root | What happens, inside `.workspace/<name>/` |
 | --- | --- |
 | `fnode build` | the files are written, the dependencies installed, the bundler run |
+| `fnode build --update` | renews chosen package versions (Bun `.cache/` ranges or Rust `cargo update`) |
 | `fnode cli`, `fnode cli:dev` | the `cli` or `cli:dev` script of the generated `package.json` |
 | `fnode bun pm ls`, `fnode bun test ../../tests` | Bun, with `.workspace/<name>/` as its folder |
 | `fnode cli:compile` | the binary is written to `.workspace/<name>/.bin/` |

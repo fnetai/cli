@@ -6,11 +6,11 @@ tags:
   - project
 
 summary: |
-  `.workspace/` is the umbrella folder holding one named workbench per build:
-  `.workspace/<name>/` (by default `.workspace/bun/` for Bun and `.workspace/rust/` for Rust).
-  Each workbench holds `package.json`, the entry points, `node_modules` (or `Cargo.toml` and
-  `target/` on Rust), and the built output. The CLI generates all of it from the few files you
-  write, so nothing in it is an original: it is never edited, never committed, and can be deleted.
+  `.workspace/` holds the project itself in full — its Core and its Layers, where every tool
+  runs. Each `.workspace/<name>/` (by default `.workspace/bun/` for Bun and `.workspace/rust/`
+  for Rust) is one such complete project, and the source folder is what it is made from.
+  Because the CLI regenerates it from your source files, nothing in it is edited or committed,
+  and it is safe to delete.
 
 queries:
   # Questions
@@ -52,12 +52,13 @@ queries:
 
 # What is the `.workspace` folder?
 
-`.workspace/` is the umbrella folder for your project's generated workbenches. Each build
-writes into `.workspace/<name>/` — by default `.workspace/bun/` for a Bun build and
-`.workspace/rust/` for a Rust build (see `keep-several-workspaces-in-one-project.md` to pick
-custom names with `--fworkspace` or `features.workspace`).
+`.workspace/` holds the project itself in full — its **Core** and its **Layers**, where every
+tool runs. The source folder beside it is what the project is made from. Each
+`.workspace/<name>/` is one such full project — by default `.workspace/bun/` for a Bun build
+and `.workspace/rust/` for a Rust build (see `keep-several-workspaces-in-one-project.md` to
+pick custom names with `--fworkspace` or `features.workspace`).
 
-Inside `.workspace/<name>/`, the CLI generates the ordinary package that Bun, Cargo, a
+Inside `.workspace/<name>/`, the project takes the ordinary package form that Bun, Cargo, a
 bundler, and npm understand:
 
 ```text
@@ -87,13 +88,29 @@ bundler, and npm understand:
   coexist side by side in `.workspace/bun/` and `.workspace/rust/` without overwriting each
   other.
 
+## Chosen package versions (`.cache/`, lockfiles, and `build --update`)
+
+- On Bun, `.workspace/<name>/.cache/` keeps the version range first picked for each unpinned
+  npm package (e.g. `^1.0`), so ordinary rebuilds never silently jump to a new minor or major
+  release. `bun.lock` and `bun.lockb` are dropped on every Bun build so patch updates inside
+  the cached range still arrive automatically.
+- On Rust, `.workspace/<name>/Cargo.lock` is kept between builds.
+- Run `fnode build --update` (or `fnet build --update`) to renew the chosen package versions:
+  on Bun it re-resolves unpinned npm ranges and prints each change (`ms ^1.0 -> ^2.1`); on
+  Rust it runs `cargo update` before building. If the registry cannot be reached, the build
+  stops with an error and leaves the previous choices untouched. (This is distinct from
+  `project --update`, which adds missing project template files.)
+
 ## Upgrading from the old flat layout
 
 On the first nested build in a project built with Flownet CLI 1.72.x or older, the CLI
-automatically cleans recognized old flat entries directly inside `.workspace/` using atomic
-renames (no lock file). `.workspace/.bin/` and any unrecognized user files or folders are
-kept and named in the output. Busy entries (for example an open file on Windows) are named
-and retried on the next build.
+automatically carries over `.cache/` (and `Cargo.lock` on Rust) into `.workspace/<name>/`
+when the destination has none yet, so existing projects keep their picked versions and Cargo
+lock entries. `bun.lock` / `bun.lockb` are not carried over. Recognized old flat entries
+directly inside `.workspace/` are then cleaned using atomic renames (no lock file).
+`.workspace/.bin/` and any unrecognized user files or folders are kept and named in the
+output. Busy entries (for example an open file on Windows) are named and retried on the next
+build.
 
 If another project references this package with `bun link` or a `file:` / `link:` / `path:`
 dependency pointing at the old flat `.workspace/`, re-run `bun link` from inside
