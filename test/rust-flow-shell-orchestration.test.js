@@ -688,4 +688,38 @@ ${echoCmd}            - steps:
       expect(JSON.parse(fwRes.stdout)).toEqual({ q: 'quick-ok' });
     }
   }, 240_000);
+
+  test('inner group onError: throw under outer onError: continue records at both levels (Bun vs Rust parity)', () => {
+    const flowsYaml = `main:
+  steps:
+    - s:
+        shell:
+          onError: continue
+          commands:
+            - onError: throw
+              steps:
+                - ${yamlStr(`bun -e "process.exit(7)"`)}
+        result: res
+    - done:
+        return:
+          error: v::res.error
+          errors: v::res.errors
+`;
+    const rsBuilt = buildRustFlow('sh-nested-onerror-parity', flowsYaml);
+    const bnBuilt = buildBunFlow('sh-nested-onerror-parity', flowsYaml);
+    const rsRun = spawnSync(rsBuilt.binPath, ['--stdout-format', 'json'], { encoding: 'utf8', env: makeChildEnv(), timeout: 30_000 });
+    const bnRun = spawnSync(process.execPath, [bnBuilt.entry, '--stdout-format', 'json'], { encoding: 'utf8', env: makeChildEnv(), timeout: 30_000 });
+    if (rsRun.status !== 0) throw new Error(`rsRun failed (${rsRun.status}): ${rsRun.stderr}`);
+    if (bnRun.status !== 0) throw new Error(`bnRun failed (${bnRun.status}): ${bnRun.stderr}`);
+    const rsOut = JSON.parse(rsRun.stdout);
+    const bnOut = JSON.parse(bnRun.stdout);
+    expect(rsOut.errors).toHaveLength(2);
+    expect(bnOut.errors).toHaveLength(2);
+    expect(rsOut.errors.map((e) => e.onError)).toEqual(['throw', 'continue']);
+    expect(bnOut.errors.map((e) => e.onError)).toEqual(['throw', 'continue']);
+    expect(rsOut.error.onError).toBe('continue');
+    expect(bnOut.error.onError).toBe('continue');
+    expect(rsOut.error.code).toBe(bnOut.error.code);
+    expect(rsOut.error.code).toBe(7);
+  }, 180_000);
 });

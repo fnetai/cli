@@ -15,12 +15,11 @@ fn set_shell_exit_code_if_unset(code: i32) {
 struct ShellRunErr {
     err: crate::core::flow_engine::FlowStepError,
     command: Option<String>,
-    recorded: bool,
 }
 
 impl ShellRunErr {
     fn from_flow(err: crate::core::flow_engine::FlowStepError, command: Option<String>) -> Self {
-        Self { err, command, recorded: false }
+        Self { err, command }
     }
 
     fn shell(message: impl Into<String>, command: impl Into<String>, code: i32) -> Self {
@@ -29,7 +28,6 @@ impl ShellRunErr {
                 .with_name("ShellError")
                 .with_code(serde_json::json!(code)),
             command: Some(command.into()),
-            recorded: false,
         }
     }
 
@@ -61,16 +59,16 @@ impl ShellRunErr {
 
 impl From<crate::core::flow_engine::FlowStepError> for ShellRunErr {
     fn from(err: crate::core::flow_engine::FlowStepError) -> Self {
-        Self { err, command: None, recorded: false }
+        Self { err, command: None }
     }
 }
 
-/// Applies `onError` policy (`throw`, `stop`, `continue`, ...) to a shell error without
-/// double-recording errors that an inner `dispatch` already recorded.
+/// Applies `onError` policy (`throw`, `stop`, `continue`, ...) to a shell error, recording
+/// at every level with that level's `onError` to match `@fnet/shell-flow`.
 /// Returns `Ok(true)` when the caller should stop processing further commands (`onError: "stop"`).
 fn handle_shell_error(
     state: &ShellSharedState,
-    mut err: ShellRunErr,
+    err: ShellRunErr,
     on_error: &str,
 ) -> Result<bool, ShellRunErr> {
     if err.is_cancelled() || program().is_leaving() {
@@ -79,10 +77,7 @@ fn handle_shell_error(
     if err.err.name.as_deref() == Some("InputError") {
         return Err(err);
     }
-    if !err.recorded {
-        state.record_error(err.to_error_entry(on_error));
-        err.recorded = true;
-    }
+    state.record_error(err.to_error_entry(on_error));
     if on_error == "throw" {
         return Err(err);
     }
