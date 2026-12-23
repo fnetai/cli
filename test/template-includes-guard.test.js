@@ -425,12 +425,10 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/common/secrets.js.njk',
       'template/deploy/to-docker/.gitignore.njk',
       'template/fnet/bun/play/index.js.njk',
-      'template/fnet/bun/src/app/index.html.njk',
       'template/fnet/bun/src/app/index.js.njk',
       'template/fnet/bun/src/cli/divert.js.njk',
       'template/fnet/bun/src/cli/index.js.njk',
       'template/fnet/bun/src/default/engine.js.njk',
-      'template/fnet/bun/src/default/input.args.js.njk',
       'template/fnet/bun/src/default/workflow.js.njk',
       'template/fnode/bun/.gitignore.njk',
       'template/fnode/bun/build.js.njk',
@@ -536,15 +534,13 @@ describe('Template include & git-tracking guard (#356)', () => {
   // ---------------------------------------------------------------------------
   test('atom.doc.features.* reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
     const FEATURE_READ_CEILINGS = {
-      'fnet/bun/app': 20,
       'fnet/bun/blocks': 8,
       'fnet/bun/cli': 125,
-      'fnet/bun/default-other': 21,
+      'fnet/bun/default-other': 13,
       'fnet/bun/macros': 7,
       'fnet/bun/play': 3,
-      'fnode/bun/app': 27,
       'fnode/bun/cli': 55,
-      'fnode/bun/default': 10,
+      'fnode/bun/default': 2,
       'fnode/bun/host': 4,
     };
     const SET_TAG_CEILINGS = {
@@ -611,7 +607,6 @@ describe('Template include & git-tracking guard (#356)', () => {
   test('overlay collisions between fnode/<rt>/ and fnet/<rt>/ must be explicitly allowlisted with a reason', () => {
     const ALLOWED_OVERLAY_COLLISIONS = {
       bun: {
-        'src/app/index.html.njk': 'pending Step 4b unification',
         'src/app/index.js.njk': 'permanent: flow mounts Engine; node wraps React host',
         'src/cli/divert.js.njk': 'pending Step 4c unification',
         'src/cli/index.js.njk': 'pending Step 4c unification',
@@ -646,7 +641,6 @@ describe('Template include & git-tracking guard (#356)', () => {
         'src/cli/v2/modes/websocket/imports.njk': 'pending Step 4c unification',
         'src/cli/v2/modes/websocket/index.njk': 'pending Step 4c unification',
         'src/default/engine.js.njk': 'permanent: flow engine vs node entry wrapper',
-        'src/default/input.args.js.njk': 'pending Step 4b unification',
       },
       rust: {},
     };

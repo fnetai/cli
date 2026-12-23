@@ -37,7 +37,7 @@ export default async function initFeatures(apiContext) {
 
   evaluateFeatureCapabilities({
     runtime: 'bun',
-    kind: atom.type === 'workflow' ? 'flow' : 'node',
+    kind: context.kind,
     features,
     warn: console.warn,
   });

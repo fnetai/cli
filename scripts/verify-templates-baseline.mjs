@@ -1552,6 +1552,50 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'template/common/x.txt': `user file\n`,
   }, { expectedRuntime: 'bun', mustExist: ['README.md', 'package.json'] });
 
+  // Fixture exercising cli.node_options and non-true sourcemap (inline)
+  addSynth('bn-cli-nodeopts-sourcemap', 'fnode', {
+    'fnode.yml': `name: bn-nodeopts-sm\nfeatures:\n  s::runtime.type: bun\n  sourcemap: inline\n  app: false\n  cli:\n    enabled: true\n    node_options: "--smol"\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, {
+    expectedRuntime: 'bun',
+    mustExist: ['package.json', 'build.js'],
+    mustContain: {
+      'package.json': '--smol',
+      'build.js': '"inline"',
+    },
+  });
+
+  // --- Step 4b coverage fixtures (fargs without default, app icon:false/props/iife, react_app_state) ---
+  addSynth('bf-fargs-nodefault', 'fnet', {
+    'fnet.yml': `name: bf-fargs-nd\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli:\n    enabled: true\n    fargs:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - ok:\n        return: 1\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/default/input.args.js'] });
+
+  addSynth('bf-app-esm-props-noicon', 'fnet', {
+    'fnet.yml': `name: bf-app-esm-p\nfeatures:\n  s::runtime.type: bun\n  cli: false\n  app:\n    enabled: true\n    format: esm\n    icon: false\n    props:\n      hello: world\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - ok:\n        return: 1\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.html'] });
+
+  addSynth('bf-app-iife-noprops', 'fnet', {
+    'fnet.yml': `name: bf-app-iife\nfeatures:\n  s::runtime.type: bun\n  cli: false\n  app:\n    enabled: true\n    format: iife\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - ok:\n        return: 1\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.html'] });
+
+  addSynth('bn-app-esm-props-noicon', 'fnode', {
+    'fnode.yml': `name: bn-app-esm-p\nfeatures:\n  s::runtime.type: bun\n  cli: false\n  app:\n    enabled: true\n    format: esm\n    icon: false\n    props:\n      hello: world\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.html'] });
+
+  addSynth('bn-app-iife-noprops', 'fnode', {
+    'fnode.yml': `name: bn-app-iife\nfeatures:\n  s::runtime.type: bun\n  cli: false\n  app:\n    enabled: true\n    format: iife\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.html'] });
+
+  addSynth('bn-react-app-state', 'fnode', {
+    'fnode.yml': `name: bn-ras\nfeatures:\n  s::runtime.type: bun\n  cli: false\n  app:\n    enabled: true\n  react_app_state_enabled: true\n`,
+    'src/index.jsx': `import React from 'react';\nexport default function Comp() { return <div />; }\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/app/index.js'] });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },

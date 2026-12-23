@@ -148,7 +148,10 @@ export async function renderPartialFile(templatePath, env, context, name = templ
 export async function renderFromOverlay({ dirs, file, context = {}, name = file, envOpts = {} }) {
   const env = createPartialEnv(dirs, envOpts);
   const full = env.loaders[0].findFile(file);
-  if (!full) throw new Error(`Template not found: ${file}`);
+  if (!full) {
+    const searched = (Array.isArray(dirs) ? dirs : [dirs]).join(', ');
+    throw new Error(`Template not found: ${file} (searched: ${searched})`);
+  }
   return renderPartialFile(full, env, context, name);
 }
 

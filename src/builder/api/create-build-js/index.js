@@ -6,16 +6,14 @@ import { buildBuildView } from '../../common/views/build.js';
 export default async function createBuildJs({ atom, setProgress, context, packageDependencies }) {
   await setProgress({ message: "Creating build.js file." });
 
-  const kind = atom.type === 'workflow' ? 'flow' : 'node';
   const templateContext = {
     atom,
-    buildView: buildBuildView(atom, { kind, runtime: 'bun' }),
+    buildView: buildBuildView(atom, { kind: context.kind, runtime: 'bun' }),
     packageDependencies
   }
 
-  const dirs = context.templateDirs || [context.templateDir];
   const templateRender = await renderFromOverlay({
-    dirs,
+    dirs: context.templateDirs,
     file: `build.js.njk`,
     context: templateContext,
     name: "build.js.njk",

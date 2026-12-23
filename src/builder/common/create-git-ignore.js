@@ -10,9 +10,8 @@ export default async function createGitIgnore({ atom, setProgress, context, pack
         packageDependencies: packageDependencies
     };
 
-    const dirs = context.templateDirs || [context.templateDir];
     const templateRender = await renderFromOverlay({
-        dirs,
+        dirs: context.templateDirs,
         file: `.gitignore.njk`,
         context: templateContext,
         name: ".gitignore.njk",

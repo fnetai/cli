@@ -47,6 +47,7 @@ export async function createContext(argv, { build = false } = {}) {
       buildId: argv.buildId,
       mode: argv.mode,
       protocol: argv.protocol || 'src:',
+      kind: 'flow',
       templateDir,
       templateDirs: [templateDir, nodeTemplateDir],
       runtimeTemplateDir: templateDir,

@@ -1,13 +1,13 @@
-{% if atom.doc.features.app.enabled===true %}
+{% if appView.enabled === true %}
 
-import { default as Engine } from {{ ('../default/' + (atom.doc.features.app_default_entry_file or atom.doc.features.main_default_entry_file)) | jsDoubleString | safe }};
+import { default as Engine } from {{ ('../default/' + appView.entryFile) | jsDoubleString | safe }};
 
-  {% if atom.doc.features.app.export===true %}
-    {% if atom.doc.features.app.extend===true %}
+  {% if appView.export === true %}
+    {% if appView.extend === true %}
       import { default as init } from {{ (atom.rootFromEntry + '/app/index.js') | jsSingleString | safe }};
     {% endif %}
     const createApp = ({ container }) => {
-        {% if atom.doc.features.app.extend===true %}
+        {% if appView.extend === true %}
           return init({container,Engine});
         {% else %} 
           return (props) => {
@@ -20,7 +20,7 @@ import { default as Engine } from {{ ('../default/' + (atom.doc.features.app_def
     };
     export { createApp };
   {% else %}
-      {% if atom.doc.features.app.extend===true %}
+      {% if appView.extend === true %}
         import { default as run } from {{ (atom.rootFromEntry + '/app/index.js') | jsSingleString | safe }};
         run({ Engine }).catch((error) => {
             console.log(error.message)

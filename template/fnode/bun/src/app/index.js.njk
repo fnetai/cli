@@ -1,6 +1,6 @@
-{% if atom.doc.features.app.enabled===true %}
+{% if appView.enabled === true %}
 
-    {% if atom.doc.features.app.react===true %}
+    {% if appView.react === true %}
         {% include "./index-js-with-react-host.njk" %}
     {% else %}
         {% include "./index-js-without-react-host.njk" %}

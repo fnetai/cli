@@ -11,9 +11,8 @@ export default async function createTsConfig({ atom, setProgress, context, packa
             packageDependencies
     }
 
-    const dirs = context.templateDirs || [context.templateDir];
     const templateRender = await renderFromOverlay({
-        dirs,
+        dirs: context.templateDirs,
         file: `tsconfig.json.njk`,
         context: templateContext,
         name: "tsconfig.json.njk",

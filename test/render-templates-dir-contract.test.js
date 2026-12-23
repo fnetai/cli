@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   createPartialEnv,
+  renderFromOverlay,
   renderPartialFile,
   renderTemplateFiles,
   renderTemplatesDir,
@@ -159,6 +160,10 @@ describe('renderTemplatesDir & renderTemplateFiles contract (fnetai/cli#531)', (
       await expect(
         renderTemplateFiles({ dir: [flowDir, nodeDir], files: ['missing.njk'], outDir: out })
       ).rejects.toThrow('Template not found: missing.njk');
+
+      await expect(
+        renderFromOverlay({ dirs: [flowDir, nodeDir], file: 'missing.njk' })
+      ).rejects.toThrow(`Template not found: missing.njk (searched: ${flowDir}, ${nodeDir})`);
     });
   });
 

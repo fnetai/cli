@@ -5,7 +5,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 
 export default function initCopyFeature(apiContext) {
 
-  const { atom } = apiContext;
+  const { atom, context } = apiContext;
   const features = atom.doc.features;
 
   // Legacy form: copy: true + copy_options: { targets }. Read when features.copy has no own options.
@@ -36,7 +36,7 @@ export default function initCopyFeature(apiContext) {
   }
   evaluateCopyTargetCapabilities({
     runtime: 'bun',
-    kind: atom.type === 'workflow' ? 'flow' : 'node',
+    kind: context.kind,
     targets,
     warn: console.warn,
   });

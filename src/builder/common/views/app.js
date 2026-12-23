@@ -9,6 +9,7 @@ export function buildAppView(atom, opts = {}) {
   const app = features.app || {};
   const icon = features.app_icon && typeof features.app_icon === 'object'
     ? {
+        href: features.app_icon.href ?? null,
         from: features.app_icon.from ?? null,
         name: features.app_icon.name ?? null,
         type: features.app_icon.type ?? null,
@@ -30,5 +31,6 @@ export function buildAppView(atom, opts = {}) {
     icon,
     defaultEntryFile: project.appDefaultEntryFile,
     mainDefaultEntryFile: project.mainDefaultEntryFile,
+    entryFile: features.app_default_entry_file || features.main_default_entry_file || project.mainDefaultEntryFile,
   };
 }

@@ -114,7 +114,7 @@ export default async function createPackageJson({ atom, context, packageDependen
   // The lists the rest of the build reads (packageDependencies: a deploy stores it, a flow
   // that uses this node as a lib takes React from it) are left as they are; only what is
   // written into package.json is sorted.
-  const isFlow = atom.type === 'workflow';
+  const isFlow = context.kind === 'flow';
   const saysOf = (name) => packageDependencies.filter(w => w.package === name).map(w => w.peer).find(peer => peer !== undefined);
   const isPeer = (dep) => {
     const name = dep.package === 'react-dom' ? 'react' : dep.package;
@@ -134,18 +134,16 @@ export default async function createPackageJson({ atom, context, packageDependen
     if (!devDependenciesWritten.find(w => w.package === dep.package)) devDependenciesWritten.push({ ...dep });
   }
 
-  const kind = atom.type === 'workflow' ? 'flow' : 'node';
   const templateContext = {
     atom: atom,
-    packageView: buildPackageView(atom, { kind, runtime: 'bun' }),
+    packageView: buildPackageView(atom, { kind: context.kind, runtime: 'bun' }),
     packageDependencies: dependenciesWritten,
     packageDevDependencies: devDependenciesWritten,
     packagePeerDependencies: packagePeerDependencies
   }
 
-  const dirs = context.templateDirs || [context.templateDir];
   const templateRender = await renderFromOverlay({
-    dirs,
+    dirs: context.templateDirs,
     file: `package.json.njk`,
     context: templateContext,
     name: "package.json.njk",

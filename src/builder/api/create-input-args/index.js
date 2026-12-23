@@ -4,7 +4,8 @@ import Ajv from 'ajv/dist/2020.js';
 import { _ } from 'ajv/dist/compile/codegen/index.js';
 import standaloneCode from 'ajv/dist/standalone/index.js';
 import addFormats from 'ajv-formats';
-import { renderTemplate, compilePartialFile } from '../../common/render-template.js';
+import { renderFromOverlay } from '../../common/render-template.js';
+import { buildInputArgsView } from '../../common/views/input-args.js';
 
 function extractFlowParamsInfo(params) {
   const names = [];
@@ -72,16 +73,17 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
   const templateContext = {
     imports,
     atom: atom,
+    inputArgsView: buildInputArgsView(atom, { kind: context.kind, runtime: 'bun' }),
     enableJsonFlag,
     flowNonBooleanParams: flowParamsInfo.nonBooleanNames,
   };
 
-  const templateDir = context.templateDir;
-  const templateRender = await renderTemplate(
-    compilePartialFile(path.resolve(templateDir, `src/default/input.args.js.njk`), njEnv),
-    templateContext,
-    "src/default/input.args.js.njk"
-  );
+  const templateRender = await renderFromOverlay({
+    dirs: context.templateDirs,
+    file: `src/default/input.args.js.njk`,
+    context: templateContext,
+    name: "src/default/input.args.js.njk",
+  });
 
   const projectDir = context.projectDir;
   const filePath = path.resolve(projectDir, `src/default/input.args.js`);
