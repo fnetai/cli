@@ -12,12 +12,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -28,12 +26,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -44,12 +40,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -60,12 +54,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -76,12 +68,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -92,12 +82,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -108,12 +96,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -124,12 +110,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -140,12 +124,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -156,12 +138,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -172,12 +152,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "partial",
-          "flow": "partial"
+          "node": "partial"
         },
         "rust": {
-          "node": "partial",
-          "flow": "partial"
+          "node": "partial"
         }
       }
     },
@@ -188,12 +166,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -204,12 +180,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -220,12 +194,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -236,12 +208,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -252,12 +222,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       },
       "silentGap": "Bun pipeline mode does not validate input: or fill defaults yet (#269)."
@@ -269,12 +237,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       },
       "silentGap": "Bun pipeline mode does not validate input: or fill defaults yet (#269)."
@@ -286,12 +252,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -302,12 +266,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -318,12 +280,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -334,12 +294,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -350,12 +308,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -366,12 +322,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -399,7 +353,8 @@
       },
       "message": {
         "rust": "Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet."
-      }
+      },
+      "silentGap": "Bun node silently ignores cli.a2a: true today (belongs in Part IV)."
     },
     {
       "id": "secrets",
@@ -408,12 +363,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -424,12 +377,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "no",
-          "flow": "no"
+          "node": "no"
         }
       },
       "silentGap": "Rust silently ignores features.host: true today (refusal belongs in silent-differences step)."
@@ -441,12 +392,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "no",
-          "flow": "no"
+          "node": "no"
         }
       },
       "silentGap": "Rust silently ignores features.app: true today (refusal belongs in silent-differences step)."
@@ -458,12 +407,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -474,12 +421,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "n/a",
-          "flow": "n/a"
+          "node": "n/a"
         }
       }
     },
@@ -490,12 +435,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -506,12 +449,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -522,12 +463,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -538,12 +477,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "n/a",
-          "flow": "n/a"
+          "node": "n/a"
         }
       }
     },
@@ -554,12 +491,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },
@@ -570,14 +505,13 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "no",
-          "flow": "no"
+          "node": "no"
         }
-      }
+      },
+      "silentGap": "Rust node atom deploy is refused in src/builder/deploy/deploy-to/index.js (not yet routed through evaluateCapabilities)."
     },
     {
       "id": "fnet-flow-create",
@@ -586,11 +520,9 @@
       "matrixKind": "flow",
       "support": {
         "bun": {
-          "node": "yes",
           "flow": "yes"
         },
         "rust": {
-          "node": "yes",
           "flow": "yes"
         }
       }
@@ -602,11 +534,9 @@
       "matrixKind": "flow",
       "support": {
         "bun": {
-          "node": "yes",
           "flow": "yes"
         },
         "rust": {
-          "node": "yes",
           "flow": "yes"
         }
       }
@@ -618,11 +548,9 @@
       "matrixKind": "flow",
       "support": {
         "bun": {
-          "node": "yes",
           "flow": "yes"
         },
         "rust": {
-          "node": "yes",
           "flow": "yes"
         }
       }
@@ -634,11 +562,9 @@
       "matrixKind": "flow",
       "support": {
         "bun": {
-          "node": "yes",
           "flow": "yes"
         },
         "rust": {
-          "node": "yes",
           "flow": "yes"
         }
       }
@@ -650,11 +576,9 @@
       "matrixKind": "flow",
       "support": {
         "bun": {
-          "node": "n/a",
           "flow": "n/a"
         },
         "rust": {
-          "node": "n/a",
           "flow": "n/a"
         }
       }
@@ -666,11 +590,9 @@
       "matrixKind": "flow",
       "support": {
         "bun": {
-          "node": "yes",
           "flow": "yes"
         },
         "rust": {
-          "node": "yes",
           "flow": "yes"
         }
       }
@@ -682,12 +604,10 @@
       "matrixKind": "node",
       "support": {
         "bun": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         },
         "rust": {
-          "node": "yes",
-          "flow": "yes"
+          "node": "yes"
         }
       }
     },

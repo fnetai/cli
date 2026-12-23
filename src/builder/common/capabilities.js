@@ -104,7 +104,7 @@ export function evaluateFeatureCapabilities({ runtime, kind, features, warn = co
       }
       continue;
     }
-    if (cap.id === 'cli-mode-a2a' && cap.configPath) {
+    if (cap.configPath && !cap.option) {
       const raw = readConfigPath(f, cap.configPath);
       if (raw === true || raw?.enabled === true) {
         enforceCapability(cap, { runtime, kind, warn });

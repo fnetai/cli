@@ -273,4 +273,35 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(c.fargs).toEqual(p.fargs);
     expect(ia.cliFargs).toEqual(p.fargs);
   });
+
+  test('every "no" has a rule or silentGap, and every rule is reachable by an evaluator (#1241)', async () => {
+    const { CAPABILITIES } = await import('../src/builder/common/capabilities.js');
+    for (const cap of CAPABILITIES) {
+      for (const [rt, byKind] of Object.entries(cap.support || {})) {
+        for (const [kind, status] of Object.entries(byKind)) {
+          if (status === 'no') {
+            const hasRule = Boolean(cap.whenUnsupported?.[rt]?.[kind]);
+            const hasGap = typeof cap.silentGap === 'string' && cap.silentGap.trim().length > 0;
+            expect(hasRule || hasGap, `${cap.id} ${rt}.${kind} is "no" without rule or silentGap`).toBe(true);
+          }
+        }
+      }
+      for (const [rt, byKind] of Object.entries(cap.whenUnsupported || {})) {
+        for (const kind of Object.keys(byKind)) {
+          const handledByFeature =
+            (cap.kind === 'removed_node_feature' && Array.isArray(cap.featureKeys)) ||
+            Boolean(cap.configPath && !cap.option);
+          const handledByCopy = Boolean(cap.option);
+          const handledByIr = Boolean(cap.irConstruct);
+          expect(
+            handledByFeature || handledByCopy || handledByIr,
+            `${cap.id} (${rt}.${kind}) has a rule not handled by any evaluator`
+          ).toBe(true);
+        }
+      }
+    }
+    // Unprobed kind throws rather than silently copying node->flow
+    expect(() => supports('fnode-install-fbin', 'bun', 'flow')).toThrow(/no support entry/);
+    expect(() => supports('fnet-flow-create', 'bun', 'node')).toThrow(/no support entry/);
+  });
 });
