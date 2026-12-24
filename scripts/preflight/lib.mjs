@@ -1,6 +1,10 @@
 /**
- * Shared pure helpers for `bun run preflight` (formatting, output parsing, PowerShell encoding).
+ * Shared pure helpers for `bun run preflight` (formatting, output parsing, PowerShell encoding,
+ * isolated empty-HOME env construction, and CI workflow parity/timeout helpers).
  */
+import os from 'node:os';
+import path from 'node:path';
+import YAML from 'yaml';
 
 export const JSON_BEGIN = '__FNET_PREFLIGHT_JSON_BEGIN__';
 export const JSON_END = '__FNET_PREFLIGHT_JSON_END__';
@@ -31,7 +35,57 @@ export function compareFoundDifferences(output) {
   return !noDiff || /^Built with neither CLI/m.test(said);
 }
 
-export const ALL_SUITES = ['fast', 'rust-e2e', 'conformance', 'compares', 'install-no-node'];
+export const ALL_SUITES = [
+  'fast',
+  'rust-e2e',
+  'conformance',
+  'compares',
+  'play',
+  'examples',
+  'matrix',
+  'fbin',
+  'install-no-node',
+];
+export const LANE1_SUITES = ['fast', 'conformance', 'examples', 'matrix', 'rust-e2e'];
+export const LANE2_SUITES = ['fbin', 'play', 'compares'];
+export const RUST_SUITES = ['rust-e2e', 'conformance', 'examples', 'matrix'];
+
+export const PLAY_GROUPS = ['all', 'probes', 'a2a', 'mcp', 'form'];
+export const EXAMPLE_COMMANDS = [
+  { dir: 'fnode-reference', cmd: 'frun all' },
+  { dir: 'fnet-reference', cmd: 'frun call-13' },
+  { dir: 'fnet-reference', cmd: 'frun rust-all' },
+];
+export const FBIN_CHECKS = [
+  { name: 'test/run-process.test.js', kind: 'bun-test', target: 'test/run-process.test.js' },
+  { name: 'fbin-lifecycle', kind: 'node', target: '.github/scripts/fbin-lifecycle.mjs' },
+];
+
+/**
+ * Complete mapping of every job in `.github/workflows/regression.yml` to local preflight coverage.
+ * Drift-checked by `test/preflight-runner.test.js`.
+ */
+export const REGRESSION_JOB_COVERAGE = {
+  plan: { exempt: true, reason: 'CI tier planner' },
+  ci: { exempt: true, reason: 'CI required aggregator' },
+  'main-red': { exempt: true, reason: 'CI main failure reporter' },
+  unit: { suite: 'fast' },
+  'unit-call-bin-windows': { suite: 'windows-ci', os: 'windows' },
+  'matrix-doc': { suite: 'fast', check: 'scripts/matrix/generate-doc.mjs --check' },
+  'compare-generated-rust': { suite: 'compares', check: 'compare-generated-rust' },
+  'compare-generated-rust-flows': { suite: 'compares', check: 'compare-generated-rust-flows' },
+  'compare-rust-flow-ir': { suite: 'compares', check: 'compare-rust-flow-ir' },
+  generated: { suite: 'compares', check: 'compare-generated' },
+  'generated-node': { suite: 'compares', check: 'compare-generated-packages' },
+  play: { suite: 'play' },
+  'fnode-reference': { suite: 'examples' },
+  'runtime-matrix': { suite: 'matrix' },
+  'unit-rust': { suite: 'rust-e2e' },
+  'install-no-node': { suite: 'install-no-node' },
+  conformance: { suite: 'conformance' },
+  fbin: { suite: 'fbin' },
+};
+
 export const DOCKER_LABEL = 'com.fnet.preflight=1';
 export const SHARED_CACHE_VOLUMES = [
   'fnet-preflight-linux-cargo-target',
@@ -42,7 +96,194 @@ export const SHARED_CACHE_VOLUMES = [
  * Minimum free disk space (MB) required in Docker before starting the Linux leg.
  */
 export function requiredDockerFreeSpaceMb(suites = []) {
-  return Array.isArray(suites) && suites.includes('rust-e2e') ? 6144 : 2048;
+  return Array.isArray(suites) && suites.some((s) => RUST_SUITES.includes(s)) ? 6144 : 2048;
+}
+
+/**
+ * Returns true when selected suites span both parallel lanes on macOS/Linux.
+ */
+export function needsTwoLanes(suites = []) {
+  if (!Array.isArray(suites)) return false;
+  return suites.some((s) => LANE1_SUITES.includes(s)) && suites.some((s) => LANE2_SUITES.includes(s));
+}
+
+/**
+ * Builds an isolated environment for a suite running with an empty temporary `HOME`
+ * (`USERPROFILE` on Windows), preserving only toolchain/cache locations and prepending
+ * `<repoDir>/bin` to `PATH`.
+ */
+export function buildIsolatedSuiteEnv(
+  baseEnv,
+  emptyHome,
+  repoDir,
+  { realHome, isWin = process.platform === 'win32', execDir = path.dirname(process.execPath) } = {}
+) {
+  const src = baseEnv || {};
+  const resolvedRealHome =
+    realHome || (isWin ? src.USERPROFILE : src.HOME) || os.homedir();
+  const env = { ...src };
+
+  const pathApi = isWin ? path.win32 : path.posix;
+  env.RUSTUP_HOME = src.RUSTUP_HOME || pathApi.join(resolvedRealHome, '.rustup');
+  env.CARGO_HOME = src.CARGO_HOME || pathApi.join(resolvedRealHome, '.cargo');
+  env.BUN_INSTALL_CACHE_DIR =
+    src.BUN_INSTALL_CACHE_DIR || pathApi.join(resolvedRealHome, '.bun', 'install', 'cache');
+
+  if (src.CARGO_TARGET_DIR) env.CARGO_TARGET_DIR = src.CARGO_TARGET_DIR;
+  if (src.FNET_TEST_CARGO_TARGET_DIR) env.FNET_TEST_CARGO_TARGET_DIR = src.FNET_TEST_CARGO_TARGET_DIR;
+
+  env.HOME = emptyHome;
+  if (isWin) {
+    env.USERPROFILE = emptyHome;
+    // Prevent fbin-lifecycle.mjs from mutating HKCU:\Environment PATH on persistent Windows VMs.
+    delete env.CI;
+  }
+
+  const sep = isWin ? ';' : ':';
+  const existingPath = src.PATH ?? src.Path ?? '';
+  const binDir = pathApi.join(repoDir, 'bin');
+  const prefixes = [binDir];
+  if (execDir && !prefixes.includes(execDir)) {
+    const firstPart = existingPath ? existingPath.split(sep)[0] : '';
+    if (firstPart !== execDir) prefixes.push(execDir);
+  }
+  if (isWin && 'Path' in env) delete env.Path;
+  env.PATH = existingPath ? `${prefixes.join(sep)}${sep}${existingPath}` : prefixes.join(sep);
+
+  return env;
+}
+
+/**
+ * Parses `timeout-minutes` for every job in `.github/workflows/regression.yml` and maps `fbin`
+ * to `jobs.lifecycle['timeout-minutes']` from `.github/workflows/fbin.yml`.
+ */
+export function parseWorkflowJobTimeouts(regressionYmlText, fbinYmlText = '') {
+  const timeouts = {};
+  const regDoc = YAML.parse(String(regressionYmlText || ''));
+  for (const [jobId, job] of Object.entries(regDoc?.jobs || {})) {
+    const mins = Number(job?.['timeout-minutes']);
+    if (Number.isFinite(mins) && mins > 0) {
+      timeouts[jobId] = mins;
+    }
+  }
+  if (fbinYmlText) {
+    const fbinDoc = YAML.parse(String(fbinYmlText || ''));
+    const fbinMins = Number(fbinDoc?.jobs?.lifecycle?.['timeout-minutes']);
+    if (Number.isFinite(fbinMins) && fbinMins > 0) {
+      timeouts.fbin = fbinMins;
+    }
+  }
+  return timeouts;
+}
+
+/**
+ * Extracts `jobs.play.strategy.matrix.group` from `.github/workflows/regression.yml`.
+ */
+export function extractPlayGroupsFromWorkflow(regressionYmlText) {
+  const doc = YAML.parse(String(regressionYmlText || ''));
+  const groups = doc?.jobs?.play?.strategy?.matrix?.group;
+  return Array.isArray(groups) ? groups.map((g) => String(g)) : [];
+}
+
+/**
+ * Extracts every `frun ...` command from `jobs['fnode-reference']` in `.github/workflows/regression.yml`.
+ */
+export function extractFnodeReferenceCommands(regressionYmlText) {
+  const doc = YAML.parse(String(regressionYmlText || ''));
+  const steps = doc?.jobs?.['fnode-reference']?.steps;
+  if (!Array.isArray(steps)) return [];
+  const out = [];
+  for (const step of steps) {
+    const run = String(step?.run || '').trim();
+    if (run.startsWith('frun ')) {
+      out.push({ dir: String(step?.['working-directory'] || ''), cmd: run });
+    }
+  }
+  return out;
+}
+
+/**
+ * Extracts `bun test ...` and `node .github/scripts/...` commands from `.github/workflows/fbin.yml`.
+ */
+export function extractFbinLifecycleCommands(fbinYmlText) {
+  const doc = YAML.parse(String(fbinYmlText || ''));
+  const steps = doc?.jobs?.lifecycle?.steps;
+  if (!Array.isArray(steps)) return [];
+  const out = [];
+  for (const step of steps) {
+    const run = String(step?.run || '').trim();
+    if (run.startsWith('bun test ') || run.startsWith('node .github/scripts/')) {
+      out.push(run);
+    }
+  }
+  return out;
+}
+
+const SUITE_TO_CI_JOB = {
+  fast: 'unit',
+  'windows-ci': 'unit-call-bin-windows',
+  'rust-e2e': 'unit-rust',
+  conformance: 'conformance',
+  examples: 'fnode-reference',
+  matrix: 'runtime-matrix',
+  fbin: 'fbin',
+  'install-no-node': 'install-no-node',
+};
+
+const COMPARE_TO_CI_JOB = {
+  'compare-generated': 'generated',
+  'compare-generated-packages': 'generated-node',
+  'compare-generated-rust': 'compare-generated-rust',
+  'compare-generated-rust-flows': 'compare-generated-rust-flows',
+  'compare-rust-flow-ir': 'compare-rust-flow-ir',
+};
+
+/**
+ * Returns warnings for any suite or sub-check whose measured runtime exceeds
+ * `threshold` (default 70%) of its corresponding GitHub Actions job `timeout-minutes`.
+ */
+export function computeTimeoutWarnings(results, jobTimeouts = {}, threshold = 0.7) {
+  const warnings = [];
+  const pushIfOver = ({ os: osName, suite, target, jobId, ms }) => {
+    const limitMinutes = Number(jobTimeouts?.[jobId]);
+    if (!Number.isFinite(limitMinutes) || limitMinutes <= 0) return;
+    const limitMs = limitMinutes * 60_000;
+    const measured = Number(ms) || 0;
+    if (measured > threshold * limitMs) {
+      warnings.push({
+        os: osName,
+        suite,
+        target,
+        jobId,
+        ms: measured,
+        limitMs,
+        timeoutMinutes: limitMinutes,
+        pct: (measured / limitMs) * 100,
+      });
+    }
+  };
+
+  for (const res of results || []) {
+    for (const [suite, jobId] of Object.entries(SUITE_TO_CI_JOB)) {
+      const s = res?.suites?.[suite];
+      if (s && typeof s.ms === 'number') {
+        pushIfOver({ os: res.os, suite, target: suite, jobId, ms: s.ms });
+      }
+    }
+    for (const f of res?.fileTimes || []) {
+      if (f?.suite === 'play') {
+        pushIfOver({ os: res.os, suite: 'play', target: f.file, jobId: 'play', ms: f.ms });
+      } else if (f?.suite === 'compares') {
+        const jobId = COMPARE_TO_CI_JOB[f.file];
+        if (jobId) {
+          pushIfOver({ os: res.os, suite: 'compares', target: f.file, jobId, ms: f.ms });
+        }
+      }
+    }
+  }
+
+  warnings.sort((a, b) => b.pct - a.pct);
+  return warnings;
 }
 
 /**
@@ -182,6 +423,22 @@ export function formatOsSummaryLine(result) {
     const cmp = result.suites.compares;
     parts.push(`compares=${cmp.pass}/${cmp.pass + cmp.fail}${cmp.differ ? ` (${cmp.differ} differ)` : ''}`);
   }
+  if (result.suites?.play) {
+    const p = result.suites.play;
+    parts.push(`play=${p.pass}/${p.pass + p.fail}`);
+  }
+  if (result.suites?.examples) {
+    const ex = result.suites.examples;
+    parts.push(`examples=${ex.pass}/${ex.pass + ex.fail}`);
+  }
+  if (result.suites?.matrix) {
+    const mx = result.suites.matrix;
+    parts.push(`matrix=${mx.pass}/${mx.pass + mx.fail}`);
+  }
+  if (result.suites?.fbin) {
+    const fb = result.suites.fbin;
+    parts.push(`fbin=${fb.pass}/${fb.pass + fb.fail}`);
+  }
   if (result.suites?.['install-no-node']) {
     const nn = result.suites['install-no-node'];
     parts.push(`no-node=${nn.pass}/${nn.pass + nn.fail}`);
@@ -237,6 +494,10 @@ export function formatPrPreflightLine(results, { headSha = 'HEAD', baseSha = 'ma
       counts.push(`conf ${totP}/${totN}`);
     }
     if (r.suites?.compares) counts.push(`cmp ${r.suites.compares.pass}/${r.suites.compares.pass + r.suites.compares.fail}${r.suites.compares.differ ? ` (${r.suites.compares.differ} differ)` : ''}`);
+    if (r.suites?.play) counts.push(`play ${r.suites.play.pass}/${r.suites.play.pass + r.suites.play.fail}`);
+    if (r.suites?.examples) counts.push(`ex ${r.suites.examples.pass}/${r.suites.examples.pass + r.suites.examples.fail}`);
+    if (r.suites?.matrix) counts.push(`mx ${r.suites.matrix.pass}/${r.suites.matrix.pass + r.suites.matrix.fail}`);
+    if (r.suites?.fbin) counts.push(`fbin ${r.suites.fbin.pass}/${r.suites.fbin.pass + r.suites.fbin.fail}`);
     if (r.suites?.['install-no-node']) {
       const nn = r.suites['install-no-node'];
       counts.push(`no-node ${nn.pass}/${nn.pass + nn.fail}`);

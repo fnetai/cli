@@ -16,13 +16,16 @@ import {
   ALL_SUITES,
   DOCKER_LABEL,
   SHARED_CACHE_VOLUMES,
+  computeTimeoutWarnings,
   encodePowerShellCommand,
   extractPreflightJson,
   formatDuration,
   formatOsSummaryLine,
   formatPrPreflightLine,
   computeSlowestFiles,
+  needsTwoLanes,
   parsePreflightArgs,
+  parseWorkflowJobTimeouts,
   requiredDockerFreeSpaceMb,
   selectLeftoverPreflightVolumes,
 } from './lib.mjs';
@@ -63,7 +66,7 @@ function runSyncChecked(cmd, args, opts = {}) {
   return r.stdout;
 }
 
-function spawnAsync(cmd, args, { cwd, env = process.env, streamStderrPrefix = null, stdinFile = null, timeoutMs = 45 * 60 * 1000 } = {}) {
+function spawnAsync(cmd, args, { cwd, env = process.env, streamStderrPrefix = null, stdinFile = null, timeoutMs = 60 * 60 * 1000 } = {}) {
   return new Promise((resolve) => {
     const t0 = performance.now();
     const child = spawn(cmd, args, { cwd, env, stdio: [stdinFile ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
@@ -283,6 +286,11 @@ async function runMacOs(opts, stageDir) {
   runSyncChecked('git', ['add', '--pathspec-from-file', path.join(stageDir, 'tracked.list'), '--pathspec-file-nul'], { cwd: prDir });
   runSyncChecked(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: prDir });
   runSyncChecked(process.execPath, ['run', 'build'], { cwd: prDir });
+  const twoLanes = needsTwoLanes(opts.suites);
+  const prBunDir = path.join(stageDir, 'macos-pr-bun');
+  if (twoLanes) {
+    runSyncChecked('cp', ['-a', prDir, prBunDir]);
+  }
   if (opts.suites.includes('compares')) {
     fs.cpSync(path.join(stageDir, 'base'), baseDir, { recursive: true });
     runSyncChecked(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: baseDir });
@@ -294,6 +302,7 @@ async function runMacOs(opts, stageDir) {
     path.join(prDir, 'scripts', 'preflight', 'inner.mjs'),
     '--os', 'macos',
     '--repo-dir', prDir,
+    ...(twoLanes ? ['--bun-repo-dir', prBunDir] : []),
     '--suites', opts.suites.join(','),
   ];
   if (opts.suites.includes('compares')) args.push('--base-dir', baseDir);
@@ -513,6 +522,7 @@ async function runLinuxDocker(opts, stageDir, runId) {
     const suitesArg = innerSuites.join(',');
     const strictFlag = opts.strictCompares ? '--strict-compares' : '';
     const hasCompares = innerSuites.includes('compares');
+    const twoLanes = needsTwoLanes(innerSuites);
     const cargoVol = opts.keepCache ? SHARED_CACHE_VOLUMES[0] : `${SHARED_CACHE_VOLUMES[0]}-${runId}`;
     const bunVol = opts.keepCache ? SHARED_CACHE_VOLUMES[1] : `${SHARED_CACHE_VOLUMES[1]}-${runId}`;
 
@@ -532,10 +542,11 @@ async function runLinuxDocker(opts, stageDir, runId) {
       'git init -q && git add --pathspec-from-file=/src/tracked.list --pathspec-file-nul',
       'bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1',
       'bun run build >/dev/null 2>&1',
+      twoLanes ? 'cp -a /work/pr /work/pr-bun' : 'true',
       hasCompares
         ? 'mkdir -p /work/base && cp -a /src/base/. /work/base/ && (cd /work/base && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1)'
         : 'true',
-      `bun scripts/preflight/inner.mjs --os linux --repo-dir /work/pr ${hasCompares ? '--base-dir /work/base' : ''} --suites ${suitesArg} ${strictFlag}`,
+      `bun scripts/preflight/inner.mjs --os linux --repo-dir /work/pr ${twoLanes ? '--bun-repo-dir /work/pr-bun' : ''} ${hasCompares ? '--base-dir /work/base' : ''} --suites ${suitesArg} ${strictFlag}`,
     ].join(' && ');
 
     const dockerArgs = [
@@ -643,8 +654,10 @@ async function runWindowsVm(opts, stageDir, runId) {
   const psScript = `
 $ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'Stop'
-$env:PATH = "C:\\WINDOWS\\system32\\config\\systemprofile\\.bun\\bin;C:\\WINDOWS\\system32\\config\\systemprofile\\.cargo\\bin;C:\\Program Files\\Git\\cmd;C:\\Program Files\\Git\\bin;C:\\Program Files\\LLVM\\bin;C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\Llvm\\ARM64\\bin;$env:PATH"
+$env:PATH = "C:\\WINDOWS\\system32\\config\\systemprofile\\.bun\\bin;C:\\WINDOWS\\system32\\config\\systemprofile\\.cargo\\bin;C:\\Program Files\\nodejs;C:\\Program Files\\Git\\cmd;C:\\Program Files\\Git\\bin;C:\\Program Files\\LLVM\\bin;C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\Llvm\\ARM64\\bin;$env:PATH"
 $root = "C:\\preflight\\fnet"
+$env:RUSTUP_HOME = "C:\\WINDOWS\\system32\\config\\systemprofile\\.rustup"
+$env:CARGO_HOME = "C:\\WINDOWS\\system32\\config\\systemprofile\\.cargo"
 $env:BUN_INSTALL_CACHE_DIR = "$root\\bun-cache"
 $env:CARGO_TARGET_DIR = "$root\\cargo-target"
 $env:FNET_TEST_CARGO_TARGET_DIR = "$root\\cargo-target"
@@ -692,7 +705,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "bun install failed ($LASTEXITCODE)" }
     & $bun run build | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "bun run build failed ($LASTEXITCODE)" }
-    & $bun (Join-Path $prDir "scripts\\preflight\\inner.mjs") --os windows --repo-dir $prDir
+    & $bun (Join-Path $prDir "scripts\\preflight\\inner.mjs") --os windows --repo-dir $prDir --suites "${opts.suites.join(',')}"
     $exitCode = $LASTEXITCODE
   } finally {
     Pop-Location
@@ -802,19 +815,58 @@ async function main() {
     }
 
     // Launch all selected OSes in parallel (macOS + Linux Docker + Windows VM).
-    const tasks = opts.oses.map((osName) => {
-      if (osName === 'macos') return runMacOs(opts, stageDir);
-      if (osName === 'linux') return runLinuxDocker(opts, stageDir, runId);
-      if (osName === 'windows') return runWindowsVm(opts, stageDir, runId);
-      throw new Error(`Unsupported OS: ${osName}`);
-    });
+    let hostPeakLoad1m = os.loadavg()[0];
+    const hostLoadTimer = setInterval(() => {
+      const l = os.loadavg()[0];
+      if (l > hostPeakLoad1m) hostPeakLoad1m = l;
+    }, 5000);
+    if (typeof hostLoadTimer.unref === 'function') hostLoadTimer.unref();
 
-    const results = await Promise.all(tasks);
+    let results;
+    try {
+      const tasks = opts.oses.map((osName) => {
+        if (osName === 'macos') return runMacOs(opts, stageDir);
+        if (osName === 'linux') return runLinuxDocker(opts, stageDir, runId);
+        if (osName === 'windows') return runWindowsVm(opts, stageDir, runId);
+        throw new Error(`Unsupported OS: ${osName}`);
+      });
+      results = await Promise.all(tasks);
+    } finally {
+      clearInterval(hostLoadTimer);
+    }
+
+    const [hostEnd1m, hostEnd5m, hostEnd15m] = os.loadavg();
+    const hostLoad = {
+      peak1m: Number(hostPeakLoad1m.toFixed(2)),
+      end1m: Number(hostEnd1m.toFixed(2)),
+      end5m: Number(hostEnd5m.toFixed(2)),
+      end15m: Number(hostEnd15m.toFixed(2)),
+      cpus: os.cpus().length,
+    };
     const totalWallMs = Math.round(performance.now() - overallStart);
+
+    const regPath = path.join(REPO_ROOT, '.github', 'workflows', 'regression.yml');
+    const fbinPath = path.join(REPO_ROOT, '.github', 'workflows', 'fbin.yml');
+    const jobTimeouts = fs.existsSync(regPath)
+      ? parseWorkflowJobTimeouts(
+          fs.readFileSync(regPath, 'utf8'),
+          fs.existsSync(fbinPath) ? fs.readFileSync(fbinPath, 'utf8') : ''
+        )
+      : {};
+    const timeoutWarnings = computeTimeoutWarnings(results, jobTimeouts, 0.7);
 
     console.log('\n=== Preflight Summary ===');
     for (const res of results) {
       console.log(formatOsSummaryLine(res));
+    }
+
+    if (timeoutWarnings.length > 0) {
+      console.log('\n=== Timeout Warnings (>70% of CI limit) ===');
+      for (const w of timeoutWarnings) {
+        console.log(
+          `  WARN [${w.os.padEnd(7)}] ${w.target} (${w.jobId}): ${formatDuration(w.ms)} / ${w.timeoutMinutes}m (${w.pct.toFixed(1)}%)`
+        );
+      }
     }
 
     const slowest = computeSlowestFiles(results, 10);
@@ -841,11 +893,34 @@ async function main() {
 
     const prLine = formatPrPreflightLine(results, { headSha, baseSha });
     console.log(`\nTotal wall time: ${formatDuration(totalWallMs)}`);
+    console.log(`Host load (1m): peak ${hostLoad.peak1m.toFixed(2)}, end ${hostLoad.end1m.toFixed(2)} (${hostLoad.cpus} CPUs)`);
+    for (const res of results) {
+      if (res.load && typeof res.load.peak1m === 'number') {
+        console.log(
+          `  ${res.os} load (1m): peak ${res.load.peak1m.toFixed(2)}, end ${res.load.end1m.toFixed(2)} (${res.load.cpus} CPUs)`
+        );
+      }
+    }
     console.log('\nPaste into PR body:');
     console.log(prLine);
 
     if (opts.json) {
-      console.log('\n' + JSON.stringify({ ok: results.every((r) => r.ok), totalWallMs, prLine, results, slowest }, null, 2));
+      console.log(
+        '\n' +
+          JSON.stringify(
+            {
+              ok: results.every((r) => r.ok),
+              totalWallMs,
+              hostLoad,
+              timeoutWarnings,
+              prLine,
+              results,
+              slowest,
+            },
+            null,
+            2
+          )
+      );
     }
 
     exitCode = results.every((r) => r.ok) ? 0 : 1;
