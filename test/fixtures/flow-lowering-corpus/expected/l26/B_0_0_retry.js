@@ -108,6 +108,7 @@ export default function Block(context) {
               }
 
               // Wait before retry
+              await console.log(v.n);
               await new Promise((resolve) => setTimeout(resolve, currentDelay));
 
               // Calculate next delay based on backoff strategy

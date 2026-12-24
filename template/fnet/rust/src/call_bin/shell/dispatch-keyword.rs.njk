@@ -51,8 +51,9 @@ async fn dispatch_shell_keyword_object(
 
     if let Some(steps_val) = obj.get("steps") {
         let mut child_scope = child_scope_from_obj(scope, &obj)?;
-        let started = StepPrograms::default();
-        child_scope.ending = child_scope.ending.also_in(&started);
+        let group = GroupScope::new();
+        let grace = child_scope.ending.grace;
+        child_scope.ending = child_scope.ending.in_group(&group);
         let use_script = obj.get("useScript").and_then(|v| v.as_bool()).unwrap_or(false);
         let steps_vec = value_to_cmd_vec(steps_val);
         let retry_cfg = child_scope.retry.clone();
@@ -85,13 +86,14 @@ async fn dispatch_shell_keyword_object(
                 run_body().await
             }
         };
-        return with_shell_timeout(timeout_spec, &started, fut).await;
+        return with_shell_timeout(timeout_spec, &group, grace, fut).await;
     }
 
     if let Some(par_val) = obj.get("parallel") {
         let mut child_scope = child_scope_from_obj(scope, &obj)?;
-        let started = StepPrograms::default();
-        child_scope.ending = child_scope.ending.also_in(&started);
+        let group = GroupScope::new();
+        let grace = child_scope.ending.grace;
+        child_scope.ending = child_scope.ending.in_group(&group);
         let par_vec = value_to_cmd_vec(par_val);
         let retry_cfg = child_scope.retry.clone();
         let st_outer = Arc::clone(&state);
@@ -108,18 +110,20 @@ async fn dispatch_shell_keyword_object(
                 run_body().await
             }
         };
-        return with_shell_timeout(timeout_spec, &started, fut).await;
+        return with_shell_timeout(timeout_spec, &group, grace, fut).await;
     }
 
     if let Some(fork_val) = obj.get("fork") {
+        if timeout_spec.is_some() {
+            eprintln!(
+                "[{}] warning: timeout: on fork: has no effect because fork: does not wait",
+                state.step_label
+            );
+        }
         let child_scope = child_scope_from_obj(scope, &obj)?;
         let fork_vec = value_to_cmd_vec(fork_val);
-        let st_outer = Arc::clone(&state);
-        let fut = async move {
-            handle_shell_fork(st_outer, fork_vec, child_scope);
-            Ok(())
-        };
-        return with_shell_timeout(timeout_spec, &StepPrograms::default(), fut).await;
+        handle_shell_fork(Arc::clone(&state), fork_vec, child_scope);
+        return Ok(());
     }
 
     if let Some(raw_cmd) = obj.get("command").and_then(|v| v.as_str()) {
@@ -127,22 +131,29 @@ async fn dispatch_shell_keyword_object(
         if let Some(ev) = obj.get("env") {
             child_scope.env = merge_shell_env_overlay(&scope.env, ev)?;
         }
-        let cmd_timeout_ms = obj.get("timeout").and_then(parse_duration_ms).or(scope.timeout_ms);
-        child_scope.timeout_ms = cmd_timeout_ms;
+        let cmd_timeout_spec = obj.get("timeout").and_then(parse_shell_timeout_secs);
+        let group = GroupScope::new();
+        let grace = child_scope.ending.grace;
+        child_scope.ending = child_scope.ending.in_group(&group);
+        child_scope.timeout_ms = None;
         let (inline_cap, inline_retry, actual) = parse_shell_command_str(&state.step_label, raw_cmd)?;
         let eff_cap = child_scope.capture_name.clone().or(inline_cap);
         let eff_retry = inline_retry
             .map(ShellRetryConfig::default_with_attempts)
             .or_else(|| child_scope.retry.clone());
-        return execute_shell_string_with_options(
-            &state,
-            &actual,
-            &child_scope,
-            eff_cap,
-            eff_retry,
-            scope_items,
-        )
-        .await;
+        let st_outer = Arc::clone(&state);
+        let fut = async move {
+            execute_shell_string_with_options(
+                &st_outer,
+                &actual,
+                &child_scope,
+                eff_cap,
+                eff_retry,
+                scope_items,
+            )
+            .await
+        };
+        return with_shell_timeout(cmd_timeout_spec, &group, grace, fut).await;
     }
 
     Err(ShellRunErr::from(unsupported_shell_error(

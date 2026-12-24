@@ -6,10 +6,10 @@ tags:
   - concept
 
 summary: |
-  `.workspace/` is where the generated side of a project lives and where every tool runs:
-  dependencies are installed there, the build runs there, `fnode cli` starts the program
-  there, and the published package is taken from there. Keeping all of it in one generated
-  folder leaves the project root with nothing but what the author decided.
+  `.workspace/` is the project itself in full — its Core and its Layers, where every tool runs.
+  Each `.workspace/<name>/` is one complete project, and the source folder beside it holds only
+  what it is made from. Dependencies live in the workspace, the build runs there, `fnode cli`
+  starts the program there, and the published package is taken from there.
 
 queries:
   # Questions
@@ -42,24 +42,28 @@ queries:
 
 # What is the `.workspace` folder for?
 
-It has two jobs: it holds everything the CLI generates, and it is the place where every tool
-of the project runs.
+`.workspace/` holds the project itself in full — its **Core** and its **Layers**, where every
+tool runs. Each `.workspace/<name>/` is one such complete project, and the source folder is
+what it is made from.
 
 ## Every tool runs there
 
-| You type, in the project root | What happens, inside `.workspace/` |
+| You type, in the project root | What happens, inside `.workspace/<name>/` |
 | --- | --- |
 | `fnode build` | the files are written, the dependencies installed, the bundler run |
+| `fnode build --update` | renews chosen package versions (Bun `.cache/` ranges or Rust `cargo update`) |
 | `fnode cli`, `fnode cli:dev` | the `cli` or `cli:dev` script of the generated `package.json` |
-| `fnode bun pm ls`, `fnode bun test ../tests` | Bun, with `.workspace/` as its folder |
-| `fnode cli:compile` | the binary is written to `.workspace/.bin/` |
+| `fnode bun pm ls`, `fnode bun test ../../tests` | Bun, with `.workspace/<name>/` as its folder |
+| `fnode cli:compile` | the binary is written to `.workspace/<name>/.bin/` |
 | `fnode deploy` | a build, then the package is published from this folder |
 
 `fnet` does the same for a flow project. You stay in the project root; the CLI goes into the
-workspace for you.
+active workspace (`.workspace/bun/` or `.workspace/rust/`, or your `--fworkspace <name>`) for
+you.
 
-The running program has `.workspace/` as its working directory. A relative path in your code
-starts there, so a file beside `fnode.yml` is `../file`.
+The running program has `.workspace/<name>/` as its working directory (two levels below the
+project root). A relative path in your code starts there, so a file beside `fnode.yml` is
+`../../file`.
 
 ## Why it is a folder of its own
 
@@ -67,8 +71,8 @@ starts there, so a file beside `fnode.yml` is `../file`.
   publish targets. A person or an agent reads the whole project in one look, because the
   package around it is somewhere else.
 - **The generated side can change while your files stay the same.** Another tag, another
-  feature in the project file or a newer CLI gives a different `.workspace/` from the same
-  files.
+  workspace name, another feature in the project file, or a newer CLI gives a different
+  `.workspace/<name>/` from the same files.
 - **Nothing in it is an original.** What has to last is written to your files, not here:
   `fnode deploy` writes the new version number to the targets of the project, not to the generated
   `package.json`. That is why the folder can be thrown away at any time.
@@ -76,6 +80,8 @@ starts there, so a file beside `fnode.yml` is `../file`.
 ## Related
 
 - What is in it: `what-is-the-workspace-folder.md`
+- `keep-several-workspaces-in-one-project.md`
 - `is-it-safe-to-delete-the-workspace-folder.md`
+- `how-do-i-run-the-tests-of-my-project.md`
 - `what-is-core-and-what-are-layers.md`
 - `run-npm-node-or-bun-inside-a-project.md`

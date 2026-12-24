@@ -108,6 +108,11 @@ fn child_scope_from_obj(
     obj: &Map<String, Value>,
 ) -> Result<ShellExecScope, ShellRunErr> {
     let mut next = base.clone();
+    if let Some(Value::Object(ctx_map)) = obj.get("context") {
+        for (k, v) in ctx_map {
+            next.loop_ctx.insert(k.clone(), v.clone());
+        }
+    }
     if let Some(oe) = obj.get("onError").and_then(|v| v.as_str()) {
         next.on_error = oe.to_string();
     }
@@ -230,17 +235,7 @@ fn process_shell_commands(
             .await;
 
             if let Err(err) = step_res {
-                if err.is_cancelled() || program().is_leaving() {
-                    return Err(err);
-                }
-                if err.err.name.as_deref() == Some("InputError") {
-                    return Err(err);
-                }
-                state.record_error(err.to_error_entry(&scope.on_error));
-                if scope.on_error == "throw" {
-                    return Err(err);
-                } else if scope.on_error == "stop" {
-                    set_shell_exit_code_if_unset(err.code_i32().unwrap_or(1));
+                if handle_shell_error(&state, err, &scope.on_error)? {
                     break;
                 }
             }

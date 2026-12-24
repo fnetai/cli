@@ -7,7 +7,7 @@ tags:
 
 summary: |
   `fnode cli:compile` compiles the built command line program of a project into one
-  standalone executable, `.workspace/.bin/<name>`. It runs without the project folder around
+  standalone executable, `.workspace/<name>/.bin/<name>`. It runs without the project folder around
   it.
 
 queries:
@@ -21,7 +21,7 @@ queries:
   - "fnode cli:compile"
   - "fnode compile"
   - "Standalone executable"
-  - ".workspace/.bin"
+  - ".workspace/<name>/.bin"
   - "fnode cli:install"
 
   # Imperative/task forms
@@ -44,11 +44,11 @@ fnode cli:compile
 This runs `fbin compile` on the built command line program and writes one executable:
 
 ```text
-.workspace/.bin/hello
+.workspace/bun/.bin/hello
 ```
 
 ```bash
-./.workspace/.bin/hello --name Ada
+./.workspace/bun/.bin/hello --name Ada
 ```
 
 ```text
@@ -68,23 +68,28 @@ compiles does, unless it was compiled with `--no-autoload-dotenv`. Another syste
 `fnode cli:install` then hands the binary to `fbin install`, which puts it in `~/.fnet/bin`
 so that it can be run by name. `fnode install` does both in one step.
 
-## Why is the binary about 140 MB, and how do I make it smaller?
+## Binary size and trimming (`--trim`, on by default)
 
-It carries the Bun runtime: since Bun 1.5.0 that is about 140 MB in every compiled program,
-whatever the program's own size. Say `features.cli.trim: true` in the project file and
-`fnode cli:compile` (or `fnet cli:compile`) compiles with Bun's `--trim`: the Bun and Node.js
-APIs the program never calls are left out, and a flow CLI goes from 140 MB to about 72 MB.
+A compiled Bun binary carries the Bun runtime: since Bun 1.5.0 that is about 140 MB whatever
+the program's own size. Compiled Bun binaries are **trimmed by default** across `fbin compile`,
+`fnode cli:compile` / `fnet cli:compile`, `fnode install` / `fnet install`, and the generated
+`bun run cli:compile` script: unused Bun and Node.js APIs are left out, so a Flownet CLI drops
+from 140 MB to about 69–72 MB. (`cli:compile:dev` stays untrimmed unless `features.cli.trim` is
+set explicitly.)
 
 ```yaml
 features:
   cli:
-    trim: true          # or: trim: { locales: [en] }
+    trim: false                 # turn trim off (or pass: fbin compile --no-trim)
+    # trim: { locales: [en] }   # keep only these locales (wins over the default)
 ```
 
-`fbin compile --trim` does the same for any program. Bun calls `--trim` experimental: a call to
-an API that was left out throws `ERR_FEATURE_REMOVED`, so run the trimmed binary before
-shipping it. `eval` and `new Function` stay, so input validation (Ajv) keeps working. The
-`.fbin.json` beside it says `trim`. Details: `reference/fbin.md`, `--trim`.
+- **No build-time warning is printed.** If a trimmed binary calls an API that was left out, it
+  fails with `ERR_FEATURE_REMOVED` and prints:
+  `This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).`
+- `eval` and `new Function` stay, so input validation (Ajv) keeps working.
+- Under `--trim`, Bun does not autoload `bunfig.toml` unless `--autoload-bunfig` is passed.
+- The `.fbin.json` beside the binary records `trim`. Details: `reference/fbin.md`, `--trim`.
 
 ## Related
 

@@ -1,15 +1,17 @@
 import fs from 'node:fs';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import yaml from 'yaml';
-import fnetListFiles from '@fnet/list-files';
+import { prepareWorkspace, workspaceUmbrellaOf } from '../../../utils/workspace.js';
 
 import chalk from '../../../utils/color.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
+import { evaluateCapability } from '../../common/capabilities.js';
+import { checkRustSecretReads } from '../../common/secrets.js';
+import { checkToolSchemas } from '../../common/tool-schemas.js';
+import { removeLegacyFlowBpmn } from '../../bpmn/index.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
@@ -126,53 +128,83 @@ function selectReferencedRustSrcModules(allModules, srcCalls) {
 }
 
 /**
- * Copy all user Rust source modules under `src/` into `.workspace/src/user_src/` and generate
- * `mod.rs` declarations for root and subdirectories without explicit `mod.rs`.
+ * Generate `src/user_src/.../mod.rs` pointing directly to user Rust source files under `src/` via
+ * `#[path = "..."]` instead of copying them into the workspace. This preserves Rust diagnostics
+ * naming the user's own files and resolves `include_str!`/`include_bytes!` relative to `src/`.
+ *
+ * For explicit `src/<dir>/mod.rs` directory modules, emits `#[path]` on the directory module in
+ * its parent `mod.rs` so Rust resolves sibling submodules natively relative to `src/<dir>/`.
  */
 function writeRustUserSrc(projectSrcDir, workspaceDir, srcModules) {
   if (!srcModules || srcModules.size === 0) return;
   const destRoot = path.join(workspaceDir, 'src', 'user_src');
   fs.mkdirSync(destRoot, { recursive: true });
 
-  // Build directory tree of modules to emit `mod.rs`
-  const dirChildren = new Map(); // relDir ('' for root) -> Set<childIdent>
+  const posix = (p) => p.split(path.sep).join('/');
   const explicitModDirs = new Set();
-
-  for (const modInfo of srcModules.values()) {
-    const destRelParts = modInfo.relParts.map((p) => toRustIdent(p, 'm_'));
-    const destFileName = modInfo.stem === 'mod' ? 'mod.rs' : `${toRustIdent(modInfo.stem, 'm_')}.rs`;
-    const destDir = path.join(destRoot, ...destRelParts);
-    fs.mkdirSync(destDir, { recursive: true });
-    fs.writeFileSync(path.join(destDir, destFileName), modInfo.source, 'utf8');
-
-    if (modInfo.stem === 'mod') {
-      explicitModDirs.add(destRelParts.join('/'));
-    } else {
-      const parentKey = destRelParts.join('/');
-      if (!dirChildren.has(parentKey)) dirChildren.set(parentKey, new Set());
-      dirChildren.get(parentKey).add(toRustIdent(modInfo.stem, 'm_'));
+  const dirChildren = new Map(); // relDir ('' for root) -> Map<ident, { kind: 'dir'|'path', absPath? }>
+  const addChild = (parentKey, ident, entry) => {
+    if (!dirChildren.has(parentKey)) dirChildren.set(parentKey, new Map());
+    dirChildren.get(parentKey).set(ident, entry);
+  };
+  const hasExplicitAncestor = (parts, inclusive = true) => {
+    const limit = inclusive ? parts.length : parts.length - 1;
+    for (let i = 1; i <= limit; i++) {
+      if (explicitModDirs.has(parts.slice(0, i).join('/'))) return true;
     }
+    return false;
+  };
 
-    // Register every ancestor directory as a child module of its parent
+  // Pass 1: discover explicit `mod.rs` directories so children inside them stay owned by `mod.rs`
+  for (const modInfo of srcModules.values()) {
+    if (modInfo.stem !== 'mod') continue;
+    const destRelParts = modInfo.relParts.map((p) => toRustIdent(p, 'm_'));
+    explicitModDirs.add(destRelParts.join('/'));
+  }
+
+  // Pass 2: register explicit `mod.rs` entries on their parent directory
+  for (const modInfo of srcModules.values()) {
+    if (modInfo.stem !== 'mod') continue;
+    const destRelParts = modInfo.relParts.map((p) => toRustIdent(p, 'm_'));
+    if (hasExplicitAncestor(destRelParts, false)) continue;
+    const parentKey = destRelParts.slice(0, -1).join('/');
+    const dirIdent = destRelParts[destRelParts.length - 1];
+    addChild(parentKey, dirIdent, { kind: 'path', absPath: modInfo.absPath });
+    for (let i = 0; i < destRelParts.length - 1; i++) {
+      addChild(destRelParts.slice(0, i).join('/'), destRelParts[i], { kind: 'dir' });
+    }
+  }
+
+  // Pass 3: register standalone `.rs` files not owned by an explicit `mod.rs` directory
+  for (const modInfo of srcModules.values()) {
+    if (modInfo.stem === 'mod') continue;
+    const destRelParts = modInfo.relParts.map((p) => toRustIdent(p, 'm_'));
+    if (hasExplicitAncestor(destRelParts, true)) continue;
+    const parentKey = destRelParts.join('/');
+    const ident = toRustIdent(modInfo.stem, 'm_');
+    addChild(parentKey, ident, { kind: 'path', absPath: modInfo.absPath });
     for (let i = 0; i < destRelParts.length; i++) {
-      const parentKey = destRelParts.slice(0, i).join('/');
-      const childIdent = destRelParts[i];
-      if (!dirChildren.has(parentKey)) dirChildren.set(parentKey, new Set());
-      dirChildren.get(parentKey).add(childIdent);
+      addChild(destRelParts.slice(0, i).join('/'), destRelParts[i], { kind: 'dir' });
     }
   }
 
   for (const [relDir, children] of dirChildren.entries()) {
-    if (explicitModDirs.has(relDir)) continue;
+    if (relDir && hasExplicitAncestor(relDir.split('/'), true)) continue;
     const modRsDir = relDir ? path.join(destRoot, ...relDir.split('/')) : destRoot;
     fs.mkdirSync(modRsDir, { recursive: true });
     const lines = [
       '#![allow(dead_code, unused_imports)]',
       '// Generated by Flownet CLI (Rust user src modules). Do not edit inside .workspace/.',
       '',
-      ...Array.from(children).sort().map((ident) => `pub mod ${ident};`),
-      '',
     ];
+    for (const [ident, entry] of Array.from(children.entries()).sort(([a], [b]) => a.localeCompare(b))) {
+      if (entry.kind === 'path') {
+        const relPath = posix(path.relative(modRsDir, entry.absPath));
+        lines.push(`#[path = ${JSON.stringify(relPath)}]`);
+      }
+      lines.push(`pub mod ${ident};`);
+    }
+    lines.push('');
     fs.writeFileSync(path.join(modRsDir, 'mod.rs'), lines.join('\n'), 'utf8');
   }
 }
@@ -228,7 +260,7 @@ function checkRustSrcConflict({ name, projectSrcDir }) {
  * Rust-specific flow builder (`fnet` with `features.runtime.type: rust`, #253 Phase 8b).
  *
  * Consumes `FlowProgramIR` produced by the shared runtime-independent `FlowFrontend`,
- * generates idiomatic async Rust modules under `.workspace/src/flows/`, and reuses the
+ * generates idiomatic async Rust modules under `.workspace/<name>/src/flows/`, and reuses the
  * Rust node Cargo/lib.rs/cli.rs templates (`template/fnode/rust/`) via `flow_core.rs`.
  */
 class RustFlowBuilder {
@@ -265,6 +297,7 @@ class RustFlowBuilder {
       context: {
         ...this.#context,
         templateDir: this.#nodeTemplateDir,
+        templateDirs: [this.#nodeTemplateDir],
       },
     };
 
@@ -289,6 +322,10 @@ class RustFlowBuilder {
 
     await this.setProgress({ message: 'Initialization started.' });
 
+    if (this.#deployMode) {
+      evaluateCapability('fnet-deploy', { runtime: 'rust', kind: 'flow' });
+    }
+
     const compiled = await this.#frontend.compile({
       apiContext: this.#apiContext,
       buildMode: this.#buildMode,
@@ -297,7 +334,12 @@ class RustFlowBuilder {
     });
     this.#atom = compiled.atom;
     this.#apiContext.atom = this.#atom;
-    resolveProjectPaths(this.#atom.doc, { projectRoot: this.#context.project.projectDir, workspaceDir: this.#context.projectDir, kind: 'fnet' });
+    resolveProjectPaths(this.#atom.doc, {
+      projectRoot: this.#context.project.projectDir,
+      workspaceDir: this.#context.projectDir,
+      legacyWorkspaceDir: workspaceUmbrellaOf(this.#context.project.projectDir),
+      kind: 'fnet',
+    });
 
     await this.#frontend.resolve();
     this.#ir = this.#frontend.buildIR({ runtime: 'rust' });
@@ -345,6 +387,22 @@ class RustFlowBuilder {
     this.#atom.coreFilePath = null;
 
     await initFeaturesRust(this.#apiContext);
+    for (const flow of this.#frontend.root?.childs || []) {
+      if (flow?.definition?.features?.back === true) {
+        evaluateCapability('feature-back', { runtime: 'rust', kind: 'flow' });
+      }
+    }
+    if (this.#apiContext.hasPlayLists && !this.#apiContext.explicitPlay && this.#atom.doc.features.play !== false && this.#atom.doc.features.play?.enabled !== false) {
+      console.warn("Note: $play lists are ignored on the Rust runtime; run 'fnet play' on the Bun runtime.");
+    }
+    checkToolSchemas({ features: this.#atom.doc.features, runtime: 'rust' });
+    for (const modInfo of this.#referencedSrcModules.values()) {
+      checkRustSecretReads({
+        source: modInfo.source,
+        filePath: modInfo.relFile,
+        names: this.#atom.doc.features?.secret_names,
+      });
+    }
     this.#atom.doc.features.rust.isFlow = true;
     if (this.#flowReqs.needsProcess) {
       this.#atom.doc.features.rust.flowNeedsProcess = true;
@@ -357,8 +415,7 @@ class RustFlowBuilder {
     }
     if (this.#flowReqs.needsHttp) {
       this.#atom.doc.features.rust.flowNeedsHttp = true;
-      const pkgJsonPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../package.json');
-      const cliVersion = JSON.parse(readFileSync(pkgJsonPath, 'utf8')).version || '0.0.0';
+      const cliVersion = process.env.FNET_CLI_VERSION || '0.0.0';
       this.#atom.doc.features.rust.flowHttpUserAgentLiteral = toRustStringLiteral(`flownet/${cliVersion} (rust)`);
     }
     if (this.#flowReqs.needsSignals) {
@@ -374,20 +431,16 @@ class RustFlowBuilder {
     await this.setProgress({ message: 'Initializing Rust flow workspace directory.' });
 
     const projectDir = this.#context.projectDir;
-    fs.mkdirSync(projectDir, { recursive: true });
-
-    const assets = fnetListFiles({
-      dir: projectDir,
-      ignore: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
-      absolute: true,
+    prepareWorkspace(projectDir, {
+      keep: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
+      marker: {
+        name: this.#context.workspaceName,
+        kind: 'fnet',
+        runtime: 'rust',
+        projectRoot: this.#context.project.projectDir,
+      },
+      mkdir: [path.join('src', 'bin'), path.join('src', 'flows'), '.dev'],
     });
-    for (const asset of assets) {
-      fs.rmSync(asset, { recursive: true, force: true });
-    }
-
-    fs.mkdirSync(path.join(projectDir, 'src', 'bin'), { recursive: true });
-    fs.mkdirSync(path.join(projectDir, 'src', 'flows'), { recursive: true });
-    fs.mkdirSync(path.join(projectDir, '.dev'), { recursive: true });
   }
 
   #initNunjucks() {
@@ -425,6 +478,8 @@ class RustFlowBuilder {
     } else if (!fs.existsSync(bpmnDir)) {
       bpmnDir = this.#context.projectDir;
     }
+
+    removeLegacyFlowBpmn(bpmnDir, path.resolve(baseDir, 'fnet'));
 
     const bpmnFile = path.resolve(bpmnDir, 'flows.bpmn');
     fs.writeFileSync(bpmnFile, network.diagramXML, 'utf8');
@@ -472,6 +527,7 @@ class RustFlowBuilder {
         context: {
           ...this.#apiContext.context,
           templateDir: this.#flowTemplateDir,
+          templateDirs: [this.#flowTemplateDir],
         },
       });
 

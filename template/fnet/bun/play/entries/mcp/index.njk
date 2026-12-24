@@ -6,8 +6,6 @@ if (play.entry === 'mcp') {
     console.error('This list plays the MCP server of the project, and the project has no command line program (features: cli).');
     process.exit(2);
   }
-  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
-
   // How long a call may take: timeout: on the list or on the step, in seconds (10).
   const listTimeout = Number(play.timeout) > 0 ? Number(play.timeout) : 10;
 

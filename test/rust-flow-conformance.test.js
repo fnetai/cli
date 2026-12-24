@@ -48,7 +48,7 @@ function buildRustTwin(name, flowsYaml, extraFeatures = '', { profile = 'debug',
   const cargoArgs = ['build', '--message-format=json', '--bin', name];
   if (profile === 'release') cargoArgs.push('--release');
   const cargo = spawnSync('cargo', cargoArgs, {
-    cwd: path.join(dir, '.workspace'),
+    cwd: path.join(dir, '.workspace', 'rust'),
     encoding: 'utf8',
     env,
   });
@@ -86,7 +86,7 @@ function buildBunTwin(name, flowsYaml, extraFeatures = '') {
   if (build.status !== 0) {
     throw new Error(`bun fnet build failed (${name}):\n${build.stdout}\n${build.stderr}`);
   }
-  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+  return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
 }
 
 function runTwin(rt, built, args = [], input = undefined) {
@@ -982,7 +982,7 @@ fact:
       });
       expect(gen.status).toBe(0);
       const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', 'fnet-reference'], {
-        cwd: path.join(refWork, '.workspace'),
+        cwd: path.join(refWork, '.workspace', 'rust'),
         encoding: 'utf8',
         env,
       });

@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import nunjucks from "nunjucks";
-import { renderTemplate } from '../../common/render-template.js';
+import { renderFromOverlay } from '../../common/render-template.js';
 
 export default async function createTsConfig({ atom, setProgress, context, packageDependencies }) {
     await setProgress({ message: "Creating tsconfig.json." });
@@ -12,13 +11,12 @@ export default async function createTsConfig({ atom, setProgress, context, packa
             packageDependencies
     }
 
-    const templateDir = context.templateDir;
-    const template = nunjucks.compile(
-        fs.readFileSync(path.resolve(templateDir, `tsconfig.json.njk`), "utf8"),
-        nunjucks.configure(templateDir)
-    );
-
-    const templateRender = await renderTemplate(template, templateContext, "tsconfig.json.njk");
+    const templateRender = await renderFromOverlay({
+        dirs: context.templateDirs,
+        file: `tsconfig.json.njk`,
+        context: templateContext,
+        name: "tsconfig.json.njk",
+    });
 
     const projectDir = context.projectDir;
     const filePath = path.resolve(projectDir, `tsconfig.json`);

@@ -4,8 +4,8 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import fnetRender from '@fnet/render-templates-dir';
-import fnetShellJs from '@fnet/shelljs';
+import { renderTemplatesDir } from '../builder/common/render-template.js';
+import { runProcess, runSelf } from '../utils/run-process.js';
 import which from '../builder/common/which.js';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 
@@ -54,7 +54,7 @@ const command = {
         platform: os.platform(),
       };
 
-      await fnetRender({
+      await renderTemplatesDir({
         dir: templateDir,
         outDir,
         context,
@@ -62,12 +62,12 @@ const command = {
       });
 
       if (argv.build) {
-        let shellResult = await fnetShellJs(`fnode build`, { cwd: outDir });
+        const shellResult = await runSelf(['build'], { cwd: outDir, stdio: 'stream' });
         if (shellResult.code !== 0) throw new Error('Failed to build project.');
       }
 
       if (argv.git && which('git')) {
-        let shellResult = await fnetShellJs(`git init --initial-branch=main`, { cwd: outDir });
+        const shellResult = await runProcess('git', ['init', '--initial-branch=main'], { cwd: outDir, stdio: 'stream' });
         if (shellResult.code !== 0) throw new Error('Failed to initialize git.');
       }
 

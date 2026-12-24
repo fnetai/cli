@@ -3,12 +3,11 @@ name: Release Please
 # Maintains the rolling Release PR from Conventional Commit squash titles on `main`
 # (bumping package.json, CHANGELOG.md, and the two `.justai` version lines via extra-files).
 # Uses GITHUB_TOKEN for release-please-action@v5 (no App token):
-# - Creates or refreshes the Release PR only on `workflow_dispatch` and a weekly `schedule`
-#   (`0 8 * * 1`, Monday 08:00 UTC) on `refs/heads/main`, so normal merges do not spam
-#   outdated `action_required` PR CI runs. That leaves one approval per release, handled by
-#   `approve-release-pr-ci.mjs` using the optional least-privilege repo secret
-#   `RELEASE_CI_APPROVE_TOKEN` (fine-grained PAT with `Actions: write` only) or its manual
-#   one-line `gh api` notice.
+# - Creates or refreshes the Release PR only on `workflow_dispatch` on `refs/heads/main`,
+#   so normal merges do not spam outdated `action_required` PR CI runs. That leaves one
+#   approval per release, handled by `approve-release-pr-ci.mjs` using the optional
+#   least-privilege repo secret `RELEASE_CI_APPROVE_TOKEN` (fine-grained PAT with
+#   `Actions: write` only) or its manual one-line `gh api` notice.
 # - On `push` to `main`, runs only when `.release-please-manifest.json` changes and passes
 #   `skip-github-pull-request: true`, so only a merged Release PR triggers tagging + draft
 #   GitHub Release creation (without relying on the commit title) and invokes
@@ -22,9 +21,6 @@ on:
     branches: [main]
     paths:
       - '.release-please-manifest.json'
-  schedule:
-    # Weekly refresh before the release train (Monday 08:00 UTC).
-    - cron: '0 8 * * 1'
   workflow_dispatch:
 
 permissions:

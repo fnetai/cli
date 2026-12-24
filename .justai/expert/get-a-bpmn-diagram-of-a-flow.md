@@ -54,7 +54,7 @@ builds the project and writes `flows.bpmn`, a BPMN 2.0 diagram of all the flows 
 project. The build prints where it went:
 
 ```text
-BPMN diagram written to .workspace/flows.bpmn
+BPMN diagram written to .workspace/<name>/flows.bpmn
 ```
 
 Open it with any BPMN viewer.
@@ -65,7 +65,7 @@ Open it with any BPMN viewer.
 | --- | --- |
 | `features.bpmn.dir` in `fnet.yml` | that folder; it is created when missing |
 | an `fnet/` folder | `fnet/flows.bpmn` |
-| neither | `.workspace/flows.bpmn` |
+| neither | `.workspace/<name>/flows.bpmn` |
 
 ```yaml
 # fnet.yml
@@ -75,8 +75,8 @@ features:
     per_flow: true       # also one file per flow: docs/diagrams/bpmn/<flow>.bpmn
 ```
 
-`.workspace/` is the generated folder: every build clears it, and a plain `fnet build` does
-not write the diagram. So `.workspace/flows.bpmn` is there after `fnet build --bpmn` and gone
+`.workspace/<name>/` is the generated folder: every build clears it, and a plain `fnet build` does
+not write the diagram. So `.workspace/<name>/flows.bpmn` is there after `fnet build --bpmn` and gone
 after the next plain build. To keep the diagram with your files, set `features.bpmn.dir`.
 
 `features.bpmn` is a map. `bpmn: true` and `bpmn: false` are read too and change nothing

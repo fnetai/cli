@@ -1425,5 +1425,619 @@ export function createCases() {
       projectKind: 'unit-identity',
       action: 'normal',
     },
+
+    // =====================================================================
+    // Design I (fnetai/cli#531) proof cases — G2, G4, G6, G8, G9, mixed versions, --trim
+    // Written alongside implementation; run once after maintainer review.
+    // =====================================================================
+    {
+      id: 'root-bare-spawn-normal-exit',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-bare-exit-unref',
+      action: 'normal',
+      timeoutMs: 10000,
+      check: (ctx) => defaultCheck('root-bare-spawn-normal-exit', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6000 }),
+    },
+    {
+      id: 'root-bare-spawn-process-exit',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-bare-exit-process-exit',
+      action: 'normal',
+      timeoutMs: 10000,
+      check: (ctx) => defaultCheck('root-bare-spawn-process-exit', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6000 }),
+    },
+    {
+      id: 'root-own-sigterm-handler-preserved',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-own-sigterm',
+      action: 'sigterm',
+      signalAfterReadyMs: 120,
+      timeoutMs: 10000,
+      check(ctx) {
+        const base = defaultCheck(this.id, { ...ctx, expectExitCodes: [42], maxElapsedMs: 5000 });
+        if (!ctx.logText.includes('OWN_SIGTERM_42')) {
+          return { ok: false, leaked: base.leaked, detail: `missing OWN_SIGTERM_42 | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'fnode-sync-rust-cpu-loop-ctrlc',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-cpu-loop',
+      action: 'sigint',
+      signalAfterReadyMs: 150,
+      timeoutMs: 8000,
+      check: (ctx) => defaultCheck('fnode-sync-rust-cpu-loop-ctrlc', { ...ctx, expectExitCodes: [130], maxElapsedMs: 4000 }),
+    },
+    {
+      id: 'shell-timeout-top-level-seconds',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          timeout: 0.5
+          onError: stop
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} totop ${marker} ${path.join(hbDir, `${marker}.totop.alive`)} sleep ${logFile} ${readyFile} 25000`)}
+        result: res
+    - after:
+        shell:
+          commands:
+            - ${y(`echo DONE_STEP_RAN >> ${logFile}`)}
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('shell-timeout-top-level-seconds', { ...ctx, expectExitCodes: [124], maxElapsedMs: 6500 });
+        if (ctx.report.elapsedMs < 400) {
+          return { ok: false, leaked: base.leaked, detail: `exited too fast (${ctx.report.elapsedMs}ms < 400ms) — timeout may not have fired | ${base.detail}` };
+        }
+        if (!ctx.logText.includes('DONE_STEP_RAN')) {
+          return { ok: false, leaked: base.leaked, detail: `following flow step did not run after onError: stop top-level timeout | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'shell-timeout-top-level-continue',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          timeout: 0.5
+          onError: continue
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} totopcont ${marker} ${path.join(hbDir, `${marker}.totopcont.alive`)} sleep ${logFile} ${readyFile} 25000`)}
+        result: res
+    - after:
+        shell:
+          commands:
+            - ${y(`echo DONE_STEP_RAN >> ${logFile}`)}
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('shell-timeout-top-level-continue', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6500 });
+        if (ctx.report.elapsedMs < 400) {
+          return { ok: false, leaked: base.leaked, detail: `exited too fast (${ctx.report.elapsedMs}ms < 400ms) — timeout may not have fired | ${base.detail}` };
+        }
+        if (!ctx.logText.includes('DONE_STEP_RAN')) {
+          return { ok: false, leaked: base.leaked, detail: `following flow step did not run after onError: continue top-level timeout | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'shell-timeout-top-level-throw',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          timeout: 0.5
+          onError: throw
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} totopthrow ${marker} ${path.join(hbDir, `${marker}.totopthrow.alive`)} sleep ${logFile} ${readyFile} 25000`)}
+        result: res
+    - after:
+        shell:
+          commands:
+            - ${y(`echo DONE_STEP_RAN >> ${logFile}`)}
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('shell-timeout-top-level-throw', { ...ctx, expectExitCodes: [1], maxElapsedMs: 6500 });
+        if (ctx.report.elapsedMs < 400) {
+          return { ok: false, leaked: base.leaked, detail: `exited too fast (${ctx.report.elapsedMs}ms < 400ms) — timeout may not have fired | ${base.detail}` };
+        }
+        if (ctx.logText.includes('DONE_STEP_RAN')) {
+          return { ok: false, leaked: base.leaked, detail: `following flow step ran after onError: throw top-level timeout | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'shell-timeout-one-grace-bound',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 15000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          onError: continue
+          commands:
+            - timeout: 0.4
+              steps:
+                - ${y(`${bunExe()} ${helpers.worker} og1 ${marker} ${path.join(hbDir, `${marker}.og1.alive`)} ignore-sigterm ${logFile} ${readyFile} 25000 & true`)}
+                - ${y(`${bunExe()} ${helpers.worker} og2 ${marker} ${path.join(hbDir, `${marker}.og2.alive`)} ignore-sigterm ${logFile} '' 25000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      // Must finish within ONE grace (5 s + overhead), never 2x grace (10 s).
+      check: (ctx) => defaultCheck('shell-timeout-one-grace-bound', { ...ctx, expectExitCodes: [0], maxElapsedMs: 7000 }),
+    },
+    {
+      id: 'shell-timeout-fork-warns',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 10000,
+      flows: () => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - timeout: 1
+              fork:
+                - "true"
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck(this.id, { ...ctx, expectExitCodes: [0], maxElapsedMs: 5000 });
+        const warned = /warning.*timeout.*fork/i.test(ctx.logText + (ctx.report?.output || ''));
+        if (!warned) return { ok: false, leaked: base.leaked, detail: `missing fork: timeout: warning | ${base.detail}` };
+        return base;
+      },
+    },
+    {
+      id: 'shell-timeout-on-error-continue-exit-0',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          onError: continue
+          commands:
+            - timeout: 0.4
+              steps:
+                - ${y(`${bunExe()} ${helpers.worker} cont ${marker} ${path.join(hbDir, `${marker}.cont.alive`)} sleep ${logFile} ${readyFile} 25000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check: (ctx) => defaultCheck('shell-timeout-on-error-continue-exit-0', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6500 }),
+    },
+    {
+      id: 'root-top-level-core-spawn',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-top-level-spawn',
+      action: 'normal',
+      timeoutMs: 10000,
+      check: (ctx) => defaultCheck('root-top-level-core-spawn', { ...ctx, expectExitCodes: [0], maxElapsedMs: 6000 }),
+    },
+    {
+      id: 'root-two-sigint-100ms-still-first',
+      rule: 'G4',
+      kind: 'fnode-cli',
+      modes: ['terminal'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-two-sigint-100ms',
+      action: 'second-sigint',
+      signalAfterReadyMs: 120,
+      secondSignalAfterMs: 100,
+      timeoutMs: 12000,
+      check(ctx) {
+        const base = defaultCheck('root-two-sigint-100ms-still-first', { ...ctx, expectExitCodes: [130], maxElapsedMs: 7000 });
+        if (!ctx.logText.includes('CLEAN_1S_EXIT:two100')) {
+          return { ok: false, leaked: base.leaked, detail: `2nd SIGINT at 100 ms did not finish cleanly (missing CLEAN_1S_EXIT:two100) | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'root-rust-signal-during-exit',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-rust-signal-during-exit',
+      action: 'sigterm',
+      signalAfterReadyMs: 150,
+      timeoutMs: 12000,
+      check(ctx) {
+        const base = defaultCheck('root-rust-signal-during-exit', { ...ctx, expectExitCodes: [143], maxElapsedMs: 7000 });
+        if (!ctx.logText.includes('CLEAN_1S_EXIT:sigexit')) {
+          return { ok: false, leaked: base.leaked, detail: `missing CLEAN_1S_EXIT:sigexit | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'root-rust-main-returns-during-signal',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-rust-main-returns-during-signal',
+      action: 'sigterm',
+      signalAfterReadyMs: 100,
+      timeoutMs: 12000,
+      check(ctx) {
+        const base = defaultCheck('root-rust-main-returns-during-signal', { ...ctx, expectExitCodes: [143], maxElapsedMs: 7000 });
+        if (!ctx.logText.includes('CLEAN_1S_EXIT:mainret')) {
+          return { ok: false, leaked: base.leaked, detail: `missing CLEAN_1S_EXIT:mainret | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'fnode-bun-cpu-loop-ctrlc',
+      rule: 'G2',
+      kind: 'fnode-cli',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'fnode-cli-bun-cpu-loop',
+      action: 'sigint',
+      signalAfterReadyMs: 150,
+      timeoutMs: 8000,
+      check: (ctx) => defaultCheck('fnode-bun-cpu-loop-ctrlc', { ...ctx, expectExitCodes: [130], maxElapsedMs: 4000 }),
+    },
+    // Regression guard: both runtimes already passed on 1.72.0; kept to guard against regressions.
+    {
+      id: 'shell-timeout-between-cmds-macos-sleep',
+      rule: 'G6',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ logFile }) => `main:
+  steps:
+    - s:
+        shell:
+          onError: continue
+          commands:
+            - timeout: 0.5
+              steps:
+                - ${y(`/bin/sh -c '/bin/sleep 47 & echo $! > ${logFile}.sleep; true'`)}
+                - ${y(`${bunExe()} -e "setTimeout(() => {}, 20000)"`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('shell-timeout-between-cmds-macos-sleep', { ...ctx, expectExitCodes: [0], maxElapsedMs: 7000 });
+        const pid = fs.existsSync(`${ctx.logFile}.sleep`) ? Number(fs.readFileSync(`${ctx.logFile}.sleep`, 'utf8').trim()) : 0;
+        if (!pid) return { ok: false, leaked: base.leaked, detail: `missing /bin/sleep pid file | ${base.detail}` };
+        let alive = true;
+        try { process.kill(pid, 0); process.kill(pid, 'SIGKILL'); } catch { alive = false; }
+        return alive ? { ok: false, leaked: true, detail: `/bin/sleep ${pid} survived timeout | ${base.detail}` } : base;
+      },
+    },
+    {
+      id: 'shell-graceful-timeout-custom',
+      rule: 'G8',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          gracefulTimeout: 1000
+          onError: continue
+          commands:
+            - timeout: 0.3
+              steps:
+                - ${y(`${bunExe()} ${helpers.worker} gtc ${marker} ${path.join(hbDir, `${marker}.gtc.alive`)} ignore-sigterm ${logFile} ${readyFile} 25000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check: (ctx) => defaultCheck('shell-graceful-timeout-custom', { ...ctx, expectExitCodes: [0], maxElapsedMs: 3000 }),
+    },
+    {
+      id: 'frun-fork-stays-until-idle',
+      rule: 'G1',
+      kind: 'frun',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'frun-fork-idle',
+      action: 'normal',
+      timeoutMs: 10000,
+      check(ctx) {
+        const base = defaultCheck('frun-fork-stays-until-idle', { ...ctx, expectExitCodes: [0], maxElapsedMs: 7000 });
+        if (!ctx.logText.includes('FORK_FINISHED')) {
+          return { ok: false, leaked: base.leaked, detail: `frun exited before fork finished (missing FORK_FINISHED) | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'frun-fork-ctrlc-running',
+      rule: 'G3',
+      kind: 'frun',
+      modes: ['terminal'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'frun-fork-two-cmds',
+      action: 'sigint',
+      signalAfterReadyMs: 150,
+      timeoutMs: 10000,
+      check(ctx) {
+        const base = defaultCheck('frun-fork-ctrlc-running', { ...ctx, expectExitCodes: [130, 143], maxElapsedMs: 6000 });
+        if (ctx.logText.includes('SECOND_RAN')) {
+          return { ok: false, leaked: base.leaked, detail: `second command in fork ran after Ctrl+C | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'frun-fork-ctrlc-between-commands',
+      rule: 'G3',
+      kind: 'frun',
+      modes: ['terminal'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'frun-fork-retry-delay',
+      action: 'sigint',
+      signalAfterReadyMs: 250,
+      timeoutMs: 12000,
+      check(ctx) {
+        const base = defaultCheck('frun-fork-ctrlc-between-commands', { ...ctx, expectExitCodes: [130, 143], maxElapsedMs: 6000 });
+        const attempts = (ctx.logText.match(/ATTEMPT/g) || []).length;
+        if (attempts !== 1) {
+          return { ok: false, leaked: base.leaked, detail: `expected 1 attempt before Ctrl+C in retry delay, got ${attempts} | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'shell-server-survives-step-with-fork',
+      rule: 'G1',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'normal',
+      timeoutMs: 12000,
+      flows: ({ logFile }) => `main:
+  steps:
+    - s1:
+        shell:
+          commands:
+            - ${y(`sleep 25 & echo $! > ${logFile}.srv`)}
+            - fork:
+                - "sleep 25"
+            - "sleep 0.1"
+        result: r1
+    - s2:
+        shell:
+          commands:
+            - ${y(`kill -0 $(cat ${logFile}.srv) && echo SERVER_ALIVE >> ${logFile}`)}
+        result: r2
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('shell-server-survives-step-with-fork', { ...ctx, expectExitCodes: [0], maxElapsedMs: 8000 });
+        if (!ctx.logText.includes('SERVER_ALIVE')) {
+          return { ok: false, leaked: base.leaked, detail: `server & died after step 1 with live fork | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    // =====================================================================
+    // SIGINT foreground-of-terminal check (tpgid === pgid) & leaf-only SIGINT
+    // =====================================================================
+    {
+      id: 'sigint-pid-no-tty',
+      rule: 'G1',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'sigint',
+      signalAfterReadyMs: 120,
+      timeoutMs: 10000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} sigintpid ${marker} ${path.join(hbDir, `${marker}.sigintpid.alive`)} graceful-sigterm ${logFile} ${readyFile} 30000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('sigint-pid-no-tty', { ...ctx, expectExitCodes: [130], maxElapsedMs: 3000 });
+        if (!ctx.logText.includes('CLEAN_EXIT:sigintpid')) {
+          return { ok: false, leaked: base.leaked, detail: `single-PID SIGINT without terminal did not send SIGTERM (missing CLEAN_EXIT:sigintpid) | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'sigint-pid-no-tty-catch-int-only',
+      rule: 'G1',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'sigint',
+      signalAfterReadyMs: 120,
+      timeoutMs: 10000,
+      flows: ({ marker, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - ${y(`python3 -u -c 'import pathlib, sys, time
+marker, logf, readyf = sys.argv[1:4]
+pathlib.Path(readyf).write_text("ready\\n")
+try:
+    time.sleep(30)
+except KeyboardInterrupt:
+    with open(logf, "a") as f:
+        f.write("GOT_INT\\n")
+    time.sleep(0.25)
+finally:
+    with open(logf, "a") as f:
+        f.write("FINALLY_RAN\\n")
+' ${marker} ${logFile} ${readyFile}`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('sigint-pid-no-tty-catch-int-only', { ...ctx, expectExitCodes: [130], maxElapsedMs: 2500 });
+        if (!ctx.logText.includes('FINALLY_RAN')) {
+          return { ok: false, leaked: base.leaked, detail: `Python default-handler leaf did not run finally on SIGINT without terminal (missing FINALLY_RAN) | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'sigint-bg-in-terminal',
+      rule: 'G1',
+      kind: 'shell',
+      modes: ['terminal'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'bg-sigint',
+      signalAfterReadyMs: 150,
+      timeoutMs: 10000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} sigintbg ${marker} ${path.join(hbDir, `${marker}.sigintbg.alive`)} graceful-sigterm ${logFile} ${readyFile} 30000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('sigint-bg-in-terminal', { ...ctx, expectExitCodes: [130], maxElapsedMs: 3000 });
+        if (!ctx.logText.includes('CLEAN_EXIT:sigintbg')) {
+          return { ok: false, leaked: base.leaked, detail: `background kill -INT in terminal did not send SIGTERM (missing CLEAN_EXIT:sigintbg) | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'sigint-group-no-tty',
+      rule: 'G1',
+      kind: 'shell',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'flow',
+      action: 'sigint-group',
+      signalAfterReadyMs: 150,
+      timeoutMs: 10000,
+      flows: ({ helpers, marker, hbDir, logFile, readyFile }) => `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - ${y(`${bunExe()} ${helpers.worker} sigintgrp ${marker} ${path.join(hbDir, `${marker}.sigintgrp.alive`)} graceful-sigint ${logFile} ${readyFile} 30000`)}
+        result: res
+    - done:
+        return: ok
+`,
+      check(ctx) {
+        const base = defaultCheck('sigint-group-no-tty', { ...ctx, expectExitCodes: [130], maxElapsedMs: 4000 });
+        if (!ctx.logText.includes('CLEAN_SIGINT_EXIT:sigintgrp')) {
+          return { ok: false, leaked: base.leaked, detail: `group SIGINT without terminal missed clean SIGINT exit | ${base.detail}` };
+        }
+        return base;
+      },
+    },
+    {
+      id: 'nested-frun-flow-kill-int-no-tty',
+      rule: 'G3',
+      kind: 'frun',
+      modes: ['no-tty'],
+      oses: ['darwin', 'linux'],
+      projectKind: 'frun-fnet-cli',
+      step: 'shell',
+      action: 'sigint',
+      signalAfterReadyMs: 200,
+      timeoutMs: 12000,
+      check(ctx) {
+        const base = defaultCheck('nested-frun-flow-kill-int-no-tty', { ...ctx, expectExitCodes: [130], maxElapsedMs: 7000 });
+        if (!ctx.logText.includes('CLEAN_1S_EXIT:frunfnet')) {
+          return { ok: false, leaked: base.leaked, detail: `nested frun->flow kill -INT without terminal lost 1s clean end | ${base.detail}` };
+        }
+        return base;
+      },
+    },
   ];
 }

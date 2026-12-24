@@ -1,0 +1,12 @@
+{# Flow-only MCP v2 compileSchema helper (tag-free static partial). #}
+// The schemas are compiled once, when the server starts, and every server the factory makes
+// shares them (createMcpHandler makes one for each HTTP request). A schema that cannot be
+// compiled stops the program with its name, instead of failing every request.
+const compileSchema = (schema, what) => {
+  try {
+    return fromJsonSchema(schema);
+  } catch (error) {
+    console.error(`The ${what} cannot be compiled: ${error?.message ?? error}`);
+    process.exit(1);
+  }
+};

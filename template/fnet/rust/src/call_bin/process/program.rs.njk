@@ -1,9 +1,4 @@
-{# The flow as a program: its running steps, its marks, and what it does at Ctrl+C and SIGTERM. #}
-
-/// A second Ctrl+C sooner than this is still the first one: a flow in a flow hears one press more than once.
-const TWICE: Duration = Duration::from_millis(500);
-/// A command that ended so long ago may have ended by the signal that we only hear now.
-const JUST_NOW: Duration = Duration::from_millis(200);
+{# The flow as a program: its running steps, its marks, and what it does at Ctrl+C and SIGTERM. (Constants from constants.rs.njk.) #}
 
 /// One place for all steps, so that they end together and the program ends once, when the last of them is done.
 struct Program {
@@ -13,6 +8,9 @@ struct Program {
     leaving: AtomicI32,
     /// The grace is over at once.
     hurry: AtomicBool,
+    /// Windows `CTRL_CLOSE_EVENT` received: cap remaining wait below OS 5 s limit.
+    #[cfg(windows)]
+    win_closing: AtomicBool,
     /// It has ended by itself, and nothing of it is left.
     over: AtomicBool,
     next: AtomicU64,
@@ -44,6 +42,10 @@ struct ProgramState {
     asked: Option<i32>,
     /// When a command was last ended by a signal.
     struck: Option<Instant>,
+    #[cfg(windows)]
+    win_first_ctrl: Option<u32>,
+    #[cfg(windows)]
+    win_is_close: bool,
 }
 
 impl ProgramState {
@@ -66,6 +68,8 @@ fn program() -> &'static Program {
         id: new_mark(),
         leaving: AtomicI32::new(0),
         hurry: AtomicBool::new(false),
+        #[cfg(windows)]
+        win_closing: AtomicBool::new(false),
         over: AtomicBool::new(false),
         next: AtomicU64::new(1),
         listening: Mutex::new(false),
@@ -76,15 +80,45 @@ fn program() -> &'static Program {
     })
 }
 
-/// FNET_RUNS as a program inherits it: a mark for each program above, ours, and that of the step that starts it,
-/// so that what one step left behind can be told from what another did.
+/// Stamps `FNET_RUNS` idempotently (deduplicated, preserving topmost order).
+/// Call at the very start of `fn main()` BEFORE spawning any threads (Rust 2024 soundness).
+pub fn stamp_run_env() {
+    let mine = program().id.as_str();
+    let existing = std::env::var(FNET_RUNS_ENV).unwrap_or_default();
+    let mut tokens: Vec<&str> = existing.split(FNET_RUNS_SEP).filter(|s| !s.is_empty()).collect();
+    if !tokens.contains(&mine) {
+        tokens.push(mine);
+    }
+    let next = tokens.join(FNET_RUNS_SEP);
+    #[allow(unused_unsafe)]
+    unsafe {
+        std::env::set_var(FNET_RUNS_ENV, next);
+    }
+}
+
+/// Arms root signal/exit ownership for an async flow program.
+pub fn arm_root() {
+    program().listen();
+}
+
+/// FNET_RUNS as a program inherits it: enclosing marks, ours (deduplicated), and any group/step marks.
+fn marks_with(extra: &[&str]) -> String {
+    let above = std::env::var(FNET_RUNS_ENV).unwrap_or_default();
+    let mut out: Vec<&str> = above.split(FNET_RUNS_SEP).filter(|one| !one.is_empty()).collect();
+    let mine = program().id.as_str();
+    if !out.contains(&mine) {
+        out.push(mine);
+    }
+    for one in extra {
+        if !one.is_empty() && !out.contains(one) {
+            out.push(one);
+        }
+    }
+    out.join(FNET_RUNS_SEP)
+}
+
 fn marks(step: &str) -> String {
-    let above = std::env::var("FNET_RUNS").unwrap_or_default();
-    [above.as_str(), &program().id, step]
-        .into_iter()
-        .filter(|one| !one.is_empty())
-        .collect::<Vec<_>>()
-        .join(":")
+    marks_with(&[step])
 }
 
 impl Program {
@@ -141,11 +175,15 @@ impl Program {
         #[cfg(target_os = "macos")]
         tokio::spawn(self.look_around());
         #[cfg(windows)]
-        tokio::spawn(async move {
-            while tokio::signal::ctrl_c().await.is_ok() {
-                self.on_signal(SIG_INT);
-            }
-        });
+        {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+            install_windows_ctrl_handler(tx);
+            tokio::spawn(async move {
+                while let Some(ctrl_type) = rx.recv().await {
+                    self.on_windows_ctrl(ctrl_type);
+                }
+            });
+        }
     }
 
     /// From here on, and not only when the tasks have begun. On the runtime of the caller.
@@ -200,6 +238,59 @@ impl Program {
         }
     }
 
+    #[cfg(windows)]
+    fn on_windows_ctrl(&'static self, ctrl_type: u32) {
+        let now = Instant::now();
+        if ctrl_type == CTRL_CLOSE_EVENT {
+            self.win_closing.store(true, Ordering::SeqCst);
+        }
+        let mut state = self.state();
+        if self.is_leaving() {
+            state.asked.get_or_insert(SIG_INT);
+            match ctrl_type {
+                CTRL_C_EVENT => {
+                    if let Some(first) = state.pressed {
+                        if now - first >= TWICE {
+                            self.hurry.store(true, Ordering::SeqCst);
+                        }
+                    } else {
+                        state.pressed = Some(now);
+                    }
+                }
+                CTRL_BREAK_EVENT => {
+                    if state.win_first_ctrl != Some(CTRL_BREAK_EVENT)
+                        || state.pressed.is_some_and(|first| now - first >= TWICE)
+                    {
+                        self.hurry.store(true, Ordering::SeqCst);
+                    }
+                }
+                CTRL_CLOSE_EVENT => {
+                    state.win_is_close = true;
+                }
+                _ => {}
+            }
+            return;
+        }
+        let is_close = ctrl_type == CTRL_CLOSE_EVENT;
+        let exit_sig = if is_close { SIG_HUP } else { SIG_INT };
+        state.pressed = Some(now);
+        state.win_first_ctrl = Some(ctrl_type);
+        state.win_is_close = is_close;
+        state.heard = Some(exit_sig);
+        self.leaving.store(exit_sig, Ordering::SeqCst);
+        drop(state);
+        tokio::spawn(async move {
+            let silent = Speaking::begin();
+            self.end_all(true).await;
+            drop(silent);
+            // What the commands wrote last
+            tokio::time::sleep(SETTLE_WAIT).await;
+            self.over.store(true, Ordering::SeqCst);
+            leave_by(exit_sig);
+        });
+    }
+
+    #[cfg(unix)]
     fn on_signal(&'static self, sig: i32) {
         let now = Instant::now();
         let mut state = self.state();
@@ -217,8 +308,18 @@ impl Program {
         if sig == SIG_INT {
             state.pressed = Some(now);
         }
+        // Read foreground once at the moment of the signal (not mid-end: shell may reclaim tty).
+        // Single-PID SIGINT without a terminal (is_foreground() == Some(false)) falls through to HEARD_TRIES/tell().
+        let fg = if sig == SIG_INT {
+            #[cfg(unix)]
+            { kernel::is_foreground() }
+            #[cfg(not(unix))]
+            { None }
+        } else {
+            None
+        };
         // A command that the same signal has just ended: it went to the whole group, and everybody has heard it.
-        let heard = sig == SIG_INT || state.struck.is_some_and(|at| now - at < JUST_NOW);
+        let heard = (sig == SIG_INT && fg != Some(false)) || state.struck.is_some_and(|at| now - at < HEARD_WINDOW);
         state.heard = heard.then_some(sig);
         self.leaving.store(sig, Ordering::SeqCst);
         drop(state);
@@ -227,7 +328,7 @@ impl Program {
             self.end_all(true).await;
             drop(silent);
             // What the commands wrote last
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(SETTLE_WAIT).await;
             leave_by(sig);
         });
     }
@@ -269,10 +370,10 @@ impl Program {
         }
         #[cfg(windows)]
         {
-            let _ = (grace, heard, signalled);
-            for one in running {
-                end_on_windows(&one.root).await;
-            }
+            let _ = signalled;
+            let is_close = self.state().win_is_close || self.win_closing.load(Ordering::SeqCst);
+            let roots: Vec<Root> = running.iter().map(|one| one.root.clone()).collect();
+            end_on_windows_many(&roots, grace, heard.is_some(), is_close, true, None).await;
         }
     }
 
@@ -318,9 +419,11 @@ pub async fn end_what_is_left() {
         std::future::pending::<()>().await;
     }
     // Looked at after the door is closed: a program that starts at this moment is not counted in `next` yet.
+    // Always read once at exit (M5): bare children started by own code are caught too.
     if starting == 0 && program.next.load(Ordering::SeqCst) == 1 {
+        program.end_all(false).await;
         program.over.store(true, Ordering::SeqCst);
-        return; // Nothing was ever started
+        return;
     }
     program.end_all(false).await;
     program.over.store(true, Ordering::SeqCst);

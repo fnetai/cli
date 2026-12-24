@@ -8,9 +8,7 @@ let server;
 let fresh;
 let address = 'http://localhost/';
 // However this process ends (a list that is over, a step that cannot be read, an app that
-// throws), the server it started ends with it.
-process.on('exit', () => { try { server?.kill(); } catch {} });
-for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
+// throws), the server it started ends with it via ./end-tree.js.
 if (play.server) {
   if (!PROGRAM) {
     console.error('This list starts the server of the project, and the project has no command line program (features: cli).');
@@ -23,11 +21,12 @@ if (play.server) {
     const said = value === '<tmp>' ? (fresh = mkdtempSync(join(tmpdir(), 'fnet-play-'))) : value;
     more.push(`--${name}`, String(said));
   }
-  server = spawn(process.execPath, [PROGRAM, '--port', String(play.server.port), ...more], { stdio: 'inherit' });
+  server = spawn(process.execPath, [PROGRAM, '--port', String(play.server.port), ...more], { stdio: 'inherit', env: childEnv() });
+  follow(server);
   const up = await until(() => fetch(address).then(() => true, () => false), 10000);
   if (!up) {
     console.error(`The server did not answer at ${address}`);
-    server.kill();
+    await endChildren([server], { silent: false });
     process.exit(1);
   }
 }
@@ -130,7 +129,7 @@ if (play.entry === 'library') {
 } else {
   if (!APP) {
     console.error('This list plays the page of the project, and the project has none (features: app). Say entry: library to play the flow as a library.');
-    server?.kill();
+    if (server) await endChildren([server], { silent: false });
     process.exit(2);
   }
   const { createApp } = await import(pathToFileURL(resolve(APP)).href);
@@ -264,6 +263,6 @@ for (const step of play.steps) {
   }
 }
 
-server?.kill();
+if (server) await endChildren([server], { silent: false });
 console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
 process.exit(failed ? 1 : 0);

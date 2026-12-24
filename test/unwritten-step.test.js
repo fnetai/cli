@@ -24,7 +24,7 @@ function build(name, steps, env = {}) {
 test('a step with an expression that is not JavaScript is named, with the line it wrote', () => {
   const { code, said } = build('bad-expression', '    - fine:\n        assign:\n          - a: 1\n    - broken:\n        assign:\n          - b: e::1 +* 2\n');
   expect(code).not.toBe(0);
-  expect(said).toMatch(/Step \/main\/broken \(assign\) could not be written as JavaScript: .+, at line \d+ of \.workspace\/src\/default\/blocks\/\w+\.js\./);
+  expect(said).toMatch(/Step \/main\/broken \(assign\) could not be written as JavaScript: .+, at line \d+ of \.workspace\/bun\/src\/default\/blocks\/\w+\.js\./);
   expect(said).toContain('flow.set("b",1 +* 2);');
   expect(said).not.toContain('The files the build wrote could not be formatted');
 }, 60_000);

@@ -1,0 +1,125 @@
+{# Flow-only MCP v2 resource subscription and updates tracking (included by v2/index.njk when mcpView.subscriptions). #}
+  // Who is told of which resource when it changes (changes: of a tool). Over stdio: the live
+  // server, and in the 2025 revision the URIs it subscribed to (the SDK sends there to whoever
+  // is connected; the 2026 listen router filters by itself). Over HTTP: 2026 listeners through
+  // the handler, 2025 sessions each through its own server, with their URIs.
+  const listeners = { stdio: { live: null, era: undefined, uris: new Set() }, sessions: new Map(), notify: null };
+  const subscribedBy = (sessionId) => (sessionId ? listeners.sessions.get(sessionId)?.uris : listeners.stdio.uris);
+  const resourceChanged = async (uri) => {
+    listeners.notify?.resourceUpdated(uri);
+    for (const one of listeners.sessions.values()) {
+      if (one.uris.has(uri)) await one.mcp.server.sendResourceUpdated({ uri }).catch(() => {});
+    }
+    const stdio = listeners.stdio;
+    if (stdio.live && (stdio.era === 'modern' || stdio.uris.has(uri))) await stdio.live.server.sendResourceUpdated({ uri }).catch(() => {});
+  };
+  const resourcesListChanged = () => {
+    listeners.notify?.resourcesChanged();
+    for (const one of listeners.sessions.values()) one.mcp.sendResourceListChanged();
+    listeners.stdio.live?.sendResourceListChanged();
+  };
+  // After a call of a tool that succeeds: each resource it changes, a template filled from the
+  // arguments of the call (one it cannot fill is left out), and a list that may have changed.
+  const announceChanges = async (changes, args) => {
+    let lists = false;
+    for (const change of changes) {
+      if (change.lists) lists = true;
+      if (change.variables.length === 0) { await resourceChanged(change.uri); continue; }
+      const values = Object.fromEntries(change.variables.filter((name) => args?.[name] !== undefined && args?.[name] !== null).map((name) => [name, Array.isArray(args[name]) ? args[name].map(String) : String(args[name])]));
+      if (change.variables.every((name) => values[name] !== undefined)) await resourceChanged(new UriTemplate(change.uri).expand(values));
+    }
+    if (lists) resourcesListChanged();
+  };
+  {% if mcpView.updates %}
+  // updates: of a resource. every: the resources the server can name (a URI without variables,
+  // the items of a template's list:, the URIs a 2025 client subscribed to) are read again at
+  // that pace, and a change of what one gives is told; a list that changed is told too. watch:
+  // a change of the file (or of a file in the folder) is a change of the resource. A resource
+  // read again does not ask; one that fails is said on standard error and left as it was.
+  const subscribedUris = () => new Set([...listeners.stdio.uris, ...[...listeners.sessions.values()].flatMap((one) => [...one.uris])]);
+  const decodedVariables = (variables) => Object.fromEntries(Object.entries(variables || {}).map(([key, value]) => {
+    const decode = (one) => { try { return decodeURIComponent(one); } catch { return one; } };
+    return [key, Array.isArray(value) ? value.map(decode) : decode(value)];
+  }));
+  const keyOf = (value) => { try { return JSON.stringify(value instanceof Uint8Array ? Buffer.from(value).toString('base64') : value) ?? String(value); } catch { return String(value); } };
+  const readAgain = async (resource, variables, ms) => {
+    const ask = async () => { throw new Error('A resource read again to see a change does not ask.'); };
+    // A flow that does not end in time is stopped, so that its resource is read again next time.
+    return keyOf(await new resource.Engine({ ask, signal: AbortSignal.timeout(ms) }).run({ ...variables }));
+  };
+  const startUpdates = async () => {
+    const { watch, existsSync, statSync } = await import('node:fs');
+    const { dirname, resolve, join, basename, sep } = await import('node:path');
+    for (const resource of mcpResources) {
+      const updates = resource.updates;
+      if (!updates) continue;
+      if (updates.every) {
+        const template = resource.template ? new UriTemplate(resource.uri) : null;
+        const last = new Map();
+        let lastList;
+        let busy = false;
+        const tick = async () => {
+          if (busy) return;
+          busy = true;
+          try {
+            const targets = new Map();
+            if (!template) targets.set(resource.uri, {});
+            else {
+              if (resource.List) {
+                const answer = await listOf(resource);
+                const listed = answer.resources.map((one) => one.uri);
+                // A list that failed says nothing of a change: the one before stays.
+                if (!answer.failed) {
+                  const key = JSON.stringify(listed);
+                  if (lastList !== undefined && key !== lastList) resourcesListChanged();
+                  lastList = key;
+                }
+                for (const uri of listed) { const variables = template.match(uri); if (variables) targets.set(uri, decodedVariables(variables)); }
+              }
+              for (const uri of subscribedUris()) { const variables = template.match(uri); if (variables) targets.set(uri, decodedVariables(variables)); }
+            }
+            // What is no longer read again is forgotten (it starts anew if it comes back).
+            for (const uri of [...last.keys()]) if (!targets.has(uri)) last.delete(uri);
+            for (const [uri, variables] of targets) {
+              let key;
+              try { key = await readAgain(resource, variables, Math.max(10000, updates.every * 1000)); }
+              catch (error) { console.error(`${uri} cannot be read again: ${error?.message ?? error}`); continue; }
+              if (last.has(uri) && last.get(uri) !== key) await resourceChanged(uri);
+              last.set(uri, key);
+            }
+          } finally { busy = false; }
+        };
+        tick();
+        setInterval(tick, updates.every * 1000).unref?.();
+      }
+      for (const path of updates.watch || []) {
+        let timer;
+        // Many events come for one save: one telling, a moment after the last.
+        const told = () => { clearTimeout(timer); timer = setTimeout(() => { resourceChanged(resource.uri); }, 100); };
+        try {
+          const target = resolve(path);
+          const isFolder = existsSync(target) && statSync(target).isDirectory();
+          if (isFolder) watch(target, { recursive: true }, told).unref?.();
+          else if (existsSync(target)) {
+            // A file is watched from its folder, by its name: a save that replaces the file (a
+            // rename, as many editors do) would end a watch on the file itself.
+            watch(dirname(target), (event, name) => { if (name && String(name) === basename(target)) told(); }).unref?.();
+          }
+          else {
+            // Not there yet: the nearest folder that is, for that path (a file, or anything in a
+            // folder of that path). The root of the disk is not watched for it.
+            let folder = dirname(target);
+            while (!existsSync(folder) && dirname(folder) !== folder) folder = dirname(folder);
+            if (!existsSync(folder) || dirname(folder) === folder) { console.error(`${resource.uri} cannot watch ${path}: none of its folders is there.`); continue; }
+            watch(folder, { recursive: true }, (event, name) => {
+              const changed = name ? resolve(join(folder, String(name))) : '';
+              if (changed === target || changed.startsWith(target + sep)) told();
+            }).unref?.();
+          }
+        } catch (error) {
+          console.error(`${resource.uri} cannot watch ${path}: ${error?.message ?? error}`);
+        }
+      }
+    }
+  };
+  {% endif %}

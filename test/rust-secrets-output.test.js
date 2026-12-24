@@ -66,9 +66,9 @@ features:
       'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
     });
     expect(runFnode(dir, ['build', '--mode', 'file']).status).toBe(0);
-    const libRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'lib.rs'), 'utf8');
-    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
-    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    const libRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'lib.rs'), 'utf8');
+    const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(libRs).not.toContain('pub struct Context');
     expect(libRs).not.toContain('SECRETS');
     expect(libRs).not.toContain('OUTPUT_SCHEMA_JSON');
@@ -121,7 +121,7 @@ properties:
       'src/index.rs': `pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n`,
     });
     expect(runFnode(dir, ['build', '--mode', 'file']).status).toBe(0);
-    const libRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'lib.rs'), 'utf8');
+    const libRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'lib.rs'), 'utf8');
     expect(libRs).toContain('pub const SECRETS: &[&str]');
     expect(libRs).toContain('pub const SECRETS_SAID: &[(&str, &str)]');
     expect(libRs).toContain('pub const OUTPUT_SCHEMA_JSON: &str');
@@ -129,7 +129,7 @@ properties:
     expect(libRs).not.toContain('file_flag');
     expect(libRs).not.toContain('\u202e');
     expect(libRs).toContain('...');
-    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(cargo).toContain('saphyr-parser = { version = "=0.4.1", default-features = false }');
     expect(cargo).not.toContain('saphyr =');
   }, 60_000);
@@ -149,7 +149,7 @@ properties:
     });
     const r = runFnode(dir, ['build', '--mode', 'file']);
     expect(r.status).toBe(0);
-    const libRs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'lib.rs'), 'utf8');
+    const libRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'lib.rs'), 'utf8');
     expect(libRs).toContain('pub const OUTPUT_SCHEMA_JSON: &str');
     expect(libRs).toContain('from_file');
 
@@ -295,7 +295,7 @@ mod tests {
     if (build.status !== 0) {
       throw new Error(`Sync secrets build failed:\n${build.stdout}\n${build.stderr}`);
     }
-    syncBin = path.join(syncDir, '.workspace', '.bin', `sec-sync${EXE_EXT}`);
+    syncBin = path.join(syncDir, '.workspace', 'rust', '.bin', `sec-sync${EXE_EXT}`);
     expect(fs.existsSync(syncBin)).toBe(true);
 
     // Run embedded unit tests (host provider, metadata, longest-first redaction) with env set
@@ -447,7 +447,7 @@ secrets:
     if (bunBuild.status !== 0) {
       throw new Error(`Bun reference build failed:\n${bunBuild.stdout}\n${bunBuild.stderr}`);
     }
-    const bunCli = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const bunCli = path.join(bunDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // Also build a Rust binary with `null` & `true` secret names to test keyword-named secrets
     const kwRustDir = makeTempDir('fnet-rust-p4-kw-', {
@@ -480,7 +480,7 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
     if (kwBuild.status !== 0) {
       throw new Error(`Keyword Rust secrets build failed:\n${kwBuild.stdout}\n${kwBuild.stderr}`);
     }
-    const kwRustBin = path.join(kwRustDir, '.workspace', '.bin', `rust-kw-sec${EXE_EXT}`);
+    const kwRustBin = path.join(kwRustDir, '.workspace', 'rust', '.bin', `rust-kw-sec${EXE_EXT}`);
 
     const yamlCases = [
       ['double quoted + comment', 'payment_key: "my-secret #123"  # a note\n'],
@@ -927,7 +927,7 @@ ${extraFeatures}secrets:
       if (b.status !== 0) {
         throw new Error(`Shape ${label} failed to build:\n${b.stdout}\n${b.stderr}`);
       }
-      const bin = path.join(dir, '.workspace', '.bin', `shape-${label}${EXE_EXT}`);
+      const bin = path.join(dir, '.workspace', 'rust', '.bin', `shape-${label}${EXE_EXT}`);
       const r = runBin(bin, ['--json', JSON.stringify(expected), '--stdout-format', 'json'], {
         cwd: dir,
         env: { HOME: dir, API_KEY: '0123456789' },

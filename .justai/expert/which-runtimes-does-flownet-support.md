@@ -118,6 +118,8 @@ On the Bun side that means Bun does the work end to end:
 
 `npm`, `npx` and `node` are not called by the build, and the commands `fnode npm`, `fnode node`
 and `fnode npx` (and the `fnet` ones) were removed (`run-npm-node-or-bun-inside-a-project.md`).
+Bun and Rust builds coexist side by side inside `.workspace/bun/` and `.workspace/rust/`
+(`keep-several-workspaces-in-one-project.md`).
 Still on the way: `.d.ts` files written by `bun build --dts` instead of `tsc`, `bun publish`
 for the npm target, and Bun images for the docker targets. On the Rust side, a Rust Core and a
 Rust flow compile with Cargo alone (`reference/rust.md`). Before a dependency, the first

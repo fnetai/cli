@@ -100,15 +100,25 @@ export function jsScriptSingleString(value) {
  * Returns `nunjucks.runtime.SafeString` so `autoescape: true` environments never HTML-escape
  * quotes, ampersands, or angle brackets inside already-escaped JS literals or comments.
  *
+ * When `strictUndefined` is `true`, each registered filter throws on `undefined` (while still
+ * allowing `null`, which coerces to `''` as before).
+ *
  * @param {Object} env - Nunjucks Environment instance
+ * @param {{ strictUndefined?: boolean }} [opts]
  * @returns {Object} env
  */
-export function registerJsEscapeFilters(env) {
-  env.addFilter('jsComment', (v) => new nunjucks.runtime.SafeString(jsComment(v)));
-  env.addFilter('jsSingleString', (v) => new nunjucks.runtime.SafeString(jsSingleString(v)));
-  env.addFilter('jsScriptSingleString', (v) => new nunjucks.runtime.SafeString(jsScriptSingleString(v)));
-  env.addFilter('jsDoubleString', (v) => new nunjucks.runtime.SafeString(jsDoubleString(v)));
-  env.addFilter('jsTemplatePart', (v) => new nunjucks.runtime.SafeString(jsTemplatePart(v)));
-  env.addFilter('jsTemplateString', (v) => new nunjucks.runtime.SafeString(jsTemplateString(v)));
+export function registerJsEscapeFilters(env, { strictUndefined = false } = {}) {
+  const wrap = (name, fn) => (v) => {
+    if (strictUndefined && v === undefined) {
+      throw new Error(`${name} filter received undefined value`);
+    }
+    return new nunjucks.runtime.SafeString(fn(v));
+  };
+  env.addFilter('jsComment', wrap('jsComment', jsComment));
+  env.addFilter('jsSingleString', wrap('jsSingleString', jsSingleString));
+  env.addFilter('jsScriptSingleString', wrap('jsScriptSingleString', jsScriptSingleString));
+  env.addFilter('jsDoubleString', wrap('jsDoubleString', jsDoubleString));
+  env.addFilter('jsTemplatePart', wrap('jsTemplatePart', jsTemplatePart));
+  env.addFilter('jsTemplateString', wrap('jsTemplateString', jsTemplateString));
   return env;
 }

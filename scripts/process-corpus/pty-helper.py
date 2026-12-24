@@ -208,17 +208,24 @@ def run_terminal_mode(spec):
 
         start = now_ms()
         if action_error is None:
-            launch = (
-                f"{shlex.quote(run_job_sh)} {shlex.quote(job_pid_file)} "
-                f"{shlex.quote(marker)} {shlex.join(cmd)}\n"
-            )
+            if action == "bg-sigint":
+                # Launch with `& wait $!` so tpgid stays bash's and PROMPT_COMMAND still prints exit code 130.
+                launch = (
+                    f"{shlex.quote(run_job_sh)} {shlex.quote(job_pid_file)} "
+                    f"{shlex.quote(marker)} {shlex.join(cmd)} & wait $!\n"
+                )
+            else:
+                launch = (
+                    f"{shlex.quote(run_job_sh)} {shlex.quote(job_pid_file)} "
+                    f"{shlex.quote(marker)} {shlex.join(cmd)}\n"
+                )
             ok = safe_write(master_fd, launch.encode("utf-8"))
             if not ok:
                 action_error = "failed to write job command to bash PTY"
             else:
                 events.append("job_launched")
 
-        needs_action = action in ("sigint", "sigterm", "second-sigint", "sighup", "sigkill", "sigkill-group")
+        needs_action = action in ("sigint", "bg-sigint", "sigterm", "second-sigint", "sighup", "sigkill", "sigkill-group")
         needs_ready = bool(ready_file or ready_token)
         if not needs_ready and (needs_action or send_bytes):
             ready_at = 0.0
@@ -247,6 +254,12 @@ def run_terminal_mode(spec):
                 events.append("wrote_ctrl_c" if ok else "ctrl_c_write_failed")
                 if not ok and job_pid:
                     safe_kill(job_pid, signal.SIGINT)
+            elif action == "bg-sigint":
+                if job_pid:
+                    safe_kill(job_pid, signal.SIGINT)
+                    events.append("sent_bg_sigint")
+                else:
+                    action_error = "missing job_pid for bg-sigint"
             elif action == "second-sigint":
                 ok = safe_write(master_fd, b"\x03")
                 events.append("wrote_ctrl_c_1" if ok else "ctrl_c_1_write_failed")
@@ -536,6 +549,9 @@ def main():
                 else:
                     safe_kill(proc.pid, signal.SIGINT)
                     events.append("sent_sigint")
+            elif action == "sigint-group":
+                safe_killpg(proc.pid, signal.SIGINT)
+                events.append("sent_sigint_group")
             elif action == "second-sigint":
                 if is_pty and master_fd is not None:
                     ok = safe_write(master_fd, b"\x03")
@@ -577,7 +593,7 @@ def main():
                 ready_at = now_ms() - start
                 events.append("ready_token")
 
-        needs_action = action in ("sigint", "sigterm", "second-sigint", "sighup", "sigkill", "sigkill-group")
+        needs_action = action in ("sigint", "sigint-group", "sigterm", "second-sigint", "sighup", "sigkill", "sigkill-group")
         needs_ready = bool(ready_file or ready_token)
         if not needs_ready and (needs_action or send_bytes):
             ready_at = 0.0

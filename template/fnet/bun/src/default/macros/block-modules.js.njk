@@ -16,17 +16,17 @@
          asked for, so that a function called as a method of something else is not taken for it. #}
       const screen=this && typeof this.setActiveForm==='function' && typeof this.init==='function' && typeof this.destroy==='function'
         && typeof engine.withScreen==='function' ? this : null;
-      const entry=new {{child.codeKey}}({engine: screen ? engine.withScreen(screen) : engine,flow,parent:_this,caller:c,module:true{% if backEnabled %},up:true,mounted: !!screen,resume: screen ? flow.comeBackInto({{child.codeKey}}) : undefined{% endif %}});
+      const entry=new {{child.codeKey}}({engine: screen ? engine.withScreen(screen) : engine,flow,parent:_this,caller:c,module:true{% if flowView.backEnabled %},up:true,mounted: !!screen,resume: screen ? flow.comeBackInto({{child.codeKey}}) : undefined{% endif %}});
       const nextBlock=await entry.run.apply(entry,arguments);
 
-      {% if backEnabled %}
+      {% if flowView.backEnabled %}
       {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
       if(entry.constructor.ClosesWayBack===true && !nextBlock?.back) flow.closeWayBack();
       {% endif %}
 
       if(nextBlock?.type==='return') return nextBlock.value;
       else if(nextBlock?.type==='block') {
-        {% if workflow.parent.context.atom.doc.features.print_module_final_next %}
+        {% if flowView.printModuleFinalNext %}
           console.log('MODULE FINAL NEXT:',nextBlock);
         {% endif %}
         resolve(nextBlock);

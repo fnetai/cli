@@ -8,14 +8,20 @@ description = {{ rust.description | dump | safe }}
 [lib]
 name = {{ rust.libIdent | dump | safe }}
 path = "src/lib.rs"
-{% if atom.doc.features.cli.enabled === true %}
+{% if rust.cliEnabled %}
 [[bin]]
 name = {{ rust.binName | dump | safe }}
 path = "src/bin/cli.rs"
 {% endif %}
 [dependencies]
 {% for dep in atom.rustDependencies %}{{ dep.tomlLine | safe }}
-{% endfor %}{%- if rust.flowNeedsCallBin %}
+{% endfor %}{%- if rust.cliTrim %}
+
+[profile.dist]
+inherits = "release"
+strip = true
+codegen-units = 1
+{%- endif %}{%- if rust.flowNeedsCallBin %}
 
 [profile.dev.package.sha2]
 opt-level = 3

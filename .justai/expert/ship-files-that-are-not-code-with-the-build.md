@@ -71,13 +71,13 @@ features:
 
 | Key | Says |
 | --- | --- |
-| `src` | what is copied: a file, a folder or a pattern, from the project root. `node_modules/…` and `dist/…`, and files the build writes, are found in `.workspace/` |
-| `dest` | where it goes, from `.workspace/`. Put it under `dist`: the package publishes `dist/*` |
+| `src` | what is copied: a file, a folder or a pattern, from the project root. `node_modules/…` and `dist/…`, and files the build writes, are found in `.workspace/<name>/` |
+| `dest` | where it goes, from `.workspace/<name>/`. Put it under `dist`: the package publishes `dist/*` |
 
 After `fnode build`:
 
 ```
-.workspace/dist/
+.workspace/bun/dist/
   default/esm/index.js
   cli/esm/index.js
   queries/
@@ -159,8 +159,8 @@ that used it built without its files.
 ## Up to 1.71.0
 
 `src` was read from `.workspace/`, so a path of the project was written `../queries`. That
-form still works, and the build names the new one in a warning. `fnode migrate` or
-`fnet migrate` rewrites it (`from-which-folder-are-the-paths-of-a-project-file-read.md`).
+old form is now a hard error naming the new form and `fnode migrate` / `fnet migrate`
+(`from-which-folder-are-the-paths-of-a-project-file-read.md`).
 
 ## Up to 1.28.0
 

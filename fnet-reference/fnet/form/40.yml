@@ -33,7 +33,7 @@ $meta:
     - |
       The play below cannot see a tab of a browser, so it plays the form
       only. What the example shows is in the build: index.html with the
-      link and icon.svg beside it in .workspace/dist/app/esm. Open the
+      link and icon.svg beside it in .workspace/bun/dist/app/esm. Open the
       page with fnet app to see the icon in the tab.
 
 $play:

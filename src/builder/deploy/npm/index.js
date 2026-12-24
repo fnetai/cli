@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import semver from 'semver';
-import fnetShellJs from '@fnet/shelljs';
+import { runProcess } from '../../../utils/run-process.js';
 import fnetConfig from '@fnet/config';
 import fnetObjectFromSchema from '@fnet/object-from-schema';
 import yaml from 'yaml';
@@ -74,7 +74,7 @@ export default async function deployToNpm({ atom, setProgress, context, deployme
 
   if (target.dryRun === true) return;
 
-  const result = await fnetShellJs(`"${needBun('to publish the package')}" publish --access public`, { cwd: projectDir });
+  const result = await runProcess(needBun('to publish the package'), ['publish', '--access', 'public'], { cwd: projectDir, stdio: 'stream' });
   if (result.code !== 0) throw new Error('Couldnt publish to npm');
 
   // restore

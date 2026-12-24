@@ -103,7 +103,7 @@ not write a step as JavaScript: the code it wrote for the step did not parse, an
 ended without saying which step. Update the CLI: since 1.38.1 the build names the step,
 
 ```text
-Building workflow failed! Step /main/make (new) could not be written as JavaScript: Unexpected token, expected ",", at line 39 of .workspace/src/default/blocks/B_0_0_new.js.
+Building workflow failed! Step /main/make (new) could not be written as JavaScript: Unexpected token, expected ",", at line 39 of .workspace/bun/src/default/blocks/B_0_0_new.js.
     import {  as LIBRARY } from "yocto-queue";
 ```
 

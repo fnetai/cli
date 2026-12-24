@@ -52,9 +52,13 @@ fnode migrate --no-cjs     # omit s::cjs: true if callers do not use require()
 
 ## It also writes paths from the project root
 
-Since 1.72.0 `migrate` rewrites the paths of `copy:` and `dependencies:` that still count from
-`.workspace/` (`../assets` becomes `assets`), also in a project that is on Bun or Rust already:
-`from-which-folder-are-the-paths-of-a-project-file-read.md`.
+`migrate` rewrites old flat-workspace `../` paths in `copy:`, `dependencies:`, and inline or
+standalone `$play` / `$meta.play` `write.file` entries before running its test build on Bun,
+so a `runtime: node` project with old paths migrates in one pass (and stays untouched on
+`--dry-run` or if the test build fails). It also prints a read-only list of flat
+`.workspace/<entry>` references, single-level quoted `../x` source paths (`../../x`), removed
+`fnode node`/`npm`/`npx` commands, and `fnode bun test` globs/paths (`fnode bun test ../../tests`).
+See `from-which-folder-are-the-paths-of-a-project-file-read.md`.
 
 ## CommonJS: who require()s the package
 

@@ -263,7 +263,7 @@ describe('Phase 8a.2: FlowProgramIR golden snapshots & --emit-ir CLI', () => {
 
   test('fnet build --mode file --emit-ir writes byte-identical .workspace/flow.ir.json and omits it without --emit-ir', () => {
     const dir = makeFixtureProject('calls-bins-and-forms');
-    const irFile = path.join(dir, '.workspace', 'flow.ir.json');
+    const irFile = path.join(dir, '.workspace', 'bun', 'flow.ir.json');
 
     // Normal build without --emit-ir must NOT write flow.ir.json (preserves 246/246 zero-diff)
     const normalRun = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], {
@@ -287,7 +287,7 @@ describe('Phase 8a.2: FlowProgramIR golden snapshots & --emit-ir CLI', () => {
 
   test('fnet build --mode bpmn --emit-ir also writes .workspace/flow.ir.json', () => {
     const dir = makeFixtureProject('errors-async-and-io');
-    const irFile = path.join(dir, '.workspace', 'flow.ir.json');
+    const irFile = path.join(dir, '.workspace', 'bun', 'flow.ir.json');
 
     const r = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'bpmn', '--emit-ir'], {
       cwd: dir,

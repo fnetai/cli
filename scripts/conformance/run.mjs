@@ -536,7 +536,7 @@ const RUNTIMES = {
       }
       return {
         cmd: 'bun',
-        entry: path.join(buildDir, '.workspace', 'dist', 'cli', 'esm', 'index.js'),
+        entry: path.join(buildDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'),
         buildDir,
       };
     },
@@ -562,7 +562,7 @@ const RUNTIMES = {
         throw new Error(`rust build failed (status=${res.status}):\n${res.stdout}\n${res.stderr}`);
       }
       return {
-        cmd: path.join(buildDir, '.workspace', '.bin', `${projectName}${EXE_EXT}`),
+        cmd: path.join(buildDir, '.workspace', 'rust', '.bin', `${projectName}${EXE_EXT}`),
         entry: null,
         buildDir,
       };

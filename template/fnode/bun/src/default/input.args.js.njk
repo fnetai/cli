@@ -1,17 +1,17 @@
 {# ES module syntax in either format: the file is bundled with the program, and in CommonJS a
    require of @fnet/args is read as its default export, so argsParser was lost (fnetai/cli#106). #}
   import fnetArgs,{argsParser} from '@fnet/args';
-  import validate,{schema as inputSchema} from "./validate_input";
+  import validate,{schema as inputSchema} from {{ inputArgsView.validateImportPath | jsDoubleString | safe }};
 
 
 
-{% if atom.doc.features.cli.fargs and atom.doc.features.cli.fargs?.enabled !== false %}
+{% if inputArgsView.cliFargs.enabled %}
 
   const get_fargs = (argv) => {
     const fargsIndex = argv.indexOf('--fargs');
     if (fargsIndex !== -1 && argv[fargsIndex + 1]) return argv[fargsIndex + 1];
-    {% if atom.doc.features.cli.fargs.default %}
-    else return {{ atom.doc.features.cli.fargs.default | jsDoubleString | safe }};
+    {% if inputArgsView.cliFargs.default %}
+    else return {{ inputArgsView.cliFargs.default | jsDoubleString | safe }};
     {% endif %}
   };
 
@@ -24,8 +24,8 @@
       }
     }
     
-    {% if atom.doc.features.cli.fargs.tags %}
-      return ftags.length > 0 ? ftags : {{atom.doc.features.cli.fargs.tags | dump | safe}};
+    {% if inputArgsView.cliFargs.tags %}
+      return ftags.length > 0 ? ftags : {{ inputArgsView.cliFargs.tags | dump | safe }};
     {% else %}
       return ftags.length > 0 ? ftags : undefined;
     {% endif %}
@@ -44,7 +44,7 @@
     const rawArgv = process.argv.slice(2);
     let fnetArgv = rawArgv;
 
-    {% if atom.doc.features.cli.fargs and atom.doc.features.cli.fargs?.enabled !== false %}    
+    {% if inputArgsView.cliFargs.enabled %}    
     const fargs = get_fargs(process.argv.slice(2));
     const ftags = get_ftags(process.argv.slice(2));
 
@@ -180,7 +180,7 @@
       else return await JSON.parse(fs.readFileSync(firstPackageJson, "utf8"));
     };
 
-    return await fnetArgs({schema,argv:fnetArgv,initial,validate,packageCallback});
+    return await fnetArgs({schema,argv:fnetArgv,initial,validate:{% if inputArgsView.validateInput %}validate{% else %}() => true{% endif %},packageCallback});
   };
 
   export { argsParser };

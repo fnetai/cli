@@ -6,8 +6,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { runSelf } from './run-process.js';
 import { resolveProjectFile } from './project-file.js';
+import { migratePaths } from './migrate-paths.js';
 import { WORKSPACE, workspaceOf } from './workspace.js';
 
 const SKIPPED = new Set([WORKSPACE, 'node_modules', '.git', '.fnet', '.out', '.package', '.cache', '.dev', '.bin', 'target']);
@@ -169,26 +170,9 @@ function copyProject(from, to) {
   }
 }
 
-/** This CLI, as a command: the compiled binary, or bun and the script run from source. */
-function self() {
-  const script = process.argv[1];
-  if (script && !script.startsWith('/$bunfs') && fs.existsSync(script)) return [process.execPath, [script]];
-  return [process.execPath, []];
-}
-
-function build(dir) {
-  const [command, args] = self();
-  return new Promise((resolve) => {
-    const child = spawn(command, [...args, 'build'], {
-      cwd: dir,
-      env: { ...process.env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let log = '';
-    child.stdout.on('data', (chunk) => { log += chunk; });
-    child.stderr.on('data', (chunk) => { log += chunk; });
-    child.on('close', (code) => resolve({ code, log }));
-  });
+async function build(dir) {
+  const { code, stdout, stderr } = await runSelf(['build'], { cwd: dir, stdio: 'capture' });
+  return { code, log: stdout + stderr };
 }
 
 function filesUnder(dir, base = dir) {
@@ -203,7 +187,7 @@ function filesUnder(dir, base = dir) {
 }
 
 function surfaceOf(dir) {
-  const workspace = workspaceOf(dir);
+  const workspace = workspaceOf(dir, 'bun');
   const pkgFile = path.join(workspace, 'package.json');
   if (!fs.existsSync(pkgFile)) throw new Error(`The build wrote no package.json (${pkgFile}), so there is nothing to compare.`);
   // Source maps and how the types are laid out differ by bundler and are not the package's surface.
@@ -235,6 +219,7 @@ export async function migrateToBun({ projectDir, kind, cjs, dryRun = false, log 
     const rewritten = rewriteProjectFile(text, { cjs: keepCjs });
     copyProject(projectDir, afterDir);
     fs.writeFileSync(path.join(afterDir, path.basename(found.path)), rewritten.text);
+    migratePaths({ projectDir: afterDir, kind, dryRun: false });
     log(`Building on bun${keepCjs ? ' with a CommonJS library (cjs: true)' : ''}...`);
     const builtAfter = await build(afterDir);
     if (builtAfter.code !== 0) {

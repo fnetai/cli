@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import fnetListFiles from '@fnet/list-files';
+import { prepareWorkspace } from '../../../utils/workspace.js';
 import BuilderBase from '../../common/lib-builder-base.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
 import { createPartialEnv } from '../../common/render-template.js';
+import { checkRustSecretReads } from '../../common/secrets.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
 
 import initFeaturesRust, { stripRustToTopLevel, toRustStringLiteral } from './api/init-features.js';
@@ -76,6 +77,13 @@ class RustNodeBuilder extends BuilderBase {
   async initRuntime() {
     await this.initCoreFile();
     await initFeaturesRust(this.apiContext);
+    if (this.atom.coreFilePath && fs.existsSync(this.atom.coreFilePath)) {
+      checkRustSecretReads({
+        source: fs.readFileSync(this.atom.coreFilePath, 'utf8'),
+        filePath: path.relative(this.context.project?.projectDir || '', this.atom.coreFilePath) || this.atom.coreFilePath,
+        names: this.atom.doc.features?.secret_names,
+      });
+    }
     await initDependenciesRust(this.apiContext);
     await this.initLibraryDirRust();
     await this.initNunjucks();
@@ -89,7 +97,7 @@ class RustNodeBuilder extends BuilderBase {
 
   /**
    * Locate (or scaffold on first build) the Rust Core source file and compute its
-   * relative path from `.workspace/src/` for `#[path = "..."] pub mod core;`.
+   * relative path from `.workspace/<name>/src/` for `#[path = "..."] pub mod core;`.
    */
   async initCoreFile() {
     const coreFilePath = this.atom.entryPath || path.resolve(this.context.projectSrcDir, `${this.atom.fileName || 'index'}.rs`);
@@ -115,20 +123,16 @@ class RustNodeBuilder extends BuilderBase {
     this.setProgress({ message: 'Initializing Rust workspace directory.' });
 
     const projectDir = this.context.projectDir;
-    fs.mkdirSync(projectDir, { recursive: true });
-
-    const assets = fnetListFiles({
-      dir: projectDir,
-      ignore: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
-      absolute: true
+    prepareWorkspace(projectDir, {
+      keep: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
+      marker: {
+        name: this.context.workspaceName,
+        kind: 'fnode',
+        runtime: 'rust',
+        projectRoot: this.context.project.projectDir,
+      },
+      mkdir: ['src', path.join('src', 'bin'), '.dev'],
     });
-    for (const asset of assets) {
-      fs.rmSync(asset, { recursive: true, force: true });
-    }
-
-    fs.mkdirSync(path.join(projectDir, 'src'), { recursive: true });
-    fs.mkdirSync(path.join(projectDir, 'src', 'bin'), { recursive: true });
-    fs.mkdirSync(path.join(projectDir, '.dev'), { recursive: true });
   }
 
   async initLibsRust() {

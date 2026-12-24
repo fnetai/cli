@@ -32,10 +32,12 @@ for t in $tags; do
     neither="$neither $t($ea/$eb)"
     continue
   fi
+  wsa="$WORK/a/.workspace"; [ -d "$wsa/bun" ] && wsa="$wsa/bun"; [ -d "$wsa/rust" ] && wsa="$wsa/rust"
+  wsb="$WORK/b/.workspace"; [ -d "$wsb/bun" ] && wsb="$wsb/bun"; [ -d "$wsb/rust" ] && wsb="$wsb/rust"
   for part in src build.js package.json play tsconfig.json fnet.yml flow.ir.json README.md .gitignore types; do
-    [ -e "$WORK/a/.workspace/$part" ] || [ -e "$WORK/b/.workspace/$part" ] || continue
-    diff -r "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 >> "$WORK/lines"
-    diff -rq "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | sed -E "s#.*\.workspace/([^ ]+)( and .*| differ)?\$#\1#" >> "$WORK/files"
+    [ -e "$wsa/$part" ] || [ -e "$wsb/$part" ] || continue
+    diff -r "$wsa/$part" "$wsb/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 >> "$WORK/lines"
+    diff -rq "$wsa/$part" "$wsb/$part" 2>/dev/null | sed -E "s#.*\.workspace/((bun|rust)/)?([^ ]+)( and .*| differ)?\$#\3#" >> "$WORK/files"
   done
 done
 echo "### Generated code, against the base of the pull request"

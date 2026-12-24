@@ -1,0 +1,6 @@
+{# Flow-only MCP v2 2025 resources/subscribe and unsubscribe handlers, included when mcpView.subscriptions. #}
+// 2025: a client subscribes to a resource and unsubscribes; the URIs are kept for its connection
+// (stdio) or its session (HTTP). The 2026 revision listens instead (subscriptions/listen), which
+// the SDK's entries answer.
+server.server.setRequestHandler('resources/subscribe', async (request, ctx) => { subscribedBy(ctx?.sessionId)?.add(request.params.uri); return {}; });
+server.server.setRequestHandler('resources/unsubscribe', async (request, ctx) => { subscribedBy(ctx?.sessionId)?.delete(request.params.uri); return {}; });

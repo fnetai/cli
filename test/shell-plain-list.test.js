@@ -43,7 +43,7 @@ describe('shell: plain YAML list lowers to commands: (#351)', () => {
   }
 
   function runBuiltBunFlow(dir) {
-    const wsDir = path.join(dir, '.workspace');
+    const wsDir = path.join(dir, '.workspace', 'bun');
     const wsNm = path.join(wsDir, 'node_modules');
     if (!fs.existsSync(wsNm)) {
       fs.symlinkSync(REPO_NODE_MODULES, wsNm, 'junction');
@@ -91,7 +91,7 @@ describe('shell: plain YAML list lowers to commands: (#351)', () => {
     const { dir, res } = buildFileProject('bun-list', flowsYaml, 'bun', ['--emit-ir']);
     expect(res.status).toBe(0);
 
-    const ir = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'flow.ir.json'), 'utf8'));
+    const ir = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'bun', 'flow.ir.json'), 'utf8'));
     expect(ir.nodes['/main/run_list'].payload.shorthand).toBe('shell');
     expect(Array.isArray(ir.nodes['/main/run_list'].payload.args.commands)).toBe(true);
     expect(ir.nodes['/main/run_list'].payload.args.commands).toHaveLength(2);
@@ -157,7 +157,7 @@ describe('shell: plain YAML list lowers to commands: (#351)', () => {
 `;
     const { dir, res } = buildFileProject('prompt-array', flowsYaml, 'bun', ['--emit-ir']);
     expect(res.status).toBe(0);
-    const ir = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'flow.ir.json'), 'utf8'));
+    const ir = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'bun', 'flow.ir.json'), 'utf8'));
     expect(ir.nodes['/main/ask'].payload.lib.name).toBe('npm:@fnet/prompt');
     expect(Array.isArray(ir.nodes['/main/ask'].payload.args)).toBe(true);
     expect(ir.nodes['/main/ask'].payload.args).toHaveLength(1);
@@ -177,7 +177,7 @@ describe('shell: plain YAML list lowers to commands: (#351)', () => {
 `;
     const { dir, res } = buildFileProject('rust-list-ok', okYaml, 'rust', ['--emit-ir']);
     expect(res.status).toBe(0);
-    const ir = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'flow.ir.json'), 'utf8'));
+    const ir = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'rust', 'flow.ir.json'), 'utf8'));
     expect(Array.isArray(ir.nodes['/main/s'].payload.args.commands)).toBe(true);
     expect(ir.nodes['/main/s'].payload.args.commands).toEqual([
       'capture::a::echo alpha',

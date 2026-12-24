@@ -122,6 +122,12 @@ function resolveBaseRef(requested) {
   throw new Error(`Cannot resolve git base ref '${requested}'. Run 'git fetch origin main' or pass --base <ref>.`);
 }
 
+function resolveMergeBase(ref) {
+  const r = spawnSync('git', ['merge-base', 'HEAD', ref], { cwd: REPO_ROOT, encoding: 'utf8' });
+  if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
+  return ref;
+}
+
 /**
  * Exports a clean snapshot of the current repo working tree (tracked + non-ignored untracked files,
  * excluding node_modules/.workspace/target/.git) into `destDir` AND a `.tar` archive at `tarPath`.
@@ -276,6 +282,7 @@ async function runMacOs(opts, stageDir) {
   runSyncChecked('git', ['init', '-q'], { cwd: prDir });
   runSyncChecked('git', ['add', '--pathspec-from-file', path.join(stageDir, 'tracked.list'), '--pathspec-file-nul'], { cwd: prDir });
   runSyncChecked(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: prDir });
+  runSyncChecked(process.execPath, ['run', 'build'], { cwd: prDir });
   if (opts.suites.includes('compares')) {
     fs.cpSync(path.join(stageDir, 'base'), baseDir, { recursive: true });
     runSyncChecked(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: baseDir });
@@ -396,10 +403,10 @@ bun -e 'const o = JSON.parse(process.argv[1]); if (o.ok !== true || o.runtime !=
 mkdir -p /tmp/trim-smoke/flow/fnet /tmp/trim-smoke/node/src
 printf "name: trim-flow\\nfeatures:\\n  app: false\\n  s::runtime.type: bun\\ninput:\\n  type: object\\n  required: [name]\\n  properties:\\n    name:\\n      type: string\\n" > /tmp/trim-smoke/flow/fnet.yml
 printf "main:\\n  steps:\\n    - hi:\\n        return: { ok: true, name: e::params.name }\\n" > /tmp/trim-smoke/flow/fnet/flows.yaml
-(cd /tmp/trim-smoke/flow && /opt/fnet-bin/fnet build --mode file --bpmn && test -f .workspace/build.js && test -f fnet/flows.bpmn)
+(cd /tmp/trim-smoke/flow && /opt/fnet-bin/fnet build --mode file --bpmn && test -f .workspace/bun/build.js && test -f fnet/flows.bpmn)
 printf "name: trim-node\\nfeatures:\\n  app: false\\n  s::runtime.type: bun\\n" > /tmp/trim-smoke/node/fnode.yml
 printf "export default async ({ x = 1 } = {}) => ({ x });\\n" > /tmp/trim-smoke/node/src/index.js
-(cd /tmp/trim-smoke/node && /opt/fnet-bin/fnode build --mode file && test -f .workspace/build.js)
+(cd /tmp/trim-smoke/node && /opt/fnet-bin/fnode build --mode file && test -f .workspace/bun/build.js)
 `;
   const rBun = await spawnAsync('docker', [
     'run', '--rm', '--label', DOCKER_LABEL,
@@ -524,6 +531,7 @@ async function runLinuxDocker(opts, stageDir, runId) {
       'cd /work/pr',
       'git init -q && git add --pathspec-from-file=/src/tracked.list --pathspec-file-nul',
       'bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1',
+      'bun run build >/dev/null 2>&1',
       hasCompares
         ? 'mkdir -p /work/base && cp -a /src/base/. /work/base/ && (cd /work/base && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1)'
         : 'true',
@@ -682,6 +690,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "git add tracked.list failed ($LASTEXITCODE)" }
     & $bun install --frozen-lockfile --ignore-scripts | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "bun install failed ($LASTEXITCODE)" }
+    & $bun run build | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "bun run build failed ($LASTEXITCODE)" }
     & $bun (Join-Path $prDir "scripts\\preflight\\inner.mjs") --os windows --repo-dir $prDir
     $exitCode = $LASTEXITCODE
   } finally {
@@ -767,7 +777,7 @@ async function main() {
   }
 
   const headSha = resolveGitSha('HEAD') || 'HEAD';
-  const baseRef = opts.suites.includes('compares') ? resolveBaseRef(opts.baseRef) : opts.baseRef;
+  const baseRef = opts.suites.includes('compares') ? resolveMergeBase(resolveBaseRef(opts.baseRef)) : opts.baseRef;
   const baseSha = resolveGitSha(baseRef) || baseRef;
 
   const runId = `${Date.now()}-${process.pid}`;

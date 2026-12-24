@@ -1,14 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { runProcess } from '../../../utils/run-process.js';
 import semver from 'semver';
 import fnetConfig from '@fnet/config';
 
 import which from '../../common/which.js';
 import { findProjectReadme } from '../../../utils/readme-file.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
-import { projectRootOf } from '../../../utils/workspace.js';
+import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
+import { cargoTargetDirOf, projectRootOf } from '../../../utils/workspace.js';
 
 const CRATE_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 const WINDOWS_RESERVED_NAMES = new Set([
@@ -32,24 +33,7 @@ function escapeRegExp(str) {
 }
 
 function runCargo(args, { cwd, env, streamStderr = false } = {}) {
-  return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    const child = spawn('cargo', args, {
-      cwd,
-      env: env ? { ...process.env, ...env } : process.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: false,
-      windowsHide: true,
-    });
-    child.stdout?.on('data', (chunk) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk) => {
-      stderr += chunk;
-      if (streamStderr) process.stderr.write(chunk);
-    });
-    child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
-    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
-  });
+  return runProcess('cargo', args, { cwd, env, stdio: 'capture', streamStderr });
 }
 
 /**
@@ -66,7 +50,7 @@ export function isBlockedSecretName(name) {
 
 /**
  * Resolve `rawOutDir` and guarantee it stays strictly inside `<workspaceDir>/.out/` so
- * `rmSync` on `outDir` can never delete the project root, `.workspace`, or `.workspace/.out` itself.
+ * `rmSync` on `outDir` can never delete the project root, `.workspace`, or `.workspace/<name>/.out` itself.
  */
 export function resolveSafeOutDir(workspaceDir, rawOutDir, defaultSubdir, targetName, targetType) {
   const outRoot = path.resolve(workspaceDir, '.out');
@@ -77,14 +61,14 @@ export function resolveSafeOutDir(workspaceDir, rawOutDir, defaultSubdir, target
   const rel = path.relative(outRoot, candidate);
   if (!rel || rel === '.' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     throw new Error(
-      `The target '${targetName}' (${targetType}) outDir ${JSON.stringify(rawOutDir)} must stay inside .workspace/.out/ ` +
+      `The target '${targetName}' (${targetType}) outDir ${JSON.stringify(rawOutDir)} must stay inside .workspace/<name>/.out/ ` +
       `(for example ".out/${defaultSubdir}").`
     );
   }
 
   // Refuse if `.out` or any existing ancestor inside `.out` is a symlink.
   if (fs.existsSync(outRoot) && fs.lstatSync(outRoot).isSymbolicLink()) {
-    throw new Error(`The target '${targetName}' (${targetType}) refuses symlinked .workspace/.out directory.`);
+    throw new Error(`The target '${targetName}' (${targetType}) refuses symlinked .workspace/<name>/.out directory.`);
   }
   let cur = outRoot;
   for (const seg of rel.split(path.sep)) {
@@ -304,7 +288,7 @@ export function findProjectLicenseFile(projectRootDir) {
 }
 
 /**
- * Extract the `[dependencies]` section lines from `.workspace/Cargo.toml` when
+ * Extract the `[dependencies]` section lines from `.workspace/<name>/Cargo.toml` when
  * `atom.rustDependencies` is not populated (e.g. direct deployer invocations in tests).
  */
 export function readDependenciesFromCargoToml(cargoTomlPath) {
@@ -381,17 +365,109 @@ function copyRustTree(srcDir, destDir, { skipRootNames = new Set() } = {}) {
   }
 }
 
+const PATH_ATTR_RE = /#\[path\s*=\s*("(?:[^"\\]|\\.)*")\]/g;
+
+function isInsideDir(rootDir, targetPath) {
+  const rel = path.relative(path.resolve(rootDir), path.resolve(targetPath));
+  return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function walkFilesInDir(dir, extFilter = null) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  const walk = (cur) => {
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && (!extFilter || entry.name.endsWith(extFilter))) out.push(full);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+function stageUserSrcPathTargets({ coreFilePath, destCoreDir, crateRootDir, projectRootDir, targetName }) {
+  const userSrcDir = path.join(destCoreDir, 'user_src');
+  if (!fs.existsSync(userSrcDir)) return;
+
+  const coreDir = path.dirname(coreFilePath);
+  const resolvedCrateRoot = path.resolve(crateRootDir);
+  const resolvedProjRoot = projectRootDir ? path.resolve(projectRootDir) : null;
+
+  const modRsFiles = walkFilesInDir(userSrcDir, '.rs').filter((f) => path.basename(f) === 'mod.rs');
+  for (const stagedModRsPath of modRsFiles) {
+    const relFromCore = path.relative(destCoreDir, stagedModRsPath);
+    const origModRsDir = path.dirname(path.join(coreDir, relFromCore));
+    const originalContent = fs.readFileSync(stagedModRsPath, 'utf8');
+
+    const rewritten = originalContent.replace(PATH_ATTR_RE, (_fullMatch, literalStr) => {
+      let rawTarget;
+      try {
+        rawTarget = JSON.parse(literalStr);
+      } catch {
+        throw new Error(`The target '${targetName}' could not parse #[path] literal ${literalStr} in ${relFromCore}.`);
+      }
+      if (path.isAbsolute(rawTarget) || path.win32.isAbsolute(rawTarget)) {
+        throw new Error(`The target '${targetName}' refuses absolute #[path] ${JSON.stringify(rawTarget)} in ${relFromCore}.`);
+      }
+      const absTarget = path.resolve(origModRsDir, rawTarget);
+      if (!fs.existsSync(absTarget)) {
+        throw new Error(`The target '${targetName}' could not find Rust user_src file referenced by #[path = ${literalStr}]: ${absTarget}`);
+      }
+      if (resolvedProjRoot && !isInsideDir(fs.realpathSync(resolvedProjRoot), fs.realpathSync(absTarget))) {
+        throw new Error(`The target '${targetName}' refuses #[path = ${literalStr}] resolving outside the project root.`);
+      }
+
+      const relFromProj = resolvedProjRoot && isInsideDir(resolvedProjRoot, absTarget)
+        ? path.relative(resolvedProjRoot, absTarget)
+        : path.join('src', 'user_src_files', path.basename(absTarget));
+      let destFile = path.join(resolvedCrateRoot, relFromProj);
+      if (
+        fs.existsSync(destFile) &&
+        !isInsideDir(path.join(resolvedCrateRoot, 'src', 'user_src_files'), destFile) &&
+        !fs.readFileSync(destFile).equals(fs.readFileSync(absTarget))
+      ) {
+        destFile = path.join(resolvedCrateRoot, 'src', 'user_src_files', relFromProj);
+      }
+
+      if (path.basename(absTarget) === 'mod.rs') {
+        copyRustTree(path.dirname(absTarget), path.dirname(destFile));
+      } else {
+        fs.mkdirSync(path.dirname(destFile), { recursive: true });
+        fs.copyFileSync(absTarget, destFile);
+      }
+      return `#[path = ${JSON.stringify(path.relative(path.dirname(stagedModRsPath), destFile).split(path.sep).join('/'))}]`;
+    });
+
+    if (rewritten !== originalContent) fs.writeFileSync(stagedModRsPath, rewritten, 'utf8');
+  }
+
+  for (const rsFile of walkFilesInDir(userSrcDir, '.rs')) {
+    const content = fs.readFileSync(rsFile, 'utf8');
+    PATH_ATTR_RE.lastIndex = 0;
+    let match;
+    while ((match = PATH_ATTR_RE.exec(content)) !== null) {
+      const target = JSON.parse(match[1]);
+      if (path.isAbsolute(target) || path.win32.isAbsolute(target) || !isInsideDir(resolvedCrateRoot, path.resolve(path.dirname(rsFile), target))) {
+        throw new Error(`The target '${targetName}' failed containment check: #[path] ${JSON.stringify(target)} escapes crate root in ${rsFile}.`);
+      }
+    }
+  }
+}
+
 /**
  * Stage the Rust Core source and its sibling submodules into `<outDir>/src/core/mod.rs`
  * (and sibling `.rs` files/subdirectories beside it in `<outDir>/src/core/`).
  *
- * In `.workspace/src/lib.rs`, `#[path = "../../src/index.rs"] pub mod core;` resolves
+ * In `.workspace/<name>/src/lib.rs`, `#[path = "../../../src/index.rs"] pub mod core;` resolves
  * `mod helper;` inside `src/index.rs` relative to `src/` (i.e. `src/helper.rs` or
  * `src/helper/mod.rs`). Staging the Core as `src/core/mod.rs` with sibling `.rs` files
  * right beside it preserves Rust's module resolution identically for both `mod.rs` and
- * non-`mod.rs` Cores.
+ * non-`mod.rs` Cores. When `crateRootDir` is given, also copies Rust flow `user_src`
+ * `#[path]` targets inside the crate and asserts none escape `crateRootDir`.
  */
-export function stageRustCoreSources(coreFilePath, destCoreDir) {
+export function stageRustCoreSources(coreFilePath, destCoreDir, { crateRootDir, projectRootDir, targetName = 'crates' } = {}) {
   const coreDir = path.dirname(coreFilePath);
   const coreBase = path.basename(coreFilePath);
   const skipRootNames = new Set([coreBase]);
@@ -401,6 +477,9 @@ export function stageRustCoreSources(coreFilePath, destCoreDir) {
   }
   copyRustTree(coreDir, destCoreDir, { skipRootNames });
   fs.copyFileSync(coreFilePath, path.join(destCoreDir, 'mod.rs'));
+  if (crateRootDir) {
+    stageUserSrcPathTargets({ coreFilePath, destCoreDir, crateRootDir, projectRootDir, targetName });
+  }
 }
 
 /**
@@ -428,7 +507,7 @@ export function rewriteStagedCliSource(cliSource, { version, workspaceLibIdent, 
 
 /**
  * Locate the Rust Core source file either from `atom.coreFilePath` or by reading
- * the `#[path = "..."]` attribute from `.workspace/src/lib.rs`.
+ * the `#[path = "..."]` attribute from `.workspace/<name>/src/lib.rs`.
  */
 export function resolveCoreFilePath(atom, workspaceDir) {
   if (atom?.coreFilePath && fs.existsSync(atom.coreFilePath)) {
@@ -518,7 +597,7 @@ export async function resolveCratesCredentials({ target, projectDir, tags, env =
 }
 
 /**
- * Build a self-contained crate directory under `.workspace/.out/<crateName>` so `cargo package` /
+ * Build a self-contained crate directory under `.workspace/<name>/.out/<crateName>` so `cargo package` /
  * `cargo publish` works cleanly without external `#[path = "../../..."]` references or stray project files.
  */
 export function stageCrate({
@@ -636,7 +715,7 @@ export function stageCrate({
     throw new Error(`The target '${targetName}' (crates) could not locate the Rust Core source file.`);
   }
 
-  // Validate outDir strictly inside .workspace/.out/ before touching filesystem
+  // Validate outDir strictly inside .workspace/<name>/.out/ before touching filesystem
   const outDir = resolveSafeOutDir(workspaceDir, params.outDir ?? params.out_dir, crateName, targetName, 'crates');
 
   // Validate explicit params.include entries before wiping outDir
@@ -682,7 +761,11 @@ export function stageCrate({
   fs.mkdirSync(path.join(outDir, 'src'), { recursive: true });
 
   // Stage Core + sibling submodules into src/core/mod.rs (+ sibling .rs files/dirs)
-  stageRustCoreSources(coreFilePath, path.join(outDir, 'src', 'core'));
+  stageRustCoreSources(coreFilePath, path.join(outDir, 'src', 'core'), {
+    crateRootDir: outDir,
+    projectRootDir,
+    targetName,
+  });
 
   // Rewrite src/lib.rs so #[path = "../../..."] becomes local `pub mod core;`
   const wsLibRs = fs.readFileSync(wsLibRsPath, 'utf8');
@@ -705,13 +788,15 @@ export function stageCrate({
       : (params.bin && typeof params.bin === 'object' && typeof params.bin.name === 'string' && params.bin.name.trim())
         ? params.bin.name.trim()
         : (rust.binName || atom?.doc?.features?.cli?.bin || crateName);
-    const cliSource = rewriteStagedCliSource(fs.readFileSync(wsCliRsPath, 'utf8'), {
-      version,
-      workspaceLibIdent,
-      stagedLibIdent,
+    stageRustBinDir({
+      workspaceDir,
+      destBinDir: path.join(outDir, 'src', 'bin'),
+      rewriteCli: (raw) => rewriteStagedCliSource(raw, {
+        version,
+        workspaceLibIdent,
+        stagedLibIdent,
+      }),
     });
-    fs.mkdirSync(path.join(outDir, 'src', 'bin'), { recursive: true });
-    fs.writeFileSync(path.join(outDir, 'src', 'bin', 'cli.rs'), cliSource, 'utf8');
   }
 
   // Allowlist of packaged files for Cargo.toml `include`
@@ -859,10 +944,8 @@ export default async function deployToCrates({
   });
 
   // Share the workspace Cargo target dir so already-compiled dependencies are reused
-  // (respecting an externally configured CARGO_TARGET_DIR if set).
-  const sharedTargetDir = process.env.CARGO_TARGET_DIR
-    ? path.resolve(process.env.CARGO_TARGET_DIR)
-    : path.join(projectDir, 'target');
+  // (isolating named workspaces and resolving relative CARGO_TARGET_DIR from the workspace).
+  const sharedTargetDir = cargoTargetDirOf({ workspaceDir: projectDir });
   const cargoEnv = { CARGO_TARGET_DIR: sharedTargetDir };
 
   // Always verify `cargo package --list` on the staged crate so the exact file manifest is known.

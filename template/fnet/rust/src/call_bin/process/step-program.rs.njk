@@ -8,6 +8,10 @@ struct StepProgram {
     grace: Duration,
     said_blind: AtomicBool,
     done: AtomicBool,
+    /// Set by an enclosing GroupScope when it sweeps this program in one Tree and one grace.
+    handled: AtomicBool,
+    #[cfg(target_os = "macos")]
+    group_starts: Vec<Arc<Mutex<HashSet<u64>>>>,
     /// What was seen below it while it ran.
     #[cfg(target_os = "macos")]
     seen: Mutex<Tree>,
@@ -32,7 +36,26 @@ fn spawn_alone(cmd: &mut Command) -> std::io::Result<tokio::process::Child> {
 /// Follows the program of a step, so that it ends with the flow. It was started with `marks(mark)` as FNET_RUNS.
 /// `group`: it leads a process group of its own.
 fn follow(starting: Starting, child: &tokio::process::Child, mark: String, label: &str, group: bool, grace: Duration) -> Followed {
+    let all_marks = if mark.is_empty() { Vec::new() } else { vec![mark.clone()] };
+    follow_in_groups(starting, child, mark, label, group, grace, Vec::new(), &all_marks, None)
+}
+
+fn follow_in_groups(
+    starting: Starting,
+    child: &tokio::process::Child,
+    mark: String,
+    label: &str,
+    group: bool,
+    grace: Duration,
+    group_starts: Vec<Arc<Mutex<HashSet<u64>>>>,
+    all_marks: &[String],
+    spawned_at: Option<u64>,
+) -> Followed {
     let pid = child.id().unwrap_or(0);
+    #[cfg(windows)]
+    follow_on_windows(pid, all_marks, spawned_at);
+    #[cfg(not(windows))]
+    let _ = (all_marks, spawned_at);
     #[cfg(unix)]
     let started = kernel::process(pid).map(|one| one.started);
     #[cfg(not(unix))]
@@ -44,6 +67,14 @@ fn follow(starting: Starting, child: &tokio::process::Child, mark: String, label
         let groups = program.state().groups.clone();
         Mutex::new(Tree::new(vec![root.clone()], String::new(), groups, HashSet::new()))
     };
+    #[cfg(target_os = "macos")]
+    if let Some(s) = started {
+        for gs in &group_starts {
+            gs.lock().unwrap_or_else(|e| e.into_inner()).insert(s);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = group_starts;
     let one = Arc::new(StepProgram {
         key: program.next.fetch_add(1, Ordering::SeqCst),
         root,
@@ -52,6 +83,9 @@ fn follow(starting: Starting, child: &tokio::process::Child, mark: String, label
         grace,
         said_blind: AtomicBool::new(false),
         done: AtomicBool::new(false),
+        handled: AtomicBool::new(false),
+        #[cfg(target_os = "macos")]
+        group_starts,
         #[cfg(target_os = "macos")]
         seen,
     });
@@ -90,7 +124,7 @@ impl StepProgram {
             end_tree(tree, self.grace, None, false, || self.say_blind()).await;
         }
         #[cfg(windows)]
-        end_on_windows(&self.root).await;
+        end_on_windows(&self.root, Some(self.mark.as_str())).await;
     }
 
     /// `started` of all that was ever seen below it.
@@ -112,8 +146,16 @@ impl StepProgram {
         }
         let mut state = program().state();
         state.running.remove(&self.key);
+        #[cfg(windows)]
+        release_on_windows(self.root.pid);
         #[cfg(target_os = "macos")]
-        state.remember(self.seen.lock().unwrap_or_else(|e| e.into_inner()).members.values().copied());
+        {
+            let seen_starts: HashSet<u64> = self.seen.lock().unwrap_or_else(|e| e.into_inner()).starts.clone();
+            state.remember(seen_starts.iter().copied());
+            for gs in &self.group_starts {
+                gs.lock().unwrap_or_else(|e| e.into_inner()).extend(seen_starts.iter().copied());
+            }
+        }
     }
 }
 
@@ -125,7 +167,9 @@ impl Followed {
         let sig = std::os::unix::process::ExitStatusExt::signal(status);
         #[cfg(not(unix))]
         let sig: Option<i32> = None;
-        let by_signal = matches!(sig, Some(1 | 2 | 3 | 15)) || matches!(status.code(), Some(129 | 130 | 131 | 143));
+        let by_signal = matches!(sig, Some(1 | 2 | 3 | 15))
+            || matches!(status.code(), Some(129 | 130 | 131 | 143))
+            || (cfg!(windows) && status.code() == Some(-1073741510));
         root.by_signal.store(by_signal, Ordering::SeqCst);
         root.ended.store(true, Ordering::SeqCst);
         if by_signal {
@@ -155,13 +199,15 @@ impl Followed {
 
 impl Drop for Followed {
     fn drop(&mut self) {
-        if self.0.is_done() {
+        if self.0.is_done() || self.0.handled.load(Ordering::SeqCst) {
             return;
         }
         let one = Arc::clone(&self.0);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             crate::core::flow_engine::register_detached(runtime.spawn(async move {
-                one.end().await;
+                if !one.handled.load(Ordering::SeqCst) {
+                    one.end().await;
+                }
                 one.release();
             }));
         }

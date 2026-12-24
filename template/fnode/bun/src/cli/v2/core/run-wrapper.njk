@@ -13,12 +13,18 @@ run()
   })
   .catch((error) => {
     console.error(error.message);
+    if (error?.code === 'ERR_FEATURE_REMOVED' || String(error?.message || '').includes('ERR_FEATURE_REMOVED')) {
+      console.error('This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).');
+    }
     process.exit(1);
   });
 {% else %}
 {# Standard mode - simple catch #}
 run().catch((error) => {
   console.error(error.message);
+  if (error?.code === 'ERR_FEATURE_REMOVED' || String(error?.message || '').includes('ERR_FEATURE_REMOVED')) {
+    console.error('This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).');
+  }
   process.exit(1);
 });
 {% endif %}

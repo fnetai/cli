@@ -1,0 +1,247 @@
+{# Windows Job Object registry, PID polling, termination wait, and follow/release for windows.rs.njk (fnetai/cli#527). #}
+
+    struct TrackedJob {
+        handle: usize,
+        marks: HashSet<String>,
+    }
+
+    #[derive(Default)]
+    struct WinJobRegistry {
+        /// Active Job Objects keyed by the followed child's PID.
+        jobs: HashMap<u32, TrackedJob>,
+        /// Released children whose jobs were not empty (or unreadable) at release. With
+        /// `KILL_ON_JOB_CLOSE`, closing the handle early would kill what a finished step left
+        /// behind (e.g. `cmd /c start /B worker`); keep it until confirmed empty, its scope mark
+        /// times out, or the root ends.
+        kept: Vec<TrackedJob>,
+    }
+
+    fn registry() -> &'static Mutex<WinJobRegistry> {
+        static REGISTRY: OnceLock<Mutex<WinJobRegistry>> = OnceLock::new();
+        REGISTRY.get_or_init(|| Mutex::new(WinJobRegistry::default()))
+    }
+
+    fn query_job_pids(job: usize) -> Option<Vec<u32>> {
+        let mut cap: usize = 64;
+        while cap <= 65_536 {
+            let bytes = 8 + cap * 8;
+            let mut buf = vec![0u8; bytes];
+            let mut out_len: u32 = 0;
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    job,
+                    JOB_OBJECT_BASIC_PROCESS_ID_LIST,
+                    buf.as_mut_ptr().cast(),
+                    bytes as u32,
+                    &mut out_len,
+                )
+            };
+            let assigned = u32::from_le_bytes(buf[0..4].try_into().unwrap_or([0; 4])) as usize;
+            let count = u32::from_le_bytes(buf[4..8].try_into().unwrap_or([0; 4])) as usize;
+            if ok != 0 {
+                if assigned > count && cap < 65_536 {
+                    cap = (cap * 2).max(assigned + 16).min(65_536);
+                    continue;
+                }
+                let mut pids = Vec::with_capacity(count);
+                for i in 0..count {
+                    let off = 8 + i * 8;
+                    if off + 8 <= buf.len() {
+                        let pid = u64::from_le_bytes(buf[off..off + 8].try_into().unwrap_or([0; 8]));
+                        if pid > 0 {
+                            pids.push(pid as u32);
+                        }
+                    }
+                }
+                return Some(pids);
+            }
+            if unsafe { GetLastError() } == ERROR_MORE_DATA && cap < 65_536 {
+                cap = (cap * 2).max(assigned + 16).min(65_536);
+                continue;
+            }
+            return None;
+        }
+        None
+    }
+
+    fn is_confirmed_empty(job: usize) -> bool {
+        matches!(query_job_pids(job), Some(pids) if pids.is_empty())
+    }
+
+    async fn terminate_and_wait(jobs: Vec<TrackedJob>, code: u32) {
+        if jobs.is_empty() {
+            return;
+        }
+        for job in &jobs {
+            if is_valid_handle(job.handle) {
+                unsafe {
+                    let _ = TerminateJobObject(job.handle, code);
+                }
+            }
+        }
+        let deadline = Instant::now() + WIN_KILL_MAX_WAIT;
+        let mut pending = jobs;
+        while !pending.is_empty() && Instant::now() < deadline {
+            let mut next = Vec::with_capacity(pending.len());
+            for job in pending {
+                if is_confirmed_empty(job.handle) {
+                    close_job(job.handle);
+                } else {
+                    next.push(job);
+                }
+            }
+            pending = next;
+            if !pending.is_empty() {
+                tokio::time::sleep(WIN_KILL_POLL).await;
+            }
+        }
+        for job in pending {
+            close_job(job.handle);
+        }
+    }
+
+    fn prune_kept(reg: &mut WinJobRegistry) {
+        // Unknown (`None`) is NOT empty: keep the handle so KILL_ON_JOB_CLOSE cannot kill live orphans.
+        reg.kept.retain(|job| {
+            if is_confirmed_empty(job.handle) {
+                close_job(job.handle);
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn take_targets(roots: &[Root], whole: bool, mark: Option<&str>) -> (Vec<TrackedJob>, Vec<u32>) {
+        let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        let mut target_jobs = Vec::new();
+        let mut fallback_pids = Vec::new();
+        for root in roots {
+            if let Some(job) = reg.jobs.remove(&root.pid) {
+                target_jobs.push(job);
+            } else if !root.has_ended() && root.pid > 0 {
+                fallback_pids.push(root.pid);
+            }
+        }
+        if let Some(m) = mark {
+            if !m.is_empty() {
+                let matching_pids: Vec<u32> = reg
+                    .jobs
+                    .iter()
+                    .filter(|(_, job)| job.marks.contains(m))
+                    .map(|(&pid, _)| pid)
+                    .collect();
+                for pid in matching_pids {
+                    if let Some(job) = reg.jobs.remove(&pid) {
+                        target_jobs.push(job);
+                    }
+                }
+                let mut kept_left = Vec::with_capacity(reg.kept.len());
+                for job in reg.kept.drain(..) {
+                    if job.marks.contains(m) {
+                        target_jobs.push(job);
+                    } else {
+                        kept_left.push(job);
+                    }
+                }
+                reg.kept = kept_left;
+            }
+        }
+        if whole {
+            for (_, job) in reg.jobs.drain() {
+                target_jobs.push(job);
+            }
+            target_jobs.extend(reg.kept.drain(..));
+        }
+        (target_jobs, fallback_pids)
+    }
+
+    /// One Job Object per followed child — NEVER on ourselves (the root process).
+    /// Putting the root in a job would break G2 ("give it detached: true if it is to stay"),
+    /// because on Windows a child spawned with `detached: true` stays inside its parent's
+    /// Job Object unless it asks for `CREATE_BREAKAWAY_FROM_JOB`. (Under `frun` / `fnet cli`,
+    /// the flow itself is inside its parent's job, so `detached: true` holds for the outermost
+    /// program only.)
+    ///
+    /// Because `tokio::process::Child` does not expose the primary thread handle needed for
+    /// `CREATE_SUSPENDED` + `ResumeThread`, we mirror Bun by running one Toolhelp +
+    /// `GetProcessTimes` snapshot after assigning `pid` (and even if `pid` exited first) to close
+    /// the start-to-assign race.
+    pub fn follow_on_windows(pid: u32, marks: &[String], spawned_at: Option<u64>) -> bool {
+        if pid == 0 {
+            return false;
+        }
+        {
+            let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(existing) = reg.jobs.get_mut(&pid) {
+                for m in marks {
+                    if !m.is_empty() {
+                        existing.marks.insert(m.clone());
+                    }
+                }
+                return true;
+            }
+        }
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if !is_valid_handle(job) {
+            return false;
+        }
+        // JOBOBJECT_EXTENDED_LIMIT_INFORMATION (64-bit Windows): 144 bytes, LimitFlags @ 16.
+        let mut info = [0u8; 144];
+        info[16..20].copy_from_slice(&(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK).to_le_bytes());
+        let ok_info = unsafe {
+            SetInformationJobObject(
+                job,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                info.as_ptr().cast(),
+                info.len() as u32,
+            )
+        };
+        if ok_info == 0 {
+            close_job(job);
+            return false;
+        }
+        let mut assigned = 0i32;
+        let mut root_created_at = spawned_at;
+        let proc_h = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if is_valid_handle(proc_h) {
+            if let Some(ts) = read_created_at_handle(proc_h) {
+                root_created_at = Some(ts);
+            }
+            assigned = unsafe { AssignProcessToJobObject(job, proc_h) };
+            unsafe {
+                let _ = CloseHandle(proc_h);
+            }
+        }
+        let desc_assigned = assign_descendants_via_toolhelp(job, pid, root_created_at);
+        if assigned == 0 && desc_assigned == 0 {
+            close_job(job);
+            return false;
+        }
+        let mark_set: HashSet<String> = marks.iter().filter(|m| !m.is_empty()).cloned().collect();
+        let tracked = TrackedJob { handle: job, marks: mark_set };
+        let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        if assigned != 0 {
+            reg.jobs.insert(pid, tracked);
+        } else {
+            // Fast shim already exited, but its descendants were captured into this job.
+            reg.kept.push(tracked);
+        }
+        true
+    }
+
+    /// Releases a child's job handle when that child finishes. Closes it ONLY when confirmed empty;
+    /// if non-empty or unreadable (`None`), keeps it alive until empty, its mark times out, or root ends.
+    pub fn release_on_windows(pid: u32) {
+        let mut reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(job) = reg.jobs.remove(&pid) {
+            if is_confirmed_empty(job.handle) {
+                close_job(job.handle);
+            } else {
+                reg.kept.push(job);
+            }
+        }
+        if !reg.kept.is_empty() {
+            prune_kept(&mut reg);
+        }
+    }

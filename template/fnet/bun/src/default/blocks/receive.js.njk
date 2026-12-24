@@ -45,7 +45,7 @@
   if (typeof wait !== 'function') {
     {# Answered locally without an Atom (terminal or MCP elicitation, fnetai/cli#221).
        Guard secrets before anything is shown to the person, then set as: and continue. #}
-    {% if workflow.parent.context.atom.doc.features.secrets_enabled === true %}
+    {% if flowView.secretsEnabled %}
     engine?.[Symbol.for('fnet.secrets.wait')]?.({ ask: asked.ask, keep: { $flownet: { flow: {{ workflow.name | dump | safe }}, step: {{ indexKey | dump | safe }}, variables: {} } } });
     {% endif %}
     const answered = await answerAsk(asked);

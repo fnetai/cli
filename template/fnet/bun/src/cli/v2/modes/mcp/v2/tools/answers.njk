@@ -1,0 +1,15 @@
+{# Flow-only MCP v2 answerOf and failureOf helpers (includes error-facts.njk). #}
+// What a run gives the client: the JSON of the value, and with an output schema the value
+// as structured content too. A failure is a result marked as an error, with its message.
+const answerOf = (result, structured, name) => {
+  if (structured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
+    return { content: [{ type: "text", text: `Error: the flow of ${name} returned ${JSON.stringify(result ?? null)}, and its output is an object` }], isError: true };
+  }
+  return { content: [{ type: "text", text: JSON.stringify(result ?? null) }], ...(structured ? { structuredContent: result } : {}) };
+};
+// The text is the message, as it always was; what else the error says of itself (its name, its
+// code, its status) goes beside it in _meta, for a client that acts on which failure it was.
+{# plain include: error-facts.njk has no blank line after header -#}
+{% include "../../../error-facts.njk" %}
+
+const failureOf = (error) => ({ content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true, ...(errorFactsOf(error) ? { _meta: { 'ai.flownet/error': errorFactsOf(error) } } : {}) });

@@ -91,7 +91,7 @@ function buildRustFlow(name, flowsYaml, { files = {}, featuresExtra = '', topExt
     throw new Error(`fnet build --mode file failed (${gen.status}):\n${gen.stdout}\n${gen.stderr}`);
   }
 
-  const wsDir = path.join(dir, '.workspace');
+  const wsDir = path.join(dir, '.workspace', 'rust');
   const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', name], {
     cwd: wsDir,
     encoding: 'utf8',
@@ -141,7 +141,7 @@ function buildBunFlow(name, flowsYaml, { files = {}, featuresExtra = '', topExtr
   if (res.status !== 0) {
     throw new Error(`bun fnet build failed (${res.status}):\n${res.stdout}\n${res.stderr}`);
   }
-  const entry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+  const entry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
   return { dir, entry };
 }
 
@@ -1208,7 +1208,7 @@ split:
     });
     expect(built.status).toBe(0);
 
-    const wsDir = path.join(projDir, '.workspace');
+    const wsDir = path.join(projDir, '.workspace', 'rust');
     const warnCheck = spawnSync('cargo', ['build', '--message-format=json', '--bin', 'e2e-rs-flow'], {
       cwd: wsDir,
       encoding: 'utf8',

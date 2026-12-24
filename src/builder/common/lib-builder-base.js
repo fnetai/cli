@@ -3,15 +3,13 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import yaml from "yaml";
-import nunjucks from "nunjucks";
-import { registerJsEscapeFilters } from "./js-escape.js";
+import { createPartialEnv } from "./render-template.js";
 import chalk from '../../utils/color.js';
-
-import fnetListFiles from '@fnet/list-files';
 
 import deployTo, { assertTargetsCanRun } from '../deploy/deploy-to/index.js';
 import { getProjectFileName } from '../../utils/project-file.js';
 import { resolveProjectPaths } from '../../utils/project-paths.js';
+import { prepareWorkspace, workspaceUmbrellaOf } from '../../utils/workspace.js';
 
 /**
  * Base Builder class with common functionality for all runtimes
@@ -123,7 +121,12 @@ class BuilderBase {
     this.#atom.doc.bundleName = bundleName;
     this.#atom.type = this.#atom.type || "workflow.lib";
     const { project, projectDir: workspaceDir } = this.#context;
-    resolveProjectPaths(this.#atom.doc, { projectRoot: project.projectDir, workspaceDir, kind: 'fnode' });
+    resolveProjectPaths(this.#atom.doc, {
+      projectRoot: project.projectDir,
+      workspaceDir,
+      legacyWorkspaceDir: workspaceUmbrellaOf(project.projectDir),
+      kind: 'fnode',
+    });
     this.#apiContext.atom = this.#atom;
   }
 
@@ -137,38 +140,18 @@ class BuilderBase {
     const projectDir = this.#context.projectDir;
 
     this.setProgress({ message: "Cleaning project directory." });
-
-    const assets = fnetListFiles({ dir: projectDir, ignore: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'], absolute: true });
-    for (const asset of assets) {
-      fs.rmSync(asset, { recursive: true, force: true });
-    }
-
     this.setProgress({ message: "Creating project directory." });
 
-    // .
-    let target = projectDir;
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
-    }
-
-    // src
-    target = path.join(projectDir, "src");
-
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
-    }
-
-    // default
-    target = path.join(projectDir, "src", "default");
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
-    }
-
-    // .dev
-    target = path.join(projectDir, ".dev");
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
-    }
+    prepareWorkspace(projectDir, {
+      keep: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
+      marker: {
+        name: this.#context.workspaceName,
+        kind: 'fnode',
+        runtime: 'bun',
+        projectRoot: this.#context.project.projectDir,
+      },
+      mkdir: ['src', path.join('src', 'default'), '.dev'],
+    });
   }
 
   /**
@@ -179,7 +162,7 @@ class BuilderBase {
     this.setProgress({ message: "Initializing nunjucks." });
 
     const templateDir = this.#context.templateDir;
-    this.#njEnv = registerJsEscapeFilters(nunjucks.configure(templateDir, { watch: false, dev: true }));
+    this.#njEnv = createPartialEnv(templateDir, { dev: true });
     this.#apiContext.njEnv = this.#njEnv;
   }
 

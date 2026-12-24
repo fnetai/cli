@@ -49,9 +49,8 @@ if (_this.context?.definesOnly === true) {
    run starts no step. #}
 if (engine?.signal?.aborted) throw Object.assign(new Error('The run was stopped.'), { code: 'RUN_STOPPED' });
 
-{% set _ps = workflow.parent.context.atom.doc.features.print_steps -%}
-{% if _ps === true or (_ps and _ps.enabled !== false) %}
-{% if _ps and _ps.timestamp === true -%}
+{% if flowView.printSteps %}
+{% if flowView.printStepsTimestamp -%}
 console.log(new Date().toISOString(),{{indexKey | dump | safe}});
 {% else -%}
 console.log({{indexKey | dump | safe}});

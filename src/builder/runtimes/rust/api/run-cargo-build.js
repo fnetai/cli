@@ -1,36 +1,42 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import yaml from 'yaml';
 import which from '../../../common/which.js';
 import { sha256 } from '../../../../utils/fbin/compile.js';
+import { runProcess as sharedRunProcess } from '../../../../utils/run-process.js';
 import { toCrateName } from './init-features.js';
-import { projectRootOf } from '../../../../utils/workspace.js';
+import { cargoTargetDirOf, projectRootOf } from '../../../../utils/workspace.js';
 
-const runProcess = (cmd, args, { cwd, inherit = false, streamStderr = false } = {}) =>
-  new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    const stdio = inherit
-      ? 'inherit'
-      : streamStderr
-        ? ['ignore', 'pipe', 'inherit']
-        : ['ignore', 'pipe', 'pipe'];
-    const child = spawn(cmd, args, {
-      cwd,
-      stdio,
-      shell: false,
-      windowsHide: true
-    });
-    child.stdout?.on('data', (chunk) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
-    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
+const runProcess = (cmd, args, { cwd, env, inherit = false, streamStderr = false, processManager } = {}) =>
+  sharedRunProcess(cmd, args, {
+    cwd,
+    ...(env !== undefined ? { env } : {}),
+    stdio: inherit ? 'inherit' : streamStderr ? 'pipe-out-inherit-err' : 'capture',
+    ...(processManager !== undefined ? { processManager } : {}),
   });
 
 async function getRustcVersion(cwd) {
   const res = await runProcess('rustc', ['--version'], { cwd });
   return res.code === 0 ? res.stdout.trim() : null;
+}
+
+export function parseRustcVersion(versionOutput) {
+  if (typeof versionOutput !== 'string') return null;
+  const m = /\brustc\s+(\d+)\.(\d+)\.(\d+)/.exec(versionOutput);
+  if (!m) return null;
+  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
+}
+
+export function assertRustcMsrv(versionOutput, { validateInput = false } = {}) {
+  if (!validateInput) return;
+  const parsed = parseRustcVersion(versionOutput);
+  if (!parsed) return;
+  if (parsed.major < 1 || (parsed.major === 1 && parsed.minor < 88)) {
+    throw new Error(
+      `Rust input validation requires rustc 1.88.0 or newer (found ${parsed.major}.${parsed.minor}.${parsed.patch}). ` +
+      `Upgrade Rust with 'rustup update', or disable input validation with 'features.runtime.validate_input: false'.`
+    );
+  }
 }
 
 export async function getHostTarget(cwd) {
@@ -43,7 +49,7 @@ export async function getHostTarget(cwd) {
 /**
  * Extract the compiled binary path for `binName` from Cargo's JSON message stream.
  * Works regardless of `CARGO_TARGET_DIR`, `.cargo/config.toml` `target-dir`, or custom profiles,
- * ensuring a stale binary in `.workspace/target/` is never staged.
+ * ensuring a stale binary in `.workspace/<name>/target/` is never staged.
  */
 export function findBuiltExecutable(cargoJsonStdout, binName) {
   let executable = null;
@@ -82,11 +88,17 @@ export async function buildRustBinary({
   projectDir,
   entry,
   cliEnabled = true,
+  validateInput = false,
   inherit = true,
-  extraArgs = []
+  extraArgs = [],
+  processManager
 }) {
   if (!which('cargo')) {
     throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
+  }
+
+  if (validateInput) {
+    assertRustcMsrv(await getRustcVersion(workspaceDir), { validateInput: true });
   }
 
   const cargoArgs = ['build', '--message-format=json-render-diagnostics'];
@@ -99,8 +111,13 @@ export async function buildRustBinary({
     cargoArgs.push(...extraArgs);
   }
 
+  const cargoEnv = typeof process.env.CARGO_TARGET_DIR === 'string' && process.env.CARGO_TARGET_DIR.trim()
+    ? { CARGO_TARGET_DIR: cargoTargetDirOf({ workspaceDir }) }
+    : undefined;
+
   const res = await runProcess('cargo', cargoArgs, {
     cwd: workspaceDir,
+    env: cargoEnv,
     inherit: false,
     streamStderr: inherit
   });
@@ -158,7 +175,7 @@ export async function buildRustBinary({
 
 /**
  * Inspect a built `.workspace/` directory and return Rust compile metadata if it is a
- * Rust fnode workspace (based on `.workspace/package.json` `flownet.runtime === 'rust'`),
+ * Rust fnode workspace (based on `.workspace/<name>/package.json` `flownet.runtime === 'rust'`),
  * or `null` otherwise. Works even when the root `fnode.yml` defaults to another runtime
  * (e.g. multi-runtime `--ftag` projects like `fnode-reference`).
  */
@@ -187,6 +204,7 @@ export function readRustWorkspaceMeta(workspaceDir) {
   const crateName = doc?.features?.rust?.crateName || toCrateName(doc?.['cargo::name'] || doc?.name || pkg?.name);
   const binName = doc?.features?.rust?.binName || doc?.features?.cli?.bin || crateName;
   const cliEnabled = doc?.features?.cli?.enabled !== false;
+  const cliTrim = doc?.features?.cli?.trim !== false;
   const projectName = doc?.name || pkg?.name || crateName;
   const projectVersion = String(doc?.features?.rust?.version || pkg?.version || '0.1.0');
 
@@ -203,12 +221,43 @@ export function readRustWorkspaceMeta(workspaceDir) {
     }
   }
 
-  return { crateName, binName, cliEnabled, projectName, projectVersion, entry };
+  return { crateName, binName, cliEnabled, cliTrim, projectName, projectVersion, entry };
+}
+
+export async function runCargoUpdate({ workspaceDir, inherit = true, env, extraArgs = [], cargoBin = 'cargo' }) {
+  if (cargoBin === 'cargo' && !which('cargo')) {
+    throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
+  }
+  const lockPath = path.join(workspaceDir, 'Cargo.lock');
+  const hadLock = fs.existsSync(lockPath);
+  const prevLock = hadLock ? fs.readFileSync(lockPath) : null;
+
+  const res = await runProcess(cargoBin, ['update', ...extraArgs], {
+    cwd: workspaceDir,
+    ...(env !== undefined ? { env } : {}),
+    inherit,
+  });
+  if (res.code !== 0) {
+    // Restore Cargo.lock verbatim if cargo update failed mid-way.
+    if (hadLock && prevLock !== null) {
+      fs.writeFileSync(lockPath, prevLock);
+    } else if (!hadLock && fs.existsSync(lockPath)) {
+      fs.rmSync(lockPath, { force: true });
+    }
+    const detail = res.stderr ? `\n${res.stderr.trim()}` : '';
+    throw new Error(`cargo update failed with exit code ${res.code}.${detail}`);
+  }
+  return res;
 }
 
 export default async function runCargoBuild({ atom, context, setProgress }) {
   const rust = atom.doc.features.rust;
   const cliEnabled = atom.doc.features?.cli?.enabled === true;
+
+  if (context.update === true) {
+    await setProgress({ message: 'Updating Rust crate dependencies (cargo update)...' });
+    await runCargoUpdate({ workspaceDir: context.projectDir, inherit: true });
+  }
 
   await setProgress({ message: `Building Rust crate (${rust.profile})...` });
 
@@ -221,6 +270,7 @@ export default async function runCargoBuild({ atom, context, setProgress }) {
     projectDir: context.project?.projectDir,
     entry: atom.coreFilePath,
     cliEnabled,
+    validateInput: rust.validateInput === true,
     inherit: true
   });
 

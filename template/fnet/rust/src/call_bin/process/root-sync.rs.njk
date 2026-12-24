@@ -1,0 +1,448 @@
+{# Zero-crate pure-std synchronous G2 root owner for Rust fnode CLIs and plain fnet flow CLIs. #}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RootPhase {
+    Idle,
+    Running,
+    Done,
+}
+
+#[derive(Default)]
+struct SigPressState {
+    first_sigint_at: Option<Instant>,
+    heard_group: Option<i32>,
+    hurry: bool,
+}
+
+static ROOT_ID: OnceLock<String> = OnceLock::new();
+static ROOT_PHASE: OnceLock<(Mutex<RootPhase>, Condvar)> = OnceLock::new();
+static SIG_PRESS: OnceLock<Mutex<SigPressState>> = OnceLock::new();
+static ROOT_EXIT_SIG: AtomicI32 = AtomicI32::new(0);
+
+fn root_phase() -> &'static (Mutex<RootPhase>, Condvar) {
+    ROOT_PHASE.get_or_init(|| (Mutex::new(RootPhase::Idle), Condvar::new()))
+}
+
+fn sig_press() -> &'static Mutex<SigPressState> {
+    SIG_PRESS.get_or_init(|| Mutex::new(SigPressState::default()))
+}
+
+#[cfg(unix)]
+fn record_sig_press(sig: i32) {
+    let mut st = sig_press().lock().unwrap_or_else(|e| e.into_inner());
+    if sig == SIG_INT {
+        match st.first_sigint_at {
+            None => {
+                // Read foreground once at the moment of the FIRST SIGINT.
+                let fg = kernel::is_foreground();
+                if fg != Some(false) {
+                    st.heard_group = Some(SIG_INT);
+                }
+                st.first_sigint_at = Some(Instant::now());
+            }
+            Some(at) if at.elapsed() >= TWICE => st.hurry = true,
+            Some(_) => {} // faster than TWICE (500 ms): still the first press (G4)
+        }
+    }
+}
+
+#[cfg(unix)]
+fn current_hurry() -> bool {
+    sig_press().lock().unwrap_or_else(|e| e.into_inner()).hurry
+}
+
+#[cfg(unix)]
+fn current_heard_group() -> Option<i32> {
+    sig_press().lock().unwrap_or_else(|e| e.into_inner()).heard_group
+}
+
+#[cfg(unix)]
+static PIPE_WR: AtomicI32 = AtomicI32::new(-1);
+
+fn new_root_mark() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let some = || std::collections::hash_map::RandomState::new().build_hasher().finish();
+    format!("{:016x}{:08x}", some(), some() as u32)
+}
+
+fn root_id() -> &'static str {
+    ROOT_ID.get_or_init(new_root_mark).as_str()
+}
+
+/// Stamps `FNET_RUNS` idempotently (deduplicated, preserving topmost order).
+/// MUST be called at the very start of `fn main()` before spawning any threads (Rust 2024 soundness).
+pub fn stamp_run_env() {
+    let mine = root_id();
+    let existing = std::env::var(FNET_RUNS_ENV).unwrap_or_default();
+    let mut tokens: Vec<&str> = existing.split(FNET_RUNS_SEP).filter(|s| !s.is_empty()).collect();
+    if !tokens.contains(&mine) {
+        tokens.push(mine);
+    }
+    let next = tokens.join(FNET_RUNS_SEP);
+    #[allow(unused_unsafe)]
+    unsafe {
+        std::env::set_var(FNET_RUNS_ENV, next);
+    }
+}
+
+#[cfg(unix)]
+struct RootSpeaking {
+    file: PathBuf,
+    ours: bool,
+}
+
+#[cfg(unix)]
+impl RootSpeaking {
+    fn folder() -> (PathBuf, bool) {
+        let existing = std::env::var(FNET_RUNS_ENV).unwrap_or_default();
+        let topmost = existing.split(FNET_RUNS_SEP).find(|s| !s.is_empty()).unwrap_or_else(|| root_id());
+        let temporary = ["TMPDIR", "TMP", "TEMP"]
+            .iter()
+            .find_map(|name| std::env::var(name).ok().filter(|at| !at.is_empty()));
+        let folder = PathBuf::from(temporary.unwrap_or_else(|| "/tmp".to_string()))
+            .join(format!("{MEETING_PREFIX}{topmost}"));
+        (folder, topmost == root_id())
+    }
+
+    fn begin() -> Self {
+        let (folder, ours) = Self::folder();
+        let file = folder.join(std::process::id().to_string());
+        let _ = std::fs::create_dir_all(&folder);
+        let _ = std::fs::write(&file, "");
+        Self { file, ours }
+    }
+
+    fn others() -> HashSet<u32> {
+        let Ok(names) = std::fs::read_dir(Self::folder().0) else {
+            return HashSet::new();
+        };
+        let me = std::process::id();
+        names
+            .flatten()
+            .filter_map(|one| one.file_name().to_str()?.parse().ok())
+            .filter(|pid| *pid != me)
+            .collect()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RootSpeaking {
+    fn drop(&mut self) {
+        let Some(folder) = self.file.parent() else { return };
+        if self.ours {
+            let _ = std::fs::remove_dir_all(folder);
+        } else {
+            let _ = std::fs::remove_file(&self.file);
+            let _ = std::fs::remove_dir(folder);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn end_tree_sync(mut tree: Tree, grace: Duration) {
+    let began = Instant::now();
+    let Some(mut table) = read_table() else {
+        return;
+    };
+    tree.update(&table);
+    if tree.members.is_empty() {
+        let Some(next) = read_table() else { return };
+        table = next;
+        tree.update(&table);
+        if tree.members.is_empty() {
+            return;
+        }
+    }
+    let mut told: HashSet<(u32, u64)> = HashSet::new();
+    let original: HashSet<u32> = tree.pids().into_iter().collect();
+    let ours = table.get(&std::process::id()).map(|one| one.group);
+    let heard_it = |tbl: &Table, pid: u32, hg: Option<i32>| hg.is_some() && tbl.get(&pid).map(|one| one.group) == ours;
+    let mut tell = |pid: u32, tbl: &Table, tr: &Tree, hg: Option<i32>| {
+        if let Some(one) = tbl.get(&pid) {
+            if told.insert((pid, one.started)) {
+                let first_sig = ROOT_EXIT_SIG.load(Ordering::SeqCst);
+                let has_child = tr.pids().into_iter().any(|other| other != pid && tbl.get(&other).is_some_and(|c| c.parent == pid));
+                let use_sigint = first_sig == SIG_INT
+                    && hg.is_none()
+                    && kernel::catches(pid, SIG_INT) == Some(true)
+                    && kernel::catches(pid, SIG_TERM) == Some(false)
+                    && !has_child;
+                send_signal(pid as i32, if use_sigint { SIG_INT } else { SIG_TERM });
+            }
+        }
+    };
+    if current_heard_group() == Some(SIG_INT) {
+        let hg = current_heard_group();
+        for pid in tree.pids() {
+            if kernel::ignores(pid, SIG_INT) == Some(true) {
+                tell(pid, &table, &tree, hg);
+            }
+        }
+    }
+    let mut everybody = false;
+    while !tree.members.is_empty() {
+        if current_hurry() || began.elapsed() >= grace {
+            break;
+        }
+        everybody = everybody || began.elapsed() >= grace / 2;
+        let hg = current_heard_group();
+        let speaking = RootSpeaking::others();
+        for pid in tree.pids() {
+            let h = heard_it(&table, pid, hg);
+            if h && !everybody {
+                continue;
+            }
+            let parent_gone = !tree.is_root(pid) && table.get(&pid).is_some_and(|one| !tree.has(one.parent));
+            if !(parent_gone || (everybody && original.contains(&pid))) || tree.is_below(pid, &speaking) {
+                continue;
+            }
+            if h && hg == Some(SIG_INT) && kernel::ignores(pid, SIG_INT) == Some(false) {
+                continue;
+            }
+            tell(pid, &table, &tree, hg);
+        }
+        std::thread::sleep(LOOK);
+        if let Some(next) = read_table() {
+            table = next;
+            tree.update(&table);
+            if tree.members.is_empty() {
+                if let Some(again) = read_table() {
+                    table = again;
+                    tree.update(&table);
+                }
+            }
+        }
+    }
+    let mut empty = 0;
+    for _ in 0..KILL_TRIES {
+        if let Some(next) = read_table() {
+            tree.update(&next);
+            let pids = tree.pids();
+            if pids.is_empty() {
+                empty += 1;
+                if empty >= 2 {
+                    return;
+                }
+            } else {
+                empty = 0;
+                for pid in pids {
+                    send_signal(pid as i32, SIG_KILL);
+                }
+            }
+        } else {
+            return;
+        }
+        std::thread::sleep(KILL_POLL);
+    }
+}
+
+#[cfg(unix)]
+fn run_root_cleanup() {
+    let (lock, cvar) = root_phase();
+    {
+        let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+        match *phase {
+            RootPhase::Done => return,
+            RootPhase::Running => {
+                while *phase == RootPhase::Running {
+                    phase = cvar.wait(phase).unwrap_or_else(|e| e.into_inner());
+                }
+                return;
+            }
+            RootPhase::Idle => {
+                *phase = RootPhase::Running;
+            }
+        }
+    }
+    // `end_tree_sync` reads `heard_group` and `hurry` from shared `sig_press()` state so a Ctrl+C arriving while
+    // main is already ending leftovers still reaches it.
+    let mut tree = Tree::new(Vec::new(), root_id().to_string(), HashSet::new(), HashSet::new());
+    tree.whole = true;
+    end_tree_sync(tree, GRACE);
+    {
+        let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *phase = RootPhase::Done;
+        cvar.notify_all();
+    }
+}
+
+#[cfg(unix)]
+fn run_signal_exit(sig: i32) -> ! {
+    // Announce speaking for ANY signal (before waiting on cleanup Condvar) so parents above skip our children (G3).
+    // Only this signal thread ever calls leave_by_root so RootSpeaking is always dropped before raising sig.
+    let _speaking = RootSpeaking::begin();
+    run_root_cleanup();
+    drop(_speaking);
+    leave_by_root(sig);
+}
+
+#[cfg(unix)]
+fn finish_non_signal_exit() {
+    run_root_cleanup();
+    // If a signal was heard, park and let the signal thread finish dropping RootSpeaking and raise it.
+    if ROOT_EXIT_SIG.load(Ordering::SeqCst) != 0 {
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+}
+
+#[cfg(unix)]
+extern "C" fn on_root_exit() {
+    finish_non_signal_exit();
+}
+
+#[cfg(unix)]
+extern "C" fn root_sig_handler(sig: i32) {
+    let fd = PIPE_WR.load(Ordering::Relaxed);
+    if fd >= 0 {
+        let byte = sig as u8;
+        unsafe {
+            let _ = write(fd, (&byte as *const u8).cast(), 1);
+        }
+    }
+}
+
+#[cfg(unix)]
+extern "C" {
+    fn pipe(fds: *mut i32) -> i32;
+    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
+    fn write(fd: i32, buf: *const std::ffi::c_void, count: usize) -> isize;
+    fn close(fd: i32) -> i32;
+    fn _exit(status: i32) -> !;
+}
+
+#[cfg(unix)]
+fn set_pipe_flags(fd: i32) {
+    const F_GETFD: i32 = 1;
+    const F_SETFD: i32 = 2;
+    const FD_CLOEXEC: i32 = 1;
+    const F_GETFL: i32 = 3;
+    const F_SETFL: i32 = 4;
+    #[cfg(target_os = "linux")]
+    const O_NONBLOCK: i32 = 0o4000;
+    #[cfg(not(target_os = "linux"))]
+    const O_NONBLOCK: i32 = 0x0004;
+    unsafe {
+        let fd_flags = fcntl(fd, F_GETFD);
+        if fd_flags >= 0 {
+            let _ = fcntl(fd, F_SETFD, fd_flags | FD_CLOEXEC);
+        }
+        let fl_flags = fcntl(fd, F_GETFL);
+        if fl_flags >= 0 {
+            let _ = fcntl(fd, F_SETFL, fl_flags | O_NONBLOCK);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn leave_by_root(sig: i32) -> ! {
+    unsafe {
+        signal(sig, 0); // SIG_DFL
+        raise(sig);
+    }
+    let fallback = match sig {
+        SIG_INT => EXIT_SIGINT,
+        SIG_TERM => EXIT_SIGTERM,
+        SIG_HUP => EXIT_SIGHUP,
+        SIG_QUIT => EXIT_SIGQUIT,
+        other => 128 + other,
+    };
+    // `_exit` (not `std::process::exit`) because leave_by_root can run inside an atexit handler.
+    unsafe {
+        _exit(fallback);
+    }
+}
+
+#[cfg(unix)]
+fn is_default_handler(sig: i32) -> bool {
+    let prev = unsafe { signal(sig, 0) };
+    if prev == 0 {
+        return true;
+    }
+    unsafe {
+        let _ = signal(sig, prev);
+    }
+    false
+}
+
+pub struct RootSyncGuard;
+
+impl Drop for RootSyncGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        finish_non_signal_exit();
+    }
+}
+
+/// Arms zero-crate synchronous G2 root ownership (`leaves: false`).
+/// Spawns the watcher thread BEFORE installing signal handlers (if spawning fails, leaves default handlers).
+/// Uses an `O_CLOEXEC` self-pipe (`O_NONBLOCK` write end) so even a tight `loop {}` handles Ctrl+C and exits 130.
+pub fn arm_root_sync() -> RootSyncGuard {
+    #[cfg(unix)]
+    {
+        let mut fds = [0i32; 2];
+        if unsafe { pipe(fds.as_mut_ptr()) } == 0 {
+            let rd = fds[0];
+            let wr = fds[1];
+            set_pipe_flags(rd);
+            set_pipe_flags(wr);
+            #[cfg(target_os = "linux")]
+            const O_NONBLOCK: i32 = 0o4000;
+            #[cfg(not(target_os = "linux"))]
+            const O_NONBLOCK: i32 = 0x0004;
+            unsafe {
+                let fl = fcntl(rd, 3);
+                if fl >= 0 {
+                    let _ = fcntl(rd, 4, fl & !O_NONBLOCK);
+                }
+            }
+            PIPE_WR.store(wr, Ordering::SeqCst);
+            let spawned = std::thread::Builder::new().name("fnet-root-sig".to_string()).spawn(move || {
+                let mut byte = 0u8;
+                loop {
+                    let n = unsafe { read(rd, (&mut byte as *mut u8).cast(), 1) };
+                    if n == 1 {
+                        let sig = byte as i32;
+                        record_sig_press(sig);
+                        if ROOT_EXIT_SIG.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                            // Run cleanup on a dedicated thread so this watcher keeps reading a 2nd SIGINT during grace.
+                            if std::thread::Builder::new()
+                                .name("fnet-root-end".to_string())
+                                .spawn(move || run_signal_exit(sig))
+                                .is_err()
+                            {
+                                unsafe {
+                                    let _ = close(rd);
+                                }
+                                run_signal_exit(sig);
+                            }
+                        }
+                    } else if n == 0 {
+                        break;
+                    }
+                }
+            });
+            if spawned.is_ok() {
+                for sig in [SIG_INT, SIG_TERM, SIG_HUP, SIG_QUIT] {
+                    if is_default_handler(sig) {
+                        unsafe {
+                            let _ = signal(sig, root_sig_handler as *const () as usize);
+                        }
+                    }
+                }
+            } else {
+                PIPE_WR.store(-1, Ordering::SeqCst);
+                unsafe {
+                    let _ = close(rd);
+                    let _ = close(wr);
+                }
+            }
+        }
+        unsafe {
+            let _ = atexit(on_root_exit);
+        }
+    }
+    RootSyncGuard
+}

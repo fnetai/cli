@@ -28,6 +28,11 @@ const command = {
         type: 'array',
         describe: 'Tags for conditional configuration'
       })
+      .option('fworkspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
+      })
       .option('dev', {
         type: 'boolean',
         default: false,
@@ -46,7 +51,12 @@ const command = {
       .option('emit-ir', {
         type: 'boolean',
         default: false,
-        describe: 'Write serialisable flow IR to .workspace/flow.ir.json'
+        describe: 'Write serialisable flow IR to .workspace/<name>/flow.ir.json'
+      })
+      .option('update', {
+        type: 'boolean',
+        default: false,
+        describe: 'Renew the chosen package versions (not project --update, which adds missing project files)'
       });
   },
   handler: async (argv) => {

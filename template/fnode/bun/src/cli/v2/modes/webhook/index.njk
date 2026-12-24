@@ -4,6 +4,7 @@
    Event-driven HTTP webhook server with HMAC signature verification
    ============================================================================ #}
 {%- from "../serves.njk" import portFind, hostOr %}
+{%- from "../../core/invoke.njk" import runCore with context %}
 
 if (cliMode === 'webhook') {
   const resolveWebhookFlag = (hyphenKey, underscoreKey) => {
@@ -104,9 +105,17 @@ if (cliMode === 'webhook') {
           res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
           return;
         }
+{%- if cliView.validateInput %}
+        const valErr = validateServerInput(payload);
+        if (valErr) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: valErr }));
+          return;
+        }
+{%- endif %}
         
-        // Process webhook with Core
-        const result = await Node(payload);
+        // Process webhook
+        {{ runCore('payload') }}
         
         // Send response
         res.writeHead(200, { 'Content-Type': 'application/json' });

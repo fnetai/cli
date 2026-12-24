@@ -76,15 +76,15 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
     const bSync = spawnSync('bun', [FNODE_CLI, 'build', '--mode', 'file'], { cwd: rustSyncDir, env, encoding: 'utf8', timeout: 60_000 });
     expect({ status: bSync.status, stderr: bSync.stderr }).toMatchObject({ status: 0 });
 
-    const asyncCargoToml = fs.readFileSync(path.join(rustAsyncDir, '.workspace', 'Cargo.toml'), 'utf8');
+    const asyncCargoToml = fs.readFileSync(path.join(rustAsyncDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(asyncCargoToml).toContain('tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "time"] }');
     expect(asyncCargoToml).not.toContain('"sync"');
 
-    const syncCargoToml = fs.readFileSync(path.join(rustSyncDir, '.workspace', 'Cargo.toml'), 'utf8');
+    const syncCargoToml = fs.readFileSync(path.join(rustSyncDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(syncCargoToml).not.toContain('tokio');
 
-    const bunEntry = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
-    const rustBin = path.join(rustAsyncDir, '.workspace', '.bin', `time-demo${EXE_EXT}`);
+    const bunEntry = path.join(bunDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+    const rustBin = path.join(rustAsyncDir, '.workspace', 'rust', '.bin', `time-demo${EXE_EXT}`);
 
     const rBun = spawnSync('bun', [bunEntry, '--ms', '15', '--stdout-format', 'json'], { cwd: bunDir, env, encoding: 'utf8', timeout: 15_000 });
     const rRust = spawnSync(rustBin, ['--ms', '15', '--stdout-format', 'json'], { cwd: rustAsyncDir, env, encoding: 'utf8', timeout: 15_000 });

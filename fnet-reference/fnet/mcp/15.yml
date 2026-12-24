@@ -22,7 +22,7 @@ $meta:
     - |
       watch: <file or folder> (a resource with a URI without variables)
       tells when the file changes (notes). A path is read from where the
-      program runs: in .workspace, the project is ../. A file is watched
+      program runs: in .workspace/<name>, the project is ../../. A file is watched
       from its folder, so a save that replaces it is seen; one that is not
       there yet is waited for in the nearest folder that is. every: runs
       while the server runs, also when nobody listens.
@@ -63,7 +63,7 @@ notes:
     uri: notes://today
     description: Today's notes.
     updates:
-      watch: play-notes/today.md
+      watch: ../../play-notes/today.md
   steps:
     - say:
         return: Notes are kept in play-notes/today.md.

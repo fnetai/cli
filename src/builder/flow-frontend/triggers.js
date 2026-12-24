@@ -380,6 +380,12 @@ export function initResources({ root, features }) {
           warn(`the resource of flow '${flow.name}' watches ${watch.join(', ')}, and ${uri} is a template: a change of a file cannot say which of its resources changed, so watch is not read here (every is).`);
           watch = [];
         }
+        for (const entry of watch) {
+          const norm = entry.replaceAll('\\', '/');
+          if (norm === '..' || norm.startsWith('../')) {
+            warn(`the resource of flow '${flow.name}' has watch: '${entry}' with a leading '../'; watch paths count from where the program runs.`);
+          }
+        }
         if (fits || watch.length) updates = { ...(fits ? { every } : {}), ...(watch.length ? { watch } : {}) };
       }
     }

@@ -42,7 +42,7 @@ describe('compileBinary with trim', () => {
   });
 
   test('a trimmed binary runs and is smaller', async () => {
-    const [plain] = await compileBinary({ entry: path.join(dir, 'index.js'), outfile: path.join(dir, 'plain'), cwd: dir, sourcemap: false });
+    const [plain] = await compileBinary({ entry: path.join(dir, 'index.js'), outfile: path.join(dir, 'plain'), cwd: dir, sourcemap: false, trim: false });
     const [trimmed] = await compileBinary({ entry: path.join(dir, 'index.js'), outfile: path.join(dir, 'trimmed'), cwd: dir, sourcemap: false, trim: true });
     const out = spawnSync(trimmed.file, ['a'], { encoding: 'utf8' });
     expect(out.status).toBe(0);

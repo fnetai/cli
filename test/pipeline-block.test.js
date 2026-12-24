@@ -132,7 +132,7 @@ catch-dynamic:
     expect(buildOutput).toContain('invalid pipeline timeout');
     expect(buildOutput).toContain('unknown pipeline format');
 
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // format: yaml stays JSON as before
     const rYaml = spawnSync('bun', [cliEntry, '--mode', 'yaml-format', '--stdout-format', 'json'], { cwd: dir, env, encoding: 'utf8' });
@@ -360,7 +360,7 @@ catch-object-env:
     expect({ status: res.status, out: res.stdout, err: res.stderr }).toMatchObject({ status: 0 });
     expect(fs.readFileSync(path.join(dir, 'fnet', 'flows.bpmn'), 'utf8')).toContain('bpmn:serviceTask');
 
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const runEnv = { ...env, HOME: fakeHome, USERPROFILE: fakeHome, DROP_NULL: 'inherited', DROP_UNDEF: 'inherited' };
 
     // 1. Defect 1 + B5 default (4+ MB multibyte stdout intact; stderr discarded on success by default)
@@ -617,7 +617,7 @@ run-for-sigterm:
     });
 
     expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // B1: Controlling terminal (/dev/tty) works under a real PTY when detached: false (default)
     if (HAS_PYTHON3) {
@@ -758,7 +758,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
 `,
     });
     expect({ status: cancelFlow.res.status, err: cancelFlow.res.stderr }).toMatchObject({ status: 0 });
-    const cancelEntry = path.join(cancelFlow.dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
+    const cancelEntry = path.join(cancelFlow.dir, '.workspace', 'bun', 'dist', 'default', 'esm', 'index.js');
     const { default: CancelEngine } = await import(pathToFileURL(cancelEntry).href);
     const ac = new AbortController();
     const cancelPromise = new CancelEngine({ signal: ac.signal }).run({});
@@ -991,7 +991,7 @@ catch-stubborn:
 `,
     });
     expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // Item 2: Terminal Ctrl+C (\x03) in a real PTY kills background grandchildren (both stdio-held and stdio-closed)!
     if (HAS_PYTHON3) {
@@ -1053,7 +1053,7 @@ sys.exit(os.WEXITSTATUS(status))
     // Item 3: Grandchild forks a great-grandchild inside its SIGTERM handler after root exits;
     // wait for readiness (forkGcPid atomically written after SIGTERM handler installs), then abort.
     // Re-scanning from trackedPids catches and kills BOTH grandchild and great-grandchild!
-    const engineEntry = path.join(dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
+    const engineEntry = path.join(dir, '.workspace', 'bun', 'dist', 'default', 'esm', 'index.js');
     const { default: Pipe338Engine } = await import(pathToFileURL(engineEntry).href);
     const forkAc = new AbortController();
     const forkPromise = new Pipe338Engine({ signal: forkAc.signal }).run({ mode: 'fork-in-term' });
@@ -1340,7 +1340,7 @@ sys.exit(os.WEXITSTATUS(status))
     });
     expect({ status: res.status, out: res.stdout, err: res.stderr }).toMatchObject({ status: 0 });
 
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // 1. 30-iteration stress test of the closed-stdio killpg(SIGINT) race under a real PTY:
     //    every single iteration MUST exit 130 (never 1) and leave zero background orphans.
@@ -1519,7 +1519,7 @@ catch-win-timeout:
 `,
     });
     expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const winEnv = { ...env, HOME: fakeHome, USERPROFILE: fakeHome };
 
     // 1. ~ expansion in cwd on Windows
@@ -1540,7 +1540,7 @@ catch-win-timeout:
     expect(await waitForPidDead(toGcPid, 6000)).toBe(true);
 
     // 3. AbortController cancellation kills child + grandchild via taskkill /T /F
-    const engineEntry = path.join(dir, '.workspace', 'dist', 'default', 'esm', 'index.js');
+    const engineEntry = path.join(dir, '.workspace', 'bun', 'dist', 'default', 'esm', 'index.js');
     const { default: WinEngine } = await import(pathToFileURL(engineEntry).href);
     const ac = new AbortController();
     const cancelPromise = new WinEngine({ signal: ac.signal }).run({ mode: 'cancel' });
@@ -1562,4 +1562,66 @@ catch-win-timeout:
     expect(cancelErr?.code).toBe('CANCELLED');
     expect(await waitForPidDead(cGcPid, 6000)).toBe(true);
   }, 180_000);
+
+  test('Bun pipeline: exit 0 with empty stdout and non-empty stderr attaches stderrTail and names reason (#267)', () => {
+    const { dir, res, env } = buildFlow({
+      'fnet.yml': `name: pipe-empty-267\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n  print_steps: false\n`,
+      'fnet/flows.yaml': `main:
+  params:
+    - mode: empty-stderr
+  steps:
+    - r:
+        switch:
+          - condition: e::v::mode == "empty-stderr"
+            steps:
+              - t:
+                  try:
+                    pipeline: ${JSON.stringify(process.execPath)}
+                    args: ["-e", "process.stderr.write('Error processing line: boom\\\\n');"]
+                    result: out
+                    return: v::out
+                  except:
+                    return:
+                      name: e::error.name
+                      code: e::error.code
+                      message: e::error.message
+                      stderrTail: e::error.stderrTail
+          - condition: e::v::mode == "empty-silent"
+            steps:
+              - t:
+                  try:
+                    pipeline: ${JSON.stringify(process.execPath)}
+                    args: ["-e", ""]
+                    result: out
+                    return: v::out
+                  except:
+                    return:
+                      name: e::error.name
+                      code: e::error.code
+                      message: e::error.message
+`,
+    });
+    expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+
+    const r1 = spawnSync(process.execPath, [cliEntry, '--mode', 'empty-stderr', '--stdout-format', 'json'], {
+      cwd: dir, env, encoding: 'utf8', timeout: 20_000,
+    });
+    expect(r1.status, r1.stderr).toBe(0);
+    expect(JSON.parse(r1.stdout.trim())).toEqual({
+      name: 'PipelineError',
+      code: 'INVALID_OUTPUT',
+      message: `Pipeline '${process.execPath}' printed no output: Error processing line: boom`,
+      stderrTail: 'Error processing line: boom',
+    });
+
+    const r2 = spawnSync(process.execPath, [cliEntry, '--mode', 'empty-silent', '--stdout-format', 'json'], {
+      cwd: dir, env, encoding: 'utf8', timeout: 20_000,
+    });
+    expect(r2.status, r2.stderr).toBe(0);
+    const j2 = JSON.parse(r2.stdout.trim());
+    expect(j2.name).toBe('PipelineError');
+    expect(j2.code).toBe('INVALID_OUTPUT');
+    expect(j2.message).toMatch(/^Failed to parse pipeline output as JSON: /);
+  }, 120_000);
 });

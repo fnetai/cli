@@ -1,9 +1,8 @@
 /**
  * Project command for fnet CLI
  */
-import os from 'node:os';
-import fnetRender from '@fnet/render-templates-dir';
-import fnetShellJs from '@fnet/shelljs';
+import { renderTemplatesDir } from '../builder/common/render-template.js';
+import { runSelf } from '../utils/run-process.js';
 import resolveTemplatePath from '../utils/resolve-template-path.js';
 import { createContext } from './context.js';
 
@@ -19,15 +18,22 @@ const command = {
         type: 'boolean',
         default: false,
         alias: '-u',
-        describe: 'Update project files'
+        describe: 'Add missing project template files (not build --update, which renews the chosen package versions)'
+      })
+      .option('fworkspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
       });
   },
   handler: async (argv) => {
     try {
       const templateDir = resolveTemplatePath('./template/fnet/project');
-      const outDir = process.cwd();
-
       const context = await createContext(argv);
+      if (!context.project?.projectDir) {
+        throw new Error(context.projectError || 'Could not resolve fnet project directory.');
+      }
+      const outDir = context.project.projectDir;
 
       if (argv.update) {
         const templateContext = {
@@ -37,16 +43,17 @@ const command = {
 
         // The entry flow of the template (src/index.yml) is for a new project. A project
         // that is updated has its flows already, wherever it keeps them.
-        await fnetRender({
+        await renderTemplatesDir({
           dir: templateDir,
           outDir,
           context: templateContext,
           copyUnmatchedAlso: true,
-          ignore: ['src/**'],
-          platform: os.platform()
+          ignore: ['src/**']
         });
 
-        let shellResult = await fnetShellJs(`fnet build`, { cwd: outDir });
+        const buildArgs = ['build'];
+        if (argv.fworkspace !== undefined) buildArgs.push('--fworkspace', String(argv.fworkspace));
+        const shellResult = await runSelf(buildArgs, { cwd: outDir, stdio: 'stream' });
         if (shellResult.code !== 0) throw new Error('Failed to build project.');
 
         console.log('Updating project succeeded!');

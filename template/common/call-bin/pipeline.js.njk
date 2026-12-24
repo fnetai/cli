@@ -107,7 +107,7 @@ export async function runPipeline({
   const spawnOpts = {
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: isolated && process.platform !== 'win32',
-    windowsHide: true,
+    windowsHide: !hasWindowsConsole(),
     env: stepEnv(mergedEnv, mark),
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
   };
@@ -258,6 +258,18 @@ export async function runPipeline({
       if (format === 'text') {
         resolve(stdout);
         return;
+      }
+      if (!stdout) {
+        const tail = decodeStderrTail();
+        if (tail) {
+          const emptyErr = makeFlowError(`Pipeline '${binary}' printed no output: ${tail}`, {
+            name: 'PipelineError',
+            code: 'INVALID_OUTPUT',
+          });
+          emptyErr.stderrTail = tail;
+          reject(emptyErr);
+          return;
+        }
       }
       try {
         resolve(JSON.parse(stdout));

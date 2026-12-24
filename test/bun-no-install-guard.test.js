@@ -83,11 +83,11 @@ function exprDirectlyReferencesWorkspaceSrc(node) {
       visit(n.value);
       return;
     }
-    if (n.type === 'StringLiteral' && /\.workspace[\\/]+src\b/.test(n.value)) {
+    if (n.type === 'StringLiteral' && /\.workspace[\\/]+(?:(?:bun|rust)[\\/]+)?src\b/.test(n.value)) {
       found = true;
       return;
     }
-    if (n.type === 'TemplateElement' && /\.workspace[\\/]+src\b/.test(n.value?.raw || '')) {
+    if (n.type === 'TemplateElement' && /\.workspace[\\/]+(?:(?:bun|rust)[\\/]+)?src\b/.test(n.value?.raw || '')) {
       found = true;
       return;
     }
@@ -95,7 +95,7 @@ function exprDirectlyReferencesWorkspaceSrc(node) {
     if (n.type === 'CallExpression' && n.arguments?.length >= 3) {
       const lits = n.arguments.map((a) => (a.type === 'StringLiteral' ? a.value : null));
       for (let i = 0; i < lits.length - 1; i++) {
-        if (lits[i] === '.workspace' && lits[i + 1] === 'src') {
+        if (lits[i] === '.workspace' && (lits[i + 1] === 'src' || ((lits[i + 1] === 'bun' || lits[i + 1] === 'rust') && lits[i + 2] === 'src'))) {
           found = true;
           return;
         }

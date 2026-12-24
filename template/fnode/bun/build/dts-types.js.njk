@@ -32,12 +32,13 @@ function declarationAt(file) {
 
 // Where a declaration of ./types goes in the package. tsc counts paths from the project
 // folder when the Core is in the project's src/, and the generated code is then under the
-// name of this folder; in the package that folder is called engine, not by a name that is
-// only this machine's.
-const HERE = process.cwd().split(sep).pop();
+// workspace path; in the package that prefix is called engine, not a local workspace path.
+const WORKSPACE_PARTS = {{ buildView.workspaceFromRoot | jsSingleString | safe }}.split('/').filter(Boolean);
 function placeOf(declaration) {
   const parts = relative(TYPES_ROOT, declaration).split(sep);
-  if (parts[0] === HERE) parts[0] = 'engine';
+  if (WORKSPACE_PARTS.length > 0 && WORKSPACE_PARTS.every((seg, i) => parts[i] === seg)) {
+    parts.splice(0, WORKSPACE_PARTS.length, 'engine');
+  }
   return join(TYPES_OUT, ...parts);
 }
 

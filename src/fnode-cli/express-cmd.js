@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { runPassThrough, runSelf } from '../utils/run-process.js';
 import chalk from '../utils/color.js';
 // import { createContext } from './context.js';
 import fnetPrompt from '@fnet/prompt';
@@ -283,24 +283,14 @@ async function handleExpressCreate(argv) {
       fs.mkdirSync(parentDir, { recursive: true });
     }
 
-    const createProcess = spawn('fnode', createArgs, {
-      stdio: 'inherit',
-      shell: false,
-      cwd: parentDir // Set working directory to parent directory
-    });
-
-    return new Promise((resolve, reject) => {
-      createProcess.on('close', (code) => {
-        if (code === 0) {
-          console.log(chalk.green(`\nExpress project "${projectName}" created successfully!`));
-          console.log(chalk.blue(`\nProject location: ${projectDir}`));
-          resolve();
-        } else {
-          console.error(chalk.red(`\nFailed to create express project "${projectName}".`));
-          reject(new Error(`Process exited with code ${code}`));
-        }
-      });
-    });
+    const result = await runSelf(createArgs, { stdio: 'inherit', cwd: parentDir });
+    if (result.code === 0) {
+      console.log(chalk.green(`\nExpress project "${projectName}" created successfully!`));
+      console.log(chalk.blue(`\nProject location: ${projectDir}`));
+    } else {
+      console.error(chalk.red(`\nFailed to create express project "${projectName}".`));
+      throw new Error(`Process exited with code ${result.code}`);
+    }
   } catch (error) {
     console.error(chalk.red(`Error creating express project: ${error.message}`));
     process.exit(1);
@@ -863,19 +853,9 @@ async function handleExpressEnter(argv) {
     // Determine which shell to use
     const shell = process.env.SHELL || '/bin/bash';
 
-    // Launch a new shell in the project directory
-    const shellProcess = spawn(shell, [], {
-      stdio: 'inherit',
-      cwd: projectPath,
-      shell: false
-    });
-
-    return new Promise((resolve) => {
-      shellProcess.on('close', () => {
-        console.log(chalk.green(`\nReturned from project directory.`));
-        resolve();
-      });
-    });
+    // Explicit G9 pass-through: interactive user shell owns its own terminal & signals.
+    await runPassThrough(shell, [], { cwd: projectPath });
+    console.log(chalk.green(`\nReturned from project directory.`));
   } catch (error) {
     console.error(chalk.red(`Error entering express project directory: ${error.message}`));
     process.exit(1);

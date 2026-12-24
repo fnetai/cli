@@ -1,12 +1,12 @@
+import { evaluateCopyTargetCapabilities } from '../../common/capabilities.js';
+import { WRITTEN_COPY_SRC } from '../../../utils/project-paths.js';
+
 const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
-// Target options not supported by the Bun copy runner.
-const NOT_UNDER_BUN = ['transform'];
-
 export default function initCopyFeature(apiContext) {
 
-  const { atom } = apiContext;
+  const { atom, context } = apiContext;
   const features = atom.doc.features;
 
   // Legacy form: copy: true + copy_options: { targets }. Read when features.copy has no own options.
@@ -35,9 +35,15 @@ export default function initCopyFeature(apiContext) {
   for (const key of Object.keys(isMap(said) ? said : {})) {
     if (key !== 'targets' && on) console.warn(`Warning: copy: the option "${key}" is not applied by the bun runtime; the targets are copied.`);
   }
-  for (const target of targets) {
-    for (const key of NOT_UNDER_BUN) {
-      if (Reflect.has(target, key)) console.warn(`Warning: copy: "${key}" of a target is not applied by the bun runtime (target ${JSON.stringify(target.src)}).`);
-    }
-  }
+  const rawTargets = on && Array.isArray(said.targets) ? said.targets.filter(whole) : [];
+  const capTargets = rawTargets.map((target, i) => ({
+    ...targets[i],
+    writtenSrc: Object.hasOwn(target, WRITTEN_COPY_SRC) ? target[WRITTEN_COPY_SRC] : target.src,
+  }));
+  evaluateCopyTargetCapabilities({
+    runtime: 'bun',
+    kind: context.kind,
+    targets: capTargets,
+    warn: console.warn,
+  });
 }

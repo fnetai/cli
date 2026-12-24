@@ -28,6 +28,11 @@ const command = {
         type: 'array',
         describe: 'Tags for conditional configuration'
       })
+      .option('fworkspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
+      })
       .option('dev', {
         type: 'boolean',
         default: false,
@@ -46,12 +51,17 @@ const command = {
         type: 'boolean',
         default: false,
         describe: 'Include stack trace on failure'
+      })
+      .option('update', {
+        type: 'boolean',
+        default: false,
+        describe: 'Renew the chosen package versions (not project --update, which adds missing project files)'
       });
   },
   handler: async (argv) => {
     try {
 
-      const context = await createContext(argv, { allowEntry: true });
+      const context = await createContext(argv, { allowEntry: true, build: true });
       const builder = await RuntimeFactory.createBuilder(context);
       await builder.init();
       await builder.build();

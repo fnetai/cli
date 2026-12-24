@@ -57,7 +57,7 @@ function buildRustFlow(name, flowsYaml, { extraArgs = [] } = {}) {
     throw new Error(`rust fnet build --mode file failed (${name}):\n${gen.stdout}\n${gen.stderr}`);
   }
   const cargo = spawnSync('cargo', ['build'], {
-    cwd: path.join(dir, '.workspace'),
+    cwd: path.join(dir, '.workspace', 'rust'),
     encoding: 'utf8',
     env,
     timeout: 240_000,
@@ -88,7 +88,7 @@ function buildBunFlow(name, flowsYaml, { extraArgs = [] } = {}) {
   if (build.status !== 0) {
     throw new Error(`bun fnet build failed (${name}):\n${build.stdout}\n${build.stderr}`);
   }
-  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+  return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
 }
 
 function runFlow(rt, built, argv = []) {
@@ -326,7 +326,7 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
   }, 180_000);
 
   test('B1 compatibility & Parity #1/#2/#3/#4/#5/#8 regressions (#498 review)', () => {
-    // 1. B1: Rust command: form preserves root+command env merge, ms bare-number timeout, TIMEOUT code & exit 1
+    // 1. B1: Rust command: form preserves root+command env merge, explicit "250ms" timeout, and code 124 (Design I #531 reverses #512)
     const b1Flows = `main:
   steps:
     - merged:
@@ -344,25 +344,43 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
           onError: continue
           commands:
             - command: ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
-              timeout: 250
+              timeout: "250ms"
         result: to_res
+    - timed_bare:
+        shell:
+          onError: continue
+          commands:
+            - command: ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
+              timeout: 0.5
+        result: to_bare
     - done:
         return:
           env_pair: v::env_res.env_out.items[0].stdout
           to_code: v::to_res.error.code
           to_msg: v::to_res.error.message
+          bare_code: v::to_bare.error.code
+          bare_msg: v::to_bare.error.message
 `;
     const rsB1 = buildRustFlow('sh5a-b1-compat', b1Flows);
+    const bnB1 = buildBunFlow('sh5a-b1-compat', b1Flows);
     const b1Run = runFlow('rust', rsB1, ['--stdout-format', 'json']);
     if (b1Run.status !== 0) {
       throw new Error(`rust b1 failed (${b1Run.status}):\nstdout=${b1Run.stdout}\nstderr=${b1Run.stderr}`);
     }
+    const bnB1Run = spawnSync(process.execPath, [bnB1.entry, '--stdout-format', 'json'], { encoding: 'utf8', env: makeChildEnv(), timeout: 30_000 });
+    if (bnB1Run.status !== 0) {
+      throw new Error(`bun b1 failed (${bnB1Run.status}):\nstdout=${bnB1Run.stdout}\nstderr=${bnB1Run.stderr}`);
+    }
     const b1Json = JSON.parse(b1Run.stdout);
+    const bnB1Json = JSON.parse(bnB1Run.stdout);
     expect(b1Json).toEqual({
       env_pair: 'root-cmd',
-      to_code: 'TIMEOUT',
-      to_msg: 'Shell command timed out after 250ms',
+      to_code: 124,
+      to_msg: 'Command timed out after 250ms',
+      bare_code: 124,
+      bare_msg: 'Command timed out after 0.5s',
     });
+    expect(bnB1Json).toEqual(b1Json);
 
     const b1StopFlows = `main:
   steps:
@@ -370,11 +388,14 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
         shell:
           commands:
             - command: ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
-              timeout: 250
+              timeout: "250ms"
 `;
     const rsB1Stop = buildRustFlow('sh5a-b1-stop', b1StopFlows);
+    const bnB1Stop = buildBunFlow('sh5a-b1-stop', b1StopFlows);
     const b1StopRun = runFlow('rust', rsB1Stop, ['--stdout-format', 'json']);
-    expect(b1StopRun.status).toBe(1);
+    const bnB1StopRun = spawnSync(process.execPath, [bnB1Stop.entry, '--stdout-format', 'json'], { encoding: 'utf8', env: makeChildEnv(), timeout: 30_000 });
+    expect(b1StopRun.status).toBe(bnB1StopRun.status);
+    expect(b1StopRun.status).toBe(124);
 
     // 2. Parity #1: nested fork: is aborted and tree-killed when run_shell returns (no 42s hang, no late print)
     const forkFlows = `main:
@@ -508,12 +529,14 @@ ${echoCmd}            - steps:
 
     const cmdWarn = runBuildWarn('w-cmd', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: 250\n`);
     expect(cmdWarn.match(/bare-number timeout 250 on command:/g) || []).toHaveLength(1);
-    expect(cmdWarn).toContain('"500ms"');
-    expect(cmdWarn).toContain('"5s"');
+    expect(cmdWarn).toContain('means 250 seconds');
+    expect(cmdWarn).toContain('"250ms" or "250s"');
+    expect(cmdWarn).toContain('changed from milliseconds in #512');
 
     const topWarn = runBuildWarn('w-top', `main:\n  steps:\n    - s:\n        shell:\n          timeout: 250\n          commands:\n            - ${yamlStr(bunPrint('ok'))}\n`);
     expect(topWarn.match(/bare-number timeout 250 on top-level shell:/g) || []).toHaveLength(1);
-    expect(topWarn).toContain('"500ms"');
+    expect(topWarn).toContain('means 250 seconds');
+    expect(topWarn).toContain('"250ms" or "250s"');
 
     const zeroWarn = runBuildWarn('w-zero', `main:\n  steps:\n    - s:\n        shell:\n          timeout: 0\n          commands:\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "307"\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "0s"\n            - command: ${yamlStr(bunPrint('ok'))}\n              timeout: "5sec"\n`);
     expect(zeroWarn.match(/timeout 0 on top-level shell: has no effect/g) || []).toHaveLength(1);
@@ -543,7 +566,7 @@ ${echoCmd}            - steps:
         result: env_res
     - top_timeout:
         shell:
-          timeout: 250
+          timeout: "250ms"
           onError: continue
           commands:
             - ${yamlStr(`bun -e "setTimeout(()=>{}, 5000)"`)}
@@ -566,8 +589,8 @@ ${echoCmd}            - steps:
     }
     expect(JSON.parse(edgeRes.stdout)).toEqual({
       env_val: '|from-root|cmd',
-      to_code: 'TIMEOUT',
-      to_msg: 'Shell command timed out after 250ms',
+      to_code: 124,
+      to_msg: 'Command timed out after 250ms',
     });
 
     // 4. when: {exists} against process cwd vs wdir + 5. Template edges ({{who.0}}, {{ }}, {{}}) twin vs Bun
@@ -687,4 +710,38 @@ ${echoCmd}            - steps:
       expect(JSON.parse(fwRes.stdout)).toEqual({ q: 'quick-ok' });
     }
   }, 240_000);
+
+  test('inner group onError: throw under outer onError: continue records at both levels (Bun vs Rust parity)', () => {
+    const flowsYaml = `main:
+  steps:
+    - s:
+        shell:
+          onError: continue
+          commands:
+            - onError: throw
+              steps:
+                - ${yamlStr(`bun -e "process.exit(7)"`)}
+        result: res
+    - done:
+        return:
+          error: v::res.error
+          errors: v::res.errors
+`;
+    const rsBuilt = buildRustFlow('sh-nested-onerror-parity', flowsYaml);
+    const bnBuilt = buildBunFlow('sh-nested-onerror-parity', flowsYaml);
+    const rsRun = spawnSync(rsBuilt.binPath, ['--stdout-format', 'json'], { encoding: 'utf8', env: makeChildEnv(), timeout: 30_000 });
+    const bnRun = spawnSync(process.execPath, [bnBuilt.entry, '--stdout-format', 'json'], { encoding: 'utf8', env: makeChildEnv(), timeout: 30_000 });
+    if (rsRun.status !== 0) throw new Error(`rsRun failed (${rsRun.status}): ${rsRun.stderr}`);
+    if (bnRun.status !== 0) throw new Error(`bnRun failed (${bnRun.status}): ${bnRun.stderr}`);
+    const rsOut = JSON.parse(rsRun.stdout);
+    const bnOut = JSON.parse(bnRun.stdout);
+    expect(rsOut.errors).toHaveLength(2);
+    expect(bnOut.errors).toHaveLength(2);
+    expect(rsOut.errors.map((e) => e.onError)).toEqual(['throw', 'continue']);
+    expect(bnOut.errors.map((e) => e.onError)).toEqual(['throw', 'continue']);
+    expect(rsOut.error.onError).toBe('continue');
+    expect(bnOut.error.onError).toBe('continue');
+    expect(rsOut.error.code).toBe(bnOut.error.code);
+    expect(rsOut.error.code).toBe(7);
+  }, 180_000);
 });

@@ -108,13 +108,13 @@ function main() {
   let allOk = true;
 
   // On Windows, mirror CI's Windows jobs: `call-bin (windows)` from regression.yml +
-  // `test/process-manager.test.js` from fbin.yml.
+  // `test/run-process.test.js` from fbin.yml.
   if (opts.os === 'windows') {
     const wfPath = path.join(opts.repoDir, '.github', 'workflows', 'regression.yml');
     const regWinFiles = fs.existsSync(wfPath)
       ? extractWindowsCiTestFiles(fs.readFileSync(wfPath, 'utf8'))
       : [];
-    const winFiles = [...new Set([...regWinFiles, 'test/process-manager.test.js'])].filter((rel) =>
+    const winFiles = [...new Set([...regWinFiles, 'test/run-process.test.js'])].filter((rel) =>
       fs.existsSync(path.join(opts.repoDir, rel))
     );
     if (regWinFiles.length === 0) {
@@ -158,32 +158,38 @@ function main() {
     process.exit(allOk ? 0 : 1);
   }
 
-  // 1. Fast suite (matrix doc check + per-file fast tests)
+  // 1. Fast suite (undefined-names check + matrix doc check + per-file fast tests)
   if (suiteSet.has('fast')) {
     let pass = 0;
     let fail = 0;
     let suiteMs = 0;
 
-    log(opts.quiet, opts.os, `running matrix doc check + ${fastFiles.length} fast test files...`);
-    const docRes = runCmd(process.execPath, ['scripts/matrix/generate-doc.mjs', '--check'], {
-      cwd: opts.repoDir,
-      timeout: 60_000,
-    });
-    suiteMs += docRes.ms;
-    fileTimes.push({
-      suite: 'fast',
-      file: 'scripts/matrix/generate-doc.mjs --check',
-      ms: docRes.ms,
-      pass: docRes.ok ? 1 : 0,
-      fail: docRes.ok ? 0 : 1,
-      ok: docRes.ok,
-    });
-    if (docRes.ok) {
-      pass += 1;
-    } else {
-      fail += 1;
-      allOk = false;
-      failures.push({ suite: 'fast', target: 'scripts/matrix/generate-doc.mjs --check', tail: tailLines(docRes.combined) });
+    log(opts.quiet, opts.os, `running undefined-names check + matrix doc check + ${fastFiles.length} fast test files...`);
+    const staticChecks = [
+      { name: 'scripts/check-undefined-names.mjs', args: ['scripts/check-undefined-names.mjs'] },
+      { name: 'scripts/matrix/generate-doc.mjs --check', args: ['scripts/matrix/generate-doc.mjs', '--check'] },
+    ];
+    for (const chk of staticChecks) {
+      const r = runCmd(process.execPath, chk.args, {
+        cwd: opts.repoDir,
+        timeout: 60_000,
+      });
+      suiteMs += r.ms;
+      fileTimes.push({
+        suite: 'fast',
+        file: chk.name,
+        ms: r.ms,
+        pass: r.ok ? 1 : 0,
+        fail: r.ok ? 0 : 1,
+        ok: r.ok,
+      });
+      if (r.ok) {
+        pass += 1;
+      } else {
+        fail += 1;
+        allOk = false;
+        failures.push({ suite: 'fast', target: chk.name, tail: tailLines(r.combined) });
+      }
     }
 
     for (const rel of fastFiles) {
@@ -204,7 +210,7 @@ function main() {
         log(opts.quiet, opts.os, `FAIL ${rel} (${formatDuration(r.ms)})`);
       }
     }
-    suites.fast = { pass, fail, files: fastFiles.length + 1, ms: suiteMs, ok: fail === 0 };
+    suites.fast = { pass, fail, files: fastFiles.length + staticChecks.length, ms: suiteMs, ok: fail === 0 };
     log(opts.quiet, opts.os, `fast: ${pass}/${pass + fail} (${formatDuration(suiteMs)})`);
   }
 
@@ -274,11 +280,11 @@ function main() {
     );
   }
 
-  // 4. The compares of the generated code against base (COMPARES in lib.mjs)
+  // 4. The compares of the generated code against base (COMPARES in lib.mjs) + baseline harness
   if (suiteSet.has('compares')) {
     if (!opts.baseDir || !fs.existsSync(opts.baseDir)) {
       allOk = false;
-      suites.compares = { pass: 0, fail: COMPARES.length, differ: 0, ms: 0, ok: false };
+      suites.compares = { pass: 0, fail: COMPARES.length + 1, differ: 0, ms: 0, ok: false };
       failures.push({
         suite: 'compares',
         target: 'base-dir',
@@ -292,6 +298,17 @@ function main() {
         cmd: file.endsWith('.sh') ? bashExe : process.execPath,
         args: [path.join(opts.repoDir, '.github/scripts', file), ...strictFlag, opts.baseDir, opts.repoDir],
       }));
+      checks.push({
+        name: 'verify-templates-baseline',
+        cmd: process.execPath,
+        args: [
+          path.join(opts.repoDir, 'scripts', 'verify-templates-baseline.mjs'),
+          '--base-dir', opts.baseDir,
+          '--code-only',
+          '--skip-real',
+          ...(opts.strictCompares ? [] : ['--no-fail-on-diff']),
+        ],
+      });
       let pass = 0;
       let fail = 0;
       let differ = 0;

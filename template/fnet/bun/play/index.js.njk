@@ -3,7 +3,7 @@
 
 {% include "./core/constants.njk" %}
 {%- include "./core/bootstrap.njk" %}
-{%- if atom.doc.features.secrets_enabled === true %}
+{%- if playView.secretsEnabled %}
 {%- include "./core/secrets.njk" %}
 {%- endif %}
 {%- include "./core/utils.njk" %}

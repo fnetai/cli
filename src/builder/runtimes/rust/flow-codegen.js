@@ -3,6 +3,7 @@ import { isExprIR } from '../../flow-frontend/expr-ir.js';
 import { rustLiteralRanges } from './lower-ir.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
+import { evaluateIrNodeCapabilities } from '../../common/capabilities.js';
 import { buildParentMap, buildModView, buildFlowView } from './flow-views.js';
 import { escapeRustComment } from './api/init-features.js';
 
@@ -335,7 +336,7 @@ const ALLOWED_SHELL_TOP_KEYS = new Set([
 
 const ALLOWED_SHELL_CMD_KEYS = new Set([
   'command', 'steps', 'parallel', 'fork', 'useScript', 'sleep', 'echo', 'exit',
-  'when', 'retry', 'env', 'wdir', 'cwd', 'onError', 'timeout', 'captureName',
+  'when', 'retry', 'env', 'wdir', 'cwd', 'onError', 'timeout', 'captureName', 'context',
 ]);
 
 const SHELL_ACTION_KEYS = new Set([
@@ -461,19 +462,65 @@ function shellTimeoutInfo(v) {
 function warnShellTimeout(stepKey, where, info) {
   if (info.kind === 'nonpositive') {
     console.warn(
-      `Warning: Step ${stepKey}: shell: timeout ${info.value} on ${where} has no effect in Rust (must be positive). Use an explicit duration string such as "500ms" or "5s".`
+      `Warning: Step ${stepKey}: shell: timeout ${info.value} on ${where} has no effect (must be positive). Use an explicit duration string such as "500ms" or "5s".`
     );
     return;
   }
   if (info.kind === 'invalid_string') {
     console.warn(
-      `Warning: Step ${stepKey}: shell: timeout ${JSON.stringify(info.value)} on ${where} is not a valid positive duration and has no effect in Rust. Use an explicit duration string such as "500ms" or "5s".`
+      `Warning: Step ${stepKey}: shell: timeout ${JSON.stringify(info.value)} on ${where} is not a valid positive duration and has no effect. Use an explicit duration string such as "500ms" or "5s".`
     );
     return;
   }
   console.warn(
-    `Warning: Step ${stepKey}: shell: bare-number timeout ${info.value} on ${where} is interpreted as milliseconds in Rust (whereas steps:/parallel:/fork: use seconds). Use an explicit duration string such as "500ms" or "5s".`
+    `Warning: Step ${stepKey}: shell: bare-number timeout ${info.value} on ${where} means ${info.value} seconds (changed from milliseconds in #512; use an explicit duration string such as "${info.value}ms" or "${info.value}s" to avoid ambiguity).`
   );
+}
+
+const KNOWN_SHELL_WHEN_KEYS = ['equal', 'not', 'contains', 'gt', 'gte', 'lt', 'lte', 'exists'];
+const KNOWN_SHELL_WHEN_SET = new Set(KNOWN_SHELL_WHEN_KEYS);
+const KNOWN_SHELL_WHEN_LIST = KNOWN_SHELL_WHEN_KEYS.join(', ');
+const SHELL_WHEN_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+function formatSafeWhenKey(key) {
+  return SHELL_WHEN_IDENT_RE.test(key) ? `"${key}"` : '<non-identifier key>';
+}
+
+function warnRustShellWhen(stepKey, whenVal) {
+  if (whenVal === null || whenVal === undefined) return;
+  if (Array.isArray(whenVal)) {
+    const outcome = whenVal.length === 0 ? 'skips' : 'runs';
+    console.warn(`Warning: Step ${stepKey}: when: does not take a list, so the step ${outcome}. Known: ${KNOWN_SHELL_WHEN_LIST}.`);
+    return;
+  }
+  if (isExprIR(whenVal) && whenVal.$expr !== 'object' && whenVal.$expr !== 'array') return;
+  if (isExprIR(whenVal) && whenVal.$expr === 'array') {
+    const outcome = (whenVal.items?.length || 0) === 0 ? 'skips' : 'runs';
+    console.warn(`Warning: Step ${stepKey}: when: does not take a list, so the step ${outcome}. Known: ${KNOWN_SHELL_WHEN_LIST}.`);
+    return;
+  }
+  const entries = shellEntriesOf(whenVal);
+  if (!entries) return;
+  const wkeys = entries.map(([k]) => k);
+  for (const k of wkeys) {
+    if (!KNOWN_SHELL_WHEN_SET.has(k)) {
+      const outcome = wkeys.some((x) => KNOWN_SHELL_WHEN_SET.has(x)) ? 'is ignored' : 'runs';
+      console.warn(`Warning: Step ${stepKey}: when: does not know ${formatSafeWhenKey(k)}, so the step ${outcome}. Known: ${KNOWN_SHELL_WHEN_LIST}.`);
+    }
+  }
+  if (wkeys.length > 1) {
+    console.warn(`Warning: Step ${stepKey}: when: has multiple keys (${wkeys.map(formatSafeWhenKey).join(', ')}); only the first known key is checked. Known: ${KNOWN_SHELL_WHEN_LIST}.`);
+  }
+  const notEntry = entries.find(([k]) => k === 'not');
+  if (notEntry) {
+    const nv = notEntry[1];
+    const isObjOrList = Array.isArray(nv)
+      || (isExprIR(nv) && (nv.$expr === 'object' || nv.$expr === 'array'))
+      || (nv !== null && typeof nv === 'object' && !isExprIR(nv));
+    if (isObjOrList) {
+      console.warn(`Warning: Step ${stepKey}: when: "not" does not take an object or list, so the step never runs. Known: ${KNOWN_SHELL_WHEN_LIST}.`);
+    }
+  }
 }
 
 function validateShellCommandEntry(stepKey, entry, warn = true) {
@@ -564,6 +611,9 @@ function validateShellCommandEntry(stepKey, entry, warn = true) {
     for (const [k, v] of entries) {
       if (k === 'onError' && typeof v === 'string' && !containsTemplateBraces(v) && !['stop', 'continue', 'throw'].includes(v)) {
         throw new Error(`Step ${stepKey}: shell: invalid onError '${v}'. Expected 'stop', 'continue', or 'throw'.`);
+      }
+      if (warn && k === 'when') {
+        warnRustShellWhen(stepKey, v);
       }
       if (warn && k === 'timeout' && keys.includes('command')) {
         const info = shellTimeoutInfo(v);
@@ -745,38 +795,13 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
 
   for (const [key, node] of Object.entries(ir.nodes || {})) {
     if (node.kind === 'workflow' || node.kind === 'subworkflow') {
-      const triggers = node.triggers || {};
-      if (triggers.skill) {
-        throw new Error(
-          `Flow '${node.name}' uses 'skill:' (A2A skill), which is not supported in the Rust flow runtime yet.`
-        );
-      }
-      if (triggers.agentDesk) {
-        throw new Error(
-          `Flow '${node.name}' uses 'agent:' (A2A front desk), which is not supported in the Rust flow runtime yet.`
-        );
-      }
+      evaluateIrNodeCapabilities({ runtime: 'rust', kind: 'flow', key, node, warn });
       continue;
     }
 
+    evaluateIrNodeCapabilities({ runtime: 'rust', kind: 'flow', key, node, warn });
+
     switch (node.kind) {
-      case 'form':
-        throw new Error(
-          `Step ${key} uses 'form:', which requires a browser UI and is not supported in the Rust runtime. ` +
-          `Use the Bun runtime for interactive form flows.`
-        );
-      case 'new':
-        throw new Error(
-          `Step ${key} uses 'new:' (JavaScript class instantiation), which is not supported in the Rust runtime.`
-        );
-      case 'receive':
-        throw new Error(
-          `Step ${key} uses 'receive:' (Atom durable wait), which is not supported in the Rust flow runtime yet.`
-        );
-      case 'schedule':
-        throw new Error(
-          `Step ${key} uses 'schedule:', which is not supported in the Rust flow runtime yet.`
-        );
       case 'http':
       case 'signal':
       case 'wait':
@@ -853,13 +878,6 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
       default:
         break;
     }
-
-    if (node.common && Object.hasOwn(node.common, 'page')) {
-      throw new Error(
-        `Step ${key} uses 'page:', which requires a browser UI and is not supported in the Rust runtime. ` +
-        `Use the Bun runtime for browser page flows.`
-      );
-    }
   }
 }
 
@@ -871,7 +889,10 @@ let flowsNjEnv;
 function getFlowsNjEnv() {
   if (!flowsNjEnv) {
     flowsNjEnv = createPartialEnv(FLOWS_TEMPLATE_DIR, { autoescape: false, throwOnUndefined: true });
-    flowsNjEnv.addFilter('rustComment', escapeRustComment);
+    flowsNjEnv.addFilter('rustComment', (v) => {
+      if (v === undefined) throw new Error('rustComment filter received undefined value');
+      return escapeRustComment(v);
+    });
   }
   return flowsNjEnv;
 }

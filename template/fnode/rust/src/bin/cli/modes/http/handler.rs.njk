@@ -42,7 +42,7 @@ async fn handle_http_request(
         }
     };
     let body_str = String::from_utf8_lossy(&body_bytes);
-    let parsed: Value = match serde_json::from_str(body_str.as_ref()) {
+    let{% if rust.validateInput %} mut{% endif %} parsed: Value = match serde_json::from_str(body_str.as_ref()) {
         Ok(v) => v,
         Err(e) => {
             return Ok(cors_response(
@@ -53,6 +53,15 @@ async fn handle_http_request(
             ));
         }
     };
+{% if rust.validateInput %}    if let Err(msg) = validate_input_value(&mut parsed) {
+        return Ok(cors_response(
+            hyper::StatusCode::BAD_REQUEST,
+            "Content-Type",
+            Some("application/json"),
+            serde_json::json!({ "error": msg }).to_string(),
+        ));
+    }
+{% endif %}
 
     match invoke_server_core(parsed).await {
         Ok(result) => match js_json::to_string(&result) {

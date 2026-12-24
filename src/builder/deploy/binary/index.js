@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { runProcess as sharedRunProcess } from '../../../utils/run-process.js';
 import semver from 'semver';
 
 import which from '../../common/which.js';
+import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
 import { sha256 } from '../../../utils/fbin/compile.js';
+import { cargoTargetDirOf, projectRootOf } from '../../../utils/workspace.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { findBuiltExecutable, getHostTarget } from '../../runtimes/rust/api/run-cargo-build.js';
 import {
@@ -47,24 +49,7 @@ const KNOWN_RUST_ARCHES = new Set([
 ]);
 
 function runProcess(cmd, args, { cwd, env, streamStderr = false } = {}) {
-  return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    const child = spawn(cmd, args, {
-      cwd,
-      env: env ? { ...process.env, ...env } : process.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: false,
-      windowsHide: true,
-    });
-    child.stdout?.on('data', (chunk) => { stdout += chunk; });
-    child.stderr?.on('data', (chunk) => {
-      stderr += chunk;
-      if (streamStderr) process.stderr.write(chunk);
-    });
-    child.on('error', (error) => resolve({ code: 127, stdout, stderr: stderr || String(error.message) }));
-    child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
-  });
+  return sharedRunProcess(cmd, args, { cwd, env, stdio: 'capture', streamStderr });
 }
 
 /**
@@ -442,7 +427,11 @@ function stageBinaryBuildCrate({
   }
 
   fs.mkdirSync(path.join(crateDir, 'src', 'bin'), { recursive: true });
-  stageRustCoreSources(coreFilePath, path.join(crateDir, 'src', 'core'));
+  stageRustCoreSources(coreFilePath, path.join(crateDir, 'src', 'core'), {
+    crateRootDir: crateDir,
+    projectRootDir: projectRootOf(workspaceDir) || workspaceDir,
+    targetName,
+  });
 
   const wsLibRs = fs.readFileSync(wsLibRsPath, 'utf8');
   const stagedLibRs = wsLibRs.replace(
@@ -451,12 +440,15 @@ function stageBinaryBuildCrate({
   );
   fs.writeFileSync(path.join(crateDir, 'src', 'lib.rs'), stagedLibRs, 'utf8');
 
-  const stagedCliRs = rewriteStagedCliSource(fs.readFileSync(wsCliRsPath, 'utf8'), {
-    version,
-    workspaceLibIdent: libIdent,
-    stagedLibIdent: libIdent,
+  stageRustBinDir({
+    workspaceDir,
+    destBinDir: path.join(crateDir, 'src', 'bin'),
+    rewriteCli: (raw) => rewriteStagedCliSource(raw, {
+      version,
+      workspaceLibIdent: libIdent,
+      stagedLibIdent: libIdent,
+    }),
   });
-  fs.writeFileSync(path.join(crateDir, 'src', 'bin', 'cli.rs'), stagedCliRs, 'utf8');
 
   const rust = atom?.doc?.features?.rust || {};
   const edition = String(rust.edition || '2021');
@@ -464,7 +456,7 @@ function stageBinaryBuildCrate({
     ? atom.rustDependencies.map(d => d.tomlLine)
     : readDependenciesFromCargoToml(path.join(workspaceDir, 'Cargo.toml'));
 
-  const cargoToml = [
+  const cargoTomlLines = [
     '[package]',
     `name = ${JSON.stringify(crateName)}`,
     `version = ${JSON.stringify(version)}`,
@@ -480,9 +472,18 @@ function stageBinaryBuildCrate({
     '',
     '[dependencies]',
     ...depLines,
-    '',
-  ].join('\n');
-  fs.writeFileSync(path.join(crateDir, 'Cargo.toml'), cargoToml, 'utf8');
+  ];
+  if (atom?.doc?.features?.cli?.trim !== false) {
+    cargoTomlLines.push(
+      '',
+      '[profile.dist]',
+      'inherits = "release"',
+      'strip = true',
+      'codegen-units = 1',
+    );
+  }
+  cargoTomlLines.push('');
+  fs.writeFileSync(path.join(crateDir, 'Cargo.toml'), cargoTomlLines.join('\n'), 'utf8');
 
   // Copy Cargo.lock if present so Cargo reuses the exact resolved dependency graph.
   const wsLock = path.join(workspaceDir, 'Cargo.lock');
@@ -537,11 +538,12 @@ export default async function deployToBinary({
     (typeof params.name === 'string' && params.name.trim()) ||
     workspaceBinName
   );
-  const profile = String(params.profile || 'release');
+  const defaultProfile = atom?.doc?.features?.cli?.trim === false ? 'release' : 'dist';
+  const profile = String(params.profile || defaultProfile);
   const versionInFilename = params.versionInFilename === true || params.version_in_filename === true;
   const { version, tracksTargetVersion } = resolveBinaryVersion({ target, atom });
 
-  // Validate outDir stays strictly inside .workspace/.out/ before building anything.
+  // Validate outDir stays strictly inside .workspace/<name>/.out/ before building anything.
   const outDir = resolveSafeOutDir(
     projectDir,
     params.outDir ?? params.out_dir,
@@ -556,12 +558,10 @@ export default async function deployToBinary({
   ]);
   const buildTargets = resolveRustBinaryTargets(params.targets, hostRustTarget);
 
-  const sharedTargetDir = process.env.CARGO_TARGET_DIR
-    ? path.resolve(process.env.CARGO_TARGET_DIR)
-    : path.join(projectDir, 'target');
+  const sharedTargetDir = cargoTargetDirOf({ workspaceDir: projectDir });
   const cargoEnv = { CARGO_TARGET_DIR: sharedTargetDir };
 
-  // Stage temporary build crate and outputs inside `.workspace/.out/` so Cargo's normal
+  // Stage temporary build crate and outputs inside `.workspace/<name>/.out/` so Cargo's normal
   // parent-directory `.cargo/config.toml` lookup (including monorepo configs and relative
   // paths) continues to work identically to the workspace build.
   const outRoot = path.resolve(projectDir, '.out');

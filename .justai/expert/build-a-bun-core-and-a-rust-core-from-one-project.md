@@ -11,10 +11,8 @@ tags:
 summary: |
   Yes. One node project can hold a Bun Core (`src/index.js`) and a Rust Core (`src/index.rs`).
   Put the Rust choice behind a tag in `fnode.yml` (`t::rust::entry: src/index.rs` and
-  `t::rust::s::runtime.type: rust`). `fnode build` then builds the Bun package and
-  `fnode build --ftag rust` builds the Rust one. The two are separate builds, so the runtimes
-  still do not mix. Both share one `.workspace/` for now, so rebuild before you install
-  or publish.
+  `t::rust::s::runtime.type: rust`). `fnode build` writes into `.workspace/bun/` and
+  `fnode build --ftag rust` writes into `.workspace/rust/` — both coexist side by side.
 
 queries:
   # Questions
@@ -58,12 +56,18 @@ features:
 ## Build
 
 ```bash
-fnode build               # the Bun package
-fnode build --ftag rust   # the Rust Core, compiled with Cargo; the binary is in .workspace/.bin/
+fnode build               # builds into .workspace/bun/
+fnode build --ftag rust   # builds into .workspace/rust/; binary in .workspace/rust/.bin/
 ```
 
-`fnode cli:compile` and `fnode cli:install` take no tag. They work on whatever was built last
-(they read `.workspace/package.json`), so build the runtime you want right before them.
+Both workspaces coexist under `.workspace/`:
+
+- `fnode cli` runs `.workspace/bun/`; `fnode cli --ftag rust` (or `fnode cli --fworkspace rust`)
+  runs `.workspace/rust/`.
+- `fnode cli:compile` and `fnode cli:install` accept `--fworkspace` and `--ftag` so you can
+  compile or install either runtime without rebuilding the other.
+- Named workspaces (`--fworkspace rust-alt` or `features.workspace: rust-alt`) get their own
+  folder and isolated `CARGO_TARGET_DIR` (`share-one-cargo-target-dir-across-workspaces.md`).
 
 ## The runtimes still do not mix
 
@@ -77,21 +81,11 @@ Run the project's own test cases against both builds. In `fnetai/yaml`, for exam
 `frun test-all` runs its `--config` cases. A Rust Core is ready when it passes the same cases
 as the Bun Core.
 
-## Today's limits
+## Limits
 
-- **One `.workspace/` for both.** Each build replaces the generated files, but keeps `.bin`
-  and Cargo's `target/`. After a Rust build, a Bun build can leave the Rust binary in
-  `.workspace/.bin`, and `fnode cli:install` would install it (fnetai/cli#483). Build the
-  runtime you mean right before `cli:install`, `install` or `deploy`. One workspace per
-  runtime is being designed (fnetai/cli#484).
-- **Pass-through commands run the last build.** `fnode cli`, `fnode bun`, `fnode cargo`,
-  `fnode cli:compile` and similar run what `.workspace/` holds now, whichever runtime built it.
-  They read `--ftag` as one tag for the project's tagged values and do not forward it to the
-  program, npm, bun or Cargo (since fnetai/cli#482); they do not build. Run
-  `fnode build --ftag rust` first.
 - **Publishing both.** A crates.io target (`type: crates`, `reference/rust.md`) next to the npm
-  target in `fnet/targets.yaml` has not been tried from one project yet. Which build each
-  target publishes is part of fnetai/cli#484.
+  target in `fnet/targets.yaml` works with `--ftag` / `--fworkspace` selecting one workspace per
+  deploy run. Target-level `workspace:` selection inside `targets.yaml` is not implemented yet.
 
 ## Where this is used
 

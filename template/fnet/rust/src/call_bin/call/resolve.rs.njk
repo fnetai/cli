@@ -208,7 +208,7 @@ fn build_call_command(
     }
 
     #[cfg(windows)]
-    {
+    if !has_windows_console() {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }

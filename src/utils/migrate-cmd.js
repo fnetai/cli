@@ -5,7 +5,8 @@
  */
 import path from 'node:path';
 import { migrateToBun } from './migrate-runtime.js';
-import { migratePaths } from './migrate-paths.js';
+import { formatMigrationHints, migratePaths, scanMigrationHints } from './migrate-paths.js';
+import { resolveWorkspaceFromCwd } from './workspace.js';
 
 export function migrateCommand(kind) {
   return {
@@ -17,7 +18,9 @@ export function migrateCommand(kind) {
       .option('yes', { type: 'boolean', alias: 'y', default: false, hidden: true }),
     handler: async (argv) => {
       try {
-        const projectDir = process.cwd();
+        const cwd = process.cwd();
+        const fromWs = resolveWorkspaceFromCwd(cwd, kind);
+        const projectDir = fromWs ? fromWs.projectDir : cwd;
         const dryRun = argv.dryRun === true;
         let result;
         let otherRuntime;
@@ -29,11 +32,21 @@ export function migrateCommand(kind) {
           otherRuntime = error;
         }
         const paths = migratePaths({ projectDir, kind, dryRun });
-        for (const { line, from, to } of paths.changed) {
-          console.log(`${path.basename(paths.file)}:${line} ${dryRun ? 'would say' : 'says'} ${to} (from the project root) instead of ${from}`);
+        for (const { file: entryFile, line, from, to } of paths.changed) {
+          const name = entryFile || path.basename(paths.file);
+          console.log(`${name}:${line} ${dryRun ? 'would say' : 'says'} ${to} (from the project root) instead of ${from}`);
         }
-        for (const { line, from } of paths.left) {
-          console.log(`${path.basename(paths.file)}:${line} keeps ${from}: change it by hand; the build says why.`);
+        for (const { file: entryFile, line, from, reason } of paths.left) {
+          const name = entryFile || path.basename(paths.file);
+          if (reason === 'both') {
+            console.log(`${name}:${line} keeps ${from}: exists both beside and inside the project; change it by hand.`);
+          } else {
+            console.log(`${name}:${line} keeps ${from}: change it by hand; the build says why.`);
+          }
+        }
+        const hints = scanMigrationHints(projectDir, { defaultRuntime: otherRuntime ? 'rust' : 'bun' });
+        for (const line of formatMigrationHints(hints)) {
+          console.log(line);
         }
         if (otherRuntime) {
           if (paths.changed.length + paths.left.length === 0) throw otherRuntime;

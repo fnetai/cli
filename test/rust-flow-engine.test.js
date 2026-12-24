@@ -37,7 +37,7 @@ function buildAndRunRust(name, flowsYaml, cliArgs = ['--stdout-format', 'json'],
 
   // Real warning check via `cargo build --message-format=json` (#349 M8): fail on ANY compiler warning.
   const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', name], {
-    cwd: path.join(dir, '.workspace'),
+    cwd: path.join(dir, '.workspace', 'rust'),
     encoding: 'utf8',
     env,
   });
@@ -88,7 +88,7 @@ function buildAndRunBun(name, flowsYaml, cliArgs = ['--stdout-format', 'json']) 
   }
   const run = spawnSync(
     'bun',
-    [path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js'), ...cliArgs],
+    [path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'), ...cliArgs],
     { cwd: dir, encoding: 'utf8' }
   );
   return {

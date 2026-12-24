@@ -8,8 +8,8 @@
 
 function createMcpServer() {
   const server = new Server({
-    name: {{ (atom.doc.features.cli.mcp.name or atom.doc.name) | jsDoubleString | safe }},
-    version: {{ (atom.doc.version or '0.0.1') | jsDoubleString | safe }}
+    name: {{ mcpView.serverName | jsDoubleString | safe }},
+    version: {{ mcpView.serverVersion | jsDoubleString | safe }}
   }, {
     capabilities: {
       tools: {}

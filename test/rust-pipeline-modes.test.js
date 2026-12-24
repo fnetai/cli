@@ -76,7 +76,7 @@ describe('Rust pipeline full/text modes and continue-on-error (fnetai/cli#253 Ph
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const binPath = path.join(dir, '.workspace', '.bin', `pipe-demo${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `pipe-demo${EXE_EXT}`);
 
     // 1. lines mode: continues past invalid JSON AND Core errors, emitting valid lines in input order
     const lines = spawnSync(binPath, ['--cli-mode', 'pipeline'], {
@@ -221,7 +221,7 @@ input:
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const binPath = path.join(dir, '.workspace', '.bin', `pipe-val-demo${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `pipe-val-demo${EXE_EXT}`);
 
     // lines + json: schema-invalid line reports "Error processing line:" and continues; valid lines succeed
     const lines = spawnSync(binPath, ['--cli-mode', 'pipeline'], {

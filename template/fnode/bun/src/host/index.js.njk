@@ -1,4 +1,4 @@
-import Node from {{ atom.relativePath | jsDoubleString | safe }};{% if atom.doc.features.secrets_enabled === true %}
+import Node from {{ atom.relativePath | jsDoubleString | safe }};{% if hostView.secretsEnabled %}
 // secrets: in the project file (fnetai/cli#215): the reader of the secrets the node declares.
 import { Secrets, redactError, names as SECRET_NAMES } from "../default/secrets.js";{% endif %}
 
@@ -7,7 +7,7 @@ const NAME = {{ atom.doc.name | dump | safe }};
 // The one function of this node as the flow "main", in the shape an Atom runs (new Engine(context), flow(name).run(params)).
 // The function gets the context as its second argument: { request, trigger, signal, run, wait }
 // (the request it answers, or the trigger that fired it; and, where the host keeps runs that
-// wait, the run this leg is of and the way to wait: the-runs-that-wait.md of Atom).{% if atom.doc.features.secrets_enabled === true %}
+// wait, the run this leg is of and the way to wait: the-runs-that-wait.md of Atom).{% if hostView.secretsEnabled %}
 // With secrets: it also gets secret(name), which asks the host (context.secret) for a secret
 // the node declares, or reads it from the environment or .fnet/secrets.fnet without one.{% endif %}
 export default class Engine {
@@ -19,7 +19,7 @@ export default class Engine {
 
   static get flows() {
     return ["main"];
-  }{% if atom.doc.features.secrets_enabled === true %}
+  }{% if hostView.secretsEnabled %}
 
   // The names of the secrets the node declares (never their values): a host asks for them ahead.
   static get secrets() {
@@ -34,7 +34,7 @@ export default class Engine {
     // async: a function that returns at once, and one that throws, give a promise as well.
     return {
       run: async (params) => {
-        if (typeof fn !== "function") throw new Error(`${NAME} exports no function to run.`);{% if atom.doc.features.secrets_enabled === true %}
+        if (typeof fn !== "function") throw new Error(`${NAME} exports no function to run.`);{% if hostView.secretsEnabled %}
         // One reader for this run (one leg in an Atom). A wait whose keep or tell holds a value
         // read in this leg is refused; an error that leaves says no secret that was read.
         const secrets = new Secrets(context?.secret);

@@ -43,12 +43,14 @@ for t in $tags; do
     both_failed="$both_failed $t($ea/$eb)"
     continue
   fi
+  wsa="$WORK/a/.workspace"; [ -d "$wsa/rust" ] && wsa="$wsa/rust"; [ -d "$wsa/bun" ] && wsa="$wsa/bun"
+  wsb="$WORK/b/.workspace"; [ -d "$wsb/rust" ] && wsb="$wsb/rust"; [ -d "$wsb/bun" ] && wsb="$wsb/bun"
   for part in Cargo.toml src package.json fnet.yml README.md .gitignore; do
-    [ -e "$WORK/a/.workspace/$part" ] || [ -e "$WORK/b/.workspace/$part" ] || continue
-    if [ -e "$WORK/a/.workspace/$part" ] && [ -e "$WORK/b/.workspace/$part" ]; then
-      diff -r "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$t: #" >> "$WORK/lines"
-      diff -rq "$WORK/a/.workspace/$part" "$WORK/b/.workspace/$part" 2>/dev/null | sed -E "s#.*\.workspace/([^ ]+)( and .*| differ)?\$#$t: \1#" >> "$WORK/files"
-    elif [ -e "$WORK/a/.workspace/$part" ]; then
+    [ -e "$wsa/$part" ] || [ -e "$wsb/$part" ] || continue
+    if [ -e "$wsa/$part" ] && [ -e "$wsb/$part" ]; then
+      diff -r "$wsa/$part" "$wsb/$part" 2>/dev/null | grep '^[<>]' | cut -c1-120 | sed "s#^#$t: #" >> "$WORK/lines"
+      diff -rq "$wsa/$part" "$wsb/$part" 2>/dev/null | sed -E "s#.*\.workspace/((bun|rust)/)?([^ ]+)( and .*| differ)?\$#$t: \3#" >> "$WORK/files"
+    elif [ -e "$wsa/$part" ]; then
       echo "$t: $part (only in base)" >> "$WORK/files"
     else
       echo "$t: $part (only in pr)" >> "$WORK/files"

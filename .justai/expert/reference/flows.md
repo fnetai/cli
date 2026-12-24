@@ -357,7 +357,7 @@ The action is the key that says what the step is. A step has one action.
 | `new` | creates an object from a class; with `call` next to it, calls a method of the new object | `call/08.yml` |
 | `config`, `yaml`, `shell`, `fetch`, `ai` and others | shorthand for calling a Flownet package: `yaml: <file>` is `call: npm:@fnet/yaml` | |
 | `http` | makes an HTTP request | |
-| `pipeline` | runs a static literal executable (`~` expanded), writes `input` to stdin, and reads stdout as JSON (default) or `format: text`. Supports `args`, `env` (`null`/`undefined` values omitted), `cwd`, and opt-in `timeout` (ms or `"500ms"` / `"30s"` / `"2m"` / `"1h"`), `stderr: forward` (live `[<step>] ` stderr forwarding; default discards on success and includes full stderr on failure), and `isolate: true` (the program leads a process group of its own: it does not hear the terminal's Ctrl+C, and the flow tells it). Ctrl+C, SIGTERM and `timeout:` end the program with everything below it: `what-happens-to-the-programs-of-a-flow-when-it-is-told-to-end.md`. Throws `PipelineError` (`code`: exit code, signal name, `TIMEOUT`, `CANCELLED`, `INVALID_OUTPUT`, `SPAWN_ERROR`, `INVALID_BINARY`; plus `stderrTail`) | `pipeline/01.yml` |
+| `pipeline` | runs a static literal executable (`~` expanded), writes `input` to stdin, and reads stdout as JSON (default) or `format: text`. Supports `args`, `env` (`null`/`undefined` values omitted), `cwd`, and opt-in `timeout` (ms or `"500ms"` / `"30s"` / `"2m"` / `"1h"`), `stderr: forward` (live `[<step>] ` stderr forwarding; default discards on success and includes full stderr on failure), and `isolate: true` (the program leads a process group of its own: it does not hear the terminal's Ctrl+C, and the flow tells it). Ctrl+C, SIGTERM and `timeout:` end the program with everything below it: `what-happens-to-the-programs-of-a-flow-when-it-is-told-to-end.md`. Throws `PipelineError` (`code`: exit code, signal name, `TIMEOUT`, `CANCELLED`, `INVALID_OUTPUT`, `SPAWN_ERROR`, `INVALID_BINARY`; plus `stderrTail`). Under default JSON format, if the binary exits `0` with empty stdout and non-empty stderr, `PipelineError` (`code: INVALID_OUTPUT`) reports `Pipeline '<binary>' printed no output: <stderr tail>` (redacted 4096-byte tail). Under `format: text`, empty stdout stays a valid result even when stderr has warnings — set `stderr: forward` to surface stderr live. | `pipeline/01.yml` |
 | `if`, `elseif`, `else` | runs the first branch whose condition holds | `if/` |
 | `switch` | the same, as a list of `condition:` branches with an optional `default` | `switch/` |
 | `for` | runs its steps once for each item of `in`. `as` names the item, which the steps read as `for::<name>`; it is required, and the build stops with `requires 'as'` without it | `for/` |
@@ -712,6 +712,7 @@ or a regular expression, gives a different value.
 
 **`parallel` sibling lifecycle.**
 
+- **Branch order:** the results keep the order you wrote; when the branches start and what they write on the way has no order.
 - When a `parallel` step settles early — because a branch fails under `strategy: all` (the
   default) or `race`, or because a branch wins under `strategy: race` or `any` — the step
   settles at once with that first error or winner.
@@ -914,7 +915,7 @@ fnetai/cli#113), and before 1.28.0 that path was printed HTML-escaped: `&gt;` fo
 
 ## Build, run and use
 
-- **Build.** `fnet build` compiles the flows into `.workspace/src/default/`:
+- **Build.** `fnet build` compiles the flows into `.workspace/<name>/src/default/`:
   - one file per flow, numbered by its place in the file: `B_0_workflow.js` is `main` when
     `main` comes first, and the other flows are `B_<n>_subworkflow.js`;
   - one file per step, under `blocks/`: `B_0_1_for.js` is the second step of the first flow;

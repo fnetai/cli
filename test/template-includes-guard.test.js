@@ -30,8 +30,6 @@ const TAG_FREE_PARTIALS = [
   'template/common/call-bin/sha-cache.js.njk',
   'template/common/call-bin/step-process.js.njk',
   'template/common/pipeline.js.njk',
-  'template/fnet/bun/build/cjs-import-meta.js.njk',
-  'template/fnet/bun/build/css-plugin.js.njk',
   'template/fnet/bun/play/core/bootstrap.njk',
   'template/fnet/bun/play/core/header.njk',
   'template/fnet/bun/play/core/secrets.njk',
@@ -43,23 +41,24 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/bun/play/entries/mcp/sessions.njk',
   'template/fnet/bun/play/entries/mcp/steps.njk',
   'template/fnet/bun/play/entries/program.njk',
-  'template/fnet/bun/src/cli/v2/core/args-parser.njk',
-  'template/fnet/bun/src/cli/v2/core/json-depth.njk',
   'template/fnet/bun/src/cli/v2/modes/a2a/task-store.njk',
-  'template/fnet/bun/src/cli/v2/modes/error-facts.njk',
-  'template/fnet/bun/src/cli/v2/modes/mcp/transport-stdio.njk',
   'template/fnet/bun/src/cli/v2/modes/mcp/v2/imports.njk',
-  'template/fnet/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk',
-  'template/fnet/bun/src/cli/v2/modes/pipeline/imports.njk',
-  'template/fnet/bun/src/cli/v2/modes/websocket/imports.njk',
+  'template/fnet/bun/src/cli/v2/modes/mcp/v2/register/completions.njk',
+  'template/fnet/bun/src/cli/v2/modes/mcp/v2/register/subscriptions.njk',
+  'template/fnet/bun/src/cli/v2/modes/mcp/v2/tools/compile-schema.njk',
   'template/fnet/rust/src/call_bin/call/resolve.rs.njk',
   'template/fnet/rust/src/call_bin/call/value-type.rs.njk',
   'template/fnet/rust/src/call_bin/process/end-tree.rs.njk',
   'template/fnet/rust/src/call_bin/process/machine.rs.njk',
   'template/fnet/rust/src/call_bin/process/program.rs.njk',
+  'template/fnet/rust/src/call_bin/process/root-sync.rs.njk',
   'template/fnet/rust/src/call_bin/process/speaking.rs.njk',
   'template/fnet/rust/src/call_bin/process/step-program.rs.njk',
   'template/fnet/rust/src/call_bin/process/tree.rs.njk',
+  'template/fnet/rust/src/call_bin/process/windows/bindings.rs.njk',
+  'template/fnet/rust/src/call_bin/process/windows/descendants.rs.njk',
+  'template/fnet/rust/src/call_bin/process/windows/ending.rs.njk',
+  'template/fnet/rust/src/call_bin/process/windows/jobs.rs.njk',
   'template/fnet/rust/src/call_bin/shell/builtins.rs.njk',
   'template/fnet/rust/src/call_bin/shell/concurrency.rs.njk',
   'template/fnet/rust/src/call_bin/shell/dispatch-expr.rs.njk',
@@ -88,14 +87,12 @@ const TAG_FREE_PARTIALS = [
   'template/fnode/bun/build/css-plugin.js.njk',
   'template/fnode/bun/src/cli/v2/core/args-parser.njk',
   'template/fnode/bun/src/cli/v2/core/json-depth.njk',
-  'template/fnode/bun/src/cli/v2/modes/default/extend.njk',
-  'template/fnode/bun/src/cli/v2/modes/default/standard.njk',
   'template/fnode/bun/src/cli/v2/modes/error-facts.njk',
   'template/fnode/bun/src/cli/v2/modes/mcp/transport-stdio.njk',
   'template/fnode/bun/src/cli/v2/modes/mcp/v2/imports.njk',
+  'template/fnode/bun/src/cli/v2/modes/mcp/v2/register/project-resources.njk',
   'template/fnode/bun/src/cli/v2/modes/mcp/v2/stdio-guard.njk',
   'template/fnode/bun/src/cli/v2/modes/pipeline/imports.njk',
-  'template/fnode/bun/src/cli/v2/modes/pipeline/index.njk',
   'template/fnode/bun/src/cli/v2/modes/websocket/imports.njk',
   'template/fnode/rust/src/bin/cli/core/args/raw-opt.rs.njk',
   'template/fnode/rust/src/bin/cli/core/output.rs.njk',
@@ -104,7 +101,6 @@ const TAG_FREE_PARTIALS = [
   'template/fnode/rust/src/bin/cli/core/validate/formats.rs.njk',
   'template/fnode/rust/src/bin/cli/core/validate/validator.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/call/json-tokens.rs.njk',
-  'template/fnode/rust/src/bin/cli/modes/http/handler.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/http/run.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/mcp/args.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/mcp/completions/handler.rs.njk',
@@ -130,13 +126,12 @@ const TAG_FREE_PARTIALS = [
   'template/fnode/rust/src/bin/cli/modes/pipeline/args.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/pipeline/output.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/webhook/args.rs.njk',
-  'template/fnode/rust/src/bin/cli/modes/webhook/handler.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/webhook/run.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/webhook/signature.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/websocket/args.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/websocket/handler.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/websocket/run.rs.njk',
-  'template/fnode/rust/src/bin/cli/modes/websocket/stream.rs.njk',
+  'template/fnode/rust/src/lib/call/wrap-err.rs.njk',
   'template/fnode/rust/src/lib/errors.rs.njk',
   'template/fnode/rust/src/lib/js-json.rs.njk',
   'template/fnode/rust/src/lib/secrets/context.rs.njk',
@@ -149,8 +144,6 @@ const TAG_FREE_PARTIALS = [
  * from emitted code) but zero `{{` or `{%` tags. Guarded against accidental `{{` or `{%`.
  */
 const COMMENT_ONLY_PARTIALS = [
-  'template/fnet/bun/src/cli/v2/modes/http/imports.njk',
-  'template/fnet/bun/src/cli/v2/modes/webhook/imports.njk',
   'template/fnet/bun/src/default/workflow/receive-state.js.njk',
   'template/fnet/bun/src/default/workflow/screen-history.js.njk',
   'template/fnet/bun/src/default/workflow/wait-signals.js.njk',
@@ -183,21 +176,55 @@ function toPosixRel(absPath) {
 }
 
 /**
- * Resolves a Nunjucks include/import/from target from `sourceFile`:
- * - Relative (`./`, `../`): resolved from `path.dirname(sourceFile)`.
- * - Root-relative (used by Bun templates via `nunjucks.configure(templateDir)`):
- *   resolved from the runtime root (`template/<kind>/<runtime>`).
+ * Computes overlay search roots for `sourceFile`, matching `PartialLoader` resolution:
+ * - `template/fnet/<rt>/...` searches `[fnet/<rt>, fnode/<rt>]`
+ * - `template/fnode/<rt>/...` searches `[fnode/<rt>, fnet/<rt>]`
+ * - anything else searches only its own root
  */
-function resolveDirectiveTarget(sourceFile, target) {
-  if (target.startsWith('./') || target.startsWith('../')) {
-    return path.resolve(path.dirname(sourceFile), target);
-  }
-  const sibling = path.resolve(path.dirname(sourceFile), target);
-  if (fs.existsSync(sibling)) return sibling;
+function overlayRootsFor(sourceFile) {
   const rel = toPosixRel(sourceFile);
   const parts = rel.split('/');
-  const runtimeRoot = path.join(ROOT, ...parts.slice(0, 3));
-  return path.resolve(runtimeRoot, target);
+  const ownRoot = path.join(ROOT, ...parts.slice(0, 3));
+  if (parts[0] === 'template' && parts[1] === 'fnet' && parts[2]) {
+    const peer = path.join(TEMPLATE_ROOT, 'fnode', parts[2]);
+    return { ownRoot, roots: fs.existsSync(peer) ? [ownRoot, peer] : [ownRoot] };
+  }
+  if (parts[0] === 'template' && parts[1] === 'fnode' && parts[2]) {
+    const peer = path.join(TEMPLATE_ROOT, 'fnet', parts[2]);
+    return { ownRoot, roots: fs.existsSync(peer) ? [ownRoot, peer] : [ownRoot] };
+  }
+  return { ownRoot, roots: [ownRoot] };
+}
+
+/**
+ * Resolves a Nunjucks include/import/from target from `sourceFile` using the exact same
+ * root-relative overlay rule as `PartialLoader.resolve`:
+ * - Relative (`./`, `../`): resolved relative to `sourceFile`, converted to root-relative
+ *   from `ownRoot`, then looked up across overlay `roots` in order.
+ * - Root-relative: checked as a sibling first, then across overlay `roots` in order.
+ *
+ * Returns `{ escaped: boolean, primary: string, existing: string[] }`.
+ */
+function resolveDirectiveTargets(sourceFile, target) {
+  const { ownRoot, roots } = overlayRootsFor(sourceFile);
+  if (target.startsWith('./') || target.startsWith('../')) {
+    const abs = path.resolve(path.dirname(sourceFile), target);
+    if (!abs.startsWith(ownRoot + path.sep)) {
+      return { escaped: !abs.startsWith(TEMPLATE_ROOT + path.sep), primary: abs, existing: fs.existsSync(abs) ? [abs] : [] };
+    }
+    const relFromRoot = path.relative(ownRoot, abs);
+    const candidates = roots.map((r) => path.resolve(r, relFromRoot));
+    const existing = candidates.filter((c) => fs.existsSync(c));
+    return { escaped: false, primary: candidates[0], existing };
+  }
+  const sibling = path.resolve(path.dirname(sourceFile), target);
+  if (fs.existsSync(sibling)) {
+    return { escaped: !sibling.startsWith(TEMPLATE_ROOT + path.sep), primary: sibling, existing: [sibling] };
+  }
+  const candidates = roots.map((r) => path.resolve(r, target));
+  const existing = candidates.filter((c) => fs.existsSync(c));
+  const escaped = candidates.some((c) => !c.startsWith(TEMPLATE_ROOT + path.sep));
+  return { escaped, primary: candidates[0], existing };
 }
 
 describe('Template include & git-tracking guard (#356)', () => {
@@ -224,19 +251,19 @@ describe('Template include & git-tracking guard (#356)', () => {
       for (const match of src.matchAll(directiveRe)) {
         directiveCount++;
         const rawTarget = match[1];
-        const resolved = resolveDirectiveTarget(file, rawTarget);
+        const { escaped: isEscaped, primary, existing } = resolveDirectiveTargets(file, rawTarget);
         const relSource = toPosixRel(file);
-        const relTarget = toPosixRel(resolved);
+        const relTarget = toPosixRel(primary);
 
-        if (!resolved.startsWith(TEMPLATE_ROOT + path.sep)) {
+        if (isEscaped) {
           escaped.push(`${relSource} -> ${rawTarget} (${relTarget})`);
           continue;
         }
-        if (!fs.existsSync(resolved)) {
+        if (existing.length === 0) {
           missing.push(`${relSource} -> ${rawTarget} (${relTarget})`);
           continue;
         }
-        referencedTargets.add(relTarget);
+        for (const hit of existing) referencedTargets.add(toPosixRel(hit));
       }
     }
 
@@ -341,5 +368,313 @@ describe('Template include & git-tracking guard (#356)', () => {
 
     expect(unregisteredTagFree).toEqual([]);
     expect(unregisteredCommentOnly).toEqual([]);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Guard 1 — Reverse reachability (Design II / Decision 4 / TG-2)
+  // ---------------------------------------------------------------------------
+  test('every tracked file under template/ is reachable from live code or include directives', () => {
+    const trackedOut = execFileSync('git', ['ls-files', '-z', 'template'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
+    const tracked = trackedOut.split('\0').filter(Boolean).sort();
+    const trackedSet = new Set(tracked);
+
+    const visited = new Set();
+    const queue = [];
+    const enqueue = (rel) => {
+      if (trackedSet.has(rel) && !visited.has(rel)) {
+        visited.add(rel);
+        queue.push(rel);
+      }
+    };
+
+    // True directory-walk and dynamic-block roots ONLY; every partial under src/cli/, build/,
+    // play/, macros/, workflow/, rust/src/bin/cli/, rust/src/lib/, call_bin/, and flow_engine/
+    // must be proven reachable strictly via {% include/import/from %} directives.
+    const LIVE_TREE_ROOTS = [
+      'template/deploy/to-docker/',
+      'template/deploy/to-rust/',
+      'template/fnet/core/',
+      'template/fnet/project/',
+      'template/fnode/project/',
+      // Whole blocks/ folders are dynamic-dispatch roots, so a dead block passes here;
+      // scripts/verify-templates-baseline.mjs --coverage closes that hole by flagging unrendered blocks.
+      'template/fnet/bun/src/default/blocks/',
+      'template/fnet/rust/src/flows/blocks/',
+    ];
+    const LIVE_FILE_ROOTS = [
+      'template/icon.svg',
+      'template/schemas/to-npm.yaml',
+      'template/common/ask.js.njk',
+      'template/common/call-bin.js.njk',
+      'template/common/end-tree.js',
+      'template/common/pipeline.js.njk',
+      'template/common/readme.md.njk',
+      'template/common/secrets.js.njk',
+      'template/deploy/to-docker/.gitignore.njk',
+      'template/fnet/bun/play/index.js.njk',
+      'template/fnet/bun/src/app/index.js.njk',
+      'template/fnet/bun/src/default/engine.js.njk',
+      'template/fnet/bun/src/default/workflow.js.njk',
+      'template/fnode/bun/.gitignore.njk',
+      'template/fnode/bun/build.js.njk',
+      'template/fnode/bun/package.json.njk',
+      'template/fnode/bun/tsconfig.json.njk',
+      'template/fnode/bun/src/app/index.html.njk',
+      'template/fnode/bun/src/app/index.js.njk',
+      'template/fnode/bun/src/cli/divert.js.njk',
+      'template/fnode/bun/src/cli/index.js.njk',
+      'template/fnode/bun/src/default/engine.js.njk',
+      'template/fnode/bun/src/default/input.args.js.njk',
+      'template/fnode/bun/src/host/index.js.njk',
+      'template/fnode/rust/.gitignore.njk',
+      'template/fnode/rust/Cargo.toml.njk',
+      'template/fnode/rust/package.json.njk',
+      'template/fnode/rust/readme.md.njk',
+      'template/fnode/rust/src/lib.rs.njk',
+      'template/fnode/rust/src/bin/cli.rs.njk',
+      'template/fnet/rust/src/call_bin.rs.njk',
+      'template/fnet/rust/src/call_bin/process/root-standalone.rs.njk',
+      'template/fnet/rust/src/call_bin/process/root-sync.rs.njk',
+      'template/fnet/rust/src/flow_core.rs.njk',
+      'template/fnet/rust/src/flow_engine.rs.njk',
+      'template/fnet/rust/src/flows/flow.rs.njk',
+      'template/fnet/rust/src/flows/mod.rs.njk',
+      'template/fnet/rust/src/http_client.rs.njk',
+    ];
+
+    for (const rel of tracked) {
+      if (LIVE_TREE_ROOTS.some((prefix) => rel.startsWith(prefix))) enqueue(rel);
+    }
+    for (const rel of LIVE_FILE_ROOTS) enqueue(rel);
+
+    const commentRe = /\{#[\s\S]*?#\}/g;
+    const directiveRe = /\{%-?\s*(?:include|import|from)\s+["']([^"']+)["']/g;
+    while (queue.length > 0) {
+      const rel = queue.shift();
+      if (!rel.endsWith('.njk')) continue;
+      const abs = path.join(ROOT, rel);
+      const src = fs.readFileSync(abs, 'utf8').replace(commentRe, '');
+      for (const match of src.matchAll(directiveRe)) {
+        const { existing } = resolveDirectiveTargets(abs, match[1]);
+        for (const resolved of existing) enqueue(toPosixRel(resolved));
+      }
+    }
+
+    const deadFiles = tracked.filter((rel) => !visited.has(rel));
+    expect(deadFiles).toEqual([]);
+  }, 30_000);
+
+  // ---------------------------------------------------------------------------
+  // Guard 2 — Byte-identical duplicate ratchet (Design II / Decision 4 / TG-3)
+  // ---------------------------------------------------------------------------
+  test('byte-identical template duplicates stay on a strictly shrinking allowlist', () => {
+    // Exempt per Decision 1: four simple block templates equal by chance; each describes one step kind.
+    const INTENTIONAL_EQUAL_BLOCKS = new Set([
+      'template/fnet/bun/src/default/blocks/assign.js.njk',
+      'template/fnet/bun/src/default/blocks/modules.js.njk',
+      'template/fnet/bun/src/default/blocks/next.js.njk',
+      'template/fnet/bun/src/default/blocks/signal.js.njk',
+    ]);
+
+    const ALLOWED_DUPLICATE_GROUPS = [];
+
+    const tracked = execFileSync('git', ['ls-files', '-z', 'template'], { cwd: ROOT, encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean)
+      .sort();
+
+    const byHash = new Map();
+    for (const rel of tracked) {
+      if (INTENTIONAL_EQUAL_BLOCKS.has(rel)) continue;
+      const hash = Bun.hash(fs.readFileSync(path.join(ROOT, rel))).toString(16);
+      if (!byHash.has(hash)) byHash.set(hash, []);
+      byHash.get(hash).push(rel);
+    }
+
+    const actual = [...byHash.values()]
+      .filter((group) => group.length > 1)
+      .map((group) => group.sort().join('|'))
+      .sort();
+
+    expect(actual).toEqual([...ALLOWED_DUPLICATE_GROUPS].sort());
+  }, 30_000);
+
+  // ---------------------------------------------------------------------------
+  // Guard 3 — Decision-boundary ratchet (Design II / Decision 4 / TG-4, TG-5)
+  // ---------------------------------------------------------------------------
+  test('template .features reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
+    const FEATURE_READ_CEILINGS = {};
+    const SET_TAG_CEILINGS = {
+      'fnet/bun/blocks': 67,
+      'fnet/bun/macros': 2,
+      'fnet/bun/types': 6,
+    };
+
+    const bucketOf = (rel) => {
+      if (rel.startsWith('template/fnet/bun/src/default/blocks/')) return 'fnet/bun/blocks';
+      if (rel.startsWith('template/fnet/bun/src/default/macros/')) return 'fnet/bun/macros';
+      if (rel.startsWith('template/fnet/bun/src/default/types/')) return 'fnet/bun/types';
+      if (rel.startsWith('template/fnet/bun/src/default/')) return 'fnet/bun/default-other';
+      if (rel.startsWith('template/fnet/bun/src/cli/')) return 'fnet/bun/cli';
+      if (rel.startsWith('template/fnet/bun/src/app/')) return 'fnet/bun/app';
+      if (rel.startsWith('template/fnet/bun/build/')) return 'fnet/bun/build';
+      if (rel.startsWith('template/fnet/bun/play/')) return 'fnet/bun/play';
+      if (rel.startsWith('template/fnet/bun/')) return 'fnet/bun/root';
+      if (rel.startsWith('template/fnode/bun/src/default/')) return 'fnode/bun/default';
+      if (rel.startsWith('template/fnode/bun/src/cli/')) return 'fnode/bun/cli';
+      if (rel.startsWith('template/fnode/bun/src/app/')) return 'fnode/bun/app';
+      if (rel.startsWith('template/fnode/bun/src/host/')) return 'fnode/bun/host';
+      if (rel.startsWith('template/fnode/bun/build/')) return 'fnode/bun/build';
+      if (rel.startsWith('template/fnode/bun/')) return 'fnode/bun/root';
+      if (rel.startsWith('template/deploy/to-docker/')) return 'deploy/to-docker';
+      if (rel.startsWith('template/fnode/rust/')) return 'fnode/rust';
+      if (rel.startsWith('template/fnet/rust/')) return 'fnet/rust';
+      return 'other';
+    };
+
+    const featActual = {};
+    const setActual = {};
+    const commentRe = /\{#[\s\S]*?#\}/g;
+    for (const abs of walkNjk(TEMPLATE_ROOT)) {
+      const rel = toPosixRel(abs);
+      const src = fs.readFileSync(abs, 'utf8').replace(commentRe, '');
+      const b = bucketOf(rel);
+      const fc = (src.match(/\.features\b/g) || []).length;
+      const sc = (src.match(/\{%-?\s*set\s+[a-zA-Z0-9_]+/g) || []).length;
+      if (fc > 0) featActual[b] = (featActual[b] || 0) + fc;
+      if (sc > 0) setActual[b] = (setActual[b] || 0) + sc;
+    }
+
+    expect(setActual['fnode/rust'] || 0).toBe(0);
+    expect(setActual['fnet/rust'] || 0).toBe(0);
+
+    const violations = [];
+    for (const [b, count] of Object.entries(featActual)) {
+      const ceiling = FEATURE_READ_CEILINGS[b] ?? 0;
+      if (count > ceiling) violations.push(`.features reads in ${b}: ${count} > ceiling ${ceiling}`);
+    }
+    for (const [b, count] of Object.entries(setActual)) {
+      const ceiling = SET_TAG_CEILINGS[b] ?? 0;
+      if (count > ceiling) violations.push(`{% set %} in ${b}: ${count} > ceiling ${ceiling}`);
+    }
+    expect(violations).toEqual([]);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Guard 4 — Overlay collision guard (Design II / D4)
+  // ---------------------------------------------------------------------------
+  test('overlay collisions between fnode/<rt>/ and fnet/<rt>/ must be explicitly allowlisted with a reason', () => {
+    const ALLOWED_OVERLAY_COLLISIONS = {
+      bun: {
+        'src/app/index.js.njk': 'permanent: flow mounts Engine; node wraps React host',
+        'src/cli/v2/core/imports.njk': 'permanent: flow imports Engine/offeredEntries/ask; node imports Node/Secrets',
+        'src/cli/v2/core/invoke.njk': 'permanent: flow invokes Engine/runExtended; node invokes Node',
+        'src/cli/v2/modes/mcp/tool-handlers.njk': 'permanent: flow tools + Sdk1Engine + flow error wording vs node Node + node error wording',
+        'src/cli/v2/modes/mcp/v2/imports.njk': 'permanent: flow imports ResourceTemplate/UriTemplate/ProtocolError/inputRequired',
+        'src/cli/v2/modes/mcp/v2/register.njk': 'permanent: flow registers tools/resources/prompts/completions/subscriptions vs node single tool',
+        'src/cli/v2/modes/mcp/v2/tools.njk': 'permanent: flow uses per-schema compileSchema and questions/resources/prompts/completions vs node shared try/catch',
+        'src/default/engine.js.njk': 'permanent: flow engine vs node entry wrapper',
+      },
+      rust: {},
+    };
+
+    const tracked = execFileSync('git', ['ls-files', '-z', 'template'], { cwd: ROOT, encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean);
+
+    for (const rt of ['bun', 'rust']) {
+      const nodeSet = new Set(
+        tracked.filter((r) => r.startsWith(`template/fnode/${rt}/`)).map((r) => r.slice(`template/fnode/${rt}/`.length))
+      );
+      const flowSet = new Set(
+        tracked.filter((r) => r.startsWith(`template/fnet/${rt}/`)).map((r) => r.slice(`template/fnet/${rt}/`.length))
+      );
+      const actual = [...nodeSet].filter((rel) => flowSet.has(rel)).sort();
+      const allowed = Object.keys(ALLOWED_OVERLAY_COLLISIONS[rt]).sort();
+      for (const [k, reason] of Object.entries(ALLOWED_OVERLAY_COLLISIONS[rt])) {
+        expect(typeof reason === 'string' && reason.trim().length > 0, `Missing reason for ${rt}:${k}`).toBe(true);
+      }
+      expect(actual).toEqual(allowed);
+    }
+  }, 30_000);
+
+  // ---------------------------------------------------------------------------
+  // Guard 5 — Released npm tarball parity (every tracked template/ file packs)
+  // ---------------------------------------------------------------------------
+  test('every tracked file under template/ is included in npm pack --dry-run --json', () => {
+    const tracked = execFileSync('git', ['ls-files', '-z', 'template'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    })
+      .split('\0')
+      .filter(Boolean)
+      .sort();
+    expect(tracked.length).toBeGreaterThan(100);
+
+    const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const raw = execFileSync(npmCmd, ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      shell: process.platform === 'win32',
+    });
+    const parsed = JSON.parse(raw);
+    const packed = new Set((parsed?.[0]?.files || []).map((f) => f.path));
+    const missingFromTarball = tracked.filter((rel) => !packed.has(rel));
+    expect(missingFromTarball).toEqual([]);
+  }, 30_000);
+
+  // ---------------------------------------------------------------------------
+  // Guard 6 — fnode templates may only include fnet-only files behind an allowlisted guard
+  // ---------------------------------------------------------------------------
+  test('fnode templates do not include fnet-only partials unless allowlisted with their guard flag', () => {
+    const FNODE_FLOW_ONLY_INCLUDES = {
+      'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/a2a/imports.njk': 'cliView.a2aEnabled',
+      'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/a2a/index.njk': 'cliView.a2aEnabled',
+      'template/fnode/bun/src/cli/v2/modes/mcp/v2/index.njk -> ./subscriptions.njk': 'mcpView.subscriptions',
+    };
+    const commentRe = /\{#[\s\S]*?#\}/g;
+    const directiveRe = /\{%-?\s*(?:include|import|from)\s+["']([^"']+)["']/g;
+    const found = {};
+
+    for (const rt of ['bun', 'rust']) {
+      const fnodeRoot = path.join(TEMPLATE_ROOT, 'fnode', rt);
+      if (!fs.existsSync(fnodeRoot)) continue;
+      for (const file of walkNjk(fnodeRoot)) {
+        const rawSrc = fs.readFileSync(file, 'utf8');
+        const src = rawSrc.replace(commentRe, (m) => m.replace(/[^\n]/g, ' '));
+        const relSource = toPosixRel(file);
+        for (const match of src.matchAll(directiveRe)) {
+          const target = match[1];
+          // Check strict ownRoot (fnode/<rt>) ONLY — never fall back to fnet/<rt>.
+          const candidate = (target.startsWith('./') || target.startsWith('../'))
+            ? path.resolve(path.dirname(file), target)
+            : (fs.existsSync(path.resolve(path.dirname(file), target))
+                ? path.resolve(path.dirname(file), target)
+                : path.resolve(fnodeRoot, target));
+          if (fs.existsSync(candidate)) continue;
+          const key = `${relSource} -> ${target}`;
+          const prefix = src.slice(0, match.index);
+          const stack = [];
+          for (const tok of prefix.matchAll(/\{%-?\s*(if|elif|else|endif)(?:\s+([\s\S]*?))?\s*-?%\}/g)) {
+            const kw = tok[1];
+            const expr = (tok[2] || '').trim();
+            if (kw === 'if') stack.push(expr);
+            else if (kw === 'elif') stack[stack.length - 1] = expr;
+            else if (kw === 'else') stack[stack.length - 1] = `else(${stack[stack.length - 1] || ''})`;
+            else if (kw === 'endif') stack.pop();
+          }
+          found[key] = stack.join(' && ');
+        }
+      }
+    }
+
+    expect(Object.keys(found).sort()).toEqual(Object.keys(FNODE_FLOW_ONLY_INCLUDES).sort());
+    for (const [key, expectedGuard] of Object.entries(FNODE_FLOW_ONLY_INCLUDES)) {
+      expect(found[key], `${key} enclosing {% if %} must guard with ${expectedGuard}`).toContain(expectedGuard);
+    }
   });
 });

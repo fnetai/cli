@@ -214,9 +214,10 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     );
     const rSel = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: selective, encoding: 'utf8' });
     expect(rSel.status).toBe(0);
-    expect(fs.existsSync(path.join(selective, '.workspace', 'src', 'user_src', 'good.rs'))).toBe(true);
-    expect(fs.existsSync(path.join(selective, '.workspace', 'src', 'user_src', 'broken.rs'))).toBe(false);
-    const userSrcMod = fs.readFileSync(path.join(selective, '.workspace', 'src', 'user_src', 'mod.rs'), 'utf8');
+    expect(fs.existsSync(path.join(selective, '.workspace', 'rust', 'src', 'user_src', 'good.rs'))).toBe(false);
+    expect(fs.existsSync(path.join(selective, '.workspace', 'rust', 'src', 'user_src', 'broken.rs'))).toBe(false);
+    const userSrcMod = fs.readFileSync(path.join(selective, '.workspace', 'rust', 'src', 'user_src', 'mod.rs'), 'utf8');
+    expect(userSrcMod).toContain('#[path = "../../../../src/good.rs"]');
     expect(userSrcMod).toContain('pub mod good;');
     expect(userSrcMod).not.toContain('broken');
   }, 60_000);
@@ -254,55 +255,55 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
     const plain = makeProject(`main:\n  steps:\n    - hi:\n        return: { ok: true }\n`, { name: 'plain-guard' });
     const r = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: plain, encoding: 'utf8' });
     expect(r.status).toBe(0);
-    expect(fs.existsSync(path.join(plain, '.workspace', 'src', 'call_bin.rs'))).toBe(false);
-    expect(fs.existsSync(path.join(plain, '.workspace', 'src', 'user_src'))).toBe(false);
-    const cargo = fs.readFileSync(path.join(plain, '.workspace', 'Cargo.toml'), 'utf8');
+    expect(fs.existsSync(path.join(plain, '.workspace', 'rust', 'src', 'call_bin.rs'))).toBe(false);
+    expect(fs.existsSync(path.join(plain, '.workspace', 'rust', 'src', 'user_src'))).toBe(false);
+    const cargo = fs.readFileSync(path.join(plain, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(cargo).not.toContain('"process"');
     expect(cargo).not.toContain('"signal"');
     expect(cargo).not.toContain('sha2');
     // Zero-bloat byte-identical checks: no extra blank lines in flow_core.rs and no false flags in fnet.yml
-    const flowCore = fs.readFileSync(path.join(plain, '.workspace', 'src', 'flow_core.rs'), 'utf8');
+    const flowCore = fs.readFileSync(path.join(plain, '.workspace', 'rust', 'src', 'flow_core.rs'), 'utf8');
     expect(flowCore).toContain('#[path = "flow_engine.rs"]\npub mod flow_engine;\n\n#[path = "flows/mod.rs"]\npub mod flows;');
-    const fnetYml = fs.readFileSync(path.join(plain, '.workspace', 'fnet.yml'), 'utf8');
+    const fnetYml = fs.readFileSync(path.join(plain, '.workspace', 'rust', 'fnet.yml'), 'utf8');
     expect(fnetYml).not.toContain('flowNeedsProcess');
     expect(fnetYml).not.toContain('flowNeedsCallBin');
     expect(fnetYml).not.toContain('flowNeedsShell');
     expect(fnetYml).not.toContain('flowHasUserSrc');
-    const cliRs = fs.readFileSync(path.join(plain, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cliRs = fs.readFileSync(path.join(plain, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cliRs).not.toContain('get_shell_exit_code');
-    const engineRs = fs.readFileSync(path.join(plain, '.workspace', 'src', 'flow_engine.rs'), 'utf8');
+    const engineRs = fs.readFileSync(path.join(plain, '.workspace', 'rust', 'src', 'flow_engine.rs'), 'utf8');
     expect(engineRs).not.toContain('CancelToken');
 
     // pipeline:-only flow adds tokio process/signal, but MUST NOT add sha2 crate or shell runner (F5/Step 5a gating)
     const pipeOnly = makeProject(`main:\n  steps:\n    - p:\n        pipeline: echo\n        format: text\n        return: v::out\n`, { name: 'pipe-only-guard' });
     const rPipe = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: pipeOnly, encoding: 'utf8' });
     expect(rPipe.status).toBe(0);
-    const cargoPipe = fs.readFileSync(path.join(pipeOnly, '.workspace', 'Cargo.toml'), 'utf8');
+    const cargoPipe = fs.readFileSync(path.join(pipeOnly, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(cargoPipe).toContain('"process"');
     expect(cargoPipe).toContain('"signal"');
     expect(cargoPipe).not.toContain('sha2');
-    expect(fs.readFileSync(path.join(pipeOnly, '.workspace', 'fnet.yml'), 'utf8')).not.toContain('flowNeedsShell');
-    expect(fs.readFileSync(path.join(pipeOnly, '.workspace', 'src', 'call_bin.rs'), 'utf8')).not.toContain('pub async fn run_shell');
-    expect(fs.readFileSync(path.join(pipeOnly, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8')).not.toContain('get_shell_exit_code');
+    expect(fs.readFileSync(path.join(pipeOnly, '.workspace', 'rust', 'fnet.yml'), 'utf8')).not.toContain('flowNeedsShell');
+    expect(fs.readFileSync(path.join(pipeOnly, '.workspace', 'rust', 'src', 'call_bin.rs'), 'utf8')).not.toContain('pub async fn run_shell');
+    expect(fs.readFileSync(path.join(pipeOnly, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8')).not.toContain('get_shell_exit_code');
 
     const withBin = makeProject(`main:\n  steps:\n    - c:\n        call: bin:my-tool\n        return: v::out\n`, { name: 'with-bin' });
     const r2 = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: withBin, encoding: 'utf8' });
     expect(r2.status).toBe(0);
-    expect(fs.existsSync(path.join(withBin, '.workspace', 'src', 'call_bin.rs'))).toBe(true);
-    const cargo2 = fs.readFileSync(path.join(withBin, '.workspace', 'Cargo.toml'), 'utf8');
+    expect(fs.existsSync(path.join(withBin, '.workspace', 'rust', 'src', 'call_bin.rs'))).toBe(true);
+    const cargo2 = fs.readFileSync(path.join(withBin, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(cargo2).toContain('"process"');
     expect(cargo2).toContain('"signal"');
     expect(cargo2).toContain('sha2');
-    expect(fs.readFileSync(path.join(withBin, '.workspace', 'fnet.yml'), 'utf8')).not.toContain('flowNeedsShell');
-    expect(fs.readFileSync(path.join(withBin, '.workspace', 'src', 'call_bin.rs'), 'utf8')).not.toContain('pub async fn run_shell');
+    expect(fs.readFileSync(path.join(withBin, '.workspace', 'rust', 'fnet.yml'), 'utf8')).not.toContain('flowNeedsShell');
+    expect(fs.readFileSync(path.join(withBin, '.workspace', 'rust', 'src', 'call_bin.rs'), 'utf8')).not.toContain('pub async fn run_shell');
   }, 60_000);
 
   test('shell: shorthand builds natively in Rust (with IR shorthand: "shell") while other npm: blocks remain refused', () => {
     const shellDir = makeProject(`main:\n  steps:\n    - s:\n        shell: "capture::hi::echo ok"\n        result: out\n    - done:\n        return: v::out\n`, { name: 'shell-shorthand' });
     const r = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file', '--emit-ir'], { cwd: shellDir, encoding: 'utf8' });
     expect(r.status).toBe(0);
-    expect(fs.existsSync(path.join(shellDir, '.workspace', 'src', 'call_bin.rs'))).toBe(true);
-    const ir = JSON.parse(fs.readFileSync(path.join(shellDir, '.workspace', 'flow.ir.json'), 'utf8'));
+    expect(fs.existsSync(path.join(shellDir, '.workspace', 'rust', 'src', 'call_bin.rs'))).toBe(true);
+    const ir = JSON.parse(fs.readFileSync(path.join(shellDir, '.workspace', 'rust', 'flow.ir.json'), 'utf8'));
     expect(ir.nodes['/main/s'].payload.shorthand).toBe('shell');
 
     // Other npm-block shorthands (e.g. config:) are still strictly refused on Rust!

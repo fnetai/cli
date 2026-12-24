@@ -38,7 +38,7 @@
     promises.push(__track((async () => {
       const current = new {{child.codeKey}}({ parent: _this, engine, flow, caller: c, error });
 
-      {% if workflow.parent.context.atom.doc.features.print_runners %}
+      {% if flowView.printRunners %}
         console.log(new Date().toLocaleString(), ' * ', _this.constructor.IndexKey, ' -> ', current.constructor.IndexKey);
       {% endif %}
 
@@ -46,7 +46,7 @@
         ? await current.run.apply(current, args)
         : await current.run(args);
 
-      {% if backEnabled %}
+      {% if flowView.backEnabled %}
       {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
       if(current.constructor.ClosesWayBack===true && !nextBlock?.back) flow.closeWayBack();
       {% endif %}

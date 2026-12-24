@@ -1,4 +1,5 @@
 import { resolvePrintSteps } from '../../../common/print-steps.js';
+import PROCESS_SPEC from '../../../common/process-spec.json' with { type: 'json' };
 
 /**
  * Pure derived template-view flags and render-context builder for the Rust runtime (#356 Step 2).
@@ -137,8 +138,11 @@ export function buildRustTemplateContext(atom, extra = {}) {
     rust: {
       ...base,
       ...flags,
+      cliEnabled: atom?.doc?.features?.cli?.enabled === true,
+      cliTrim: atom?.doc?.features?.cli?.trim !== false,
       printSteps: ps.enabled,
       printStepsTimestamp: ps.timestamp,
+      processSpec: PROCESS_SPEC,
     },
     ...extra,
   };

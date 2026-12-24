@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import { isExportName } from '../../../utils/export-name.js';
 import path from 'node:path';
 import yaml from "yaml";
-import nunjucks from "nunjucks";
 import { randomUUID } from 'node:crypto';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
@@ -14,6 +13,7 @@ import createPlay from "../../api/create-play/index.js";
 import { createSecrets, checkSecretReads, checkPlaySecrets } from "../../common/secrets.js";
 import { createAsk } from "../../common/ask.js";
 import { createCallBin, parseBinTarget } from "../../common/call-bin.js";
+import { buildFlowView } from "../../common/views/flow.js";
 import createBuildJs from "../../api/create-build-js/index.js";
 import createInputArgs from "../../api/create-input-args/index.js";
 import createGitIgnore from "../../common/create-git-ignore.js";
@@ -29,8 +29,8 @@ import fnetParseNodeUrl from '@fnet/parse-node-url';
 import fnetParseImports from '@fnet/parse-imports-js';
 import { warn, closestName } from '../../common/report.js';
 import chalk from '../../../utils/color.js';
-import fnetListFiles from '@fnet/list-files';
-import { createPartialEnv, renderPartialFile, renderTemplate } from '../../common/render-template.js';
+import { compilePartialFile, createPartialEnv, renderPartialFile, renderTemplate } from '../../common/render-template.js';
+import { removeLegacyFlowBpmn } from '../../bpmn/index.js';
 import which from '../../common/which.js';
 import fnetParseNpmPath from '@fnet/parse-npm-path';
 import os from 'node:os';
@@ -48,11 +48,8 @@ import {
 } from './js-frontend-hooks.js';
 import { lowerTreeToBun } from './lower-ir.js';
 import { readFormatterError } from '../../api/format-files/read-error.js';
-import { workspacePaths } from '../../../utils/workspace.js';
+import { prepareWorkspace, workspacePaths, workspaceUmbrellaOf } from '../../../utils/workspace.js';
 import { resolveProjectPaths } from '../../../utils/project-paths.js';
-
-// Whether a flow definition enables back-navigation (`features.back === true`).
-const backEnabledOf = (definition) => definition?.features?.back === true;
 
 // Whether a file still holds that empty function. Earlier releases named its argument `args`,
 // and a file they wrote is the same thing.
@@ -171,7 +168,12 @@ class Builder {
       validateSecrets: false,
     });
     this.#atom = compiled.atom;
-    resolveProjectPaths(this.#atom.doc, { projectRoot: project.projectDir, workspaceDir: this.#context.projectDir, kind: 'fnet' });
+    resolveProjectPaths(this.#atom.doc, {
+      projectRoot: project.projectDir,
+      workspaceDir: this.#context.projectDir,
+      legacyWorkspaceDir: workspaceUmbrellaOf(project.projectDir),
+      kind: 'fnet',
+    });
     const root = compiled.root;
     const features = this.#atom.doc.features;
 
@@ -216,45 +218,29 @@ class Builder {
     const coreDir = this.#context.coreDir;
 
     this.setProgress({ message: "Cleaning project directory." });
-
-    const assets = fnetListFiles({ dir: projectDir, ignore: ['.cache', 'node_modules', '.conda', 'target', '.bin', '.dev'], absolute: true });
-
-    for (const asset of assets) {
-      fs.rmSync(asset, { recursive: true, force: true });
-    }
-
     this.setProgress({ message: "Creating project directory." });
 
-    // Create projectDir if it doesn't exist.
-    if (!fs.existsSync(projectDir)) {
-      fs.mkdirSync(projectDir, { recursive: true });
-    }
+    prepareWorkspace(projectDir, {
+      keep: ['.cache', 'node_modules', '.conda', 'target', '.bin', '.dev'],
+      marker: {
+        name: this.#context.workspaceName,
+        kind: 'fnet',
+        runtime: 'bun',
+        projectRoot: this.#context.project.projectDir,
+      },
+      mkdir: ['src', path.join('src', 'default', 'blocks'), '.dev'],
+    });
 
     // Create src directory.
     const srcDir = path.join(projectDir, 'src');
-    if (!fs.existsSync(srcDir)) {
-      fs.mkdirSync(srcDir, { recursive: true });
-    }
 
     // Copy coreDir to src/core
     const srcCoreDir = path.join(srcDir, 'core');
     this.#copyRecursiveSync(coreDir, srcCoreDir);
 
-    // Create src/default/blocks directory.
-    const blocksDir = path.join(srcDir, 'default', 'blocks');
-    if (!fs.existsSync(blocksDir)) {
-      fs.mkdirSync(blocksDir, { recursive: true });
-    }
-
-    // .dev
-    let target = path.join(projectDir, ".dev");
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(target, { recursive: true });
-    }
-
     // create multi-platform symlink projectSrcDir to projectDir/src/ as src-core
     if (this.#atom.doc.features?.symlinks === true) {
-      target = this.#context.projectSrcDirSymlink;
+      const target = this.#context.projectSrcDirSymlink;
       if (!fs.existsSync(target)) {
         try {
           if (os.platform() === 'win32') {
@@ -335,7 +321,9 @@ class Builder {
         const npmVersions = await pickNpmVersions({
           name: parsedImport.package,
           projectDir: this.#context.projectDir,
-          setProgress: this.#apiContext.setProgress
+          setProgress: this.#apiContext.setProgress,
+          update: this.#context.update === true,
+          updatedKeys: this.#context.updatedNpmCacheKeys
         });
 
         dependencies.push({
@@ -366,7 +354,9 @@ class Builder {
         name: parsed.package,
         subpath: parsed.subpath,
         projectDir: this.#context.projectDir,
-        setProgress: this.#apiContext.setProgress
+        setProgress: this.#apiContext.setProgress,
+        update: this.#context.update === true,
+        updatedKeys: this.#context.updatedNpmCacheKeys
       });
 
       const atom = {
@@ -578,10 +568,7 @@ class Builder {
     await createCallBin({ atom: this.#atom, projectDir: this.#context.projectDir });
 
     const templateDir = this.#context.templateDir;
-    const template = nunjucks.compile(
-      fs.readFileSync(path.resolve(templateDir, `src/default/engine.js.njk`), "utf8"),
-      this.#njEnv
-    );
+    const template = compilePartialFile(path.resolve(templateDir, `src/default/engine.js.njk`), this.#njEnv);
 
     for (let i = 0; i < root.childs.length; i++) {
       const flow = root.childs[i];
@@ -593,18 +580,18 @@ class Builder {
       // it for a client, without a page.
       const offered = flow.tool || flow.resource || flow.promptTemplate || flow.completer || flow.skill || flow.agentDesk;
       if (offered) {
-        const toolRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" }, tool: true }, "src/default/engine.js.njk");
+        const toolRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow, tool: true }), ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
         fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');
       }
 
       if (!flow.entryFile) continue;
-      const templateRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
+      const templateRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow }), ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
 
       const filePath = path.resolve(projectDir, `src/default/${flow.entryFile}`);
       if (flow.name === 'main') {
         // main alone (for the page and the program), and the library: main and the flows by name.
         fs.writeFileSync(path.resolve(projectDir, `src/default/main.js`), templateRender, 'utf8');
-        const libraryRender = await renderTemplate(template, { flow, ui: { package: "@fnet/react-app" }, library: true }, "src/default/engine.js.njk");
+        const libraryRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow }), ui: { package: "@fnet/react-app" }, library: true }, "src/default/engine.js.njk");
         fs.writeFileSync(filePath, libraryRender, 'utf8');
       }
       else fs.writeFileSync(filePath, templateRender, 'utf8');
@@ -621,11 +608,10 @@ class Builder {
 
   async createTypeWorkflow({ node }) {
     const templatePath = path.resolve(this.#context.templateDir, `src/default/workflow.js.njk`);
-    const backEnabled = backEnabledOf(node.definition);
     const flowTemplateRender = await renderPartialFile(
       templatePath,
       this.#njEnv,
-      { ...node, backEnabled },
+      { ...node, flowView: buildFlowView(this.#atom, { flow: node }) },
       "src/default/workflow.js.njk"
     );
 
@@ -675,10 +661,9 @@ class Builder {
 
   async createBlockFromTemplate({ node }) {
     const template = this.getBlockTemplate({ node });
-    const backEnabled = backEnabledOf(node.workflow?.definition);
     node.context.render = await renderTemplate(
       template,
-      { ...node, backEnabled },
+      { ...node, flowView: buildFlowView(this.#atom, { flow: node.workflow }) },
       `of step ${node.indexKey} (${node.type})`
     );
     this.createStepFile({ node });
@@ -690,8 +675,8 @@ class Builder {
 
     const templateDir = this.#context.templateDir;
 
-    template = nunjucks.compile(
-      fs.readFileSync(path.resolve(templateDir, `src/default/blocks/${node.type}.js.njk`), "utf8"),
+    template = compilePartialFile(
+      path.resolve(templateDir, `src/default/blocks/${node.type}.js.njk`),
       this.#njEnv
     );
 
@@ -812,7 +797,7 @@ class Builder {
     const targetKeys = Object.keys(deploymentProject.doc || {});
     const yamlTargets = yamlDocument || {};
     // Before any target runs: one that cannot run stops the deploy with nothing published.
-    assertTargetsCanRun(deploymentProject.doc);
+    assertTargetsCanRun(deploymentProject.doc, { runtime: this.#atom?.doc?.features?.runtime?.type || 'bun', kind: 'flow' });
     for (let i = 0; i < targetKeys.length; i++) {
       const deploymentProjectTarget = deploymentProject.doc[targetKeys[i]];
       deploymentProjectTarget.name = targetKeys[i];
@@ -870,10 +855,8 @@ class Builder {
           }
           else if (!fs.existsSync(bpmnDir)) bpmnDir = this.#context.projectDir;
 
-          // delete if flow.bpmn exists (old naming): in fnet/ only, where it was written
-          if (bpmnDir === path.resolve(baseDir, 'fnet') && fs.existsSync(path.resolve(bpmnDir, 'flow.bpmn'))) {
-            fs.unlinkSync(path.resolve(bpmnDir, 'flow.bpmn'));
-          }
+          // delete if flow.bpmn exists (old naming): in fnet/ only, and only if CLI-written
+          removeLegacyFlowBpmn(bpmnDir, path.resolve(baseDir, 'fnet'));
 
           // Write full engine BPMN (all flows)
           const bpmnFile = path.resolve(bpmnDir, 'flows.bpmn');

@@ -60,7 +60,7 @@ describe('CLI strictCommands enforcement (#371)', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-cli-371-'));
 
     fnodeDir = path.join(tmpDir, 'fnode-proj');
-    fs.mkdirSync(path.join(fnodeDir, '.workspace'), { recursive: true });
+    fs.mkdirSync(path.join(fnodeDir, '.workspace', 'bun'), { recursive: true });
     fs.mkdirSync(path.join(fnodeDir, '.fnet'), { recursive: true });
     fs.writeFileSync(
       path.join(fnodeDir, 'fnode.yml'),
@@ -68,7 +68,7 @@ describe('CLI strictCommands enforcement (#371)', () => {
     );
     fs.writeFileSync(path.join(fnodeDir, '.fnet', 'dev.fnet'), 'FOO: bar\n');
     fs.writeFileSync(
-      path.join(fnodeDir, '.workspace', 'package.json'),
+      path.join(fnodeDir, '.workspace', 'bun', 'package.json'),
       JSON.stringify({
         name: 'probe-node',
         scripts: {
@@ -78,13 +78,13 @@ describe('CLI strictCommands enforcement (#371)', () => {
     );
 
     fnetDir = path.join(tmpDir, 'fnet-proj');
-    fs.mkdirSync(path.join(fnetDir, '.workspace'), { recursive: true });
+    fs.mkdirSync(path.join(fnetDir, '.workspace', 'bun'), { recursive: true });
     fs.writeFileSync(
       path.join(fnetDir, 'fnet.yml'),
       'name: probe-flow\ncommands:\n  hello:\n    - echo HI_FROM_FNET_RUN\n'
     );
     fs.writeFileSync(
-      path.join(fnetDir, '.workspace', 'package.json'),
+      path.join(fnetDir, '.workspace', 'bun', 'package.json'),
       JSON.stringify({
         name: 'probe-flow',
         scripts: {

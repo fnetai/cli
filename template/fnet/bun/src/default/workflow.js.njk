@@ -22,7 +22,7 @@ export default class Workflow extends Object {
 {% include "./workflow/constructor-init.js.njk" %}
 {% include "./workflow/wait-signals.js.njk" %}
 
-  {% if backEnabled %}
+  {% if flowView.backEnabled %}
 {%- include "./workflow/screen-history.js.njk" %}
   {% endif %}
 

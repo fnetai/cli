@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import fnetShellJs from "@fnet/shelljs";
-import fnetRenderTemplatesDir from "@fnet/render-templates-dir";
+import { runProcess } from "../../../utils/run-process.js";
+import { renderTemplatesDir } from "../../common/render-template.js";
 import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 
@@ -66,7 +66,7 @@ export default async ({
   const packageDir = path.resolve(src, params.package_dir);
   if (!fs.existsSync(packageDir)) fs.mkdirSync(packageDir, { recursive: true });
 
-  await fnetRenderTemplatesDir({
+  await renderTemplatesDir({
     dir: templateDir,
     outDir: outDir,
     context: { atom, params, config },
@@ -76,8 +76,12 @@ export default async ({
   const destSrcDir = path.resolve(outDir, './dist');
   if (!fs.existsSync(destSrcDir)) fs.mkdirSync(destSrcDir, { recursive: true });
 
-  let shResult = await fnetShellJs(`cp -a ${srcDistDir}/** ${destSrcDir}`);
-  if (shResult.code !== 0) throw new Error('Couldn\'t copy project dist files.');
+  // Copy contents of srcDistDir into destSrcDir (matches `cp -a x/** y`), keeping relative symlinks verbatim.
+  fs.cpSync(srcDistDir, destSrcDir, {
+    recursive: true,
+    preserveTimestamps: true,
+    verbatimSymlinks: true,
+  });
 
   if (dryRun === true) {
     return {
@@ -88,9 +92,9 @@ export default async ({
     };
   }
 
-  shResult = await fnetShellJs(`cargo build`, { cwd: outDir });
+  let shResult = await runProcess('cargo', ['build'], { cwd: outDir, stdio: 'stream' });
   if (shResult.code !== 0) throw new Error('Couldn\'t build project.');
 
-  shResult = await fnetShellJs(`cargo build --release`, { cwd: outDir });
+  shResult = await runProcess('cargo', ['build', '--release'], { cwd: outDir, stdio: 'stream' });
   if (shResult.code !== 0) throw new Error('Couldn\'t build project.');
 }

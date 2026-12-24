@@ -14,10 +14,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import nunjucks from 'nunjucks';
 
 import resolveTemplatePath from '../../utils/resolve-template-path.js';
-import { renderTemplate } from './render-template.js';
+import { createPartialEnv, renderPartialFile } from './render-template.js';
 
 /** A name of a secret: it is also the name of an environment variable (upper case) and a key of .fnet/secrets.fnet. */
 export const SECRET_NAME = /^[a-z][a-z0-9_]{0,63}$/;
@@ -185,6 +184,119 @@ export function secretsSaidOf(atom) {
   return said;
 }
 
+import { stripRustWithStringTable } from './rust-strip.js';
+
+function skipBalanced(src, pos, openChar, closeChar) {
+  let depth = 1;
+  let i = pos + 1;
+  while (i < src.length && depth > 0) {
+    const ch = src[i];
+    if (ch === openChar) depth++;
+    else if (ch === closeChar) depth--;
+    i++;
+  }
+  return i;
+}
+
+function splitTopLevelParams(paramsText) {
+  const parts = [];
+  let start = 0;
+  let paren = 0;
+  let angle = 0;
+  let bracket = 0;
+  for (let i = 0; i < paramsText.length; i++) {
+    const ch = paramsText[i];
+    if (ch === '(') paren++;
+    else if (ch === ')' && paren > 0) paren--;
+    else if (ch === '<') angle++;
+    else if (ch === '>' && angle > 0) angle--;
+    else if (ch === '[') bracket++;
+    else if (ch === ']' && bracket > 0) bracket--;
+    else if (ch === ',' && paren === 0 && angle === 0 && bracket === 0) {
+      parts.push(paramsText.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(paramsText.slice(start));
+  return parts;
+}
+
+/**
+ * Extract parameter names whose type is Flownet's own `crate::Context` (or bare `Context`
+ * when imported from `crate` via `use crate::Context;` or `use crate::{..., Context, ...};`).
+ * Uses the shared single-pass O(n) Rust stripper and balanced parameter parsing.
+ */
+function findRustContextReceivers(stripped) {
+  const importsCrateContext = /\buse\s+(?:::)?crate\s*::\s*(?:Context\b(?!\s+as\b)|\{[^}]*\bContext\b(?!\s+as\b)[^}]*\})/.test(stripped);
+  const receivers = new Set();
+  const fnRe = /\bfn\s+[A-Za-z_][A-Za-z0-9_]*/g;
+  let m;
+  while ((m = fnRe.exec(stripped)) !== null) {
+    let i = m.index + m[0].length;
+    while (i < stripped.length && /\s/.test(stripped[i])) i++;
+    if (stripped[i] === '<') {
+      i = skipBalanced(stripped, i, '<', '>');
+      while (i < stripped.length && /\s/.test(stripped[i])) i++;
+    }
+    if (stripped[i] !== '(') continue;
+    const end = skipBalanced(stripped, i, '(', ')');
+    const paramsText = stripped.slice(i + 1, end - 1);
+    for (const part of splitTopLevelParams(paramsText)) {
+      const colon = part.indexOf(':');
+      if (colon === -1) continue;
+      const rawName = part.slice(0, colon).trim().replace(/^mut\s+/, '');
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(rawName)) continue;
+      const cleanType = part
+        .slice(colon + 1)
+        .replace(/&(?:\s*'[A-Za-z_][A-Za-z0-9_]*)?\s*(?:mut\s+)?/g, '')
+        .replace(/\s+/g, '');
+      if (cleanType === 'crate::Context' || cleanType === '::crate::Context' || (cleanType === 'Context' && importsCrateContext)) {
+        receivers.add(rawName);
+      }
+    }
+  }
+  return receivers;
+}
+
+/**
+ * Check `<ctx>.secret("literal")` reads in a Rust Core or referenced module source file.
+ * Strictly scoped to receivers typed as Flownet's `crate::Context` (never user-defined
+ * `struct Context`, `vault::Context`, or `vault.secret("x")`). Runs in O(n) time.
+ *
+ * @param {{ source: string, filePath?: string, names?: string[] }} options
+ */
+export function checkRustSecretReads({ source, filePath = '', names }) {
+  if (!source) return;
+  const { stripped, strings } = stripRustWithStringTable(source);
+  const receivers = findRustContextReceivers(stripped);
+  if (receivers.size === 0) return;
+
+  const esc = [...receivers].map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const callRe = new RegExp(`(?<![\\w$])(?:${esc})\\s*\\.\\s*secret\\s*\\(\\s*"\\u0000(\\d+)\\u0000"\\s*\\)`, 'g');
+  const reads = [];
+  let m;
+  while ((m = callRe.exec(stripped)) !== null) {
+    const val = strings[Number(m[1])];
+    if (val !== undefined && !val.includes('\\')) {
+      reads.push(val);
+    }
+  }
+  if (reads.length === 0) return;
+
+  const where = filePath ? ` (${filePath})` : '';
+  if (names === undefined) {
+    throw new Error(
+      `Rust code${where} reads ctx.secret(...), and the project file declares no secrets:. Say which secrets the project needs, and what each is for:\n  secrets:\n    payment_key:\n      description: The key the payment provider gave us`
+    );
+  }
+  const unknown = [...new Set(reads.filter((name) => !names.includes(name)))];
+  if (unknown.length > 0) {
+    throw new Error(
+      `Rust code${where} reads the secret ${unknown.join(', ')}, which is not declared in secrets: of the project file (declared: ${names.join(', ') || 'none'}).`
+    );
+  }
+}
+
 /**
  * Writes src/default/secrets.js of a project that declares secrets: the reader the engine (or
  * the wrapper of a node) uses. Nothing is written without secrets:.
@@ -195,8 +307,8 @@ export function secretsSaidOf(atom) {
 export async function createSecrets({ atom, projectDir }) {
   if (atom.doc.features?.secrets_enabled !== true) return;
   const from = resolveTemplatePath('./template/common/secrets.js.njk');
-  const template = nunjucks.compile(fs.readFileSync(from, 'utf8'), new nunjucks.Environment(new nunjucks.FileSystemLoader(path.dirname(from))));
-  const text = await renderTemplate(template, { names: atom.doc.features.secret_names }, 'template/common/secrets.js.njk');
+  const env = createPartialEnv(path.dirname(from));
+  const text = await renderPartialFile(from, env, { names: atom.doc.features.secret_names }, 'template/common/secrets.js.njk');
   const to = path.resolve(projectDir, 'src', 'default', 'secrets.js');
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.writeFileSync(to, text, 'utf8');

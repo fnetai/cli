@@ -6,15 +6,14 @@ if (play.entry === 'a2a') {
     console.error('This list plays the A2A agent of the project, and the project has no command line program (features: cli).');
     process.exit(2);
   }
-  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => process.exit(1));
   const port = Number(play.port) || 8791;
   const base = `http://127.0.0.1:${port}`;
-  const agent = spawn(process.execPath, [PROGRAM, '--cli-mode', 'a2a', '--cli-port', String(port), '--cli-host', '127.0.0.1'], { stdio: ['ignore', 'ignore', 'inherit'] });
-  process.on('exit', () => { try { agent.kill(); } catch {} });
+  const agent = spawn(process.execPath, [PROGRAM, '--cli-mode', 'a2a', '--cli-port', String(port), '--cli-host', '127.0.0.1'], { stdio: ['ignore', 'ignore', 'inherit'], env: childEnv() });
+  follow(agent);
   const card = await until(() => fetch(`${base}/.well-known/agent-card.json`).then((response) => (response.ok ? response.json() : null), () => null), 10000);
   if (!card) {
     console.error(`The A2A agent did not answer at ${base}`);
-    agent.kill();
+    await endChildren([agent], { silent: false });
     process.exit(2);
   }
   const endpoint = card.supportedInterfaces?.[0]?.url?.replace(/^https?:\/\/[^/]+/, base) || `${base}/a2a`;
@@ -165,7 +164,7 @@ if (play.entry === 'a2a') {
     }
   }
 
-  agent.kill();
+  await endChildren([agent], { silent: false });
   console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
   process.exit(failed ? 1 : 0);
 }

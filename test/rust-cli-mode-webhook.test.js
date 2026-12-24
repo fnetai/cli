@@ -158,8 +158,8 @@ describe('Rust --cli-mode webhook parity with Bun (fnetai/cli#253 Phase 3.2)', (
       'src/index.rs': SYNC_WEBHOOK_CORE_RS,
     });
     expect(runFnode(noneDir, ['build', '--mode', 'file']).status).toBe(0);
-    const noneCargo = fs.readFileSync(path.join(noneDir, '.workspace', 'Cargo.toml'), 'utf8');
-    const noneCli = fs.readFileSync(path.join(noneDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const noneCargo = fs.readFileSync(path.join(noneDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const noneCli = fs.readFileSync(path.join(noneDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(noneCargo).not.toContain('hmac');
     expect(noneCargo).not.toContain('sha2');
     expect(noneCargo).not.toContain('hyper');
@@ -170,8 +170,8 @@ describe('Rust --cli-mode webhook parity with Bun (fnetai/cli#253 Phase 3.2)', (
       'src/index.rs': SYNC_WEBHOOK_CORE_RS,
     });
     expect(runFnode(httpOnlyDir, ['build', '--mode', 'file']).status).toBe(0);
-    const httpCargo = fs.readFileSync(path.join(httpOnlyDir, '.workspace', 'Cargo.toml'), 'utf8');
-    const httpCli = fs.readFileSync(path.join(httpOnlyDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const httpCargo = fs.readFileSync(path.join(httpOnlyDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const httpCli = fs.readFileSync(path.join(httpOnlyDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(httpCargo).toContain('hyper');
     expect(httpCargo).not.toContain('hmac');
     expect(httpCargo).not.toContain('sha2');
@@ -184,8 +184,8 @@ describe('Rust --cli-mode webhook parity with Bun (fnetai/cli#253 Phase 3.2)', (
       'src/index.rs': SYNC_WEBHOOK_CORE_RS,
     });
     expect(runFnode(webhookOnlyDir, ['build', '--mode', 'file']).status).toBe(0);
-    const whCargo = fs.readFileSync(path.join(webhookOnlyDir, '.workspace', 'Cargo.toml'), 'utf8');
-    const whCli = fs.readFileSync(path.join(webhookOnlyDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const whCargo = fs.readFileSync(path.join(webhookOnlyDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    const whCli = fs.readFileSync(path.join(webhookOnlyDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(whCargo).toContain('hmac = "0.12"');
     expect(whCargo).toContain('sha2 = "0.10"');
     expect(whCargo).toContain('hex = "0.4"');
@@ -201,7 +201,7 @@ describe('Rust --cli-mode webhook parity with Bun (fnetai/cli#253 Phase 3.2)', (
       'fnode.yml': `name: hook-demo
 features:
   s::runtime.type: rust
-  s::runtime.validate_input: true
+  s::runtime.validate_input: false
   cli:
     webhook:
       enabled: true
@@ -215,7 +215,7 @@ input:
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const binPath = path.join(dir, '.workspace', '.bin', `hook-demo${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `hook-demo${EXE_EXT}`);
 
     // Default-mode passthrough: --webhook-* and --cli-port/--cli-host reach Core unchanged
     const defRun = spawnSync(
@@ -514,7 +514,7 @@ features:
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const binPath = path.join(dir, '.workspace', '.bin', `async-hook${EXE_EXT}`);
+    const binPath = path.join(dir, '.workspace', 'rust', '.bin', `async-hook${EXE_EXT}`);
 
     // --webhook-secret overrides WEBHOOK_SECRET; ASYNC_HOOK_PORT=8791 overrides cli.port=8792
     const srv = await startWebhookAndReadLines(

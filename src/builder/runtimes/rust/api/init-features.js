@@ -3,6 +3,7 @@ import path from 'node:path';
 import fnetYaml from '@fnet/yaml';
 import { initSecrets, secretsSaidOf } from '../../../common/secrets.js';
 import { normalizeCliServes } from '../../../common/cli-serves.js';
+import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
 import {
   resolveLocalRef,
   extractInputSchemaFields,
@@ -10,8 +11,9 @@ import {
 } from '../../../common/input-schema.js';
 import { readProjectResources } from '../../../api/project-resources/index.js';
 import { rustViewFlags } from './template-context.js';
+import { stripRustCommentsAndStrings, stripRustToTopLevel } from '../../../common/rust-strip.js';
 
-export { resolveLocalRef };
+export { resolveLocalRef, stripRustCommentsAndStrings, stripRustToTopLevel };
 
 /**
  * Convert an arbitrary project/package name (e.g. `@fnet/my-node`) into a valid Cargo crate name.
@@ -29,132 +31,6 @@ export function toCrateName(raw) {
   if (!name) name = 'fnode';
   if (/^[0-9]/.test(name)) name = `fnode-${name}`;
   return name;
-}
-
-/**
- * Strip Rust line comments, nested block comments, and string literals
- * so signature checks never match commented-out or quoted code.
- */
-export function stripRustCommentsAndStrings(source) {
-  let out = '';
-  let i = 0;
-  const n = source.length;
-
-  while (i < n) {
-    const ch = source[i];
-    const next = source[i + 1];
-
-    // Line comment
-    if (ch === '/' && next === '/') {
-      i += 2;
-      while (i < n && source[i] !== '\n') i++;
-      continue;
-    }
-
-    // Block comment (Rust allows nested /* /* ... */ */)
-    if (ch === '/' && next === '*') {
-      let depth = 1;
-      i += 2;
-      while (i < n && depth > 0) {
-        if (source[i] === '/' && source[i + 1] === '*') {
-          depth++;
-          i += 2;
-        } else if (source[i] === '*' && source[i + 1] === '/') {
-          depth--;
-          i += 2;
-        } else {
-          i++;
-        }
-      }
-      out += ' ';
-      continue;
-    }
-
-    // Byte char literal b'...' or char literal '...' (preserving lifetimes like 'a or 'static)
-    if ((ch === 'b' && next === "'") || ch === "'") {
-      const q = ch === 'b' ? i + 1 : i;
-      const afterQ = source[q + 1];
-      if (afterQ === '\\') {
-        let j = q + 2;
-        if (j < n) j++;
-        while (j < n && source[j] !== "'" && source[j] !== '\n') j++;
-        if (j < n && source[j] === "'") {
-          i = j + 1;
-          out += "' '";
-          continue;
-        }
-      } else if (afterQ !== undefined && afterQ !== "'" && afterQ !== '\n' && source[q + 2] === "'") {
-        i = q + 3;
-        out += "' '";
-        continue;
-      }
-    }
-
-    // Raw string literal r"...", r#"..."#, br#"..."#
-    if ((ch === 'r' || (ch === 'b' && next === 'r')) && (source[i + (ch === 'b' ? 2 : 1)] === '"' || source[i + (ch === 'b' ? 2 : 1)] === '#')) {
-      const start = i + (ch === 'b' ? 2 : 1);
-      let hashes = 0;
-      let j = start;
-      while (j < n && source[j] === '#') {
-        hashes++;
-        j++;
-      }
-      if (j < n && source[j] === '"') {
-        j++;
-        const closing = '"' + '#'.repeat(hashes);
-        const end = source.indexOf(closing, j);
-        i = end === -1 ? n : end + closing.length;
-        out += '""';
-        continue;
-      }
-    }
-
-    // Normal string literal
-    if (ch === '"') {
-      i++;
-      while (i < n) {
-        if (source[i] === '\\') {
-          i += 2;
-          continue;
-        }
-        if (source[i] === '"') {
-          i++;
-          break;
-        }
-        i++;
-      }
-      out += '""';
-      continue;
-    }
-
-    out += ch;
-    i++;
-  }
-
-  return out;
-}
-
-/**
- * Return only top-level Rust items (brace depth 0) with comments, strings, char literals,
- * and nested block bodies (`impl`, `mod`, function bodies) collapsed to `{}`.
- */
-export function stripRustToTopLevel(source) {
-  const stripped = stripRustCommentsAndStrings(source);
-  let out = '';
-  let depth = 0;
-  for (let i = 0; i < stripped.length; i++) {
-    const ch = stripped[i];
-    if (ch === '{') {
-      if (depth === 0) out += '{';
-      depth++;
-    } else if (ch === '}') {
-      if (depth > 0) depth--;
-      if (depth === 0) out += '}';
-    } else if (depth === 0) {
-      out += ch;
-    }
-  }
-  return out;
 }
 
 /**
@@ -266,11 +142,12 @@ export default async function initFeaturesRust(apiContext) {
   const websocketEnabled = features.cli?.websocket?.enabled === true;
   const httpServerEnabled = httpEnabled || webhookEnabled;
 
-  if (features.cli?.a2a === true || features.cli?.a2a?.enabled === true) {
-    throw new Error(
-      `Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet.`
-    );
-  }
+  evaluateFeatureCapabilities({
+    runtime: 'rust',
+    kind: atom.type === 'workflow' ? 'flow' : 'node',
+    features,
+    warn: console.warn,
+  });
 
   // Project resources (cli.mcp.resources): for workflows, FlowFrontend.compile() already ran
   // readProjectResources(..., kind: 'flow') preserving readme/input/flows/bpmn. Only invoke
@@ -326,7 +203,7 @@ export default async function initFeaturesRust(apiContext) {
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
-  const validateInput = features.runtime.validate_input === true && hasInputSchema;
+  const validateInput = features.runtime.validate_input !== false && hasInputSchema;
   const inputSchemaFields = extractInputSchemaFields(atom.doc.input, { resolveRefs: validateInput });
   const inputSchemaHelpLiterals = extractInputSchemaHelpLines(atom.doc.input);
 

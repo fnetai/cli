@@ -5,11 +5,14 @@
  * the play lists of its flows file ($play) in a DOM, without a browser. The player is a layer
  * the build writes into the workspace; this command runs it there.
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import needBun from '../builder/common/need-bun.js';
 import RuntimeFactory from '../builder/runtime-factory.js';
+import { runInPlace } from '../utils/cli-utils.js';
+import { assertWorkspaceBuilt } from '../utils/workspace.js';
+import { getCliProcessManager } from '../utils/run-process.js';
 import { createContext } from './context.js';
 
 const command = {
@@ -28,6 +31,11 @@ const command = {
         nargs: 1,
         describe: 'Tags for conditional configuration (one for each --ftag)'
       })
+      .option('fworkspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
+      })
       .option('flows', {
         type: 'string',
         alias: 'flow',
@@ -44,10 +52,25 @@ const command = {
     try {
       const context = await createContext({ ...argv, mode: 'build' }, { build: argv.build });
 
+      if (context.project?.runtime?.type === 'rust') {
+        console.error('fnet play is not supported on the Rust runtime yet; run fnet play on the Bun runtime.');
+        process.exit(1);
+      }
+
       if (argv.build) {
         const builder = await RuntimeFactory.createBuilder(context, { kind: 'fnet' });
         await builder.init();
         await builder.build();
+      } else if (context.project) {
+        assertWorkspaceBuilt({
+          projectRoot: context.project.projectDir,
+          workspaceDir: context.projectDir,
+          workspaceName: context.workspaceName,
+          runtime: context.project.runtime.type,
+          kind: 'fnet',
+          userFtags: context.userFtags,
+          cliWorkspace: context.cliWorkspace,
+        });
       }
 
       const { projectDir } = context;
@@ -62,13 +85,11 @@ const command = {
         process.exit(1);
       }
 
-      const subprocess = spawn('bun', ['run', 'play', '--', ...(argv.lists || [])], {
+      await runInPlace(needBun('to play the project'), ['run', 'play', '--', ...(argv.lists || [])], {
         cwd: projectDir,
-        stdio: 'inherit',
-        shell: false
+        processManager: getCliProcessManager(),
       });
-
-      exitCode = await new Promise((resolve) => subprocess.on('close', (code) => resolve(code ?? 1)));
+      exitCode = process.exitCode ?? 0;
     } catch (error) {
       console.error('Play failed!', error.message);
     }

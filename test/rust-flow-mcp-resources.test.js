@@ -55,7 +55,7 @@ function buildRustFlow(name, flowsYaml, { extraFeatures = '', extraArgs = [] } =
   }
 
   const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', name], {
-    cwd: path.join(dir, '.workspace'),
+    cwd: path.join(dir, '.workspace', 'rust'),
     encoding: 'utf8',
     env,
     timeout: 240_000,
@@ -99,7 +99,7 @@ function buildBunFlow(name, flowsYaml, { extraFeatures = '', extraArgs = [] } = 
   if (build.status !== 0) {
     throw new Error(`bun fnet build failed (${name}):\n${build.stdout}\n${build.stderr}`);
   }
-  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+  return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
 }
 
 function startMcpStdio(rt, built, { cwd = built.dir } = {}) {
@@ -533,7 +533,7 @@ status:
           ready: true
 `;
     const rb = buildRustFlow('mcpres-static-every', flowsYaml);
-    const cliRs = fs.readFileSync(path.join(rb.dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cliRs = fs.readFileSync(path.join(rb.dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cliRs).toContain('updates_every_ms: Some(5000)');
     expect(fs.existsSync(rb.binPath)).toBe(true);
   }, 180_000);

@@ -1,0 +1,18 @@
+{# Flow-only MCP v2 flow-tools table, included when mcpView.hasFlowTools. #}
+// The tools: the flows of the project that say tool:, in the order of the flows file.
+const mcpTools = [
+{% for tool in mcpView.tools %}
+  { definition: {{ tool.definition | dump | safe }}, Engine: {{ tool.module }}, structured: {{ 'true' if tool.output else 'false' }}, extended: {{ 'true' if (tool.entry and cliView.cliExtend) else 'false' }}{% if mcpView.subscriptions %}, changes: {{ (tool.changes or []) | dump | safe }}{% endif %} },
+{% endfor %}
+].map((tool) => {
+  const { name, inputSchema, outputSchema, ...config } = tool.definition;
+  return {
+    ...tool,
+    name,
+    config: {
+      ...config,
+      inputSchema: compileSchema(inputSchema, `input schema of the tool ${name}`),
+      ...(outputSchema ? { outputSchema: compileSchema(outputSchema, `output schema of the tool ${name}`) } : {})
+    }
+  };
+});

@@ -122,7 +122,7 @@ features:
     const env = { ...process.env, NO_COLOR: '1', BUN_INSTALL_CACHE_DIR };
     const build = spawnSync('bun', [FNODE_CLI, 'build'], { cwd: dir, env, encoding: 'utf8', timeout: 120_000 });
     expect({ status: build.status, stderr: build.stderr }).toMatchObject({ status: 0 });
-    const entry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const entry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     const lines = spawnSync('bun', [entry, '--cli-mode', 'pipeline'], {
       cwd: dir,
@@ -206,8 +206,8 @@ features:
     const bRust = spawnSync('bun', [FNET_CLI, 'build', '--dev'], { cwd: rustDir, env, encoding: 'utf8', timeout: 240_000 });
     expect({ status: bRust.status, stderr: bRust.stderr }).toMatchObject({ status: 0 });
 
-    const bunEntry = path.join(bunDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
-    const rustBin = path.join(rustDir, '.workspace', '.bin', `print-twin${EXE_EXT}`);
+    const bunEntry = path.join(bunDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+    const rustBin = path.join(rustDir, '.workspace', 'rust', '.bin', `print-twin${EXE_EXT}`);
 
     const runBun = (args, input) =>
       spawnSync('bun', [bunEntry, ...args], { cwd: bunDir, env, input, encoding: 'utf8', timeout: 15_000 });

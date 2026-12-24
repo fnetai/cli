@@ -9,7 +9,7 @@ import { withSystemTags } from '../utils/auto-tags.js';
 import { resolveProjectFile, getProjectFileName } from '../utils/project-file.js';
 import { findProjectReadme } from '../utils/readme-file.js';
 import { loadTargets } from '../utils/project-targets.js';
-import { workspaceOf } from '../utils/workspace.js';
+import { resolveWorkspaceContext, resolveWorkspaceFromCwd } from '../utils/workspace.js';
 import RuntimeFactory from '../builder/runtime-factory.js';
 
 // Where the flows are when fnet.yml names no place (no flows:, no main:), in this order.
@@ -36,17 +36,32 @@ const DEFAULT_FLOWS_FILES = [
  * @returns {Promise<Object>} Context object
  */
 export async function createContext(argv, { build = false } = {}) {
+  const userFtags = Array.isArray(argv.ftag)
+    ? argv.ftag.map(String)
+    : (argv.ftag !== undefined && argv.ftag !== null && argv.ftag !== '' ? [String(argv.ftag)] : []);
   const tags = withSystemTags(argv.ftag);
   try {
-    const project = await loadProject({ tags, flowsPath: argv.flows, report: build });
-    const runtime = project.runtime.type;
+    const { project, fromWs } = await loadProject({ tags, flowsPath: argv.flows, report: build });
+    const { workspaceName, runtime, workspaceDir } = resolveWorkspaceContext({
+      argv,
+      project,
+      fromWs,
+      kind: 'fnet',
+      build,
+    });
+    project.runtime.type = runtime;
     const templateDir = resolveTemplatePath(`./template/fnet/${runtime}`);
-    const workspaceDir = workspaceOf(project.projectDir);
+    const nodeTemplateDir = resolveTemplatePath(`./template/fnode/${runtime}`);
     return {
       buildId: argv.buildId,
       mode: argv.mode,
       protocol: argv.protocol || 'src:',
+      kind: 'flow',
+      workspaceName,
+      userFtags,
+      cliWorkspace: argv.fworkspace,
       templateDir,
+      templateDirs: [templateDir, nodeTemplateDir],
       runtimeTemplateDir: templateDir,
       coreDir: resolveTemplatePath('./template/fnet/core'),
       projectDir: workspaceDir,
@@ -64,12 +79,14 @@ export async function createContext(argv, { build = false } = {}) {
       tags,
       dev: argv.dev,
       bpmn: argv.bpmn === true,
-      emitIr: argv.emitIr === true || argv['emit-ir'] === true
+      emitIr: argv.emitIr === true || argv['emit-ir'] === true,
+      update: argv.update === true,
+      updatedNpmCacheKeys: new Set()
     };
   } catch (error) {
     // A build has nothing to build: the reason the project did not load is its error.
     // It used to go on, and fail later with "fetch() URL is invalid".
-    if (build || error?.isRuntimeError) throw error;
+    if (build || error?.isRuntimeError || error?.isWorkspaceError) throw error;
 
     // If project loading fails, return a minimal context
     console.warn(`Warning: Could not load project: ${error.message}`);
@@ -109,7 +126,9 @@ async function readYaml({ file, tags }) {
  * @returns {Promise<Object>} Project information
  */
 async function loadProject({ tags, flowsPath, report }) {
-  const projectFile = resolveProjectFile(process.cwd(), 'fnet');
+  const cwd = process.cwd();
+  const fromWs = resolveWorkspaceFromCwd(cwd, 'fnet');
+  const projectFile = resolveProjectFile(fromWs ? fromWs.projectDir : cwd, 'fnet');
   if (!projectFile) {
     throw new Error(`${getProjectFileName('fnet')} file not found in current directory.`);
   }
@@ -133,8 +152,8 @@ async function loadProject({ tags, flowsPath, report }) {
   let flowsContent;
 
   if (flowsPath) {
-    // Use explicitly provided flows path
-    const resolvedFlowsPath = path.resolve(projectDir, flowsPath);
+    // Use explicitly provided flows path (CLI argument counts from where the user stands).
+    const resolvedFlowsPath = path.resolve(cwd, flowsPath);
     if (!fs.existsSync(resolvedFlowsPath)) {
       throw new Error(`Flows file not found: ${resolvedFlowsPath}`);
     }
@@ -227,5 +246,5 @@ async function loadProject({ tags, flowsPath, report }) {
     };
   }
 
-  return project;
+  return { project, fromWs };
 }

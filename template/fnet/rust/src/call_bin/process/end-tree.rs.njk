@@ -1,9 +1,4 @@
-{# Ending a tree: SIGTERM, time to end in order, SIGKILL. #}
-
-/// How long everything has, from the event on, before it is killed.
-const GRACE: Duration = Duration::from_secs(5);
-#[cfg(unix)]
-const LOOK: Duration = Duration::from_millis(100);
+{# Ending a tree: SIGTERM, time to end in order, SIGKILL. (Constants come from constants.rs.njk.) #}
 
 /// Ends a tree, and resolves when all of it has ended.
 ///
@@ -26,13 +21,14 @@ async fn end_tree(mut tree: Tree, grace: Duration, mut heard: Option<i32>, signa
     // One of ours was ended by the signal, and we have told nobody: it went to the whole group (`timeout`, a
     // service manager), and so everybody has heard it. It is ending them in this moment, so wait for a while.
     let running: Vec<Root> = tree.roots.iter().filter(|root| !root.has_ended() && !root.group).cloned().collect();
-    for _ in 0..8 {
+    for _ in 0..HEARD_TRIES {
         if !signalled || heard.is_some() || running.is_empty() {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::time::sleep(HEARD_POLL).await;
         if running.iter().any(|root| root.by_signal.load(Ordering::SeqCst)) {
-            heard = Some(SIG_TERM);
+            let incoming = program().leaving.load(Ordering::SeqCst);
+            heard = Some(if incoming > 0 { incoming } else { SIG_TERM });
             program().state().heard = heard;
         }
     }
@@ -45,15 +41,16 @@ async fn end_tree(mut tree: Tree, grace: Duration, mut heard: Option<i32>, signa
     let original: HashSet<u32> = tree.pids().into_iter().collect();
     let ours = table.get(&std::process::id()).map(|one| one.group);
     let heard_it = |table: &Table, pid: u32| heard.is_some() && table.get(&pid).map(|one| one.group) == ours;
+    let incoming_sig = signalled.then(|| program().leaving.load(Ordering::SeqCst)).filter(|&s| s > 0);
     for root in &tree.roots {
         if tree.has(root.pid) && !heard_it(&table, root.pid) {
-            tell(root.pid, &table);
+            tell(root.pid, &table, &tree, heard, incoming_sig);
         }
     }
     if heard == Some(SIG_INT) {
         for pid in tree.pids() {
             if kernel::ignores(pid, SIG_INT) == Some(true) {
-                tell(pid, &table);
+                tell(pid, &table, &tree, heard, incoming_sig);
             }
         }
     }
@@ -77,7 +74,7 @@ async fn end_tree(mut tree: Tree, grace: Duration, mut heard: Option<i32>, signa
             if heard_it && heard == Some(SIG_INT) && kernel::ignores(pid, SIG_INT) == Some(false) {
                 continue;
             }
-            tell(pid, &table);
+            tell(pid, &table, &tree, heard, incoming_sig);
         }
         tokio::time::sleep(LOOK).await;
         // Not known is not ended
@@ -103,10 +100,18 @@ async fn look(tree: &mut Tree, table: &mut Arc<Table>) {
 }
 
 #[cfg(unix)]
-fn tell(pid: u32, table: &Table) {
+fn tell(pid: u32, table: &Table, tree: &Tree, heard: Option<i32>, incoming_sig: Option<i32>) {
     let Some(one) = table.get(&pid) else { return };
     if program().state().told.insert((pid, one.started)) {
-        send_signal(pid as i32, SIG_TERM);
+        // On an unheard SIGINT, a leaf catching only SIGINT (e.g. default Python handler) must receive SIGINT
+        // instead of SIGTERM so its cleanup runs; shells with children still get SIGTERM.
+        let has_child = tree.pids().into_iter().any(|other| other != pid && table.get(&other).is_some_and(|c| c.parent == pid));
+        let use_sigint = incoming_sig == Some(SIG_INT)
+            && heard.is_none()
+            && kernel::catches(pid, SIG_INT) == Some(true)
+            && kernel::catches(pid, SIG_TERM) == Some(false)
+            && !has_child;
+        send_signal(pid as i32, if use_sigint { SIG_INT } else { SIG_TERM });
     }
 }
 
@@ -114,13 +119,13 @@ fn tell(pid: u32, table: &Table) {
 #[cfg(unix)]
 async fn kill_tree(tree: &mut Tree) {
     let mut empty = 0;
-    for _ in 0..50 {
+    for _ in 0..KILL_TRIES {
         let table = program().next_table().await;
         empty = if kill_what_is_there(tree, table.as_deref()) { 0 } else { empty + 1 };
         if empty == 2 || table.is_none() {
             return;
         }
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(KILL_POLL).await;
     }
 }
 
@@ -166,19 +171,4 @@ async fn end_without_table(roots: &[Root], over: impl Fn() -> bool, heard: bool)
         }
         tokio::time::sleep(LOOK).await;
     }
-}
-
-/// Windows ends a tree itself, and at once: its programs cannot be asked.
-#[cfg(windows)]
-async fn end_on_windows(root: &Root) {
-    if root.has_ended() {
-        return;
-    }
-    let _ = Command::new("taskkill")
-        .args(["/PID", &root.pid.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
 }

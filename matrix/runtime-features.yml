@@ -34,64 +34,64 @@ features:
     feature: "`fnode create --runtime <rt>`"
     probe: fnode-create
     cells:
-      bun:    { status: yes, level: run, note: "Scaffolds fnode.yml + src/index.js" }
-      rust:   { status: yes, level: run, note: "Scaffolds fnode.yml + src/index.rs" }
+      bun:    { level: run, note: "Scaffolds fnode.yml + src/index.js" }
+      rust:   { level: run, note: "Scaffolds fnode.yml + src/index.rs" }
 
   - id: build-mode-file
     group: Core & Build
     feature: "`fnode build --mode file`"
     probe: build-mode-file
     cells:
-      bun:    { status: yes, level: file, note: "Generates build.js, package.json, tsconfig.json, src/" }
-      rust:   { status: yes, level: file, note: "Generates Cargo.toml, src/lib.rs, src/bin/cli.rs, package.json" }
+      bun:    { level: file, note: "Generates build.js, package.json, tsconfig.json, src/" }
+      rust:   { level: file, note: "Generates Cargo.toml, src/lib.rs, src/bin/cli.rs, package.json" }
 
   - id: build-dev
     group: Core & Build
     feature: "`fnode build --dev`"
     probe: build-dev
     cells:
-      bun:    { status: yes, level: run, note: "Builds default, cli, and app bundles" }
-      rust:   { status: yes, level: run, note: "Compiles Cargo debug binary to .workspace/.bin/" }
+      bun:    { level: run, note: "Builds default, cli, and app bundles" }
+      rust:   { level: run, note: "Compiles Cargo debug binary to .workspace/rust/.bin/" }
 
   - id: custom-entry
     group: Core & Build
     feature: "Custom `entry:` / `--entry`"
     probe: custom-entry
     cells:
-      bun:    { status: yes, level: run, note: "Resolves ./src/bun/matrix.js" }
-      rust:   { status: yes, level: run, note: "Includes Core via #[path = ...] pub mod core" }
+      bun:    { level: run, note: "Resolves ./src/bun/matrix.js" }
+      rust:   { level: run, note: "Includes Core via #[path = ...] pub mod core" }
 
   - id: async-core
     group: Core & Build
     feature: "Async Core (`async` entry function)"
     probe: async-core
     cells:
-      bun:    { status: yes, level: run, note: "Awaits export default async natively" }
-      rust:   { status: yes, level: run, note: "Auto-detects pub async fn default and wires tokio" }
+      bun:    { level: run, note: "Awaits export default async natively" }
+      rust:   { level: run, note: "Auto-detects pub async fn default and wires tokio" }
 
   - id: error-exit-message
     group: Core & Build
     feature: "Error handling: non-zero exit + message on stderr"
     probe: error-exit-message
     cells:
-      bun:    { status: yes, level: run, note: "Exits 1 with error message on stderr" }
-      rust:   { status: yes, level: run, note: "Exits 1 with Error: <message> on stderr" }
+      bun:    { level: run, note: "Exits 1 with error message on stderr" }
+      rust:   { level: run, note: "Exits 1 with Error: <message> on stderr" }
 
   - id: structured-error-format
     group: Core & Build
     feature: "Structured error output (clean stderr, no raw traceback / `FlowError`)"
     probe: structured-error-format
     cells:
-      bun:    { status: yes, level: run, note: "Clean error message without raw runtime traceback" }
-      rust:   { status: yes, level: run, note: "crate::FlowError (name/code/status) + clean stderr line" }
+      bun:    { level: run, note: "Clean error message without raw runtime traceback" }
+      rust:   { level: run, note: "crate::FlowError (name/code/status) + clean stderr line" }
 
   - id: readme-generation
     group: Core & Build
-    feature: "Generated `.workspace/README.md` with project title"
+    feature: "Generated `.workspace/<name>/README.md` with project title"
     probe: readme-generation
     cells:
-      bun:    { status: yes, level: file, note: "Renders # fnode-reference" }
-      rust:   { status: yes, level: file, note: "Renders # fnode-reference (matches Bun content/howto/input/output with fallback)" }
+      bun:    { level: file, note: "Renders # fnode-reference" }
+      rust:   { level: file, note: "Renders # fnode-reference (matches Bun content/howto/input/output with fallback)" }
 
   # =========================================================================
   # Schema, Validation & Output Formats
@@ -101,56 +101,56 @@ features:
     feature: "`input:` schema -> typed CLI flags (`string`/`integer`/`boolean`)"
     probe: input-schema-flags
     cells:
-      bun:    { status: yes, level: run, note: "@fnet/args keeps --name 007 as string, parses int/bool/dots/repeats" }
-      rust:   { status: yes, level: run, note: "cli.rs types flags from input: schema (string/i64/bool/dots/repeats)" }
+      bun:    { level: run, note: "@fnet/args keeps --name 007 as string, parses int/bool/dots/repeats" }
+      rust:   { level: run, note: "cli.rs types flags from input: schema (string/i64/bool/dots/repeats)" }
 
   - id: input-schema-validation
     group: Schema, Validation & Output
     feature: "`input:` JSON Schema keyword validation (`required`, `minimum`, ...)"
     probe: input-schema-validation
     cells:
-      bun:    { status: yes, level: run, note: "Ajv 2020-12 standalone + ajv-formats full (verified on mx-bun-core: required, minimum, $ref, email, date, uri; pipeline validation is partial/later)" }
-      rust:   { status: yes, level: run, note: "jsonschema crate (draft 2020-12/7, $ref, ajv-formats parity) + defaults pass; ON in fnode create, opt-in via features.runtime.validate_input: true" }
+      bun:    { level: run, note: "Ajv 2020-12 standalone + ajv-formats full (verified on mx-bun-core: required, minimum, $ref, email, date, uri; default ON across default/call/pipeline-JSON/http/webhook/websocket, opt out via features.runtime.validate_input: false)" }
+      rust:   { level: run, note: "jsonschema crate (draft 2020-12/7, $ref, ajv-formats parity) + defaults pass; default ON when input: is declared across default/call/pipeline-JSON/http/webhook/websocket (opt out via features.runtime.validate_input: false; requires rustc 1.88+)" }
 
   - id: output-schema
     group: Schema, Validation & Output
     feature: "`output:` JSON Schema carried into build/CLI metadata"
     probe: output-schema
     cells:
-      bun:    { status: partial, level: file, note: "Used for MCP outputSchema & Atom metadata; no default CLI validator" }
-      rust:   { status: partial, level: file, note: "Emits OUTPUT_SCHEMA_JSON / output_schema() in lib.rs + MCP outputSchema; no default CLI validator (matches Bun)" }
+      bun:    { level: file, note: "Used for MCP outputSchema & Atom metadata; no default CLI validator" }
+      rust:   { level: file, note: "Emits OUTPUT_SCHEMA_JSON / output_schema() in lib.rs + MCP outputSchema; no default CLI validator (matches Bun)" }
 
   - id: stdout-format-json
     group: Schema, Validation & Output
     feature: "`--stdout-format json` (valid JSON on stdout)"
     probe: stdout-format-json
     cells:
-      bun:    { status: yes, level: run, note: "Prints valid JSON (indented) on stdout" }
-      rust:   { status: yes, level: run, note: "Prints compact single-line JSON for nodes and 2-space pretty JSON for flows (matching Bun)" }
+      bun:    { level: run, note: "Prints valid JSON (indented) on stdout" }
+      rust:   { level: run, note: "Prints compact single-line JSON for nodes and 2-space pretty JSON for flows (matching Bun)" }
 
   - id: json-input-flag
     group: Schema, Validation & Output
     feature: "`--json '<object>'` CLI input flag"
     probe: json-input-flag
     cells:
-      bun:    { status: yes, level: run, note: "Deep-merges fargs < --json '<object>' < CLI flags (Ajv-validated); skipped if no input/params or json is declared" }
-      rust:   { status: yes, level: run, note: "Deep-merges --json '<object>' with CLI flags (warns on stderr when non-object is dropped)" }
+      bun:    { level: run, note: "Deep-merges fargs < --json '<object>' < CLI flags (Ajv-validated); skipped if no input/params or json is declared" }
+      rust:   { level: run, note: "Deep-merges --json '<object>' with CLI flags (warns on stderr when non-object is dropped)" }
 
   - id: cli-help-version
     group: Schema, Validation & Output
     feature: "`fnode cli --help` & `--version`"
     probe: cli-help-version
     cells:
-      bun:    { status: yes, level: run, note: "Prints usage/schema on --help and version on --version" }
-      rust:   { status: yes, level: run, note: "Prints usage + curated input schema on --help and <name> <version> on --version" }
+      bun:    { level: run, note: "Prints usage/schema on --help and version on --version" }
+      rust:   { level: run, note: "Prints usage + curated input schema on --help and <name> <version> on --version" }
 
   - id: cli-help-from-schema
     group: Schema, Validation & Output
     feature: "`fnode cli --help` generated from `input:` schema (names, types, descriptions, defaults, required)"
     probe: cli-help-from-schema
     cells:
-      bun:    { status: yes, level: run, note: "@fnet/args prints raw input: schema as YAML (names, types, descriptions, defaults, enums, required)" }
-      rust:   { status: yes, level: run, note: "print_help() lists curated --<flag> lines with types, (required), descriptions, defaults, enums, and resolved $ref" }
+      bun:    { level: run, note: "@fnet/args prints raw input: schema as YAML (names, types, descriptions, defaults, enums, required)" }
+      rust:   { level: run, note: "print_help() lists curated --<flag> lines with types, (required), descriptions, defaults, enums, and resolved $ref" }
 
   # =========================================================================
   # CLI Modes & Protocols
@@ -160,72 +160,72 @@ features:
     feature: "`--cli-mode pipeline` (NDJSON lines)"
     probe: pipeline-lines
     cells:
-      bun:    { status: yes, level: run, note: "Processes NDJSON lines from stdin and writes JSON lines (no per-line schema validation/defaults yet; #269)" }
-      rust:   { status: yes, level: run, note: "Processes NDJSON lines from stdin (validates/fills defaults when validate_input: true), reports failed lines on stderr and continues" }
+      bun:    { level: run, note: "Processes NDJSON lines from stdin and writes JSON lines (validates/fills defaults in JSON mode unless validate_input: false; #269)" }
+      rust:   { level: run, note: "Processes NDJSON lines from stdin (validates/fills defaults in JSON mode unless validate_input: false), reports failed lines on stderr and continues" }
 
   - id: cli-mode-pipeline-full
     group: CLI Modes & Protocols
     feature: "`--cli-mode pipeline --pipeline-mode full` (multiline JSON)"
     probe: pipeline-full
     cells:
-      bun:    { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (no schema validation/defaults yet; #269)" }
-      rust:   { status: yes, level: run, note: "Reads full multiline JSON payload from stdin (--pipeline-mode full; validates/fills defaults when validate_input: true)" }
+      bun:    { level: run, note: "Reads full multiline JSON payload from stdin (validates/fills defaults in JSON mode unless validate_input: false; #269)" }
+      rust:   { level: run, note: "Reads full multiline JSON payload from stdin (--pipeline-mode full; validates/fills defaults in JSON mode unless validate_input: false)" }
 
   - id: cli-mode-pipeline-text
     group: CLI Modes & Protocols
     feature: "`--cli-mode pipeline --pipeline-format text`"
     probe: pipeline-text
     cells:
-      bun:    { status: yes, level: run, note: "Reads plain text lines from stdin as { data }" }
-      rust:   { status: yes, level: run, note: "Reads plain text from stdin as { data } (--pipeline-format text; skips schema validation and defaults)" }
+      bun:    { level: run, note: "Reads plain text lines from stdin as { data }" }
+      rust:   { level: run, note: "Reads plain text from stdin as { data } (--pipeline-format text; skips schema validation and defaults)" }
 
   - id: cli-mode-http
     group: CLI Modes & Protocols
     feature: "`--cli-mode http` (`POST /<name>`, `--cli-port`/`--cli-host`)"
     probe: http
     cells:
-      bun:    { status: yes, level: run, note: "Serves POST /<name> returning 200 JSON" }
-      rust:   { status: yes, level: run, note: "Serves POST /<name> (or cli.http.path) returning 200 JSON, CORS, 405/404/500, --cli-port/--cli-host & cli.port/cli.host env" }
+      bun:    { level: run, note: "Serves POST /<name> returning 200 JSON" }
+      rust:   { level: run, note: "Serves POST /<name> (or cli.http.path) returning 200 JSON, CORS, 405/404/500, --cli-port/--cli-host & cli.port/cli.host env" }
 
   - id: cli-mode-webhook
     group: CLI Modes & Protocols
     feature: "`--cli-mode webhook` (HMAC-SHA256 `x-hub-signature-256`)"
     probe: webhook
     cells:
-      bun:    { status: yes, level: run, note: "401 unsigned, 200 with valid HMAC-SHA256 signature" }
-      rust:   { status: yes, level: run, note: "Raw-bytes HMAC-SHA256 (x-hub-signature-256), 401/400/404/405/500/200, CORS, --webhook-* & cli.port/cli.host env" }
+      bun:    { level: run, note: "401 unsigned, 200 with valid HMAC-SHA256 signature" }
+      rust:   { level: run, note: "Raw-bytes HMAC-SHA256 (x-hub-signature-256), 401/400/404/405/500/200, CORS, --webhook-* & cli.port/cli.host env" }
 
   - id: cli-mode-websocket
     group: CLI Modes & Protocols
     feature: "`--cli-mode websocket`"
     probe: websocket
     cells:
-      bun:    { status: yes, level: run, note: "Answers JSON messages over WebSocket" }
-      rust:   { status: yes, level: run, note: "Answers JSON & plain-text ({data}) WebSocket messages, parallel runs, processing_error keeping socket open, --ws-heartbeat" }
+      bun:    { level: run, note: "Answers JSON messages over WebSocket" }
+      rust:   { level: run, note: "Answers JSON & plain-text ({data}) WebSocket messages, parallel runs, processing_error keeping socket open, --ws-heartbeat" }
 
   - id: cli-mode-mcp-tools
     group: CLI Modes & Protocols
     feature: "`--cli-mode mcp` (tools: `tools/list`, `tools/call`)"
     probe: mcp-tools
     cells:
-      bun:    { status: yes, level: run, note: "MCP SDK v2 stdio server lists and invokes tool" }
-      rust:   { status: yes, level: run, note: "MCP stdio + Streamable HTTP server (rmcp 3.15) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error']" }
+      bun:    { level: run, note: "MCP SDK v2 stdio server lists and invokes tool" }
+      rust:   { level: run, note: "MCP stdio + Streamable HTTP server (rmcp 3.15) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error']" }
 
   - id: cli-mode-mcp-resources
     group: CLI Modes & Protocols
     feature: "`--cli-mode mcp` (project resources: `cli.mcp.resources: true`)"
     probe: mcp-resources
     cells:
-      bun:    { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
-      rust:   { status: yes, level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
+      bun:    { level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
+      rust:   { level: run, note: "Serves flownet://<name>/readme & /input over MCP resources/list and resources/read" }
 
   - id: cli-mode-a2a
     group: CLI Modes & Protocols
     feature: "`--cli-mode a2a` (on `fnode`)"
     probe: a2a
     cells:
-      bun:    { status: no, level: run, note: "A2A is currently fnet flow-only (via skill:)" }
-      rust:   { status: no, level: run, note: "Unknown CLI mode: a2a" }
+      bun:    { level: run, note: "A2A is currently fnet flow-only (via skill:)" }
+      rust:   { level: run, note: "Unknown CLI mode: a2a" }
 
   # =========================================================================
   # Runtime Primitives, Types & UX
@@ -235,40 +235,40 @@ features:
     feature: "`secrets:` declaration, runtime lookup & build guard"
     probe: secrets
     cells:
-      bun:    { status: yes, level: run, note: "Generates src/default/secrets.js and reads env/.fnet/secrets.fnet/host provider" }
-      rust:   { status: yes, level: run, note: "Generates Context::secret() (env/.fnet/secrets.fnet/host provider), SECRETS/SECRETS_SAID metadata, and error/panic redaction" }
+      bun:    { level: run, note: "Generates src/default/secrets.js and reads env/.fnet/secrets.fnet/host provider" }
+      rust:   { level: run, note: "Generates Context::secret() (env/.fnet/secrets.fnet/host provider), SECRETS/SECRETS_SAID metadata, and error/panic redaction" }
 
   - id: host-bundle
     group: Runtime Primitives & Types
     feature: "`features.host: true` (single-file Atom host artifact)"
     probe: host-bundle
     cells:
-      bun:    { status: yes, level: file, note: "Emits .workspace/dist/host/esm/index.js" }
-      rust:   { status: no, level: file, note: "features.host ignored" }
+      bun:    { level: file, note: "Emits .workspace/bun/dist/host/esm/index.js" }
+      rust:   { level: file, note: "Refused at build time (turn off for Rust with t::rust::s::features.host: false)" }
 
   - id: app-ux-layer
     group: Runtime Primitives & Types
     feature: "`features.app` (browser / UI layer)"
     probe: app-ux-layer
     cells:
-      bun:    { status: yes, level: file, note: "Emits .workspace/dist/app/esm/{index.html,index.js}" }
-      rust:   { status: no, level: file, note: "features.app ignored (no browser/Tauri layer yet)" }
+      bun:    { level: file, note: "Emits .workspace/bun/dist/app/esm/{index.html,index.js}" }
+      rust:   { level: file, note: "Refused at build time (turn off for Rust with t::rust::s::features.app: false)" }
 
   - id: types-declarations
     group: Runtime Primitives & Types
     feature: "Library types / declarations (`dts` / Rust crate / `.pyi`)"
     probe: types-declarations
     cells:
-      bun:    { status: yes, level: file, note: "Emits .d.ts files under dist/default/types/" }
-      rust:   { status: yes, level: file, note: "Natively typed Rust crate (pub mod core, FlowError, call)" }
+      bun:    { level: file, note: "Emits .d.ts files under dist/default/types/" }
+      rust:   { level: file, note: "Natively typed Rust crate (pub mod core, FlowError, call)" }
 
   - id: cjs-json-bundler
     group: Runtime Primitives & Types
     feature: "`features.cjs` (CommonJS dual-output library)"
     probe: cjs-json-bundler
     cells:
-      bun:    { status: yes, level: file, note: "Emits dist/default/{esm,cjs}" }
-      rust:   { status: n/a, note: "JS bundler flags are not applicable to Rust" }
+      bun:    { level: file, note: "Emits dist/default/{esm,cjs}" }
+      rust:   { note: "JS bundler flags are not applicable to Rust" }
 
   # =========================================================================
   # Binaries, Tooling & Lifecycle
@@ -278,32 +278,32 @@ features:
     feature: "`fnode cli:compile` (standalone executable)"
     probe: cli-compile
     cells:
-      bun:    { status: yes, level: run, note: "bun build --compile -> runnable .workspace/.bin/<name>" }
-      rust:   { status: yes, level: run, note: "cargo build --release stages .workspace/.bin/<name> (+ cli:compile:dev for debug)" }
+      bun:    { level: run, note: "bun build --compile -> runnable .workspace/bun/.bin/<name>" }
+      rust:   { level: run, note: "cargo build --release stages .workspace/rust/.bin/<name> (+ cli:compile:dev for debug)" }
 
   - id: fnode-install-fbin
     group: Binaries, Tooling & Lifecycle
     feature: "`fnode install` / `fbin` installation"
     probe: fnode-install-fbin
     cells:
-      bun:    { status: yes, level: run, note: "Installs runnable compiled binary into ~/.fnet/bin" }
-      rust:   { status: yes, level: run, note: "Installs runnable native release binary into ~/.fnet/bin" }
+      bun:    { level: run, note: "Installs runnable compiled binary into ~/.fnet/bin" }
+      rust:   { level: run, note: "Installs runnable native release binary into ~/.fnet/bin" }
 
   - id: unit-test-passthrough
     group: Binaries, Tooling & Lifecycle
     feature: "Runtime test/CLI pass-through (`bun` / `cargo test`)"
     probe: unit-test-passthrough
     cells:
-      bun:    { status: yes, level: run, note: "fnode bun runs inside .workspace" }
-      rust:   { status: yes, level: run, note: "fnode cargo test runs inside .workspace" }
+      bun:    { level: run, note: "fnode bun runs inside .workspace" }
+      rust:   { level: run, note: "fnode cargo test runs inside .workspace" }
 
   - id: migrate-cmd
     group: Binaries, Tooling & Lifecycle
     feature: "`fnode migrate --dry-run` (node -> bun)"
     probe: migrate-cmd
     cells:
-      bun:    { status: yes, level: run, note: "Reports project already uses bun" }
-      rust:   { status: n/a, note: "migrate only moves removed node runtime projects to bun" }
+      bun:    { level: run, note: "Reports project already uses bun" }
+      rust:   { note: "migrate only moves removed node runtime projects to bun" }
 
   # =========================================================================
   # Deploy & Flows
@@ -313,69 +313,69 @@ features:
     feature: "Native registry deploy (`npm` / `crates.io`, `dryRun: true`)"
     probe: deploy-native-dryrun
     cells:
-      bun:    { status: yes, level: run, note: "type: npm dryRun stages valid package.json with dist/*" }
-      rust:   { status: yes, level: run, note: "type: crates dryRun stages self-contained crate under .workspace/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula" }
+      bun:    { level: run, note: "type: npm dryRun stages valid package.json with dist/*" }
+      rust:   { level: run, note: "type: crates dryRun stages self-contained crate under .workspace/rust/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula" }
 
   - id: deploy-atom-dryrun
     group: Deploy & Flows
     feature: "Atom deploy target (`type: atom`, `dryRun: true`)"
     probe: deploy-atom-dryrun
     cells:
-      bun:    { status: yes, level: run, note: "Packs archive and passes dry-run against Atom registry" }
-      rust:   { status: no, level: run, note: "Refused: cannot publish a rust node yet" }
+      bun:    { level: run, note: "Packs archive and passes dry-run against Atom registry" }
+      rust:   { level: run, note: "Refused: cannot publish a rust node yet" }
 
   - id: fnet-flow-create
     group: Deploy & Flows
     feature: "`fnet create --runtime <rt>`"
     probe: fnet-flow-create
     cells:
-      bun:    { status: yes, level: run, note: "Scaffolds fnet.yml + src/index.yml with Bun runtime" }
-      rust:   { status: yes, level: run, note: "Scaffolds fnet.yml + src/index.yml with Rust runtime (s::runtime.type: rust)" }
+      bun:    { level: run, note: "Scaffolds fnet.yml + src/index.yml with Bun runtime" }
+      rust:   { level: run, note: "Scaffolds fnet.yml + src/index.yml with Rust runtime (s::runtime.type: rust)" }
 
   - id: fnet-flow-build
     group: Deploy & Flows
     feature: "Flow projects (`fnet build --mode file` with native runtime output)"
     probe: fnet-flow-build
     cells:
-      bun:    { status: yes, level: file, note: "Generates native Bun flow (build.js, no rollup.config.mjs)" }
-      rust:   { status: yes, level: file, note: "Generates native Rust flow crate (Cargo.toml, flow_engine.rs, flows/*.rs)" }
+      bun:    { level: file, note: "Generates native Bun flow (build.js, no rollup.config.mjs)" }
+      rust:   { level: file, note: "Generates native Rust flow crate (Cargo.toml, flow_engine.rs, flows/*.rs)" }
 
   - id: fnet-flow-run
     group: Deploy & Flows
     feature: "Flow execution (`fnet build` + `fnet cli --stdout-format json`)"
     probe: fnet-flow-run
     cells:
-      bun:    { status: yes, level: run, note: "Builds and runs native Bun flow returning 2-space pretty JSON on stdout" }
-      rust:   { status: yes, level: run, note: "Compiles native Rust flow crate and runs binary returning 2-space pretty JSON on stdout (byte-identical to Bun)" }
+      bun:    { level: run, note: "Builds and runs native Bun flow returning 2-space pretty JSON on stdout" }
+      rust:   { level: run, note: "Compiles native Rust flow crate and runs binary returning 2-space pretty JSON on stdout (byte-identical to Bun)" }
 
   - id: fnet-flow-mcp-tools
     group: Deploy & Flows
     feature: "Flow MCP multi-tool server (`tool:` triggers + project resources)"
     probe: fnet-flow-mcp-tools
     cells:
-      bun:    { status: yes, level: run, note: "Serves multiple flow tool: triggers + flownet://<name>/{readme,input,flows,bpmn} resources over MCP stdio & Streamable HTTP" }
-      rust:   { status: yes, level: run, note: "Serves multiple flow tool: triggers + byte-identical flownet://<name>/{readme,input,flows,bpmn} resources over MCP stdio & Streamable HTTP" }
+      bun:    { level: run, note: "Serves multiple flow tool: triggers + flownet://<name>/{readme,input,flows,bpmn} resources over MCP stdio & Streamable HTTP" }
+      rust:   { level: run, note: "Serves multiple flow tool: triggers + byte-identical flownet://<name>/{readme,input,flows,bpmn} resources over MCP stdio & Streamable HTTP" }
 
   - id: fnet-unsupported-runtime-guard
     group: Deploy & Flows
     feature: "Flow runtime guard (`fnet build` refuses unsupported runtimes)"
     probe: fnet-unsupported-runtime-guard
     cells:
-      bun:    { status: n/a, note: "Native Bun flow runtime is supported" }
-      rust:   { status: n/a, note: "Native Rust flow runtime is supported" }
+      bun:    { note: "Native Bun flow runtime is supported" }
+      rust:   { note: "Native Rust flow runtime is supported" }
 
   - id: cross-runtime-pipeline
     group: Deploy & Flows
     feature: "Cross-runtime process orchestration (`pipeline:` calling compiled binary)"
     probe: cross-runtime-pipeline
     cells:
-      bun:    { status: yes, level: run, note: "Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json)" }
-      rust:   { status: yes, level: run, note: "Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow" }
+      bun:    { level: run, note: "Bun flow invokes compiled Bun/Rust binary via pipeline: (NDJSON + --stdout-format json)" }
+      rust:   { level: run, note: "Rust binary answers both --cli-mode pipeline and --stdout-format json from a Bun flow" }
 
   - id: call-mode
     group: CLI Modes
     feature: "Call mode (`--cli-mode call`, `call/1` protocol)"
     probe: call-mode
     cells:
-      bun:    { status: yes, level: run, note: "Always compiled in Bun node & flow CLIs; early fd-level stdout diversion on Unix (full JS fallback on Windows), strict input checks, FlowError envelopes" }
-      rust:   { status: yes, level: run, note: "Always compiled with zero extra crates; POSIX dup/dup2 and Windows SetStdHandle/WriteFile diversion, main-thread async catch_unwind, canonical error envelopes" }
+      bun:    { level: run, note: "Always compiled in Bun node & flow CLIs; early fd-level stdout diversion on Unix (full JS fallback on Windows), strict input checks, FlowError envelopes" }
+      rust:   { level: run, note: "Always compiled with zero extra crates; POSIX dup/dup2 and Windows SetStdHandle/WriteFile diversion, main-thread async catch_unwind, canonical error envelopes" }

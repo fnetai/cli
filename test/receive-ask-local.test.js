@@ -247,7 +247,7 @@ until-only:
 
     const built = runFnet(dir, ['build']);
     if (built.code !== 0) throw new Error(`build failed:\n${built.out}\n${built.err}`);
-    workspace = path.join(dir, '.workspace');
+    workspace = path.join(dir, '.workspace', 'bun');
     askMod = await import(path.join(workspace, 'src', 'default', 'ask.js'));
   }, 300000);
 
@@ -559,10 +559,10 @@ flows: g::file://./flows.yml
     });
     const built = built0(runFnet(dir, ['build']));
     // Confirm shipped build without play: has no fd-3 transcript loader
-    const askSrc = fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'ask.js'), 'utf8');
+    const askSrc = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'ask.js'), 'utf8');
     expect(askSrc).not.toContain('FNET_PLAY_ASK_FD');
 
-    const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const mcp = spawn(process.execPath, [cli, '--cli-mode', 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'], env: ENV });
     const received = [];
     const listeners = [];
@@ -643,7 +643,7 @@ main:
 `
     });
     const built = built0(runFnet(dir, ['build']));
-    const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const res = await spawnWithPlayBootstrap(cli, [], [{ answer: 'ok' }], { PAYMENT_KEY: 'sk-super-secret-9999' });
     expect(res.code).toBe(1);
     expect(res.err).toContain('would show the value of the secret payment_key to a person (at ask.say)');

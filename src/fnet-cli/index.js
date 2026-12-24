@@ -5,13 +5,16 @@
 import yargs from 'yargs';
 import chalk from '../utils/color.js';
 import { ProcessManager } from '@fnet/shell-flow';
+import { setCliProcessManager } from '../utils/run-process.js';
 import {
   bindSimpleContextCommand,
   bindWithContextCommand,
   bindRunContextCommand,
   bindCompileCommand,
   bindCliInstallCommand,
-  bindInstallCommand
+  bindInstallCommand,
+  checkSingleDashCliFlags,
+  PASSTHROUGH_COMMANDS
 } from '../utils/cli-utils.js';
 import { createContext } from './context.js';
 
@@ -32,6 +35,7 @@ import { setupEnvironment } from './utils.js';
 // Create a single ProcessManager for the entire fnet lifecycle
 // It ends with what it runs, whoever else listens to a signal here.
 const processManager = new ProcessManager({ leaves: true });
+setCliProcessManager(processManager);
 
 // Set up environment
 setupEnvironment();
@@ -41,6 +45,7 @@ setupEnvironment();
  */
 async function main() {
   try {
+    checkSingleDashCliFlags(process.argv.slice(2), { passthroughCommands: PASSTHROUGH_COMMANDS });
     // Create the yargs instance
     let cmdBuilder = yargs(process.argv.slice(2))
       .scriptName('fnet')

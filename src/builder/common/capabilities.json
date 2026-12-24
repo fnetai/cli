@@ -1,0 +1,1238 @@
+{
+  "version": 1,
+  "runtimes": [
+    "bun",
+    "rust"
+  ],
+  "capabilities": [
+    {
+      "id": "fnode-create",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "build-mode-file",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "build-dev",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "custom-entry",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "async-core",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "error-exit-message",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "structured-error-format",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "readme-generation",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "input-schema-flags",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "input-schema-validation",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "output-schema",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "partial"
+        },
+        "rust": {
+          "node": "partial"
+        }
+      }
+    },
+    {
+      "id": "stdout-format-json",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "json-input-flag",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cli-help-version",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cli-help-from-schema",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cli-mode-pipeline-lines",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      },
+      "silentGap": "Bun pipeline mode does not validate input: or fill defaults yet (#269)."
+    },
+    {
+      "id": "cli-mode-pipeline-full",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      },
+      "silentGap": "Bun pipeline mode does not validate input: or fill defaults yet (#269)."
+    },
+    {
+      "id": "cli-mode-pipeline-text",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cli-mode-http",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cli-mode-webhook",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cli-mode-websocket",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cli-mode-mcp-tools",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cli-mode-mcp-resources",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cli-mode-a2a",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "no",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "configPath": "cli.a2a",
+      "on": "enabled",
+      "whenUnsupported": {
+        "rust": {
+          "node": "refuse",
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.a2a: false"
+      },
+      "silentGap": "Bun node silently ignores cli.a2a: true today (belongs in Part IV)."
+    },
+    {
+      "id": "secrets",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "host-bundle",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "configPath": "host",
+      "on": "enabled",
+      "support": {
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "node": "refuse",
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Feature 'features.host' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.host: false"
+      }
+    },
+    {
+      "id": "app-ux-layer",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "configPath": "app",
+      "on": "enabled",
+      "support": {
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "node": "refuse",
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Feature 'features.app' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.app: false"
+      }
+    },
+    {
+      "id": "types-declarations",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cjs-json-bundler",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "n/a"
+        }
+      }
+    },
+    {
+      "id": "cli-compile",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "fnode-install-fbin",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "unit-test-passthrough",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "migrate-cmd",
+      "kind": "lifecycle",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "n/a"
+        }
+      }
+    },
+    {
+      "id": "deploy-native-dryrun",
+      "kind": "deploy_target",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "deploy-atom-dryrun",
+      "kind": "deploy_target",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "deployTarget": "atom",
+      "support": {
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "node": "refuse",
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "The target '{name}' (atom) cannot publish a rust project yet. Use type: crates (crates.io) or type: binary (native release archives)."
+      }
+    },
+    {
+      "id": "deploy-target-npm",
+      "kind": "deploy_target",
+      "inMatrix": false,
+      "deployTarget": "npm",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "rust": "The target '{name}' (npm) cannot publish a rust node: type: npm packages a JavaScript build (bun runtime). Rust nodes are native crates, not npm packages. Use type: crates (crates.io) or type: binary (native release archives)."
+      }
+    },
+    {
+      "id": "deploy-target-crates",
+      "kind": "deploy_target",
+      "inMatrix": false,
+      "deployTarget": "crates",
+      "support": {
+        "bun": { "node": "no", "flow": "no" },
+        "rust": { "node": "yes", "flow": "yes" }
+      },
+      "whenUnsupported": {
+        "bun": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "bun": "The target '{name}' (crates) can only publish a Rust node (features.runtime.type: rust); this project uses runtime '{runtime}'."
+      }
+    },
+    {
+      "id": "deploy-target-binary",
+      "kind": "deploy_target",
+      "inMatrix": false,
+      "deployTarget": "binary",
+      "support": {
+        "bun": { "node": "no", "flow": "no" },
+        "rust": { "node": "yes", "flow": "yes" }
+      },
+      "whenUnsupported": {
+        "bun": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "bun": "The target '{name}' (binary) currently supports Rust nodes (features.runtime.type: rust); this project uses runtime '{runtime}'."
+      }
+    },
+    {
+      "id": "deploy-target-docker",
+      "kind": "deploy_target",
+      "inMatrix": false,
+      "deployTarget": "docker",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "rust": "The target '{name}' (docker) is not supported for Rust projects yet. Use type: crates or type: binary."
+      }
+    },
+    {
+      "id": "deploy-target-gcs",
+      "kind": "deploy_target",
+      "inMatrix": false,
+      "deployTarget": "gcs",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "rust": "The target '{name}' (gcs) is not supported for Rust projects yet. Use type: crates or type: binary."
+      }
+    },
+    {
+      "id": "deploy-target-rust-warp",
+      "kind": "deploy_target",
+      "inMatrix": false,
+      "deployTarget": "rust-warp",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "rust": "The target '{name}' ({type}) wraps a JavaScript web-app bundle (dist/app/esm) in a legacy Rust warp server and cannot deploy a native Rust node (features.runtime.type: rust). Use type: crates to publish to crates.io or type: binary to stage native release binaries."
+      }
+    },
+    {
+      "id": "fnet-deploy",
+      "kind": "lifecycle",
+      "inMatrix": false,
+      "support": {
+        "bun": { "flow": "yes" },
+        "rust": { "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "flow": "refuse" }
+      },
+      "message": {
+        "rust": "fnet deploy cannot publish a Rust flow yet (fnetai/cli#532). fnet cli:install installs its program on this machine."
+      }
+    },
+    {
+      "id": "fnet-flow-create",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "matrixKind": "flow",
+      "support": {
+        "bun": {
+          "flow": "yes"
+        },
+        "rust": {
+          "flow": "yes"
+        }
+      }
+    },
+    {
+      "id": "fnet-flow-build",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "matrixKind": "flow",
+      "support": {
+        "bun": {
+          "flow": "yes"
+        },
+        "rust": {
+          "flow": "yes"
+        }
+      }
+    },
+    {
+      "id": "fnet-flow-run",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "matrixKind": "flow",
+      "support": {
+        "bun": {
+          "flow": "yes"
+        },
+        "rust": {
+          "flow": "yes"
+        }
+      }
+    },
+    {
+      "id": "fnet-flow-mcp-tools",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "matrixKind": "flow",
+      "support": {
+        "bun": {
+          "flow": "yes"
+        },
+        "rust": {
+          "flow": "yes"
+        }
+      }
+    },
+    {
+      "id": "fnet-unsupported-runtime-guard",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "matrixKind": "flow",
+      "support": {
+        "bun": {
+          "flow": "n/a"
+        },
+        "rust": {
+          "flow": "n/a"
+        }
+      }
+    },
+    {
+      "id": "cross-runtime-pipeline",
+      "kind": "flow_surface",
+      "inMatrix": true,
+      "matrixKind": "flow",
+      "support": {
+        "bun": {
+          "flow": "yes"
+        },
+        "rust": {
+          "flow": "yes"
+        }
+      }
+    },
+    {
+      "id": "call-mode",
+      "kind": "cli_mode",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes"
+        },
+        "rust": {
+          "node": "yes"
+        }
+      }
+    },
+    {
+      "id": "cli-fargs",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "cli.fargs",
+      "on": "written",
+      "support": {
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "node": "refuse",
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Feature 'cli.fargs' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.fargs: false"
+      }
+    },
+    {
+      "id": "feature-copy",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "copy",
+      "on": "written",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "rust": "Feature 'features.copy' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.copy: false"
+      }
+    },
+    {
+      "id": "feature-cli-extend",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "cli.extend",
+      "on": "true",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "rust": "Feature 'features.cli.extend' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.extend: false"
+      }
+    },
+    {
+      "id": "feature-form",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "form",
+      "on": "enabled",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "rust": "Feature 'features.form' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.form: false"
+      }
+    },
+    {
+      "id": "feature-back",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "back",
+      "on": "true",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "refuse", "flow": "refuse" }
+      },
+      "message": {
+        "rust": "Feature 'features.back' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.back: false"
+      }
+    },
+    {
+      "id": "flow-play",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "play",
+      "on": "enabled",
+      "support": {
+        "bun": { "flow": "yes" },
+        "rust": { "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "flow": "refuse" }
+      },
+      "message": {
+        "rust": "Feature 'features.play' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.play: false"
+      }
+    },
+    {
+      "id": "feature-symlinks",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "symlinks",
+      "on": "true",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "warn", "flow": "warn" }
+      },
+      "message": {
+        "rust": "Warning: features.symlinks has no effect on the Rust runtime."
+      }
+    },
+    {
+      "id": "feature-cli-mcp-sdk",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "cli.mcp.sdk",
+      "on": "truthy",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "warn", "flow": "warn" }
+      },
+      "message": {
+        "rust": "Warning: features.cli.mcp.sdk has no effect on the Rust runtime (Rust always uses rmcp)."
+      }
+    },
+    {
+      "id": "feature-print-runners",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "print_runners",
+      "on": "truthy",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "warn", "flow": "warn" }
+      },
+      "message": {
+        "rust": "Warning: features.print_runners has no effect on the Rust runtime."
+      }
+    },
+    {
+      "id": "removed-node-features",
+      "kind": "removed_node_feature",
+      "inMatrix": false,
+      "featureKeys": [
+        "analyzer",
+        "babel",
+        "babel_options",
+        "browsersync",
+        "browsersync_options",
+        "electron",
+        "gzip",
+        "iife",
+        "image",
+        "ios",
+        "macos",
+        "nextjs",
+        "nunjucks",
+        "polyfill",
+        "replace",
+        "replace_options",
+        "rollup",
+        "rollup_output",
+        "string",
+        "terser",
+        "visualizer",
+        "wasm",
+        "webos",
+        "workbox"
+      ],
+      "support": {
+        "bun": {
+          "node": "no",
+          "flow": "no"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "bun": {
+          "node": "warn",
+          "flow": "warn"
+        },
+        "rust": {
+          "node": "warn",
+          "flow": "warn"
+        }
+      },
+      "message": {
+        "bun": "Ignored Node/Rollup-only feature(s): {keys} — removed with the Node.js runtime (fnetai/cli#470).",
+        "rust": "Ignored Node/Rollup-only feature(s): {keys} — removed with the Node.js runtime (fnetai/cli#470)."
+      }
+    },
+    {
+      "id": "copy-target-transform",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "copy.options.targets[].transform",
+      "option": "transform",
+      "support": {
+        "bun": {
+          "node": "no",
+          "flow": "no"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "bun": {
+          "node": "warn",
+          "flow": "warn"
+        }
+      },
+      "message": {
+        "bun": "Warning: copy: \"{option}\" of a target is not applied by the bun runtime (target {target})."
+      },
+      "silentGap": "Rust silently ignores features.copy today (belongs in Part IV)."
+    },
+    {
+      "id": "ir-skill",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "trigger:skill",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Flow '{name}' uses 'skill:' (A2A skill), which is not supported in the Rust flow runtime yet."
+      }
+    },
+    {
+      "id": "ir-agent",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "trigger:agentDesk",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Flow '{name}' uses 'agent:' (A2A front desk), which is not supported in the Rust flow runtime yet."
+      }
+    },
+    {
+      "id": "ir-form",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "step:form",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} uses 'form:', which requires a browser UI and is not supported in the Rust runtime. Use the Bun runtime for interactive form flows."
+      }
+    },
+    {
+      "id": "ir-new",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "step:new",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} uses 'new:' (JavaScript class instantiation), which is not supported in the Rust runtime."
+      }
+    },
+    {
+      "id": "ir-receive",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "step:receive",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} uses 'receive:' (Atom durable wait), which is not supported in the Rust flow runtime yet."
+      }
+    },
+    {
+      "id": "ir-schedule",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "step:schedule",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} uses 'schedule:', which is not supported in the Rust flow runtime yet."
+      }
+    },
+    {
+      "id": "ir-entry-cli",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "flow:cli",
+      "support": {
+        "bun": { "node": "n/a", "flow": "yes" },
+        "rust": { "node": "n/a", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "flow": "refuse" }
+      },
+      "message": {
+        "rust": "Flow 'cli:' is not supported in the Rust flow runtime yet (Rust flows always run 'main:'). Rename it or use the Bun runtime."
+      }
+    },
+    {
+      "id": "ir-call-new",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "call:new",
+      "support": {
+        "bun": { "node": "n/a", "flow": "yes" },
+        "rust": { "node": "n/a", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "flow": "refuse" }
+      },
+      "message": {
+        "rust": "Step {key} uses 'call:' with 'new:' (JavaScript class instantiation), which is not supported in the Rust runtime."
+      }
+    },
+    {
+      "id": "ir-call-context",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "call:context",
+      "support": {
+        "bun": { "node": "n/a", "flow": "yes" },
+        "rust": { "node": "n/a", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "flow": "refuse" }
+      },
+      "message": {
+        "rust": "Step {key} uses 'call:' with 'context:', which is not supported in the Rust runtime."
+      }
+    },
+    {
+      "id": "ir-call-libexp",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "call:libExp",
+      "support": {
+        "bun": { "node": "n/a", "flow": "yes" },
+        "rust": { "node": "n/a", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "flow": "refuse" }
+      },
+      "message": {
+        "rust": "Step {key} uses 'call:' with 'libExp', which is not supported in the Rust runtime."
+      }
+    },
+    {
+      "id": "ir-page",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "common:page",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} uses 'page:', which requires a browser UI and is not supported in the Rust runtime. Use the Bun runtime for browser page flows."
+      }
+    }
+  ]
+}

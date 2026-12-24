@@ -1,10 +1,10 @@
-import nunjucks from "nunjucks";
 import fs from 'node:fs';
 import path from 'node:path';
 import fnetYaml from "@fnet/yaml";
 
 import { PACKAGE_README } from '../../utils/readme-file.js';
-import { renderTemplate } from './render-template.js';
+import { renderFromOverlay } from './render-template.js';
+import resolveTemplatePath from '../../utils/resolve-template-path.js';
 
 // The template keeps its name; the file it becomes is README.md (see utils/readme-file.js).
 const TEMPLATE = 'readme.md.njk';
@@ -13,9 +13,15 @@ export default async function createProjectReadme({ atom, context, setProgress }
 
   if (context.project?.readme) {
 
+    const doc = atom?.doc;
+    const hasHeading = Boolean(doc?.title || doc?.name);
+    const readmeAtom = hasHeading
+      ? atom
+      : { ...atom, doc: { ...(doc || {}), name: '' } };
+
     const templateContext = {
-      atom,
-      content: context.project.readme.doc.content
+      atom: readmeAtom,
+      content: context.project.readme.doc.content ?? ''
     }
 
     const howtoPath = path.resolve(context.project.projectDir, `fnet/how-to.md`);
@@ -45,11 +51,11 @@ export default async function createProjectReadme({ atom, context, setProgress }
 async function writeReadme({ context, setProgress, templateContext }) {
   await setProgress({ message: `Creating ${PACKAGE_README}` });
 
-  const templateDir = context.templateDir;
-  const template = nunjucks.compile(
-    fs.readFileSync(path.resolve(templateDir, TEMPLATE), "utf8"),
-    nunjucks.configure(templateDir)
-  );
+  // Resolve the file (not the folder) so a user project's own `template/common/` directory
+  // cannot shadow the CLI's shared template directory. Always fall back to template/common
+  // (not context.templateDirs) so fnet/rust uses the shared README instead of fnode/rust's.
+  const dirs = [context.templateDir, path.dirname(resolveTemplatePath('./template/common/readme.md.njk'))];
+  const text = await renderFromOverlay({ dirs, file: TEMPLATE, context: templateContext, name: TEMPLATE });
 
-  fs.writeFileSync(path.resolve(context.projectDir, PACKAGE_README), await renderTemplate(template, templateContext, TEMPLATE), 'utf8');
+  fs.writeFileSync(path.resolve(context.projectDir, PACKAGE_README), text, 'utf8');
 }

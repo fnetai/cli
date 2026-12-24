@@ -15,17 +15,20 @@ export default async function initDependenciesBun(apiContext) {
     // packageDependencies.push({ package: "set-value", version: "^4" });
   }
 
-  if (atom.doc.features.form_enabled) {
+  const explicitReact = apiContext.explicitReactVersion ?? null;
+  const shouldPinReact = atom.doc.features.form_enabled || (atom.doc.features.app?.react === true && explicitReact !== null);
+  if (shouldPinReact) {
     if (atom.doc.features.dependency_auto_enabled) {
       let reactVersion = '^18.2';
       setProgress('Fetching React versions');
       const versions = await fnetListNpmVersions({ name: "react", groupBy: { major: true } });
-      const found = versions.find(w => w[0] === atom.doc.features.react_version.toString());
-      reactVersion = `^${found[0]}`;
+      const targetMajor = (explicitReact ?? atom.doc.features.react_version).toString();
+      const found = versions.find(w => w[0] === targetMajor);
+      reactVersion = found ? `^${found[0]}` : `^${targetMajor}`;
       packageDependencies.push({ package: "react", version: reactVersion });
       packageDependencies.push({ package: "react-dom", version: reactVersion });
 
-      if (atom.type === 'workflow') {
+      if (atom.doc.features.form_enabled && atom.type === 'workflow') {
         packageDependencies.push({ package: "@fnet/react-app", version: "^0.1" });
         packageDependencies.push({ package: "@fnet/react-app-state", version: "^0.1" });
       }

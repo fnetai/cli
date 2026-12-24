@@ -1,4 +1,4 @@
-{% if atom.doc.features.project.format === 'esm' %}
+{% if projectFormat === 'esm' %}
   {% if atom.relativePath %}
     export * from {{ atom.relativePath | jsDoubleString | safe }};
     export { default } from {{ atom.relativePath | jsDoubleString | safe }};
@@ -6,7 +6,7 @@
     export * from {{ ('../libs/' + (atom.id or atom.doc.name)) | jsDoubleString | safe }};
     export { default } from {{ ('../libs/' + (atom.id or atom.doc.name)) | jsDoubleString | safe }};
   {% endif %}
-{% elif atom.doc.features.project.format === 'cjs' %}
+{% elif projectFormat === 'cjs' %}
   {% if atom.relativePath %}
     const moduleExports = require({{ atom.relativePath | jsDoubleString | safe }});
     module.exports = { ...moduleExports, default: moduleExports.default || moduleExports };

@@ -1,0 +1,25 @@
+{# Windows Job Object process-tree control and console control handling (fnetai/cli#527). #}
+
+#[cfg(windows)]
+mod win_proc {
+    use super::*;
+{%- include "./windows/bindings.rs.njk" %}
+{%- include "./windows/jobs.rs.njk" %}
+{%- include "./windows/descendants.rs.njk" %}
+{%- include "./windows/ending.rs.njk" %}
+}
+
+#[cfg(windows)]
+#[allow(unused_imports)]
+use win_proc::{
+    current_win_filetime,
+    end_on_windows,
+    end_on_windows_many,
+    follow_on_windows,
+    has_windows_console,
+    install_windows_ctrl_handler,
+    release_on_windows,
+    CTRL_BREAK_EVENT,
+    CTRL_CLOSE_EVENT,
+    CTRL_C_EVENT,
+};

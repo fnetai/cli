@@ -42,7 +42,7 @@ function buildBunFlow(name, flowsYaml) {
 }
 
 function runBunFlow(dir, args = [], input) {
-  return spawnSync(process.execPath, [path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js'), ...args], {
+  return spawnSync(process.execPath, [path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'), ...args], {
     cwd: dir,
     input,
     encoding: 'utf8',
@@ -344,7 +344,7 @@ process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
 
   test('flows without parallel: do not emit detached drain plumbing in call mode', () => {
     const dir = buildBunFlow('no-parallel', `main:\n  steps:\n    - done:\n        return: ok\n`);
-    const cliSrc = fs.readFileSync(path.join(dir, '.workspace', 'src', 'cli', 'index.js'), 'utf8');
+    const cliSrc = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'cli', 'index.js'), 'utf8');
     expect(cliSrc).not.toContain('fnet.parallel.detached');
   }, 60_000);
 });

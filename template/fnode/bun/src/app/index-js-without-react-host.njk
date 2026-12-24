@@ -1,5 +1,5 @@
-{% if atom.doc.features.app.export===true %}
-    {% if atom.doc.features.app.extend===true %}
+{% if appView.export === true %}
+    {% if appView.extend === true %}
       import init from {{ (atom.rootFromEntry + '/app') | jsSingleString | safe }};
       const createApp = ({ container }) => {
         return init({container});
@@ -13,7 +13,7 @@
       export { createApp };
     {% endif %}
 {% else %}
-    {% if atom.doc.features.app.extend===true %}        
+    {% if appView.extend === true %}        
         import run from {{ (atom.rootFromEntry + '/app') | jsSingleString | safe }};
         run();
     {% else %} 

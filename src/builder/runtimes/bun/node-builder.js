@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import nunjucks from "nunjucks";
 import fnetParseImports from '@fnet/parse-imports-js';
 import fnetParseNodeUrl from '@fnet/parse-node-url';
 
@@ -23,8 +22,9 @@ import createDts from '../../api/create-dts/index.js';
 import installNpmPackages from '../../api/install-npm-packages/index.js';
 import runNpmBuild from '../../api/run-npm-build/index.js';
 import pickNpmVersions from '../../api/common/pick-npm-versions.js';
-import { renderTemplate } from '../../common/render-template.js';
+import { compilePartialFile, renderTemplate } from '../../common/render-template.js';
 import { createSecrets } from '../../common/secrets.js';
+import { buildProjectView } from '../../common/views/project.js';
 import { workspacePaths } from '../../../utils/workspace.js';
 
 /**
@@ -142,7 +142,9 @@ class NodeBuilder extends BuilderBase {
         const npmVersions = await pickNpmVersions({
           name: parsedImport.package,
           projectDir: this.context.projectDir,
-          setProgress: this.apiContext.setProgress
+          setProgress: this.apiContext.setProgress,
+          update: this.context.update === true,
+          updatedKeys: this.context.updatedNpmCacheKeys
         });
 
         dependencies.push({
@@ -215,15 +217,19 @@ class NodeBuilder extends BuilderBase {
 
     const libs = this.libs.filter(w => w.type === 'atom');
 
-    const templateContext = { libs, libraryAtom: this.atom, atom: this.atom }
+    const templateContext = {
+      libs,
+      libraryAtom: this.atom,
+      atom: this.atom,
+      projectFormat: buildProjectView(this.atom, { kind: 'node', runtime: 'bun' }).format,
+    };
 
     const templateDir = this.context.templateDir;
-    const template = nunjucks.compile(
-      fs.readFileSync(path.resolve(templateDir, path.join('src', 'default', 'engine.js.njk')), "utf8"),
-      this.apiContext.njEnv
+    const templateRender = await renderTemplate(
+      compilePartialFile(path.resolve(templateDir, path.join('src', 'default', 'engine.js.njk')), this.apiContext.njEnv),
+      templateContext,
+      "src/default/engine.js.njk"
     );
-
-    const templateRender = await renderTemplate(template, templateContext, "src/default/engine.js.njk");
 
     const projectDir = this.context.projectDir;
     const filePath = path.resolve(projectDir, path.join('src', 'default', 'index.js'));

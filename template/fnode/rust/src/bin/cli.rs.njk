@@ -3,6 +3,10 @@
 use {{ rust.libIdent }}::{js_json, CallError};
 use serde_json::{Map, Value};
 use std::io::{self, BufRead, Read, Write};
+{%- if not rust.flowNeedsProcess %}
+#[path = "cli_support/root_process.rs"]
+mod root_process;
+{%- endif %}
 
 const NAME: &str = {{ (atom.doc.name or rust.crateName) | dump | safe }};
 const VERSION: &str = {{ rust.version | dump | safe }};

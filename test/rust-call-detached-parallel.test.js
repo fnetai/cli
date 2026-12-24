@@ -56,9 +56,9 @@ function buildTwin(name, runtime, flowsYaml) {
     expect({ name, runtime, step: 'compile', status: compile.status, err: compile.stderr }).toMatchObject({
       status: 0,
     });
-    return { dir, binPath: path.join(dir, '.workspace', '.bin', `${name}${EXE_EXT}`) };
+    return { dir, binPath: path.join(dir, '.workspace', 'rust', '.bin', `${name}${EXE_EXT}`) };
   }
-  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+  return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
 }
 
 function runTarget(target, args, input) {

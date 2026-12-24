@@ -24,6 +24,8 @@ queries:
   - "What exit code does a flow give after Ctrl+C?"
   - "What does a second Ctrl+C do in a flow?"
   - "Does a program that a step put into the background end with the flow?"
+  - "What happens when an exit: step runs while another process or signal is active?"
+  - "What does leave() in @fnet/end-tree do?"
   - "What happens to background programs when the flow is done?"
   - "What happens to a flow when the terminal window is closed?"
   - "What does isolate: true of a pipeline: step change?"
@@ -78,6 +80,17 @@ when no program is left.
 No `except:` and no further step runs. A command that a program starts to clean up is not cut off, and
 a flow inside a flow ends its own programs, so one Ctrl+C is one for all of them.
 
+An `exit:` step uses the same shutdown door as signals (`leave(code)` in `@fnet/end-tree`): the
+**first `exit:` wins** (concurrent branches park, no `ProcessManager disposed` race, and the
+requested exit code stays across `fork:`, `parallel:`, `retry:`, `timeout:`, `pipeline:`, and
+`call: bin:`). Once `exit:` has begun, the program leaves, and a **signal arriving during `exit:`
+wins** (including during the `200 ms` output-flush window before exiting), listener or not. When a
+host program installs its own `SIGINT`/`SIGTERM` listener (`leaves: false`), the signal comes
+**first** so the program stays while its commands end, and then a step reaches `exit:`, `leave()`
+rejects (`The run was ended by <signal>.`) instead of hanging. Flow code that starts no program
+(`assign`, `print`, `e::`) is not held during an exit, and if it ends the program itself, its exit
+code wins.
+
 It is the same for `pipeline:`, `call: bin:` and `shell:`, and for flows built with Bun and with Rust. Under
 `shell:` the five seconds can be another time: `gracefulTimeout`, a number of milliseconds.
 
@@ -86,16 +99,23 @@ A closed terminal (SIGHUP) counts as an end, unless the flow was started with `n
 
 ## When a `timeout:` is over
 
-The program of that step ends in the same way, with what it left in the background; the rest of the flow
-goes on. The step fails with the code `TIMEOUT` when nothing of its program is left. So a program that
-ignores SIGTERM makes the step up to five seconds longer than its `timeout:`.
+The step or group ends in the same way, with everything it started and left in the background (in
+one `grace` period, including macOS `/bin/sleep` orphans); nothing further in it runs (no next
+command and no next retry); and only then does it fail — with exit code `124` for `shell:` and error
+code `TIMEOUT` for `pipeline:` and `call: bin:`. In `shell:`, bare-number `timeout:` means **seconds**
+everywhere (reversing `#512`). Because nested `fork:` does not wait, `timeout:` on nested `fork:`
+emits a warning. In-process `filemap:` is the one `G6` exception (it has no abort signal today).
 
 ## What lives on
 
 - What you started beside the flow, in the same terminal or script.
-- A service that detaches itself, with a session of its own.
+- A program started with `detached: true` or a session of its own (`setsid`). A program that your
+  code starts and leaves behind ends with yours; give it `detached: true` if it is to stay.
 - On macOS, a program of the system (`sleep 60 &`, `ssh -N … &`) whose shell ends in the moment in which it starts
   it, when the flow itself runs inside a script. Typed in a terminal or run by a service, the flow ends it.
+- In Bun, started with `Bun.spawn`, `Bun.$` or a sync call: ends with the program at every end but a
+  signal that nobody hears. Outside the program, `frun` and the CLI above, a cgroup of systemd, a
+  container, or an avioos takes care then.
 
 How the flow tells its own from others: `how-does-flownet-know-which-processes-are-its-own.md` of
 `@fnet/end-tree`. Every program of a step finds the variable `FNET_RUNS` in its environment for that.
@@ -108,8 +128,32 @@ that must not get the signal of the terminal itself.
 
 ## Windows
 
-Programs cannot be asked to end there: the tree is ended at once. That is so at Ctrl+C, too: the console
-has told the programs, but they are cut off while they clean up (fnetai/cli#527).
+Both Bun and Rust flows put each followed child in its own Windows Job Object
+(`KILL_ON_JOB_CLOSE | BREAKAWAY_OK`), never the root process itself. A program left behind by a
+step (such as `cmd /c start /B worker`) stays alive while the flow runs, ends on a `timeout:` of
+its enclosing scope (while steps outside that scope keep running), and ends when the flow ends —
+even if the flow is terminated with `TerminateProcess`. Descendant capture compares
+`GetProcessTimes` creation times (`child >= parent`) at every level so PID reuse never pulls an
+unrelated process into the job. `taskkill /T /F` is used only as a fallback when `bun:ffi` is
+unavailable (Node.js) or neither the child nor any verified descendant could be assigned.
+
+- **`detached: true` limit:** On Windows, `detached: true` keeps a child alive for the
+  **outermost** program only. Under `frun` or `fnet cli`, the flow itself runs inside its parent's
+  Job Object, so a `detached: true` child ends when `frun` / `fnet cli` ends. To outlive `frun`,
+  start it through the system (for a page: `explorer.exe <url>`) or with
+  `CREATE_BREAKAWAY_FROM_JOB`.
+- **Ctrl+C, `CTRL_BREAK`, `CTRL_CLOSE`:** Whenever the flow is attached to a console
+  (`GetConsoleProcessList() > 0`, including a hidden `CREATE_NO_WINDOW` console as CI runners use),
+  `pipeline:` and `call: bin:` share it so one Ctrl+C reaches everyone; `CREATE_NO_WINDOW` /
+  `windowsHide: true` is applied only when there is no console (`DETACHED_PROCESS`). `CTRL_BREAK`
+  after Ctrl+C (or a second Ctrl+C `>= 500 ms` later) terminates immediately; `CTRL_BREAK` alone
+  acts as the first signal. Heard `CTRL_C` / `CTRL_BREAK` exits `130`; heard `CTRL_CLOSE` exits
+  `129` (matching `SIGHUP`). `CTRL_CLOSE_EVENT` is capped at `4 s` because Windows kills the
+  process around `5 s` (and delivers close in reverse attachment order).
+- **Named limits:** `timeout:`, `exit:` / `leave(code)`, and normal ends call `TerminateJobObject`
+  at once and poll until empty (max `1 s`, no polite signal on Windows); there is no unconditional
+  `setsid`; and `cmd.exe` may still print `"Terminate batch job (Y/N)?"` briefly before two
+  consecutive polls confirm only `cmd.exe` remains and terminate the job.
 
 ## Since when
 
@@ -117,10 +161,14 @@ has told the programs, but they are cut off while they clean up (fnetai/cli#527)
 program above, for "kill now"; a `timeout:` returned before a stubborn program was gone; and Ctrl+C left
 what an earlier step had put into the background. A Rust flow gave a program no time to clean up after Ctrl+C,
 and went on after a `timeout:` while the program was still ending. What a step had left in the background lived
-on when the flow was done; now it has to detach itself for that, or be a service of the system.
+on when the flow was done; now it has to detach itself for that, or be a service of the system. A program left
+behind by a step used to outlive the flow on Windows and now ends with it. `exit:` now goes through
+`leave(code)` in `@fnet/end-tree`, so it keeps its exit code across `fork:`, `parallel:`, `retry:`,
+`timeout:`, `pipeline:`, and `call: bin:` while letting an arriving signal win.
 
 ## Related
 
+- `what-does-flownet-guarantee-about-the-programs-it-starts.md`: the full `G1`–`G10` contract
 - `what-is-frun.md`: the same for command groups
 - `what-happens-to-the-programs-a-flow-started-when-an-atom-ends-it.md`
 - `how-is-the-ending-of-processes-tested.md`

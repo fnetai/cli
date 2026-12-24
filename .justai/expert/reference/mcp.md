@@ -576,7 +576,7 @@ notes:
   resource:
     uri: notes://today
     updates:
-      watch: ../notes/today.md       # a file (or a folder) it is made of
+      watch: ../../notes/today.md    # a file (or a folder) it is made of
 ```
 
 - **`every: <seconds>`** (from 0.1 to 2147483). The server reads again the resources it can name, at that pace: a URI
@@ -590,7 +590,7 @@ notes:
 - **`watch: <file or folder>`** (a resource whose URI has no variable). A change of the file, or
   of a file in the folder, is a change of the resource. A file is watched from its folder, so a
   save that replaces it (as many editors do) is seen too. The path is read from where the program
-  runs: in `.workspace`, the project is `../`. A file or folder that is not there yet is waited
+  runs: in `.workspace/<name>/`, the project root is `../../`. A leading `../` prints a warning. A file or folder that is not there yet is waited
   for in the nearest folder that is (not the root of the disk); a folder watched so holds many
   folders, so keep it near.
 - **A resource read again does not ask**; one that fails is said on standard error and keeps its
@@ -771,7 +771,7 @@ Subscriptions are drawn too. A tool that says `changes:` ends in message end eve
 `changed: <uri> <uri>`: it tells of those resources when it ends. A resource that says
 `updates:` carries it in the name of its start event:
 `resource: clock://now (updates: every 1 s)`, `resource: notes://today (updates: watch
-../notes/today.md)`.
+../../notes/today.md)`.
 
 ## Limits
 

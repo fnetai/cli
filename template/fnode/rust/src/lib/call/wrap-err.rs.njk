@@ -1,0 +1,37 @@
+{# Autoref specialization converting Core errors (including Box<dyn Error + Send + Sync>) into Box<dyn Error + 'static> while preserving FlowError downcast; included by lib/call/{plain,with-context}.rs.njk #}
+#[allow(dead_code)]
+struct WrapErr<E>(std::cell::Cell<Option<E>>);
+#[allow(dead_code)]
+impl<E> WrapErr<E> {
+    fn new(e: E) -> Self {
+        Self(std::cell::Cell::new(Some(e)))
+    }
+}
+#[allow(dead_code)]
+trait WrapErrInto {
+    fn wrap_err(&self) -> Box<dyn std::error::Error + 'static>;
+}
+impl<E: Into<Box<dyn std::error::Error + 'static>>> WrapErrInto for &WrapErr<E> {
+    fn wrap_err(&self) -> Box<dyn std::error::Error + 'static> {
+        self.0.take().unwrap().into()
+    }
+}
+#[allow(dead_code)]
+trait WrapErrSendSync {
+    fn wrap_err(&self) -> Box<dyn std::error::Error + 'static>;
+}
+impl WrapErrSendSync for WrapErr<Box<dyn std::error::Error + Send + Sync + 'static>> {
+    fn wrap_err(&self) -> Box<dyn std::error::Error + 'static> {
+        let e = self.0.take().unwrap();
+        match e.downcast::<FlowError>() {
+            Ok(fe) => fe,
+            Err(other) => other as Box<dyn std::error::Error + 'static>,
+        }
+    }
+}
+#[allow(unused_macros)]
+macro_rules! wrap_call_err {
+    ($e:expr) => {
+        (&WrapErr::new($e)).wrap_err()
+    };
+}

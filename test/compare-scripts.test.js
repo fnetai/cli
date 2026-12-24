@@ -57,9 +57,9 @@ const idx = args.indexOf('--ftag');
 const tag = idx >= 0 ? args[idx + 1] : 'pure';
 const failSet = new Set(${JSON.stringify(failSet)});
 if (failSet.has(tag)) process.exit(1);
-fs.mkdirSync(path.join(process.cwd(), '.workspace', 'src', 'flows'), { recursive: true });
-fs.writeFileSync(path.join(process.cwd(), '.workspace', 'Cargo.toml'), '[package]\\nname = "mock"\\n');
-fs.writeFileSync(path.join(process.cwd(), '.workspace', 'src', 'flows', 'mod.rs'), 'pub mod b_0;\\n');
+fs.mkdirSync(path.join(process.cwd(), '.workspace', 'rust', 'src', 'flows'), { recursive: true });
+fs.writeFileSync(path.join(process.cwd(), '.workspace', 'rust', 'Cargo.toml'), '[package]\\nname = "mock"\\n');
+fs.writeFileSync(path.join(process.cwd(), '.workspace', 'rust', 'src', 'flows', 'mod.rs'), 'pub mod b_0;\\n');
 if (args.includes('--bpmn')) {
   fs.mkdirSync(path.join(process.cwd(), 'fnet'), { recursive: true });
   fs.writeFileSync(path.join(process.cwd(), 'fnet', 'flows.bpmn'), '<bpmn/>\\n');

@@ -255,7 +255,7 @@ single-form:
 
     const built = runFnet(dir, ['build']);
     if (built.code !== 0) throw new Error(`build failed:\n${built.out}\n${built.err}`);
-    workspace = path.join(dir, '.workspace');
+    workspace = path.join(dir, '.workspace', 'bun');
     cli = path.join(workspace, 'dist', 'cli', 'esm', 'index.js');
   }, 300000);
 
@@ -443,7 +443,7 @@ flows: g::file://./flows.yml
     });
     const built = runFnet(secDir, ['build']);
     if (built.code !== 0) throw new Error(`build failed:\n${built.out}\n${built.err}`);
-    const secCli = path.join(secDir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const secCli = path.join(secDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     const agent = await startAgent(secCli, { PAYMENT_KEY: 'sk-a2a-secret-9999' });
     try {

@@ -30,6 +30,7 @@ queries:
   - "How do I deploy only one target?"
   - "Which files of a project are published to npm?"
   - "Which target types does the Flownet CLI have?"
+  - "What does Docker deploy with template gcloud require in config?"
 
   # Noun/keyword phrases
   - "fnode deploy"
@@ -175,7 +176,7 @@ npm-default:
 ```
 
 `fnode deploy` then does steps 1 and 2 and stops: nothing is published, and the version of
-the target stays `0.1.0`. `.workspace/package.json` shows what would be published
+the target stays `0.1.0`. `.workspace/bun/package.json` shows what would be published
 (`@fnet/hello`, `0.1.1`). It stays as the deploy left it until the next build.
 
 ## Several targets, and one of them
@@ -454,15 +455,20 @@ beside `flow.run`.
 ## The other types
 
 The CLI has a deployer for these types: `npm`, `atom`, `crates`, `binary`, `rust-warp`
-(legacy alias `rust`), `docker`, `gcs` and `gitlab`. `npm` and `atom` were run for this
+(legacy alias `rust`), `docker` and `gcs`. `npm` and `atom` were run for this
 document; `crates`, `binary` and `rust-warp` are also verified in CI. Deploy is to be
 designed again, as templates and agents together; until then the older ones stay as they are.
 
 - **`type: npm`** packages a JavaScript build (`bun`/`node` runtime) and refuses `rust`
-  nodes up front before any target runs.
+  projects up front before any target runs. `type: atom`, `type: docker`, `type: gcs`, and
+  `type: rust-warp` also refuse `rust` projects; `type: crates` and `type: binary` refuse
+  `bun` projects. All deploy-target checks read from the single capability table
+  (`src/builder/common/capabilities.json`).
+- **`fnet deploy` on Rust flows** is refused up front (`fnet deploy cannot publish a Rust flow
+  yet (fnetai/cli#532). fnet cli:install installs its program on this machine.`).
 - **`type: crates`** publishes a Rust node (`features.runtime.type: rust`) to crates.io (or a
   custom Cargo `params.registry`). It stages a self-contained crate under
-  `.workspace/.out/<crateName>/` (any `params.outDir` must stay inside `.workspace/.out/`),
+  `.workspace/<name>/.out/<crateName>/` (any `params.outDir` must also stay inside `.workspace/<name>/.out/`),
   staging the Core as `src/core/mod.rs` with sibling `.rs` files/subdirectories beside it,
   stripping external `#[path = "../../..."]`, copying `README.md` and `LICENSE*`, and writing
   an explicit `include` allowlist. `licenseFile`, `readme`, and `params.include` must stay
@@ -480,8 +486,8 @@ designed again, as templates and agents together; until then the older ones stay
   `target.version` is set it is patch-bumped and persisted on live publish; if omitted the
   project's `cargo::version` / `version` is used verbatim without touching `fnode.yml`.
 - **`type: binary`** compiles and stages release binaries for a Rust node (`features.runtime.type:
-  rust`, `features.cli.enabled !== false`) into `.workspace/.out/<bin>-binary/` (any
-  `params.outDir` must stay inside `.workspace/.out/`). Builds from a temporary staged crate
+  rust`, `features.cli.enabled !== false`) into `.workspace/<name>/.out/<bin>-binary/` (any
+  `params.outDir` must stay inside `.workspace/<name>/.out/`). Builds from a temporary staged crate
   carrying the bumped target version so `--version`, archive name, `manifest.json`, and
   `Formula/<bin>.rb` all agree. Accepts Flownet/`fbin` shorthands (`auto`, `darwin-arm64`,
   `darwin-x64`, `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `windows-x64`,
@@ -491,9 +497,14 @@ designed again, as templates and agents together; until then the older ones stay
   alongside `checksums.txt`, `manifest.json`, and an optional `Formula/<bin>.rb`
   (`params.homebrew`). Local/CI staging only (no network upload, no partial `outDir` on failure);
   `dryRun: true` skips bumping `version:` in `targets.yaml`.
-- **`type: docker`** renders a `Dockerfile` (`docker`, `gcloud`, `podman`, or `aws` template)
-  and runs `build.sh` (with `dryRun: true`, it stages `.out/<name>` without running `build.sh`
-  or bumping `version:`). When the project declares `cli.host` (such as `cli.host: 127.0.0.1`,
+- **`type: docker`** renders a `Dockerfile` (`docker`, `gcloud`, `podman`, or `aws` template),
+  a `.gitignore` (packed as `.gitignore.njk` so npm packing preserves it), and runs `build.sh`
+  (with `dryRun: true`, it stages `.out/<name>` without running `build.sh` or bumping `version:`).
+  When using the CLI's built-in `gcloud` template, `gcloud.project_id` is required as a non-empty
+  string in the deploy config; missing, blank, or non-string values stop the deploy before
+  removing `.package/<name>` or rendering templates (without echoing config values). A project's
+  own `template/deploy/to-docker/gcloud/` override is not gated by this check and renders
+  leniently. When the project declares `cli.host` (such as `cli.host: 127.0.0.1`,
   written by `fnode create` / `fnet create`), the generated `Dockerfile` emits
   `ENV <BIN>_HOST=0.0.0.0` so a server inside the container is reachable from outside without
   injecting CLI flags into default-mode runs; projects without `cli.host` keep their generated
@@ -508,9 +519,9 @@ designed again, as templates and agents together; until then the older ones stay
   `.out/<name>` without running `cargo build` or bumping `version:`.
 
 An enabled target with a type the CLI does not know stops the deploy before any target runs (exit 1):
-`Unsupported deploy target type 'nowhere' on target '<name>'. Supported: atom, npm, crates, binary, docker, gcs, gitlab, rust-warp.`
+`Unsupported deploy target type 'nowhere' on target '<name>'. Supported: atom, npm, crates, binary, docker, gcs, rust-warp.`
 
-## The types that are gone: the earlier Atom, `red`, and the platform apps
+## The types that are gone: the earlier Atom, `red`, the platform apps, and `gitlab`
 
 Up to 1.35.0 the CLI had five more types: `lib`, `fnet-package`, `fnet-node`, `fnet-flow` and
 `fnet-form`. They published to the earlier Atom, the platform Flownet ran on before. That Atom
@@ -549,6 +560,14 @@ The target 'phone' has type: ios, which built an iOS app and is no longer in the
 (since 1.54.0). Remove the target or turn it off (enabled: false).
 ```
 
+`gitlab` is gone too (`npm` and `gcs` are unchanged; a project that needs to push to GitLab can run `git push` in its own script). A deploy
+with it turned on stops before any target runs:
+
+```text
+The target 'repo' has type: gitlab, which pushed a project to GitLab and is no longer in the
+Flownet CLI. Remove the target or turn it off (enabled: false).
+```
+
 ## Symptoms
 
 | Symptom | Cause | Do |
@@ -558,6 +577,7 @@ The target 'phone' has type: ios, which built an iOS app and is no longer in the
 | `The target '<name>' has type: fnet-package, which published to the earlier Atom ...` | the type was removed in 1.36.0 (`lib`, `fnet-package`, `fnet-node`, `fnet-flow`, `fnet-form`) | remove the target or turn it off; publish with `type: npm`, or into an Atom with `type: atom` |
 | `The target '<name>' has type: red, which is no longer in the Flownet CLI ...` | the type was removed in 1.37.0; it could not run | remove the target or turn it off |
 | `The target '<name>' has type: ios, which built an iOS app and is no longer in the Flownet CLI ...` (also `macos`, `electron`, `webos`, `nextjs`) | the type was removed in 1.54.0 | remove the target or turn it off |
+| `The target '<name>' has type: gitlab, which pushed a project to GitLab and is no longer in the Flownet CLI.` | the `gitlab` deploy target was removed | remove the target or turn it off (`enabled: false`); use `git push` in your own script if needed |
 | the deploy stops and waits | it found no config file and asks for the token | answer, or write `.fnet/npm.fnet` |
 | `The target '<name>' (atom) does not know which Atom to publish into, or as whom` | no `.fnet/atom.fnet` with both `ATOM_URL` and `ATOM_TOKEN`, and not both in the environment | write the file, or set both variables |
 | `The token may not publish @scope/name into ...` | the token may not create there: a new scope asks more than a token bound to another scope has | make the scope in Atom first, or use a token that may |

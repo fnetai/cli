@@ -1,4 +1,4 @@
-{% if not atom.doc.features.react_version or atom.doc.features.react_version > 17 %}
+{% if not appView.reactVersion or appView.reactVersion > 17 %}
   import React from 'react';
   import { createRoot } from 'react-dom/client';
 {% else %}
@@ -6,13 +6,13 @@
   import ReactDOM from 'react-dom';
 {% endif %}
 
-{% if atom.doc.features.react_app_state_enabled===true %}
+{% if appView.reactAppStateEnabled === true %}
   import { Provider } from "@fnet/react-app-state";
 {% endif%}
 
-{% if atom.doc.features.app.extend===true %}
+{% if appView.extend === true %}
 import Library from {{ (atom.rootFromEntry + '/app') | jsSingleString | safe }};
-{% elif atom.doc.features.multiple===true %}
+{% elif appView.multiple === true %}
 const Library = React.Fragment;
 {% else %}
 import Library from {{ (atom.entryPath and atom.relativePath or (atom.rootFromEntry + '/src')) | jsSingleString | safe }};
@@ -20,17 +20,17 @@ import Library from {{ (atom.entryPath and atom.relativePath or (atom.rootFromEn
 
 export default function App(props) {
     return (
-        {% if atom.doc.features.react_app_state_enabled===true %}
+        {% if appView.reactAppStateEnabled === true %}
         <Provider>
         {% endif %}
             <Library {...props} />
-        {% if atom.doc.features.react_app_state_enabled===true %}
+        {% if appView.reactAppStateEnabled === true %}
         </Provider>
         {% endif %}
     )
 }
 
-{% if not atom.doc.features.react_version or atom.doc.features.react_version > 17 %}
+{% if not appView.reactVersion or appView.reactVersion > 17 %}
 const createApp = ({ container }) => {
     return (props) => {
         const root = createRoot(container);      

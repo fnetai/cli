@@ -12,18 +12,27 @@
      Origin guards of a local server; optional /<path>/input and /<path>/ws.
    ============================================================================ #}
 {%- from "../../serves.njk" import portFind, hostOr %}
+{%- from "../../../core/invoke.njk" import runCore with context %}
 
 if (cliMode === 'mcp') {
   {% include "./tools.njk" %}
 
-  const createMcpServer = () => {
+  {% if mcpView.subscriptions %}
+  {% include "./subscriptions.njk" %}
+  {% endif %}
+
+  const createMcpServer = ({% if mcpView.subscriptions %}context{% endif %}) => {
     const server = new McpServer({
-      name: {{ (atom.doc.features.cli.mcp.name or atom.doc.name) | dump | safe }},
-      version: {{ (atom.doc.version or '0.0.1') | dump | safe }}
-    });
+      name: {{ mcpView.serverName | dump | safe }},
+      version: {{ mcpView.serverVersion | dump | safe }}
+    }{% if mcpView.subscriptions %}, { capabilities: { resources: { subscribe: true, listChanged: true } } }{% endif %});
 
     {% include "./register.njk" %}
 
+    {% if mcpView.subscriptions %}
+    // The server stdio serves now (a probe of the 2026 revision may be followed by a 2025 one).
+    if (transportType === 'stdio') { listeners.stdio.live = server; listeners.stdio.era = context?.era; }
+    {% endif %}
     return server;
   };
 
@@ -33,6 +42,9 @@ if (cliMode === 'mcp') {
     // Standard output carries only MCP messages: what the program would print there
     // (print_steps, console.log, or direct process.stdout.write) goes to standard error instead (#286).
     const protocolStdout = divertStdoutToStderr();
+    {% if mcpView.updates %}
+    await startUpdates();
+    {% endif %}
     {% include "./stdio-guard.njk" %}
     const guardedStdin = createDepthGuardedStdioInput(process.stdin);
     serveStdio(createMcpServer, { transport: new StdioServerTransport(guardedStdin, protocolStdout) });
@@ -54,8 +66,8 @@ if (cliMode === 'mcp') {
     // the name a reverse proxy in front of it keeps. On any other address: those it names, or
     // every one when it names none.
     const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
-    const namedHosts = {{ (atom.doc.features.cli.mcp.hosts or null) | dump | safe }};
-    const namedOrigins = {{ (atom.doc.features.cli.mcp.origins or null) | dump | safe }};
+    const namedHosts = {{ mcpView.hosts | dump | safe }};
+    const namedOrigins = {{ mcpView.origins | dump | safe }};
     const allowedHosts = loopback ? [...localhostAllowedHostnames(), ...(namedHosts || [])] : namedHosts;
     const allowedOrigins = loopback ? [...localhostAllowedOrigins(), ...(namedOrigins || [])] : namedOrigins;
 
@@ -64,15 +76,27 @@ if (cliMode === 'mcp') {
     // its own stream with GET, DELETE to end it): in a session the server can send it requests,
     // such as the questions of a tool (elicitation/create).
     const handler = createMcpHandler(createMcpServer, { legacy: 'reject' });
+    {% if mcpView.subscriptions %}
+    listeners.notify = handler.notify;
+    {% endif %}
+    {% if mcpView.updates %}
+    await startUpdates();
+    {% endif %}
     const legacySessions = new Map();
     // A session nobody has asked for a while is closed (cli.mcp.session_idle, in seconds; 1800):
     // a client that never ends its session does not keep it for the life of the server.
-    const sessionIdle = Number({{ (atom.doc.features.cli.mcp.session_idle or 1800) | dump | safe }}) * 1000;
+    const sessionIdle = Number({{ mcpView.sessionIdle | dump | safe }}) * 1000;
     const lastSeen = new Map();
     setInterval(() => {
       const now = Date.now();
       for (const [id, transport] of legacySessions) {
+        {% if mcpView.subscriptions %}
+        // A session that subscribes listens without asking: it is not idle while it holds them.
+        if (listeners.sessions.get(id)?.uris.size) continue;
+        if (now - (lastSeen.get(id) || 0) > sessionIdle) { legacySessions.delete(id); lastSeen.delete(id); listeners.sessions.delete(id); transport.close().catch(() => {}); log('session idle, closed', id); }
+        {% else %}
         if (now - (lastSeen.get(id) || 0) > sessionIdle) { legacySessions.delete(id); lastSeen.delete(id); transport.close().catch(() => {}); log('session idle, closed', id); }
+        {% endif %}
       }
     }, Math.min(sessionIdle, 60000)).unref?.();
     const serveLegacy = async (request) => {
@@ -82,6 +106,17 @@ if (cliMode === 'mcp') {
         if (session) { lastSeen.set(sessionId, Date.now()); return session.handleRequest(request); }
         return Response.json({ jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null }, { status: 404 });
       }
+      {% if mcpView.subscriptions %}
+      // The server of the session is made first: the session keeps it, to tell its subscribers.
+      const mcp = createMcpServer();
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: () => crypto.randomUUID(),
+        onsessioninitialized: (id) => { legacySessions.set(id, transport); lastSeen.set(id, Date.now()); listeners.sessions.set(id, { mcp, uris: new Set() }); log('session', id); },
+        onsessionclosed: (id) => { legacySessions.delete(id); lastSeen.delete(id); listeners.sessions.delete(id); log('session closed', id); }
+      });
+      transport.onclose = () => { if (transport.sessionId) { legacySessions.delete(transport.sessionId); listeners.sessions.delete(transport.sessionId); } };
+      await mcp.connect(transport);
+      {% else %}
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: () => crypto.randomUUID(),
         onsessioninitialized: (id) => { legacySessions.set(id, transport); lastSeen.set(id, Date.now()); log('session', id); },
@@ -89,13 +124,14 @@ if (cliMode === 'mcp') {
       });
       transport.onclose = () => { if (transport.sessionId) legacySessions.delete(transport.sessionId); };
       await createMcpServer().connect(transport);
+      {% endif %}
       return transport.handleRequest(request);
     };
 
-    {% if atom.doc.features.cli.mcp.http === true %}
+    {% if mcpView.httpEnabled %}
     const httpEndpoint = `/${basePath}/input`;
     {% endif %}
-    {% if atom.doc.features.cli.mcp.ws === true %}
+    {% if mcpView.wsEnabled %}
     const wsEndpoint = `/${basePath}/ws`;
     {% endif %}
 
@@ -125,7 +161,7 @@ if (cliMode === 'mcp') {
           return (await isLegacyRequest(request.clone())) ? serveLegacy(request) : handler.fetch(request);
         }
 
-        {% if atom.doc.features.cli.mcp.http === true %}
+        {% if mcpView.httpEnabled %}
         // The flow for a plain POST of JSON (cli.mcp.http: true).
         if (url.pathname === httpEndpoint && request.method === 'POST') {
           let input;
@@ -138,7 +174,7 @@ if (cliMode === 'mcp') {
             return Response.json({ error: error.message }, { status: 400 });
           }
           try {
-            const result = await Node(input);
+            {{ runCore('input') }}
             return Response.json(result ?? null);
           } catch (error) {
             return Response.json({ error: error.message, stack: verbose ? error.stack : undefined }, { status: 500 });
@@ -146,14 +182,14 @@ if (cliMode === 'mcp') {
         }
         {% endif %}
 
-        {% if atom.doc.features.cli.mcp.ws === true %}
+        {% if mcpView.wsEnabled %}
         // The flow for each JSON message of a WebSocket (cli.mcp.ws: true).
         if (url.pathname === wsEndpoint && server.upgrade(request)) return;
         {% endif %}
 
         return new Response('Not found', { status: 404 });
       },
-      {% if atom.doc.features.cli.mcp.ws === true %}
+      {% if mcpView.wsEnabled %}
       websocket: {
         async message(ws, message) {
           try {
@@ -161,7 +197,7 @@ if (cliMode === 'mcp') {
             const depthErr = checkJsonDepth(rawText);
             if (depthErr) throw new Error(depthErr);
             const input = JSON.parse(rawText);
-                        const result = await Node(input);
+            {{ runCore('input') }}
             ws.send(JSON.stringify(result ?? null));
           } catch (error) {
             ws.send(JSON.stringify({ error: error.message, stack: verbose ? error.stack : undefined }));
@@ -174,10 +210,10 @@ if (cliMode === 'mcp') {
     const boundPort = httpServer.port ?? port;
     console.log(`MCP server started with Streamable HTTP transport`);
     console.log(`MCP endpoint: http://${host}:${boundPort}${mcpEndpoint}`);
-    {% if atom.doc.features.cli.mcp.http === true %}
+    {% if mcpView.httpEnabled %}
     console.log(`HTTP endpoint: http://${host}:${boundPort}${httpEndpoint}`);
     {% endif %}
-    {% if atom.doc.features.cli.mcp.ws === true %}
+    {% if mcpView.wsEnabled %}
     console.log(`WebSocket endpoint: ws://${host}:${boundPort}${wsEndpoint}`);
     {% endif %}
     console.log(`Listening on ${host}:${boundPort}`);

@@ -90,6 +90,11 @@ project has no page or no program for it.
 With `--ftag`, one tag follows each `--ftag`, so what comes after it is the name of a list:
 `fnet play --ftag dev short` plays the list `short` of the build with the tag `dev`.
 
+On the Rust runtime, `fnet play` is refused immediately before Cargo runs. A plain `fnet build`
+on a dual-runtime flows file containing `$play:` prints one note and continues; only an
+explicit `features.play: true` refuses the Rust build (turn it off for Rust with
+`t::rust::s::features.play: false`).
+
 ## Where a list is written
 
 In the flows file, beside the flows it plays, under `$play`:
@@ -268,7 +273,7 @@ $play:
 | `subscribe: <uri>` | subscribes to a resource (2025: `resources/subscribe`; 2026-07-28: a listen stream) |
 | `updated: [...]` | the resources the server said changed since the last call or subscription, each once, in any order (waits up to 3 s, or `within:` ms) |
 | `listChanged: true` | the server said the list of resources changed since the last call |
-| `write: { file, text }` | writes a file, from where the program runs (`.workspace`), for a resource that watches it |
+| `write: { file, text }` | writes a file (relative paths always count from the project root, whether the file exists yet or not), for a resource that watches it |
 
 A list of a server built with the SDK v2 is played twice, each time with a server of its own:
 as a 2025 client (`initialize`) and as a 2026-07-28 client (the SDK's own, pinned to the

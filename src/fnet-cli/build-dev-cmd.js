@@ -28,6 +28,11 @@ const command = {
         type: 'array',
         describe: 'Tags for conditional configuration'
       })
+      .option('fworkspace', {
+        type: 'string',
+        nargs: 1,
+        describe: 'Workspace name under .workspace/'
+      })
       .option('dev', {
         type: 'boolean',
         default: false,

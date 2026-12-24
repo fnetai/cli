@@ -2,20 +2,13 @@ import Object from "../core/object.js";
 
 import { default as Workflow } from "./{{flow.codeKey}}.js";
 
-{% set form_enabled = false if flow.name === 'cli' else flow.parent.context.atom.doc.features.form_enabled %}
-
-{% set form_enabled = false if flow.definition.features.server === true else form_enabled %}
-
-{# The entry of a flow that is a tool of the MCP server runs it for a client, without a page. #}
-{% set form_enabled = false if tool else form_enabled %}
-
-{% if form_enabled %}
+{% if flowView.formEnabled %}
 import { App } from {{ ui.package | jsDoubleString | safe }};
-{% endif %}{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+{% endif %}{% if flowView.secretsEnabled %}
 {# secrets: in the project file (fnetai/cli#215): the reader of the secrets it declares, and
    the guard of a form whose props hold a secret read in this leg (see the form steps). #}
 import { Secrets, redactError, names as SECRET_NAMES } from "./secrets.js";
-const SHOWN = Symbol.for('fnet.secrets.shown');{% if flow.parent.context.atom.doc.features.receive_ask_enabled === true %}
+const SHOWN = Symbol.for('fnet.secrets.shown');{% if flowView.receiveAskEnabled %}
 const WAIT_GUARD = Symbol.for('fnet.secrets.wait');{% endif %}
 {% endif %}
 
@@ -41,10 +34,10 @@ export default class Engine extends Object {
     #request;
     #trigger;
     #thisRun;
-    #wait;{% if flow.parent.context.atom.doc.features.receive_ask_enabled === true %}
-    #answerAsk;{% endif %}{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+    #wait;{% if flowView.receiveAskEnabled %}
+    #answerAsk;{% endif %}{% if flowView.secretsEnabled %}
     #secrets;{% endif %}
-    {% if form_enabled %}
+    {% if flowView.formEnabled %}
     #app;
     #appOwner;
     {% endif %}
@@ -70,34 +63,34 @@ export default class Engine extends Object {
         // ... and, where the host keeps runs that wait (an Atom: the-runs-that-wait.md), the
         // run this leg is of, { id, key, leg, again, kept, message }: engine.thisRun; and the
         // way to wait, whose value the flow returns to say that the run waits: engine.wait.
-        this.#thisRun = context?.run;{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+        this.#thisRun = context?.run;{% if flowView.secretsEnabled %}
         // ... the secrets the project declares: asked of the host where it gives context.secret
         // (an Atom), otherwise read here (engine.secret). A wait whose keep or tell holds a value
         // read in this leg is refused before the host is asked to wait.
         this.#secrets = new Secrets(context?.secret);
         this.#wait = typeof context?.wait === 'function' ? (asked) => { this.#secrets.guardWait(asked); return context.wait(asked); } : undefined;{% else %}
-        this.#wait = typeof context?.wait === 'function' ? context.wait : undefined;{% endif %}{% if flow.parent.context.atom.doc.features.receive_ask_enabled === true %}
+        this.#wait = typeof context?.wait === 'function' ? context.wait : undefined;{% endif %}{% if flowView.receiveAskEnabled %}
         // ... and where there is no host that keeps runs, a local answerer for receive: { ask }
         // (terminal or MCP elicitation, fnetai/cli#221).
         this.#answerAsk = typeof context?.answerAsk === 'function' ? context.answerAsk : undefined;{% endif %}
 
-        {% if form_enabled %}   
+        {% if flowView.formEnabled %}   
         this.#app =context?.app || new App();
         this.#appOwner = !!context?.app;
         {% endif %}
     }
 
     async #init(context) {
-        {% if form_enabled %}
+        {% if flowView.formEnabled %}
         await this.#initApp(context);
         {% endif %}
     }
 
-    {% if form_enabled %}
+    {% if flowView.formEnabled %}
     
     async #initApp(context) {
         const container = context.params?.container;
-        {# features: history: true on the flow: the back of the browser leads the way back of the flow (the app keeps it; see @fnet/react-app). #}await this.#app.init({ container{% if flow.definition.features.history === true %}, history: true{% endif %} });
+        {# features: history: true on the flow: the back of the browser leads the way back of the flow (the app keeps it; see @fnet/react-app). #}await this.#app.init({ container{% if flowView.historyEnabled %}, history: true{% endif %} });
     }
     
     async setActiveForm(context) {
@@ -155,11 +148,11 @@ export default class Engine extends Object {
 
     get wait() {
         return this.#wait;
-    }{% if flow.parent.context.atom.doc.features.receive_ask_enabled === true %}
+    }{% if flowView.receiveAskEnabled %}
 
     get answerAsk() {
         return this.#answerAsk;
-    }{% endif %}{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+    }{% endif %}{% if flowView.secretsEnabled %}
 
     /**
      * The value of a secret the project declares (secrets: in the project file): from the host
@@ -178,7 +171,7 @@ export default class Engine extends Object {
 
     [SHOWN](props, step) {
         this.#secrets.guardShown(props, step);
-    }{% if flow.parent.context.atom.doc.features.receive_ask_enabled === true %}
+    }{% if flowView.receiveAskEnabled %}
 
     [WAIT_GUARD](asked) {
         this.#secrets.guardWait(asked);
@@ -211,7 +204,7 @@ export default class Engine extends Object {
         return {
             async run(params) {
                 const Flow = await load();
-                await engine.#init({ params });{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+                await engine.#init({ params });{% if flowView.secretsEnabled %}
                 // An error that leaves the engine says no secret that was read.
                 try {
                     const response = await new Flow({ engine }).run({ params });
@@ -230,7 +223,7 @@ export default class Engine extends Object {
     async run(params) {
 
         await this.#init({ params });
-{% if flow.parent.context.atom.doc.features.secrets_enabled === true %}
+{% if flowView.secretsEnabled %}
         // An error that leaves the engine says no secret that was read.
         try {
             const response = await this.#main.run({ params });
@@ -244,7 +237,7 @@ export default class Engine extends Object {
     }
 
     async destroy() {
-        {% if form_enabled %}
+        {% if flowView.formEnabled %}
         if (this.#appOwner) {
             await this.#app.destroy();
         }

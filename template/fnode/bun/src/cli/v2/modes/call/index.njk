@@ -1,6 +1,7 @@
 {# ============================================================================
    CALL MODE (call/1 protocol — always compiled, fnetai/cli#317)
    ============================================================================ #}
+{%- from "../../core/invoke.njk" import runCore with context %}
 
 if (cliMode === 'call') {
   {# plain include: error-facts.njk has no blank line after header -#}
@@ -8,6 +9,14 @@ if (cliMode === 'call') {
 
   const protocolStdout = divertStdoutToStderr();
   let resultWritten = false;
+{%- if cliView.parallelEnabled %}
+  const __detached = (globalThis[Symbol.for('fnet.parallel.detached')] = new Set());
+  const drainDetached = async () => {
+    while (__detached.size > 0) {
+      await Promise.all([...__detached]);
+    }
+  };
+{%- endif %}
 
   const redactCallError = (err) => {
     let safeErr = err;
@@ -23,6 +32,9 @@ if (cliMode === 'call') {
   };
 
   const writeAndExit = async (payload, exitCode) => {
+{%- if cliView.parallelEnabled %}
+    if (resultWritten) return;
+{%- endif %}
     const raw = JSON.stringify(payload);
     const line = `${raw === undefined ? 'null' : raw}\n`;
     resultWritten = true;
@@ -34,6 +46,9 @@ if (cliMode === 'call') {
       } catch {}
       process.exit(2);
     }
+{%- if cliView.parallelEnabled %}
+    await drainDetached();
+{%- endif %}
     process.exit(exitCode);
   };
 
@@ -41,9 +56,24 @@ if (cliMode === 'call') {
     writeAndExit({ error: { message: String(message), ...(facts || {}) } }, 1);
 
   const handleUncaught = (err) => {
+{%- if cliView.parallelEnabled %}
+    if (resultWritten) {
+      const { message } = redactCallError(err);
+      try {
+        process.stderr.write(`[call/1] uncaught error during parallel drain: ${message}\n`);
+      } catch {}
+      return;
+    }
+{%- else %}
     if (resultWritten) return;
+{%- endif %}
     resultWritten = true;
     const { message, facts } = redactCallError(err);
+    if (err?.code === 'ERR_FEATURE_REMOVED' || String(err?.message || '').includes('ERR_FEATURE_REMOVED')) {
+      try {
+        process.stderr.write('This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).\n');
+      } catch {}
+    }
     const line = `${JSON.stringify({ error: { message, ...(facts || {}) } })}\n`;
     try {
       protocolStdout.writeProtocolSync(line);
@@ -53,10 +83,19 @@ if (cliMode === 'call') {
       } catch {}
       process.exit(2);
     }
+{%- if cliView.parallelEnabled %}
+    drainDetached().then(() => process.exit(1), () => process.exit(1));
+{%- else %}
     process.exit(1);
+{%- endif %}
   };
+{%- if cliView.parallelEnabled %}
+  process.on('uncaughtException', handleUncaught);
+  process.on('unhandledRejection', handleUncaught);
+{%- else %}
   process.once('uncaughtException', handleUncaught);
   process.once('unhandledRejection', handleUncaught);
+{%- endif %}
 
   const parseHex4 = (src, pos) => {
     if (pos + 4 > src.length) return -1;
@@ -162,22 +201,6 @@ if (cliMode === 'call') {
     return null;
   };
 
-  const formatAjvValidationErrors = (errors) => {
-    let out = 'Validation Errors:';
-    for (const err of errors || []) {
-      out += `\n- instancePath: ${err.instancePath || ''}\n  schemaPath: ${err.schemaPath || ''}\n  keyword: ${err.keyword || ''}`;
-      const entries = err.params && typeof err.params === 'object' ? Object.entries(err.params) : [];
-      if (entries.length > 0) {
-        out += '\n  params:';
-        for (const [k, v] of entries) {
-          const rendered = (v !== null && typeof v === 'object') ? JSON.stringify(v) : String(v);
-          out += `\n    ${k}: ${rendered}`;
-        }
-      }
-      out += `\n  message: ${err.message || 'invalid'}`;
-    }
-    return out;
-  };
 
   let rawBytes;
   try {
@@ -228,15 +251,22 @@ if (cliMode === 'call') {
     return;
   }
 
+{%- if cliView.validateInput %}
   if (typeof validateInput === 'function' && !validateInput(parsed)) {
     await failEnvelope(formatAjvValidationErrors(validateInput.errors), { name: 'ValidationError' });
     return;
   }
+{%- endif %}
 
   try {
-    const result = await Node(parsed);
+    {{ runCore('parsed') }}
     await writeAndExit(result, 0);
   } catch (err) {
+    if (err?.code === 'ERR_FEATURE_REMOVED' || String(err?.message || '').includes('ERR_FEATURE_REMOVED')) {
+      try {
+        process.stderr.write('This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).\n');
+      } catch {}
+    }
     const { message, facts } = redactCallError(err);
     await failEnvelope(message, facts);
   }

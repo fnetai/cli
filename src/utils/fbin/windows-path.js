@@ -10,7 +10,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { runProcess } from '../run-process.js';
 import { BinErrorCode, fail } from './errors.js';
 
 const SCRIPT = [
@@ -38,33 +38,25 @@ const SCRIPT = [
  * @param {string} backupDir - where the value before is written (user-path.txt)
  * @returns {Promise<'added' | 'present'>}
  */
-export const addToWindowsUserPath = (binDir, backupDir) =>
-  new Promise((resolve, reject) => {
-    const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    let stdout = '';
-    let stderr = '';
-    const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-Command', SCRIPT], {
+export const addToWindowsUserPath = async (binDir, backupDir) => {
+  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const { code, stdout, stderr } = await runProcess(
+    powershell,
+    ['-NoProfile', '-NonInteractive', '-Command', SCRIPT],
+    {
       env: { ...process.env, FNET_BIN_DIR: binDir },
-      windowsHide: true
-    });
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      const before = stdout.match(/^BEFORE (.*)$/m)?.[1] ?? null;
-      if (before !== null && backupDir) {
-        fs.mkdirSync(backupDir, { recursive: true });
-        fs.writeFileSync(path.join(backupDir, 'user-path.txt'), before);
-      }
-      if (code !== 0) {
-        try {
-          fail(BinErrorCode.FAILED, `Changing the user's PATH failed: ${stderr.trim() || `powershell exited with ${code}`}`);
-        } catch (error) {
-          reject(error);
-        }
-        return;
-      }
-      resolve(/^PRESENT$/m.test(stdout) ? 'present' : 'added');
-    });
-  });
+      stdio: 'capture',
+      windowsHide: true,
+      rejectOnSpawnError: true,
+    }
+  );
+  const before = stdout.match(/^BEFORE (.*)$/m)?.[1] ?? null;
+  if (before !== null && backupDir) {
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'user-path.txt'), before);
+  }
+  if (code !== 0) {
+    fail(BinErrorCode.FAILED, `Changing the user's PATH failed: ${stderr.trim() || `powershell exited with ${code}`}`);
+  }
+  return /^PRESENT$/m.test(stdout) ? 'present' : 'added';
+};

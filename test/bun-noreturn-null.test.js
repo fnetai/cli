@@ -114,7 +114,7 @@ features:
         timeout: 120_000,
       });
       expect(built.status, built.stderr).toBe(0);
-      const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       // HTTP
       const httpSrv = await startServer(process.execPath, [cli, '--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
@@ -195,7 +195,7 @@ features:
         timeout: 120_000,
       });
       expect(built.status, built.stderr).toBe(0);
-      const cli = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
       const httpSrv = await startServer(process.execPath, [cli, '--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
       try {

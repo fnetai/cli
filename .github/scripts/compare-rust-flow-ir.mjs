@@ -91,8 +91,15 @@ try {
       bothFailed.push(`${tag}(${ra.status}/${rb.status})`);
       continue;
     }
-    const fa = collectFlows(path.join(workA, '.workspace'));
-    const fb = collectFlows(path.join(workB, '.workspace'));
+    const wsDirOf = (root) => {
+      for (const rt of ['rust', 'bun']) {
+        const nested = path.join(root, '.workspace', rt);
+        if (fs.existsSync(nested)) return nested;
+      }
+      return path.join(root, '.workspace');
+    };
+    const fa = collectFlows(wsDirOf(workA));
+    const fb = collectFlows(wsDirOf(workB));
     const allKeys = [...new Set([...Object.keys(fa), ...Object.keys(fb)])].sort();
     for (const k of allKeys) {
       if (!buffersEqual(fa[k], fb[k])) diffs.push(`${tag}: src/flows/${k}`);
@@ -125,8 +132,15 @@ try {
       bothFailed.push(`${label}(${ra.status}/${rb.status})`);
       continue;
     }
-    const fa = collectFlows(path.join(dirA, '.workspace'));
-    const fb = collectFlows(path.join(dirB, '.workspace'));
+    const wsDirOf = (root) => {
+      for (const rt of ['rust', 'bun']) {
+        const nested = path.join(root, '.workspace', rt);
+        if (fs.existsSync(nested)) return nested;
+      }
+      return path.join(root, '.workspace');
+    };
+    const fa = collectFlows(wsDirOf(dirA));
+    const fb = collectFlows(wsDirOf(dirB));
     const allKeys = [...new Set([...Object.keys(fa), ...Object.keys(fb)])].sort();
     for (const k of allKeys) {
       if (!buffersEqual(fa[k], fb[k])) diffs.push(`${label}: src/flows/${k}`);

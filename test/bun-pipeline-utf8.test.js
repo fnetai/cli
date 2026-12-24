@@ -100,7 +100,7 @@ features:
     const rBuild = spawnSync('bun', [FNODE_CLI, 'build'], { cwd: dir, env, encoding: 'utf8', timeout: 120_000 });
     expect({ status: rBuild.status, err: rBuild.stderr }).toMatchObject({ status: 0 });
 
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // 1. Large JSON payload through pipe (140+ KB, naturally spans multiple OS pipe buffers)
     const jsonBuf = Buffer.from(JSON.stringify({ text: largeText }), 'utf8');
@@ -166,7 +166,7 @@ features:
     const rBuild = spawnSync('bun', [FNET_CLI, 'build'], { cwd: dir, env, encoding: 'utf8', timeout: 120_000 });
     expect({ status: rBuild.status, err: rBuild.stderr }).toMatchObject({ status: 0 });
 
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const jsonBuf = Buffer.from(JSON.stringify({ text: largeText }), 'utf8');
     const rFlow = await runPipedChunked('bun', [cliEntry, '--cli-mode', 'pipeline', '--pipeline-mode', 'full'], jsonBuf, {
       cwd: dir,

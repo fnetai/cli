@@ -55,7 +55,7 @@ function buildRustFlow(name, flowsYaml, { extraRoot = '', extraFeatures = '', ex
   }
 
   const cargo = spawnSync('cargo', ['build', '--message-format=json', '--bin', name], {
-    cwd: path.join(dir, '.workspace'),
+    cwd: path.join(dir, '.workspace', 'rust'),
     encoding: 'utf8',
     env,
     timeout: 240_000,
@@ -99,7 +99,7 @@ function buildBunFlow(name, flowsYaml, { extraRoot = '', extraFeatures = '', ext
   if (build.status !== 0) {
     throw new Error(`bun fnet build failed (${name}):\n${build.stdout}\n${build.stderr}`);
   }
-  return { dir, entry: path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js') };
+  return { dir, entry: path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js') };
 }
 
 function startMcpStdio(rt, built, { cwd = built.dir, extraEnv = {} } = {}) {

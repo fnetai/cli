@@ -78,14 +78,14 @@ function makeSyntheticAtom(c) {
   if (c.res !== 'none') {
     features.mcp_project_resources = {
       empty: [],
-      readme: [{ kind: 'readme', name: 'project-readme', uri: 'flownet://demo/readme', mimeType: 'text/markdown', rustTextLiteral: lit('# demo') }],
+      readme: [{ kind: 'readme', name: 'project-readme', uri: 'flownet://demo/readme', metadata: { title: 'Readme', description: 'Project readme', mimeType: 'text/markdown' }, rustTextLiteral: lit('# demo') }],
       input: [
-        { kind: 'readme', name: 'project-readme', uri: 'flownet://demo/readme', mimeType: 'text/markdown', rustTextLiteral: lit('# demo') },
-        { kind: 'input', name: 'project-input', uri: 'flownet://demo/input', mimeType: 'application/json' },
+        { kind: 'readme', name: 'project-readme', uri: 'flownet://demo/readme', metadata: { title: 'Readme', description: 'Project readme', mimeType: 'text/markdown' }, rustTextLiteral: lit('# demo') },
+        { kind: 'input', name: 'project-input', uri: 'flownet://demo/input', metadata: { title: 'Input', description: 'Project input', mimeType: 'application/json' } },
       ],
     }[c.res];
   }
-  return { doc: { name: 'demo', features } };
+  return { coreRelativePath: '../src/index.rs', doc: { name: 'demo', features } };
 }
 
 describe('Rust template context & rustViewFlags (#356 Step 2)', () => {

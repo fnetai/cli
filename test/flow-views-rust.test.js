@@ -707,4 +707,26 @@ pub fn two_typed(a: i64, b: i64) -> i64 { a + b }
     expect(rs).toContain('params_map.and_then(|m| m.get("a\\\\[0\\\\]")).cloned()');
     expect(rs).toContain('flow.set_var("a\\\\[0\\\\]", __param_val)?;');
   });
+
+  test('rustComment filter throws on undefined and allows null in Rust flow codegen', async () => {
+    const baseIr = makeFlow(
+      {
+        '/main/done': {
+          codeKey: 'B_0_0_return',
+          name: 'done',
+          kind: 'return',
+          common: { return: 1 },
+        },
+      },
+      { entryStep: '/main/done', params: [] }
+    );
+    const undefIr = structuredClone(baseIr);
+    undefIr.nodes['/main/done'].indexKey = undefined;
+    await expect(generateRustFlowsFromIR(undefIr)).rejects.toThrow(/rustComment filter received undefined/);
+
+    const nullIr = structuredClone(baseIr);
+    nullIr.nodes['/main/done'].indexKey = null;
+    const { flowFiles } = await generateRustFlowsFromIR(nullIr);
+    expect(flowFiles[0].content).toContain('// STEP: \n');
+  });
 });

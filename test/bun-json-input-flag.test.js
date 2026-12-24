@@ -50,10 +50,10 @@ describe('Bun --json CLI input flag (fnetai/cli#253 Phase 2.5)', () => {
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const argsJs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'input.args.js'), 'utf8');
+    const argsJs = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'input.args.js'), 'utf8');
     expect(argsJs).not.toContain('parseJsonInput');
 
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const r = spawnSync(process.execPath, [cliEntry, '--json', '--stdout-format', 'json'], { encoding: 'utf8' });
     expect(r.status).toBe(0);
     expect(JSON.parse(r.stdout).json).toBe(true);
@@ -87,7 +87,7 @@ input:
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const runCli = (args) => spawnSync(process.execPath, [cliEntry, ...args], { cwd: dir, encoding: 'utf8' });
 
     // 1. --json '<object>'
@@ -162,10 +162,10 @@ input:
     });
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
-    const argsJs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'input.args.js'), 'utf8');
+    const argsJs = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'input.args.js'), 'utf8');
     expect(argsJs).not.toContain('parseJsonInput');
 
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const r = spawnSync(process.execPath, [cliEntry, '--json', '--stdout-format', 'json'], { encoding: 'utf8' });
     expect(r.status).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual({ json: true, name: 'world' });
@@ -186,10 +186,10 @@ input:
     });
 
     expect(runFnet(dir, ['build']).status).toBe(0);
-    const argsJs = fs.readFileSync(path.join(dir, '.workspace', 'src', 'default', 'input.args.js'), 'utf8');
+    const argsJs = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'input.args.js'), 'utf8');
     expect(argsJs).not.toContain('parseJsonInput');
 
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const r1 = spawnSync(process.execPath, [cliEntry, '--json', '{"a":2}', '--stdout-format', 'json'], { encoding: 'utf8' });
     expect(r1.status).toBe(0);
     expect(JSON.parse(r1.stdout).parsed).toBe(2);
@@ -213,7 +213,7 @@ input:
     });
 
     expect(runFnet(dir, ['build']).status).toBe(0);
-    const cliEntry = path.join(dir, '.workspace', 'dist', 'cli', 'esm', 'index.js');
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
     const r = spawnSync(process.execPath, [cliEntry, '--json', '{"name":"Grace"}', '--stdout-format', 'json'], { encoding: 'utf8' });
     expect(r.status).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual({ hello: 'Grace' });

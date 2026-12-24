@@ -199,7 +199,8 @@ fn resolve_shell_templates(
             if strict && default_val.is_some() {
                 return Err(crate::core::flow_engine::FlowStepError::new(format!(
                     "Cannot use strict mode (!) with default value for template variable: {trimmed_path}"
-                )));
+                ))
+                .with_name("StepFormError"));
             }
             let resolved = lookup_shell_path(context, trimmed_path);
             if let Some(cv) = cond_val {
@@ -213,7 +214,8 @@ fn resolve_shell_templates(
             } else if strict {
                 return Err(crate::core::flow_engine::FlowStepError::new(format!(
                     "Required template variable not found: {trimmed_path}"
-                )));
+                ))
+                .with_name("StepFormError"));
             }
             pos = end + 2;
         } else {
@@ -241,13 +243,25 @@ fn process_shell_templates(
             Ok(Value::Array(out))
         }
         Value::Object(map) => {
-            let nested_ctx = map
-                .get("context")
-                .filter(|v| v.is_object())
-                .unwrap_or(context);
+            let own_ctx = map.get("context").and_then(|v| v.as_object());
+            let merged_ctx = own_ctx.map(|oc| {
+                let mut m = context.as_object().cloned().unwrap_or_default();
+                for (k, v) in oc {
+                    m.insert(k.clone(), v.clone());
+                }
+                Value::Object(m)
+            });
+            let nested_ctx = merged_ctx.as_ref().unwrap_or(context);
             let mut out = Map::with_capacity(map.len());
             for (k, v) in map {
-                out.insert(k.clone(), process_shell_templates(v, nested_ctx)?);
+                if k.starts_with("each::") {
+                    // Keep `each::` bodies raw at every depth so templates resolve per item.
+                    out.insert(k.clone(), v.clone());
+                } else if k == "context" {
+                    out.insert(k.clone(), process_shell_templates(v, context)?);
+                } else {
+                    out.insert(k.clone(), process_shell_templates(v, nested_ctx)?);
+                }
             }
             Ok(Value::Object(out))
         }

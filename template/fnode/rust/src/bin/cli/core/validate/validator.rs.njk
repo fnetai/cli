@@ -95,7 +95,7 @@ fn format_ajv_error(err: &jsonschema::ValidationError<'_>) -> String {
             (vec![], "must match exactly one schema in oneOf".to_string())
         }
         ValidationErrorKind::Not { .. } => (vec![], "must NOT be valid".to_string()),
-        _ => (vec![], err.to_string()),
+        _ => (vec![], format!("failed {keyword} validation")),
     };
 
     let mut out = format!("\n- instancePath: {instance_path}\n  schemaPath: {schema_path}\n  keyword: {keyword}");

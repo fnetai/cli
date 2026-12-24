@@ -1,5 +1,5 @@
 {
   "ok": false,
   "status": 1,
-  "stderr": "Building workflow failed! Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet.\n"
+  "stderr": "Building workflow failed! Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.a2a: false\n"
 }

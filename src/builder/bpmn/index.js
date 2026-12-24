@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import BpmnModdle from 'bpmn-moddle';
 import dagre from 'dagre';
 import yaml from 'yaml';
@@ -1548,4 +1550,38 @@ export async function generateBpmnModelsPerFlow(context = {}) {
   }
 
   return results;
+}
+
+/**
+ * Remove legacy `fnet/flow.bpmn` ONLY when it is a regular non-symlink file that carries
+ * Flownet's own BPMN signature (`<bpmn:definitions` plus Flownet/Atom namespace or generated
+ * `definitions_`/`Workflow - ` markers). User-authored `flow.bpmn` files are left untouched.
+ */
+export function removeLegacyFlowBpmn(bpmnDir, projectFnetDir) {
+  if (!bpmnDir || !projectFnetDir) return false;
+  if (path.resolve(bpmnDir) !== path.resolve(projectFnetDir)) return false;
+  const legacyPath = path.resolve(bpmnDir, 'flow.bpmn');
+  if (!fs.existsSync(legacyPath)) return false;
+  let stat;
+  try {
+    stat = fs.lstatSync(legacyPath);
+  } catch {
+    return false;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) return false;
+  let text = '';
+  try {
+    text = fs.readFileSync(legacyPath, 'utf8');
+  } catch {
+    return false;
+  }
+  const isCliWritten =
+    /<(?:\w+:)?definitions\b/.test(text) && (
+      text.includes('http://flownet.ai/bpmn') ||
+      text.includes('http://atom.org/bpmn') ||
+      (text.includes('id="definitions_') && text.includes('Workflow - '))
+    );
+  if (!isCliWritten) return false;
+  fs.unlinkSync(legacyPath);
+  return true;
 }

@@ -1,3 +1,4 @@
+import "./arm-root.js";
 import { divertStdoutToStderr } from "./divert.js";
 import argv, { argsParser } from "../default/input.args.js";
 import validateInput, {
@@ -80,6 +81,27 @@ const checkJsonDepth = (src, maxDepth = 127) => {
     i += 1;
   }
   return null;
+};
+
+const formatAjvValidationErrors = (errors) => {
+  let out = "Validation Errors:";
+  for (const err of errors || []) {
+    out += `\n- instancePath: ${err.instancePath || ""}\n  schemaPath: ${err.schemaPath || ""}\n  keyword: ${err.keyword || ""}`;
+    const entries =
+      err.params && typeof err.params === "object"
+        ? Object.entries(err.params)
+        : [];
+    if (entries.length > 0) {
+      out += "\n  params:";
+      for (const [k, v] of entries) {
+        const rendered =
+          v !== null && typeof v === "object" ? JSON.stringify(v) : String(v);
+        out += `\n    ${k}: ${rendered}`;
+      }
+    }
+    out += `\n  message: ${err.message || "invalid"}`;
+  }
+  return out;
 };
 
 const run = async () => {
@@ -172,6 +194,16 @@ const run = async () => {
       if (resultWritten) return;
       resultWritten = true;
       const { message, facts } = redactCallError(err);
+      if (
+        err?.code === "ERR_FEATURE_REMOVED" ||
+        String(err?.message || "").includes("ERR_FEATURE_REMOVED")
+      ) {
+        try {
+          process.stderr.write(
+            "This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).\n",
+          );
+        } catch {}
+      }
       const line = `${JSON.stringify({ error: { message, ...(facts || {}) } })}\n`;
       try {
         protocolStdout.writeProtocolSync(line);
@@ -212,9 +244,11 @@ const run = async () => {
         const ch = src.charCodeAt(i);
         if (inString) {
           if (ch === 92) {
+            // Escape sequence
             if (i + 1 < n && src.charCodeAt(i + 1) === 117) {
               const code = parseHex4(src, i + 2);
               if (code >= 0xd800 && code <= 0xdbff) {
+                // High surrogate must be paired with \uDC00..\uDFFF
                 if (
                   i + 7 < n &&
                   src.charCodeAt(i + 6) === 92 &&
@@ -297,29 +331,6 @@ const run = async () => {
       return null;
     };
 
-    const formatAjvValidationErrors = (errors) => {
-      let out = "Validation Errors:";
-      for (const err of errors || []) {
-        out += `\n- instancePath: ${err.instancePath || ""}\n  schemaPath: ${err.schemaPath || ""}\n  keyword: ${err.keyword || ""}`;
-        const entries =
-          err.params && typeof err.params === "object"
-            ? Object.entries(err.params)
-            : [];
-        if (entries.length > 0) {
-          out += "\n  params:";
-          for (const [k, v] of entries) {
-            const rendered =
-              v !== null && typeof v === "object"
-                ? JSON.stringify(v)
-                : String(v);
-            out += `\n    ${k}: ${rendered}`;
-          }
-        }
-        out += `\n  message: ${err.message || "invalid"}`;
-      }
-      return out;
-    };
-
     let rawBytes;
     try {
       const chunks = [];
@@ -386,19 +397,22 @@ const run = async () => {
       return;
     }
 
-    if (typeof validateInput === "function" && !validateInput(parsed)) {
-      await failEnvelope(formatAjvValidationErrors(validateInput.errors), {
-        name: "ValidationError",
-      });
-      return;
-    }
-
     try {
       const engine = new Engine();
       const result = await engine.run(parsed);
 
       await writeAndExit(result, 0);
     } catch (err) {
+      if (
+        err?.code === "ERR_FEATURE_REMOVED" ||
+        String(err?.message || "").includes("ERR_FEATURE_REMOVED")
+      ) {
+        try {
+          process.stderr.write(
+            "This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).\n",
+          );
+        } catch {}
+      }
       const { message, facts } = redactCallError(err);
       await failEnvelope(message, facts);
     }
@@ -1013,7 +1027,6 @@ const run = async () => {
 
     // The one tool of the project: its main (or cli) flow, with the input: of the project file,
     // and what cli.mcp.tool says of it (title, annotations, output).
-
     const mcpToolName = "completer-order";
     const mcpToolStructured = false;
     const mcpToolConfig = {
@@ -1625,5 +1638,13 @@ const run = async () => {
 
 run().catch((error) => {
   console.error(error.message);
+  if (
+    error?.code === "ERR_FEATURE_REMOVED" ||
+    String(error?.message || "").includes("ERR_FEATURE_REMOVED")
+  ) {
+    console.error(
+      "This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).",
+    );
+  }
   process.exit(1);
 });

@@ -1,134 +1,26 @@
 {# MCP MODE (SDK v2) - registering the tools on a server the factory made #}
-{% if atom.doc.features.mcp_tools and atom.doc.features.mcp_tools.length > 0 %}
-for (const tool of mcpTools) {
-  server.registerTool(tool.name, tool.config, async (args, ctx) => {
-    try {
-      const outcome = await runAsking(async (given) => {
-        // The engine of the flow, with what the tool gives it: its prompt: steps ask the client,
-        // a cancelled call stops it, and each step it starts is progress.
-        const Engine = class extends tool.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
-        {% if cliView.cliExtend %}
-        // The flow the program runs goes through cli/index.js of the project, as its own runs do.
-        return tool.extended ? await runExtended(args || {}, { Engine }) : await new Engine().run(args || {});
-        {% else %}
-        return await new Engine().run(args || {});
-        {% endif %}
-      }, ctx);
-      if (outcome.asking) return outcome.asking;
-      {% if atom.doc.features.mcp_subscriptions %}
-      // The call succeeded: those who subscribe to what it changes are told, before its answer.
-      // A telling that fails does not make the call fail: what the call did is done.
-      if (tool.changes.length) {
-        try { await announceChanges(tool.changes, args || {}); }
-        catch (error) { console.error(`The changes of ${tool.name} could not be told: ${error?.message ?? error}`); }
-      }
-      {% endif %}
-      return answerOf(outcome.value, tool.structured, tool.name);
-    } catch (error) {
-      return failureOf(error);
-    }
-  });
-}
+{% if mcpView.hasFlowTools %}
+{% include "./register/flow-tools.njk" %}
 {% else %}
-server.registerTool(mcpToolName, mcpToolConfig, async (args, ctx) => {
-  try {
-    const outcome = await runAsking(async (given) => {
-      const AskingEngine = class extends Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
-      {% if cliView.cliExtend %}
-      return await runExtended(args, { Engine: AskingEngine });
-      {% else %}
-      return await new AskingEngine().run(args);
-      {% endif %}
-    }, ctx);
-    if (outcome.asking) return outcome.asking;
-    return answerOf(outcome.value, mcpToolStructured, mcpToolName);
-  } catch (error) {
-    return failureOf(error);
-  }
-});
+{% include "./register/project-tool.njk" %}
 {% endif %}
 
-{% if atom.doc.features.mcp_resources and atom.doc.features.mcp_resources.length > 0 %}
-// The resources: reading one runs its flow, with the variables of its URI as the params, and
-// what the flow returns is the content. Its prompt: steps ask the client, as those of a tool.
-for (const resource of mcpResources) {
-  const read = async (uri, variables, ctx) => {
-    const outcome = await runAsking(async (given) => {
-      const Engine = class extends resource.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
-      {% if cliView.cliExtend %}
-      // The flow the program runs goes through cli/index.js of the project, as its own runs do.
-      return resource.extended ? await runExtended({ ...(variables || {}) }, { Engine }) : await new Engine().run({ ...(variables || {}) });
-      {% else %}
-      return await new Engine().run({ ...(variables || {}) });
-      {% endif %}
-    }, ctx);
-    if (outcome.asking) return outcome.asking;
-    return { contents: contentsOf(uri.href, outcome.value, resource.metadata.mimeType) };
-  };
-  if (resource.template) {
-    // The variables come as they stand in the URI: they are decoded, so that the flow gets the
-    // value a list or a completion gave ("a b", not "a%20b").
-    const decoded = (variables) => Object.fromEntries(Object.entries(variables || {}).map(([key, value]) => {
-      const decode = (one) => { try { return decodeURIComponent(one); } catch { return one; } };
-      return [key, Array.isArray(value) ? value.map(decode) : decode(value)];
-    }));
-    server.registerResource(resource.name, new ResourceTemplate(resource.uri, { list: resource.List ? (ctx) => listOf(resource, ctx?.mcpReq?.signal) : undefined }), resource.metadata, (uri, variables, ctx) => read(uri, decoded(variables), ctx));
-  } else {
-    server.registerResource(resource.name, resource.uri, resource.metadata, (uri, ctx) => read(uri, {}, ctx));
-  }
-}
+{% if mcpView.hasResources %}
+{% include "./register/resources.njk" %}
 {% endif %}
 
-{% if atom.doc.features.mcp_prompts and atom.doc.features.mcp_prompts.length > 0 %}
-// The prompts: getting one runs its flow, with the arguments as the params, and what the flow
-// returns is the messages. Its prompt: steps ask the client, as those of a tool.
-for (const prompt of mcpPrompts) {
-  const get = async (args, ctx) => {
-    const outcome = await runAsking(async (given) => {
-      const Engine = class extends prompt.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
-      {% if cliView.cliExtend %}
-      return prompt.extended ? await runExtended({ ...(args || {}) }, { Engine }) : await new Engine().run({ ...(args || {}) });
-      {% else %}
-      return await new Engine().run({ ...(args || {}) });
-      {% endif %}
-    }, ctx);
-    if (outcome.asking) return outcome.asking;
-    return promptOf(outcome.value);
-  };
-  if (prompt.config.argsSchema) server.registerPrompt(prompt.name, prompt.config, (args, ctx) => get(argumentsOf(args, prompt.kinds), ctx));
-  else server.registerPrompt(prompt.name, prompt.config, (ctx) => get({}, ctx));
-}
+{% if mcpView.hasPrompts %}
+{% include "./register/prompts.njk" %}
 {% endif %}
 
-{% if atom.doc.features.mcp_project_resources and atom.doc.features.mcp_project_resources.length > 0 %}
-// The resources of the project itself: what it is, what it takes, its flows and their diagram.
-for (const resource of projectResources) {
-  server.registerResource(resource.name, resource.uri, resource.metadata, async (uri) => ({
-    contents: [{ uri: uri.href, mimeType: resource.metadata.mimeType, text: resource.input ? JSON.stringify(inputSchema ?? {}, null, 2) : resource.text }]
-  }));
-}
+{% if mcpView.hasProjectResources %}
+{% include "./register/project-resources.njk" %}
 {% endif %}
 
-{% if atom.doc.features.mcp_completions and (atom.doc.features.mcp_completions.prompts.length > 0 or atom.doc.features.mcp_completions.resources.length > 0) %}
-// completion/complete, answered here for prompts and resource templates alike: the SDK reads
-// completion only from zod schemas, and the schemas of the prompts are JSON schemas.
-server.server.registerCapabilities({ completions: {} });
-server.server.setRequestHandler('completion/complete', async (request, ctx) => {
-  const { ref, argument, context } = request.params || {};
-  // A prompt or a resource the server does not have is an invalid reference, as MCP says.
-  if (ref?.type === 'ref/prompt' && !completablePrompts.has(ref.name)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Prompt ${ref.name} not found`);
-  if (ref?.type === 'ref/resource' && !completableResources.has(ref.uri)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Resource template ${ref.uri} not found`);
-  const table = ref?.type === 'ref/prompt' ? mcpCompletions.prompts[ref.name] : mcpCompletions.resources[ref?.uri];
-  const spec = table?.[argument?.name];
-  if (!spec) return { completion: { values: [], total: 0, hasMore: false } };
-  return completionOf(spec, argument.value, context?.arguments, ctx?.mcpReq?.signal);
-});
+{% if mcpView.hasCompletions %}
+{% include "./register/completions.njk" %}
 {% endif %}
 
-{% if atom.doc.features.mcp_subscriptions %}
-// 2025: a client subscribes to a resource and unsubscribes; the URIs are kept for its connection
-// (stdio) or its session (HTTP). The 2026 revision listens instead (subscriptions/listen), which
-// the SDK's entries answer.
-server.server.setRequestHandler('resources/subscribe', async (request, ctx) => { subscribedBy(ctx?.sessionId)?.add(request.params.uri); return {}; });
-server.server.setRequestHandler('resources/unsubscribe', async (request, ctx) => { subscribedBy(ctx?.sessionId)?.delete(request.params.uri); return {}; });
+{% if mcpView.subscriptions %}
+{% include "./register/subscriptions.njk" %}
 {% endif %}

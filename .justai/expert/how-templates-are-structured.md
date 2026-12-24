@@ -8,18 +8,23 @@ tags:
   - partials
 
 summary: |
-  The eleven rules for writing and restructuring Nunjucks templates in `fnetai/cli`: one job per
-  partial, shared `core/` and `modes/<mode>/` paths across Bun and Rust, `PartialLoader` +
-  path-compiled rendering through `src/builder/common/render-template.js`, builder-computed
-  flags instead of repeated template logic, no cross-file `set`, tag-free static partials, no
-  target-language code built from JS strings, byte-identical one-area-per-commit restructures
-  proven by the compare scripts, `.justai` path sync, and context-matched escaping so flow and
-  user data never reach generated code raw.
+  How Nunjucks templates are structured, rendered, validated, and proved in `fnetai/cli`:
+  eleven authoring rules, the 11 pure view modules and single capability table
+  (`capabilities.json`), `[flowDir, nodeDir]` overlay lookup and the 8 permanent Bun overlays,
+  the single rendering door (`render-template.js`) and 4-step template lookup
+  (`resolve-template-path.js` + `isCliTemplatePath`), `strictUndefined` + `sealStrictViews`
+  Proxy caveats, and zero-diff proof via `scripts/verify-templates-baseline.mjs` and
+  `bun run preflight`.
 
 queries:
   # Questions
   - "How are templates structured in fnetai/cli?"
   - "What are the rules for writing Nunjucks templates in Flownet CLI?"
+  - "I add a feature flag that a template must react to, where do I compute it?"
+  - "How does a flow template reuse a node template?"
+  - "My template stops with 'attempted to output null or undefined value', what do I do?"
+  - "How do I prove that a template change alters nothing?"
+  - "Where does the CLI look for a template?"
   - "Where do CLI and flow block partials live under template/?"
   - "How should a template partial be included in Flownet CLI?"
   - "How do I render a template with relative includes in fnetai/cli?"
@@ -35,7 +40,15 @@ queries:
   - "PartialLoader"
   - "createPartialEnv"
   - "renderPartialFile"
+  - "renderFromOverlay"
+  - "strictUndefined"
+  - "sealStrictViews"
+  - "isCliTemplatePath"
+  - "resolveTemplatePath"
+  - "capabilities.json"
+  - "template views"
   - "template-includes-guard"
+  - "verify-templates-baseline.mjs"
   - "flownet-template-architect"
   - "core/ and modes/<mode>/ layout"
   - "flows/blocks/ templates"
@@ -52,6 +65,8 @@ queries:
   - "Move repeated Nunjucks conditions into the builder"
 
   # Symptoms
+  - "attempted to output null or undefined value"
+  - "Unknown key on *View in template"
   - "Relative include resolves against the wrong directory"
   - "Included partial adds an unexpected blank line"
   - "Template include error inside an if branch was swallowed"
@@ -91,18 +106,91 @@ owns one job and the builder computes decisions before rendering.
 - **Bun CLI (`template/fnode/bun/src/cli/`):** `core/*` and `modes/<mode>/*` include tree (the reference layout that Rust mirrors). Shared/Bun monoliths under `template/common/` and `template/fnet/bun/` follow the same rules as they are split.
 - **A published file carried as it is:** `template/common/end-tree.js` is the built file of `@fnet/end-tree`, copied into a flow that has a `pipeline:` or `call: bin:` step. It is not a template and is never edited here: change the node, publish it, then set its exact version in `package.json` and copy the file (`test/end-tree-vendored.test.js` compares the two). Its Rust counterpart is `template/fnet/rust/src/call_bin/process/**`, written by hand part for part (`machine`, `tree`, `end-tree`, `program`; `speaking` is part of the node's `program`): a change of the rules goes into both. How a step uses it is `call_bin/process/step-program.rs.njk` in Rust and `call-bin/step-process.js.njk` for Bun.
 
+## Views and the capability table
+
+Every derived feature flag or default that a template reacts to is computed in one of the 11 pure,
+non-mutating view modules under `src/builder/common/views/`:
+
+- `project`, `cli`, `mcp`, `build`, `package`, `app`, `input-args`, `host`, `play`, `flow`, `docker`
+
+Each view returns a fixed key set with zero `undefined` values and never mutates `atom`. Templates
+never read `atom.doc.features` directly (zero `.features` reads remain under `template/`).
+Runtime capability decisions live in the single table `src/builder/common/capabilities.json`,
+which is read by both builders and `matrix/runtime-features.yml` (`generate-doc.mjs --check`).
+`test/template-views.test.js` enforces 1-to-1 ID sync with `matrix/runtime-features.yml`, the
+bidirectional view-key contract (every view key is read and every referenced view key exists), and
+a 23-tree Nunjucks AST free-name guard.
+
+## Overlay folders and the 8 permanent overlays
+
+A flow project reuses node templates through ordered overlay lookup: `context.templateDirs` is
+`[flowDir, nodeDir]`, and `PartialLoader` searches those directories in order for both root
+templates and relative `./` / `../` includes.
+
+- **8 permanent Bun overlays** (files present in both `template/fnet/bun/` and `template/fnode/bun/`):
+  `src/app/index.js.njk`, `src/cli/v2/core/imports.njk`, `src/cli/v2/core/invoke.njk`,
+  `src/cli/v2/modes/mcp/tool-handlers.njk`, `src/cli/v2/modes/mcp/v2/imports.njk`,
+  `src/cli/v2/modes/mcp/v2/register.njk`, `src/cli/v2/modes/mcp/v2/tools.njk`, and
+  `src/default/engine.js.njk`.
+- **0 Rust overlays** between `template/fnet/rust/` and `template/fnode/rust/`.
+- **Guard 6 (`test/template-includes-guard.test.js`):** `fnode` templates may not include
+  `fnet`-only partials unless allowlisted with their guard flag.
+
+## The one rendering door and where the CLI looks for templates
+
+- **Single rendering door (`src/builder/common/render-template.js`):** all runtime templates go
+  through `createPartialEnv`, `renderTemplate`, `renderPartialFile`, `renderFromOverlay`,
+  `renderTemplateFiles`, or `renderTemplatesDir` (replacing `@fnet/render-templates-dir`).
+- **4-step template lookup (`src/utils/resolve-template-path.js`):**
+  1. Current working directory (`process.cwd()`) — local overrides and development.
+  2. Package directory via `__dirname` (`../../template`, JS/Bun install).
+  3. Package directory via `execDir` (`../template`, compiled binary in npm/bun).
+  4. Homebrew share directory (`../share/fnet/template`, compiled binary in Homebrew).
+- **`isCliTemplatePath(resolvedPath)`:** checks realpath containment against roots 2–4 so builders
+  can distinguish CLI-owned templates from a project's own overrides. Shared files such as
+  `template/deploy/to-docker/.gitignore.njk` and `template/common/readme.md.njk` are resolved as
+  exact files (taking `path.dirname(...)`) so a project's matching directory cannot shadow them.
+
+## Strict mode (`strictUndefined` and `sealStrictViews`)
+
+`strictUndefined` defaults to `true` for all CLI templates:
+
+- **`undefined` stops rendering** on bare `{{ x }}` outputs as well as `dump`, `safe`, the `js*`
+  filters, and `rustComment`.
+- **YAML `null` is normalized to `''` where the value enters** (in the builder or deployer, using
+  non-mutating copies — never inside the `.njk` template): Docker `env`/`args`/`scripts.{start,end}`,
+  empty `dependencies[].version`, and Rust `readme.md` with no `title`/`name`.
+- **Lenient opt-outs:** a user's own Docker template variant (`!isCliTemplatePath(templateDir)`),
+  a user's own `.gitignore.njk` override, and `additional_template_dir` stay lenient
+  (`strictUndefined: false`).
+
+When `strictUndefined` is enabled, `renderTemplate` passes context through `sealStrictViews`,
+which wraps every top-level context key ending in `View` (and its nested plain objects) in a
+closed `Proxy` that throws `Unknown key "<prop>" on <viewPath> in template <name>` on unknown
+property reads. Arrays are left unwrapped.
+
+Four caveats to keep in mind when editing templates that read `*View` objects:
+
+1. `{% for k in view.obj %}` with 1 loop variable over a plain object — use 2 variables (`{% for k, v in view.obj %}`) for plain objects.
+2. `view.obj.length` on a plain object throws `Unknown key "length"` unless `length` is an own key.
+3. Identity comparisons (`view.x == sameObject` / `===`) against an unwrapped reference to the same object evaluate to `false` because `view.x` is wrapped in a `Proxy`.
+4. `view.missing | default(...)` throws `Unknown key "missing"` before Nunjucks's `default` filter runs.
+
 ## Proof and review for template PRs
 
 Every template restructure PR runs:
 
 1. **Architect review:** `flownet-template-architect` review before and after any PR that adds or restructures templates (and whenever a template grows past a few hundred lines).
-2. **Include, git hygiene & tag-free guard:** `test/template-includes-guard.test.js` (included in `bun run test:fast`) walks every relative `{% include %}` under `template/**` and asserts the target exists, is git-tracked and is not git-ignored, and verifies that registered tag-free static partials contain no Nunjucks tag openers (`{{`, `{%`, `{#`) after their header comment (and that newly added tag-free partials are registered).
+2. **Include, git hygiene & tag-free guard:** `test/template-includes-guard.test.js` (included in `bun run test:fast`) walks every relative `{% include %}` under `template/**` and asserts the target exists, is git-tracked and is not git-ignored, verifies that registered tag-free static partials contain no Nunjucks tag openers (`{{`, `{%`, `{#`) after their header comment (and that newly added tag-free partials are registered), and enforces Guards 5 (npm tarball parity) and 6 (`fnode -> fnet` includes).
 3. **Strict 0-byte compare scripts:**
    - `.github/scripts/compare-generated-rust.sh --strict` (all 16 `fnode-reference` Rust tags)
    - `.github/scripts/compare-generated-rust-flows.sh --strict` (all `fnet-reference` Rust flows + BPMN)
    - `.github/scripts/compare-rust-flow-ir.mjs --strict` (Rust flow IR codegen corpus)
    - `.github/scripts/compare-generated.sh` and `.github/scripts/compare-generated-packages.sh` (Bun flows and node packages)
-4. **Combinatorial render sweep + negative control:** render the split template across every feature/branch combination against the base commit and verify a deliberate 1-byte mutation fails the harness.
+4. **Front-door baseline & coverage harness (`scripts/verify-templates-baseline.mjs`):**
+   - Standalone: `bun scripts/verify-templates-baseline.mjs --base <ref>` (or `--base-dir <dir>` for a pre-staged checkout), `--code-only` (compares transpiled JS, non-JS files, exitCode, stdout, and stderr), `--coverage` (enforces `COVERAGE_OK` against `scripts/templates-coverage-exceptions.json`), and `--write-diff <file>`. Differences are printed **grouped** by `kind + relative path + size delta` (fixture count and one example fixture, most frequent first, never truncated), and the full ungrouped list is written to a file.
+   - Integrated in `bun run preflight`: runs `bun scripts/verify-templates-baseline.mjs --base-dir <baseDir> --code-only --skip-real` during the `compares` suite against the merge-base with `main`.
+5. **Combinatorial render sweep + negative control:** render the split template across every feature/branch combination against the base commit and verify a deliberate 1-byte mutation fails the harness.
 
 ## Related
 

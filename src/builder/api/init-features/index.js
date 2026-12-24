@@ -7,44 +7,9 @@ import cssFeatures from './css.js';
 import hostFeatures from './host.js';
 import { initSecrets } from '../../common/secrets.js';
 import { normalizeCliServes } from '../../common/cli-serves.js';
+import { evaluateFeatureCapabilities } from '../../common/capabilities.js';
 import sourcemapFeatures from './sourcemap.js';
 import appIconFeatures from './app-icon.js';
-
-const REMOVED_NODE_FEATURES = [
-  'analyzer',
-  'babel',
-  'babel_options',
-  'browsersync',
-  'browsersync_options',
-  'electron',
-  'gzip',
-  'iife',
-  'image',
-  'ios',
-  'macos',
-  'nextjs',
-  'nunjucks',
-  'polyfill',
-  'replace',
-  'replace_options',
-  'rollup',
-  'rollup_output',
-  'string',
-  'terser',
-  'visualizer',
-  'wasm',
-  'webos',
-  'workbox',
-];
-
-function isDisablingOnlyFeatureValue(value) {
-  if (value === false || value === undefined || value === null) return true;
-  if (Array.isArray(value)) return false;
-  if (typeof value === 'object') {
-    return Object.values(value).every(isDisablingOnlyFeatureValue);
-  }
-  return false;
-}
 
 function findEntryFile({ dir, name = 'index' }) {
   let entryFile = path.resolve(dir, `./${name}.tsx`);
@@ -70,18 +35,19 @@ export default async function initFeatures(apiContext) {
   atom.doc.features = atom.doc.features || {};
   const features = atom.doc.features;
 
-  const ignoredNodeFeatures = REMOVED_NODE_FEATURES.filter(
-    (key) => Object.hasOwn(features, key) && !isDisablingOnlyFeatureValue(features[key])
-  );
-  if (ignoredNodeFeatures.length > 0) {
-    console.warn(
-      `Ignored Node/Rollup-only feature(s): ${ignoredNodeFeatures.join(', ')} — removed with the Node.js runtime (fnetai/cli#470).`
-    );
-  }
+  evaluateFeatureCapabilities({
+    runtime: 'bun',
+    kind: context.kind,
+    features,
+    warn: console.warn,
+  });
 
   // project format
   features.project = features.project || {};
   features.project.format = features.project.format || features.project_format || "esm";
+  if (!['esm', 'cjs'].includes(features.project.format)) {
+    throw new Error(`Invalid features.project.format '${features.project.format}'. Supported formats: esm, cjs.`);
+  }
   features.project_format = features.project.format;
   // An ES module project under bun is built as an ES module only. features.cjs: true asks for a
   // CommonJS library too, from the same source (dist/default/cjs/index.cjs, the require entry of
@@ -204,6 +170,13 @@ export default async function initFeatures(apiContext) {
   }
 
   features.cli.enabled = features.cli.enabled === true && (atom.doc.features.form_enabled === false || features.cli.extend === true || features.cli.enabled === true);
+  if (features.cli.fargs === true) {
+    features.cli.fargs = { enabled: true };
+  } else if (features.cli.fargs === false) {
+    features.cli.fargs = { enabled: false };
+  } else if (features.cli.fargs && typeof features.cli.fargs === 'object') {
+    features.cli.fargs = { enabled: true, ...features.cli.fargs };
+  }
   // Under the bun runtime the program is always an ES module (bun builds it so).
   features.cli.format = 'esm';
   features.cli.folder = features.cli.folder || "esm";
@@ -279,6 +252,7 @@ export default async function initFeatures(apiContext) {
   features.preact_enabled = features.preact === true || (features.preact && features.preact?.enabled !== false);
   features.dependency_auto_enabled = features.dependency_auto !== false && features.dependency_auto?.enabled !== false;
   features.npm_install_flags = features.npm_install_flags || '';
+  apiContext.explicitReactVersion = features.react_version ?? features.react?.version ?? null;
   features.react_version = features.react_version || features.react?.version || 18;
 
   // BPMN features. The key is a map; bpmn: true and bpmn: false are its short forms

@@ -117,7 +117,7 @@ export async function callBin({
   const spawnOpts = {
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
-    windowsHide: true,
+    windowsHide: !hasWindowsConsole(),
     env: stepEnv(mergedEnv, mark),
     ...(cwd !== undefined ? { cwd } : {}),
   };

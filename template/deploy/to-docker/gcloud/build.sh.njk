@@ -36,4 +36,4 @@ BUILD_ARGS="$BUILD_ARGS --build-arg {{ key }}='{{ value }}'"
 
 # Google Cloud Build command to build the Docker image
 # Build and push the image to GCR
-gcloud builds submit --tag ${IMAGE_NAME}:${IMAGE_TAG} --project {{ config.gcloud.project_id }} {{ BUILD_ARGS }}
+gcloud builds submit --tag ${IMAGE_NAME}:${IMAGE_TAG} --project {{ config.gcloud.project_id }}

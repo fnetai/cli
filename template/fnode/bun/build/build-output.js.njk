@@ -5,7 +5,7 @@ async function buildOutput(name, config) {
   const outdir = config.outdir || join(__dirname, `dist/${name}`);
   await ensureDir(outdir);
 
-  {% if atom.doc.features.app.enabled !== false %}
+  {% if buildView.appEnabled !== false %}
   // Copy HTML file if it exists and this is an app build
   if (name === 'app') {
     try {
@@ -13,9 +13,9 @@ async function buildOutput(name, config) {
       if (fs.existsSync(htmlPath)) {
         const htmlContent = await Bun.file(htmlPath).text();
         await writeFile(join(outdir, 'index.html'), htmlContent);
-        {%- if atom.doc.features.app_icon.from %}
+        {%- if buildView.appIconFrom %}
         // app.icon: the file the page names as its icon goes beside it, under its own name.
-        fs.copyFileSync({{ atom.doc.features.app_icon.from | dump | safe }}, join(outdir, {{ atom.doc.features.app_icon.name | dump | safe }}));
+        fs.copyFileSync({{ buildView.appIconFrom | dump | safe }}, join(outdir, {{ buildView.appIconName | dump | safe }}));
         {%- endif %}
       }
     } catch (err) {
@@ -30,7 +30,11 @@ async function buildOutput(name, config) {
     entrypoints: config.entrypoints || [`./src/${name}/index.js`],
     outdir: outdir,
     format: config.format || 'esm',
-    target: config.target || "browser",
+    {% if buildView.isFlow %}{% if buildView.target === 'bun' %}
+      target: "bun",
+    {% else %}
+      target: config.target || "browser",
+    {% endif %}{% else %}target: config.target || "browser",{% endif %}
     minify: config.minify !== undefined ? config.minify : false,
     {#- Each output below names its source map word: features.sourcemap_bun, worked out once
         in init-features/sourcemap.js (external when the project says nothing, none, linked or
@@ -60,7 +64,7 @@ async function buildOutput(name, config) {
   // in it, and JSX is written for the production runtime of React.
   buildConfig.define['process.env.NODE_ENV'] = JSON.stringify(process.argv.includes('--dev') ? 'development' : 'production');
 
-  {% if atom.doc.features.css_enabled === true %}
+  {% if buildView.cssEnabled === true %}
   buildConfig.plugins = [...buildConfig.plugins, STYLE_SHEETS_INTO_THE_CODE];
   {% endif %}
 

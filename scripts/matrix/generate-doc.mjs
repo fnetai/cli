@@ -9,6 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { applyCapabilitiesToMatrix } from '../../src/builder/common/capabilities.js';
 
 const CLI_ROOT = path.resolve(import.meta.dir, '..', '..');
 const MATRIX_PATH = path.join(CLI_ROOT, 'matrix', 'runtime-features.yml');
@@ -173,7 +174,8 @@ export function renderMatrixDoc(matrix) {
 
 function main() {
   const check = process.argv.includes('--check');
-  const matrix = Bun.YAML.parse(fs.readFileSync(MATRIX_PATH, 'utf8'));
+  const rawMatrix = Bun.YAML.parse(fs.readFileSync(MATRIX_PATH, 'utf8'));
+  const matrix = applyCapabilitiesToMatrix(rawMatrix);
   const rendered = renderMatrixDoc(matrix);
 
   if (check) {

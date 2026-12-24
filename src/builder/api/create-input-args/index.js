@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import nunjucks from "nunjucks";
 import Ajv from 'ajv/dist/2020.js';
 import { _ } from 'ajv/dist/compile/codegen/index.js';
 import standaloneCode from 'ajv/dist/standalone/index.js';
 import addFormats from 'ajv-formats';
-import { renderTemplate } from '../../common/render-template.js';
+import { renderFromOverlay } from '../../common/render-template.js';
+import { buildInputArgsView } from '../../common/views/input-args.js';
 
 function extractFlowParamsInfo(params) {
   const names = [];
@@ -45,9 +45,9 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
     };
   };
 
-  if (atom.doc.features.cli.fargs && atom.doc.features.cli.fargs?.enabled !== false) {
+  if (atom.doc.features.cli.fargs && atom.doc.features.cli.fargs !== false && atom.doc.features.cli.fargs?.enabled !== false) {
 
-    const fargsOptions = atom.doc.features.cli.fargs;
+    const fargsOptions = typeof atom.doc.features.cli.fargs === 'object' ? atom.doc.features.cli.fargs : {};
 
     const fargs = { type: "string", description: "Config name to load args", hidden: false };
     const ftag = { type: "array", description: "Tags to filter the config", hidden: false };
@@ -73,17 +73,17 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
   const templateContext = {
     imports,
     atom: atom,
+    inputArgsView: buildInputArgsView(atom, { kind: context.kind, runtime: 'bun' }),
     enableJsonFlag,
     flowNonBooleanParams: flowParamsInfo.nonBooleanNames,
   };
 
-  const templateDir = context.templateDir;
-  const template = nunjucks.compile(
-    fs.readFileSync(path.resolve(templateDir, `src/default/input.args.js.njk`), "utf8"),
-    njEnv
-  );
-
-  const templateRender = await renderTemplate(template, templateContext, "src/default/input.args.js.njk");
+  const templateRender = await renderFromOverlay({
+    dirs: context.templateDirs,
+    file: `src/default/input.args.js.njk`,
+    context: templateContext,
+    name: "src/default/input.args.js.njk",
+  });
 
   const projectDir = context.projectDir;
   const filePath = path.resolve(projectDir, `src/default/input.args.js`);

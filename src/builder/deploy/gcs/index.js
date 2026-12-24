@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import semver from 'semver';
-import fnetShellJs from '@fnet/shelljs';
+import { runProcess } from '../../../utils/run-process.js';
 import fnetConfig from '@fnet/config';
 
 export default async function deployToGcs({ setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget }) {
@@ -29,26 +29,26 @@ export default async function deployToGcs({ setProgress, context, deploymentProj
     tags: context.tags
   });
   
-  let command = `fnet-files-to-gcs`;
-  command += ` --projectId='${gcsConfig.env.GCS_PROJECT_ID}'`;
-  command += ` --bucketName='${gcsConfig.env.GCS_BUCKET_NAME}'`;
-  command += ` --keyFilename='${path.resolve(path.dirname(pmFile), gcsConfig.env.GCS_UPLOADER_KEY_FILE)}'`;
-  command += ` --dir='${projectDir}'`;
-  command += ` --pattern='dist/**/**'`;
-  command += ` --pattern='bin/**/**'`;
-  command += ` --pattern='test/**/**'`;
-  command += ` --pattern='*.html'`;
-  command += ` --destDir='${packageJSON.name}/${packageJSON.version}'`;
-  command += ` --metadata.cacheControl='public, max-age=31536000, immutable'`;
-  // command += ` --verbose`;
+  const args = [
+    `--projectId=${gcsConfig.env.GCS_PROJECT_ID}`,
+    `--bucketName=${gcsConfig.env.GCS_BUCKET_NAME}`,
+    `--keyFilename=${path.resolve(path.dirname(pmFile), gcsConfig.env.GCS_UPLOADER_KEY_FILE)}`,
+    `--dir=${projectDir}`,
+    '--pattern=dist/**/**',
+    '--pattern=bin/**/**',
+    '--pattern=test/**/**',
+    '--pattern=*.html',
+    `--destDir=${packageJSON.name}/${packageJSON.version}`,
+    '--metadata.cacheControl=public, max-age=31536000, immutable',
+  ];
 
-  console.log(command);
+  console.log(['fnet-files-to-gcs', ...args].join(' '));
 
-  if (gcsConfig.env.DOMAIN) command += ` --domain='${gcsConfig.env.DOMAIN}'`;
+  if (gcsConfig.env.DOMAIN) args.push(`--domain=${gcsConfig.env.DOMAIN}`);
 
-  if (target.dry_run === true || target.params.dry_run === true) command += ` --dryRun`;
+  if (target.dry_run === true || target.params.dry_run === true) args.push('--dryRun');
 
-  await fnetShellJs(command);
+  await runProcess('fnet-files-to-gcs', args, { stdio: 'stream', throwOnError: true });
 
   // restore
   fs.writeFileSync(packageJSONPath, packageJSONContent);

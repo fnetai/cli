@@ -81,8 +81,8 @@ flows: g::file://./src/index.yml
     const bnBuild = runFnet(bnDir, ['build', '--mode', 'file']);
     expect(bnBuild.status).toBe(0);
 
-    const rsCli = fs.readFileSync(path.join(rsDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
-    const bnTools = fs.readFileSync(path.join(bnDir, '.workspace', 'src', 'cli', 'index.js'), 'utf8');
+    const rsCli = fs.readFileSync(path.join(rsDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
+    const bnTools = fs.readFileSync(path.join(bnDir, '.workspace', 'bun', 'src', 'cli', 'index.js'), 'utf8');
 
     // Rust cli.rs registers all 4 project resources (readme, input, flows, bpmn)
     expect(rsCli).toContain('flownet://demo-mcp-res/readme');
@@ -131,7 +131,7 @@ flows: g::file://./src/index.yml
     const res = runFnet(dir, ['build', '--mode', 'file']);
     expect(res.status).toBe(0);
     expect(res.stderr).not.toContain('which a node project does not have');
-    const rsCli = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const rsCli = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(rsCli).toContain('flownet://subset-res/flows');
     expect(rsCli).toContain('flownet://subset-res/bpmn');
     expect(rsCli).not.toContain('flownet://subset-res/readme');
@@ -169,8 +169,8 @@ flows: g::file://./src/index.yml
     const res = runFnet(dir, ['build', '--mode', 'file']);
     expect(res.status).toBe(0);
 
-    const rsCli = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
-    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    const rsCli = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
 
     // Empty MCP inputSchema (matching Bun)
     const mSchema = rsCli.match(/const MCP_TOOL_INPUT_SCHEMA_JSON: &str = ("(?:\\.|[^"\\])*");/);
@@ -232,10 +232,10 @@ order:
     const res = runFnet(dir, ['build', '--mode', 'file']);
     expect(res.status).toBe(0);
 
-    const rsCli = fs.readFileSync(path.join(dir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
-    const rsLib = fs.readFileSync(path.join(dir, '.workspace', 'src', 'lib.rs'), 'utf8');
-    const rsCore = fs.readFileSync(path.join(dir, '.workspace', 'src', 'flow_core.rs'), 'utf8');
-    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'Cargo.toml'), 'utf8');
+    const rsCli = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
+    const rsLib = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'lib.rs'), 'utf8');
+    const rsCore = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'flow_core.rs'), 'utf8');
+    const cargo = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
 
     expect(rsCli).toContain('const MCP_FLOW_TOOL_SPECS: &[McpFlowToolSpec]');
     expect(rsCli).toContain('flow_name: "menu"');
@@ -256,7 +256,7 @@ order:
       'src/index.yml': `main:\n  params:\n    - json: '{"a": 1}'\n  steps:\n    - ok:\n        return: v::json\n`,
     });
     expect(runFnet(dirWithJsonParam, ['build', '--mode', 'file']).status).toBe(0);
-    const cliWithJson = fs.readFileSync(path.join(dirWithJsonParam, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cliWithJson = fs.readFileSync(path.join(dirWithJsonParam, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cliWithJson).not.toContain('if arg == "--json"');
     expect(cliWithJson).not.toContain('arg.strip_prefix("--json=")');
     expect(cliWithJson).not.toContain('--json <json>');
@@ -267,7 +267,7 @@ order:
       'src/index.yml': `main:\n  params:\n    - name: world\n  steps:\n    - ok:\n        return: v::name\n`,
     });
     expect(runFnet(dirNormal, ['build', '--mode', 'file']).status).toBe(0);
-    const cliNormal = fs.readFileSync(path.join(dirNormal, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const cliNormal = fs.readFileSync(path.join(dirNormal, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cliNormal).toContain('if arg == "--json"');
     expect(cliNormal).toContain('let mut json_override: Option<Value> = None;');
     expect(cliNormal).toContain('--json <json>');
@@ -279,7 +279,7 @@ order:
       'src/index.yml': `main:\n  steps:\n    - ok:\n        return: 1\n`,
     });
     expect(runFnet(flowDir, ['build', '--mode', 'file']).status).toBe(0);
-    const flowCli = fs.readFileSync(path.join(flowDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
+    const flowCli = fs.readFileSync(path.join(flowDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     const callModeMatch = flowCli.match(/async fn run_call_mode\(\) \{[\s\S]*?\n\}/);
     expect(callModeMatch).toBeTruthy();
     expect(callModeMatch[0]).toContain('::core::flow_engine::drain_detached().await;');
@@ -289,8 +289,8 @@ order:
       'src/index.rs': `pub async fn default(_args: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(serde_json::json!(1)) }\n`,
     });
     expect(runFnode(nodeDir, ['build', '--mode', 'file']).status).toBe(0);
-    const nodeCli = fs.readFileSync(path.join(nodeDir, '.workspace', 'src', 'bin', 'cli.rs'), 'utf8');
-    const nodeCargo = fs.readFileSync(path.join(nodeDir, '.workspace', 'Cargo.toml'), 'utf8');
+    const nodeCli = fs.readFileSync(path.join(nodeDir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
+    const nodeCargo = fs.readFileSync(path.join(nodeDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(nodeCli).not.toContain('drain_detached');
     expect(nodeCli).toContain('(Flownet Rust node)');
     expect(nodeCargo).toContain('serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }');

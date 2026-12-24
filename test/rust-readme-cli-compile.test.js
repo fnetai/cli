@@ -84,7 +84,7 @@ describe('Rust README generation (fnetai/cli#253 Phase 1)', () => {
     const r = runFnode(dir, ['build', '--mode', 'file']);
     expect(r.status).toBe(0);
 
-    const readme = fs.readFileSync(path.join(dir, '.workspace', 'README.md'), 'utf8');
+    const readme = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'README.md'), 'utf8');
     expect(readme).toContain('# Custom Rust Title');
     expect(readme).toContain('Body text.');
     expect(readme).toContain('## How To');
@@ -104,7 +104,7 @@ describe('Rust README generation (fnetai/cli#253 Phase 1)', () => {
     const r = runFnode(dir, ['build', '--mode', 'file']);
     expect(r.status).toBe(0);
 
-    const readme = fs.readFileSync(path.join(dir, '.workspace', 'README.md'), 'utf8');
+    const readme = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'README.md'), 'utf8');
     expect(readme).toContain('# Rust Sample Tool');
     expect(readme).toContain('Sample Rust node description.');
     expect(readme).toContain('Built with Flownet (`@fnet/cli`, Rust runtime).');
@@ -119,7 +119,7 @@ describe('Rust README generation (fnetai/cli#253 Phase 1)', () => {
 
     const r = runFnode(dir, ['build', '--mode', 'file']);
     expect(r.status).toBe(0);
-    expect(fs.existsSync(path.join(dir, '.workspace', 'README.md'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.workspace', 'rust', 'README.md'))).toBe(false);
   }, 60_000);
 });
 
@@ -133,11 +133,12 @@ describe('Rust cli:compile and cli:compile:dev staging into .bin', () => {
     const r = runFnode(dir, ['build', '--mode', 'file']);
     expect(r.status).toBe(0);
 
-    const pkg = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'package.json'), 'utf8'));
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'rust', 'package.json'), 'utf8'));
     expect(typeof pkg.scripts['cli:compile']).toBe('string');
     expect(typeof pkg.scripts['cli:compile:dev']).toBe('string');
-    expect(pkg.scripts['cli:compile']).toContain('--release');
+    expect(pkg.scripts['cli:compile']).toContain("'--profile','dist'");
     expect(pkg.scripts['cli:compile']).toContain('.bin');
+    expect(pkg.scripts['cli:compile:dev']).not.toContain("'--profile','dist'");
     expect(pkg.scripts['cli:compile:dev']).not.toContain('--release');
     expect(pkg.scripts['cli:compile:dev']).toContain('.bin');
   }, 60_000);
@@ -152,7 +153,7 @@ describe('Rust cli:compile and cli:compile:dev staging into .bin', () => {
     const gen = runFnode(dir, ['build', '--mode', 'file']);
     expect(gen.status).toBe(0);
 
-    const wsDir = path.join(dir, '.workspace');
+    const wsDir = path.join(dir, '.workspace', 'rust');
     const binPath = path.join(wsDir, '.bin', `rust-sample${EXE_EXT}`);
     const metaPath = `${binPath}.fbin.json`;
     expect(fs.existsSync(binPath)).toBe(false);

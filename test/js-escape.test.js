@@ -200,7 +200,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
         }
 
         // Verify every generated JS file under .workspace/src/ parses cleanly via Bun.Transpiler
-        const srcDir = path.join(dir, '.workspace', 'src');
+        const srcDir = path.join(dir, '.workspace', 'bun', 'src');
         const jsFiles = [];
         const walk = (d) => {
           for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
@@ -222,7 +222,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
         // Link CLI_ROOT/node_modules so .workspace/src/core/object.js resolves dot-prop offline
         fs.symlinkSync(
           path.join(CLI_ROOT, 'node_modules'),
-          path.join(dir, '.workspace', 'node_modules'),
+          path.join(dir, '.workspace', 'bun', 'node_modules'),
           'junction'
         );
 
@@ -321,7 +321,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
         );
       }
 
-      const richSrcDir = path.join(richDir, '.workspace', 'src');
+      const richSrcDir = path.join(richDir, '.workspace', 'bun', 'src');
       const richJsFiles = [];
       const walkRich = (d) => {
         for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
@@ -340,7 +340,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
         expect(code).not.toMatch(/^fn evil\(/m);
       }
       // Also parse generated .workspace/build.js
-      transpiler.transformSync(fs.readFileSync(path.join(richDir, '.workspace', 'build.js'), 'utf8'));
+      transpiler.transformSync(fs.readFileSync(path.join(richDir, '.workspace', 'bun', 'build.js'), 'utf8'));
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -410,7 +410,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       if (appBuild.exitCode !== 0) {
         throw new Error(`app-pkg build failed:\n${appBuild.stderr.toString()}`);
       }
-      const pkg = JSON.parse(fs.readFileSync(path.join(appDir, '.workspace', 'package.json'), 'utf8'));
+      const pkg = JSON.parse(fs.readFileSync(path.join(appDir, '.workspace', 'bun', 'package.json'), 'utf8'));
       expect(pkg.version).toBe('2');
       expect(typeof pkg.version).toBe('string');
       expect(pkg.author).toBe(evilAuthor);
@@ -419,7 +419,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       expect(pkg.license).toBe('MIT "Custom"');
       expect(pkg.scripts.cli).toContain('bun');
 
-      const html = fs.readFileSync(path.join(appDir, '.workspace', 'src', 'app', 'index.html'), 'utf8');
+      const html = fs.readFileSync(path.join(appDir, '.workspace', 'bun', 'src', 'app', 'index.html'), 'utf8');
       const scriptMatch = html.match(/<script>\s*(const \{ createApp \} =\s*window\[[\s\S]*?)\s*<\/script>/);
       expect(scriptMatch).toBeTruthy();
       expect(scriptMatch[1]).not.toContain('</script>');
@@ -466,9 +466,9 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       if (memberBuild.exitCode !== 0) {
         throw new Error(`member-call build failed:\n${memberBuild.stderr.toString()}`);
       }
-      linkRepoNodeModules(path.join(memberDir, '.workspace'));
+      linkRepoNodeModules(path.join(memberDir, '.workspace', 'bun'));
       const { default: MemberEngine } = await import(
-        path.join(memberDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}`
+        path.join(memberDir, '.workspace', 'bun', 'src', 'default', 'index.js') + `?t=${Date.now()}`
       );
       const memberRes = await new MemberEngine().run();
       expect(memberRes).toEqual({ a: 106, b: 106, c: 'L1' });
@@ -539,7 +539,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       });
       expect(legacyBuild.exitCode).toBe(0);
     } finally {
-      unlinkRepoNodeModules(path.join(root, 'member-call', '.workspace'));
+      unlinkRepoNodeModules(path.join(root, 'member-call', '.workspace', 'bun'));
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
@@ -621,8 +621,8 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       const cb = Bun.spawnSync(['bun', FNET_CLI, 'build', '--mode', 'file'], { cwd: cleanDir, stdout: 'pipe', stderr: 'pipe' });
       expect(cb.exitCode).toBe(0);
       expect(cb.stderr.toString() + cb.stdout.toString()).not.toContain('for a literal backslash');
-      linkRepoNodeModules(path.join(cleanDir, '.workspace'));
-      const { default: Engine } = await import(path.join(cleanDir, '.workspace', 'src', 'default', 'index.js') + `?t=${Date.now()}`);
+      linkRepoNodeModules(path.join(cleanDir, '.workspace', 'bun'));
+      const { default: Engine } = await import(path.join(cleanDir, '.workspace', 'bun', 'src', 'default', 'index.js') + `?t=${Date.now()}`);
       const res = await new Engine().run({ 'x.y': 10, 'u\\v': 20 });
       expect(res).toEqual({
         xy: 10,
@@ -634,7 +634,7 @@ describe('src/builder/common/js-escape.js (#377)', () => {
         o5: { 'a[0]': 5 },
       });
     } finally {
-      unlinkRepoNodeModules(path.join(root, 'clean-escaped', '.workspace'));
+      unlinkRepoNodeModules(path.join(root, 'clean-escaped', '.workspace', 'bun'));
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 30_000);
@@ -751,4 +751,142 @@ describe('src/builder/common/js-escape.js (#377)', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
+
+  test('docker deployer keeps additional_template_dir lenient and refuses missing/blank gcloud.project_id without leaking values', async () => {
+    const { default: dockerDeployer } = await import('../src/builder/deploy/docker/deployer.js');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-step5-docker-'));
+    try {
+      const srcDir = path.join(root, 'src');
+      const destDir = path.join(root, 'dest');
+      const extraDir = path.join(root, 'extra');
+      fs.mkdirSync(path.join(srcDir, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(srcDir, 'package.json'), '{"name":"dock-step5"}\n');
+      fs.mkdirSync(destDir, { recursive: true });
+      fs.mkdirSync(extraDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(extraDir, 'extra.txt.njk'),
+        'a={{ missing }}|b={{ missing | dump | safe }}|c={{ missing | safe }}|d={{ missing | jsSingleString }}\n',
+        'utf8'
+      );
+
+      // 1. additional_template_dir stays lenient on undefined
+      const extraRes = await dockerDeployer({
+        atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
+        params: { name: 'dock-extra', template: 'docker', additional_template_dir: extraDir },
+        config: { scripts: {} },
+        src: srcDir,
+        dest: destDir,
+        dryRun: true,
+      });
+      expect(fs.readFileSync(path.join(extraRes.outDir, 'extra.txt'), 'utf8')).toBe("a=|b=|c=|d=''\n");
+
+      // 2. gcloud without project_id / null / blank / non-string refuses BEFORE removing package_dir or rendering, and leaks no config value
+      const sentinel = 'SECRET_PROJECT_SENTINEL_123';
+      const badCases = [
+        { cfg: { scripts: {} }, expectedText: 'requires "gcloud.project_id" in the deploy config' },
+        { cfg: { scripts: {}, gcloud: { project_id: null } }, expectedText: 'requires "gcloud.project_id" in the deploy config' },
+        { cfg: { scripts: {}, gcloud: { project_id: '   ' } }, expectedText: 'requires "gcloud.project_id" in the deploy config' },
+        { cfg: { scripts: {}, gcloud: { project_id: 12345 } }, expectedText: '"gcloud.project_id" in the deploy config must be a string' },
+        { cfg: { scripts: {}, gcloud: { project_id: { nested: sentinel } } }, expectedText: '"gcloud.project_id" in the deploy config must be a string' },
+      ];
+      for (const { cfg: badCfg, expectedText } of badCases) {
+        const badDest = path.join(root, `bad-${Math.random().toString(36).slice(2, 7)}`);
+        const keepDir = path.join(badDest, '.package', 'my-gcloud-target');
+        fs.mkdirSync(keepDir, { recursive: true });
+        fs.writeFileSync(path.join(keepDir, 'keep.txt'), 'preserve-me\n', 'utf8');
+        let caught = null;
+        try {
+          await dockerDeployer({
+            atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
+            params: { name: 'my-gcloud-target', template: 'gcloud' },
+            config: badCfg,
+            src: srcDir,
+            dest: badDest,
+            dryRun: true,
+          });
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).not.toBeNull();
+        expect(caught.message).toContain('my-gcloud-target');
+        expect(caught.message).toContain(expectedText);
+        expect(caught.message).not.toContain(sentinel);
+        expect(caught.message).not.toContain('12345');
+        expect(fs.existsSync(path.join(keepDir, 'keep.txt'))).toBe(true);
+        expect(fs.existsSync(path.join(badDest, '.out', 'my-gcloud-target', 'Dockerfile'))).toBe(false);
+        expect(fs.existsSync(path.join(badDest, '.out', 'my-gcloud-target', 'build.sh'))).toBe(false);
+      }
+
+      // 3. gcloud with valid project_id renders cleanly without {{ BUILD_ARGS }}
+      const okRes = await dockerDeployer({
+        atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
+        params: { name: 'my-gcloud-ok', template: 'gcloud' },
+        config: { scripts: {}, gcloud: { project_id: 'demo-proj' } },
+        src: srcDir,
+        dest: destDir,
+        dryRun: true,
+      });
+      const buildSh = fs.readFileSync(path.join(okRes.outDir, 'build.sh'), 'utf8');
+      expect(buildSh).toContain('gcloud config set project "demo-proj"');
+      expect(buildSh).toContain('IMAGE_NAME="gcr.io/demo-proj/my-gcloud-ok"');
+      expect(buildSh).toContain('gcloud builds submit --tag ${IMAGE_NAME}:${IMAGE_TAG} --project demo-proj');
+      expect(buildSh).not.toContain('BUILD_ARGS }}');
+
+      // 4. isCliTemplatePath distinguishes CLI package templates from user overrides
+      const { isCliTemplatePath } = await import('../src/utils/resolve-template-path.js');
+      const cliGcloudDir = path.join(CLI_ROOT, 'template', 'deploy', 'to-docker', 'gcloud');
+      const userGcloudDir = path.join(root, 'user-proj', 'template', 'deploy', 'to-docker', 'gcloud');
+      fs.mkdirSync(userGcloudDir, { recursive: true });
+      expect(isCliTemplatePath(cliGcloudDir)).toBe(true);
+      expect(isCliTemplatePath(userGcloudDir)).toBe(false);
+
+      // 5. CLI docker templates convert YAML null entries to '' without mutating input, while undefined stays strict
+      const nullCfg = {
+        env: { NPM_TOKEN: null, KEEP: '1' },
+        args: { COMMIT: null },
+        scripts: { start: [null, 'echo cs'], end: ['echo ce', null] },
+      };
+      const nullParams = {
+        name: 'my-aws-null',
+        template: 'aws',
+        env: { P_ENV: null },
+        args: { P_ARG: null },
+        scripts: { start: ['echo ps', null], end: [null, 'echo pe'] },
+      };
+      const nullRes = await dockerDeployer({
+        atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
+        params: nullParams,
+        config: nullCfg,
+        src: srcDir,
+        dest: destDir,
+        dryRun: true,
+      });
+      const awsBuildSh = fs.readFileSync(path.join(nullRes.outDir, 'build.sh'), 'utf8');
+      expect(awsBuildSh).toContain("--build-arg NPM_TOKEN=''");
+      expect(awsBuildSh).toContain("--build-arg COMMIT=''");
+      expect(awsBuildSh).toContain("--build-arg P_ENV=''");
+      expect(awsBuildSh).toContain("--build-arg P_ARG=''");
+      expect(nullCfg.env.NPM_TOKEN).toBeNull();
+      expect(nullCfg.args.COMMIT).toBeNull();
+      expect(nullCfg.scripts.start[0]).toBeNull();
+      expect(nullCfg.scripts.end[1]).toBeNull();
+      expect(nullParams.env.P_ENV).toBeNull();
+      expect(nullParams.args.P_ARG).toBeNull();
+      expect(nullParams.scripts.start[1]).toBeNull();
+      expect(nullParams.scripts.end[0]).toBeNull();
+
+      await expect(
+        dockerDeployer({
+          atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
+          params: { name: 'my-undef-fail', template: 'docker' },
+          config: { env: { UNDEF_KEY: undefined }, scripts: {} },
+          src: srcDir,
+          dest: destDir,
+          dryRun: true,
+        })
+      ).rejects.toThrow();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

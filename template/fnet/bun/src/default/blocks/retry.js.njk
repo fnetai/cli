@@ -23,7 +23,7 @@
   const retryableBlock = new {{childs[0].codeKey}}({
     parent: _this,
     engine: engine,
-    flow: flow{% if backEnabled %},
+    flow: flow{% if flowView.backEnabled %},
     up: true{% endif %}
   });
 
@@ -58,7 +58,8 @@
       }
 
       // Wait before retry
-      await new Promise(resolve => setTimeout(resolve, currentDelay));
+{% if context.transform.retry.onRetry %}      await ({{ context.transform.retry.onRetry | safe }});
+{% endif %}      await new Promise(resolve => setTimeout(resolve, currentDelay));
 
       // Calculate next delay based on backoff strategy
       if (backoff === 'exponential') {
@@ -75,7 +76,7 @@
     }
   }
 
-{% if backEnabled %}
+{% if flowView.backEnabled %}
   {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
   if(retryableBlock.constructor.ClosesWayBack===true && !childResult?.back) flow.closeWayBack();
   {% endif %}

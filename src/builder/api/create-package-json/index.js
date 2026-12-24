@@ -1,9 +1,9 @@
-import nunjucks from "nunjucks";
 import fs from 'node:fs';
 import path from 'node:path';
 import fnetParseImports from '@fnet/parse-imports-js';
 import pickNpmVersions from '../common/pick-npm-versions.js';
-import { renderTemplate } from '../../common/render-template.js';
+import { renderFromOverlay } from '../../common/render-template.js';
+import { buildPackageView } from '../../common/views/package.js';
 
 export default async function createPackageJson({ atom, context, packageDependencies, packageDevDependencies, setProgress }) {
 
@@ -71,7 +71,9 @@ export default async function createPackageJson({ atom, context, packageDependen
       const npmVersions = await pickNpmVersions({
         name: parsedImport.package,
         projectDir: context.projectDir,
-        setProgress
+        setProgress,
+        update: context.update === true,
+        updatedKeys: context.updatedNpmCacheKeys
       });
 
       const targetDependencies = checkFile.dev === true ? packageDevDependencies : packageDependencies;
@@ -89,7 +91,9 @@ export default async function createPackageJson({ atom, context, packageDependen
     const npmVersions = await pickNpmVersions({
       name: dep.package,
       projectDir: context.projectDir,
-      setProgress
+      setProgress,
+      update: context.update === true,
+      updatedKeys: context.updatedNpmCacheKeys
     });
     dep.version = npmVersions.minorRange;
   }
@@ -99,7 +103,9 @@ export default async function createPackageJson({ atom, context, packageDependen
     const npmVersions = await pickNpmVersions({
       name: dep.package,
       projectDir: context.projectDir,
-      setProgress
+      setProgress,
+      update: context.update === true,
+      updatedKeys: context.updatedNpmCacheKeys
     });
     dep.version = npmVersions.minorRange;
   }
@@ -114,7 +120,7 @@ export default async function createPackageJson({ atom, context, packageDependen
   // The lists the rest of the build reads (packageDependencies: a deploy stores it, a flow
   // that uses this node as a lib takes React from it) are left as they are; only what is
   // written into package.json is sorted.
-  const isFlow = atom.type === 'workflow';
+  const isFlow = context.kind === 'flow';
   const saysOf = (name) => packageDependencies.filter(w => w.package === name).map(w => w.peer).find(peer => peer !== undefined);
   const isPeer = (dep) => {
     const name = dep.package === 'react-dom' ? 'react' : dep.package;
@@ -134,20 +140,23 @@ export default async function createPackageJson({ atom, context, packageDependen
     if (!devDependenciesWritten.find(w => w.package === dep.package)) devDependenciesWritten.push({ ...dep });
   }
 
+  const normalizeDepNullVersion = (deps) =>
+    deps.map((dep) => (dep && dep.version === null ? { ...dep, version: '' } : dep));
+
   const templateContext = {
     atom: atom,
-    packageDependencies: dependenciesWritten,
-    packageDevDependencies: devDependenciesWritten,
-    packagePeerDependencies: packagePeerDependencies
+    packageView: buildPackageView(atom, { kind: context.kind, runtime: 'bun' }),
+    packageDependencies: normalizeDepNullVersion(dependenciesWritten),
+    packageDevDependencies: normalizeDepNullVersion(devDependenciesWritten),
+    packagePeerDependencies: normalizeDepNullVersion(packagePeerDependencies)
   }
 
-  const templateDir = context.templateDir;
-  const template = nunjucks.compile(
-    fs.readFileSync(path.resolve(templateDir, `package.json.njk`), "utf8"),
-    nunjucks.configure(templateDir)
-  );
-
-  const templateRender = await renderTemplate(template, templateContext, "package.json.njk");
+  const templateRender = await renderFromOverlay({
+    dirs: context.templateDirs,
+    file: `package.json.njk`,
+    context: templateContext,
+    name: "package.json.njk",
+  });
 
   const projectDir = context.projectDir;
   const filePath = path.resolve(projectDir, `package.json`);
