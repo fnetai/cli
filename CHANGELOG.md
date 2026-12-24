@@ -2,6 +2,75 @@
 
 ## [1.73.0](https://github.com/fnetai/cli/compare/v1.72.0...v1.73.0) (2026-12-24)
 
+This release makes every program started by Flownet end cleanly when its step finishes or times out, gives each runtime its own `.workspace/<name>/` folder, and removes silent differences between Bun and Rust. Projects that already match their declared settings keep working; where something was quietly ignored before, the CLI now says so clearly or refuses to build.
+
+### Before you upgrade
+
+- **Input validation is now on by default in server and pipeline modes.** When a project declares an `input:` schema, `http`, `webhook`, `websocket`, and JSON `pipeline` modes validate incoming data and fill `default:` values on both Bun and Rust. Validation errors name only the field path and rule, never the value sent. On Rust this requires Rust `1.88+` and adds the `jsonschema` crate: for a node with `input:`, the program grows because it now validates its input, and the new `[profile.dist]` profile only softens that growth (small Rust node with `input:`, macOS arm64):
+
+  | Build | `fnode build` | `cli:compile` |
+  | --- | ---: | ---: |
+  | `1.72.0` | `0.66 MB` | `0.66 MB` |
+  | this release | `8.40 MB` | `5.75 MB` |
+  | `validate_input: false` | `0.79 MB` | `0.63 MB` |
+
+  To restore the older, smaller, unvalidated behavior, set `features.runtime.validate_input: false`. (`fnetai/cli#269`, `fnetai/cli#531`)
+- **Workspaces moved to `.workspace/<name>/`.** Bun builds live in `.workspace/bun/` and Rust builds live in `.workspace/rust/`. Existing `.workspace/.bin/` binaries and unrecognized files are kept, and `.cache/` (plus `Cargo.lock` on Rust) is carried over automatically. Update any scripts pointing at `.workspace/dist/...`, re-run `bun link` from inside `.workspace/<name>/`, update `file:` / `link:` / `path:` dependencies, and check relative `CARGO_TARGET_DIR` paths. Older `../` paths in `fnode.yml` / `fnet.yml` that only resolve from the old flat layout now fail with a hint to run `fnode migrate` / `fnet migrate`; Rust `#[path = "..."]` references now resolve directly from your source folder. Running an older `1.72.x` CLI after upgrading will wipe nested folders. (`fnetai/cli#484`)
+- **A program runs one folder deeper.** Its working directory is `.workspace/<name>/`, so the project is `../../` from there, no longer `../`. This matters for relative paths in your own code and for `updates: { watch: ... }` of an MCP resource. Paths in the project file, and `write:` in a play list, count from the project root. (`fnetai/cli#484`)
+- **Give the run command the same `--ftag` as the build when the tag changes the runtime.** After `fnode build --ftag x`, a plain `fnode cli` looks in the workspace of the untagged project. If that is another runtime, it stops and lists the workspaces that exist, or runs what was built there earlier. (`fnetai/cli#484`)
+- **Compiled binaries are now trimmed by default.** On Bun, `fbin compile`, `cli:compile`, `cli:install`, `fnode install`, and `fnet install` shrink executables from about `140 MB` to `69–72 MB` on macOS (`85–86 MB` on Windows). Under trim, Bun does **not** load `bunfig.toml` unless `--autoload-bunfig` is passed; if a program calls a removed runtime API, it fails with `ERR_FEATURE_REMOVED` and prints the opt-out hint. `cli:compile:dev` stays untrimmed unless `features.cli.trim` is set explicitly. On Rust, `cli:compile`, `cli:install`, `fnode install`, `fnet install`, and `binary` deploy build with the new stripped `dist` profile while plain `fnode build` and `--dev` stay unchanged. To turn trimming off, set `features.cli.trim: false` or pass `fbin compile --no-trim`. (`fnetai/cli#478`, `fnetai/cli#531`)
+- **The `gitlab` deploy target has been removed.** `npm` and `gcs` are unchanged; a project that needs to push to GitLab can run `git push` in its own script. (`fnetai/cli#531`)
+- **Child processes your own code starts and leaves behind now end with your program.** Pass `detached: true` to keep them running after your program exits. (`fnetai/cli#515`, `fnetai/cli#531`)
+- **`timeout:` on a group in `shell:` or `frun` now stops the group and fails with exit code `124`.** Up to `1.72.0`, commands in the group kept running in the background. (`fnetai/cli#515`, `fnetai/cli#531`)
+- **In a Rust flow, a bare number in `timeout:` now means seconds everywhere.** Previously it meant milliseconds on `command:` and top-level `shell:`; use an explicit duration string such as `"500ms"` or `"5s"` to avoid ambiguity. (`fnetai/cli#512`)
+- **Single-dash CLI flags are now errors.** `-ftag`, `-fargs`, and `-fworkspace` fail with exit code `1` on CLI commands and warn once before passing through on pass-through commands (`bun`, `cargo`, `run`, and others). Use `--ftag`, `--fargs`, and `--fworkspace`. (`fnetai/cli#531`)
+- **Unsupported Rust settings now stop the build.** Rust builds refuse `fnet deploy`, `fnet play`, a `cli:` entry flow, `call:` with `new:` / `context:`, and enabled `features.host`, `features.app`, `features.copy`, `features.form`, `features.cli.extend`, `features.cli.fargs`, and `features.back` instead of silently ignoring them. Each error names the per-runtime opt-out (for example `t::rust::s::features.copy: false`). Disabling-only settings (`false`) never trigger a warning or error. (`fnetai/cli#531`)
+- **A `docker` deploy with `template: gcloud` needs `gcloud.project_id` in its config.** Without it the deploy now stops before anything is written, and names the config; before, it wrote a build script with an empty project. (`fnetai/cli#531`)
+- **`project.format` accepts only `esm` or `cjs`.** Values such as `umd` previously succeeded and wrote an empty file; they are now rejected at build time. (`fnetai/cli#531`)
+
+### New
+
+- **Multiple workspaces in one project.** Pick a custom workspace folder with `--fworkspace <name>` or `features.workspace`. Each workspace carries a marker file (`.fnet-workspace.json`) so commands run from inside `.workspace/<name>/` find the right project root without leaking machine paths into published packages. (`fnetai/cli#484`)
+- **Renew chosen package versions with `build --update`.** Unpinned npm version ranges stay in `.workspace/<name>/.cache/` across ordinary builds (while `bun.lock` / `bun.lockb` are dropped on every Bun build so patch updates inside the range still arrive), and `Cargo.lock` stays on Rust. Run `fnode build --update` or `fnet build --update` to renew them: Bun prints each range change (for example `ms ^1.0 -> ^2.1`), Rust runs `cargo update`, and a failed registry lookup leaves previous choices untouched. (`fnetai/cli#531`)
+- **Clean process-tree shutdown on macOS, Linux, and Windows.** Every child process started by `call: bin:`, `pipeline:`, `shell:`, and the CLI is tracked and ended together when a step finishes, times out, receives `SIGINT`/`SIGTERM`, or calls `exit:` (including Windows Job Objects). (`fnetai/cli#515`, `fnetai/cli#527`, `fnetai/cli#531`)
+- **Smaller shipped Rust binaries with `[profile.dist]`.** `cli:compile`, `cli:install`, `fnode install`, `fnet install`, and `binary` deploy strip symbols and compile with `codegen-units = 1` at full `opt-level = 3` (no LTO, which measured smaller and faster to rebuild than thin LTO on both `input:` nodes and `http:` flows). Plain `fnode build` and `--dev` are untouched. (`fnetai/cli#531`)
+- **Warnings for mistyped `when:`, unknown step keys, and unused flow keys.** Unknown keys in `when:`, multiple keys, lists, and objects/lists under `not:`, unknown keys in shell steps, and ignored flow options (`retry.on`, `except.as`, `http.{responseType,followRedirects,validateStatus}`) now print warnings naming only the key (never a value). On Bun, repeated warnings inside a loop print once per run. (`fnetai/cli#531`)
+- **`retry.onRetry` on Bun.** Flows on Bun now run `retry.onRetry` after each failed attempt and before waiting, propagating errors to match Rust. (`fnetai/cli#531`)
+- **Extra Rust build-time checks and error support.** Rust builds now check `Context::secret("...")` reads and MCP tool `$schema` dialects, accept `Box<dyn std::error::Error + Send + Sync>` returned from Rust Core functions while preserving downcasted errors, and verify `rustc 1.88+` before running Cargo when input validation is enabled. (`fnetai/cli#531`)
+- **Explicit `react_version` pinning.** `app.react: true` with an explicit `react_version` (such as `16` or `17`) now installs the matching `react` and `react-dom` major version instead of React 19. (`fnetai/cli#531`)
+
+### Fixed in this release
+
+- **Commands inside `each::` inside `steps:`, `parallel:`, or another `each::` ran with an empty value.** On `@fnet/shell-flow` `0.7.0` and older (and earlier Rust builds), loop variables were cleared before running nested bodies. Both Bun (`0.8.0`) and Rust now keep all loop variables in scope at every depth. (`fnetai/cli#531`)
+- **Windows `useScript: true` hung, broke on spaces, and printed the commands into the output.** Both Bun and Rust now run generated `.bat` scripts with `cmd.exe /d /s /c ""...""` and start them with `@echo off` so commands never echo into stdout or `captureName` values. (`fnetai/cli#531`)
+- **A failed `pipeline:` step says why.** When the program prints nothing, ends with 0 and has said something on its standard error, the error of the step is now `Pipeline '<binary>' printed no output: <what it said>`, with secrets removed. Before, it was `Failed to parse pipeline output as JSON`. `format: text` is unchanged. (`fnetai/cli#267`)
+- **An object's own `context:` now merges over the outer context** instead of replacing it on both Bun and Rust. (`fnetai/cli#531`)
+- **Missing required template variables (`{{name!}}`) now print their error** (`Required template variable not found: name`) even under `onError: stop`, on both Bun and Rust. (`fnetai/cli#531`)
+- **`sleep:`, `echo:`, and `pause:` work on Windows and Linux in `@fnet/shell-flow`.** `sleep:` uses a cancellable timer (supporting waits longer than 24.8 days), `echo:` avoids POSIX escaping on Windows, and `pause:` now works cleanly in Linux `dash` (prompting once via `read REPLY`), uses `terminal: false` on Windows so `Ctrl+C` stays a console event, and fails with a clear message (`Pause operation failed: the input ended before Enter was pressed`) through `onError` when input ends before Enter. (`fnetai/cli#531`)
+- **On Windows, flow step names in error messages and generated code are now `/main/step` instead of `\main\step`.** Using POSIX separators for logical step keys also fixes `params: [json]` on Windows and removes backslash corruption across flow diagnostics and IR snapshots. (`fnetai/cli#531`)
+- **`exit:` cleanly parks concurrent `fork:` and `parallel:` branches** instead of rejecting them during shutdown. (`fnetai/cli#531`)
+- **Block `timeout:` in `shell:` uses seconds everywhere** and ends the whole child process tree in one grace period (exit code `124`). (`fnetai/cli#512`, `fnetai/cli#531`)
+- **`fnode create` and `fnet create` build with the same CLI that ran `create`**, ignoring any older copy earlier on `PATH`. (`fnetai/cli#324`)
+- **Built `dist/fnet` can build Rust flows with `http:` steps again**, fixing a missing `package.json` error when reading the CLI version. (`fnetai/cli#531`)
+- **`features.cli.fargs: true` boolean shorthand** no longer throws a `Reflect.has` error. (`fnetai/cli#531`)
+- **Stricter template rendering and lookup.** Templates now fail loudly on undefined values, ignore stray `template/` folders inside the user's current directory (while keeping explicit user Docker deploy templates), and check escaped Windows backslashes when verifying host bundles do not leak local paths. (`fnetai/cli#531`)
+- **Legacy `fnet/flow.bpmn` cleanup and unified validation errors.** Rust flows now remove generated legacy `fnet/flow.bpmn` files like Bun, and Bun CLI modes share one validation error format. (`fnetai/cli#531`)
+
+### Known limits
+
+- `fnet deploy` and `fnet play` are not supported on Rust flows yet (use `fnet cli:install` to install locally). (`fnetai/cli#532`)
+- Built-in `shell:` operations (`json::`, `txt::`, `file::`, `http::`, `encode::`, `decode::`, `hash::`, `time::`, `assert::`, `env::`, `prompt::`, `filemap:`, `pause:`) are Bun-only and refused on Rust. (`fnetai/cli#531`)
+- Default stdout without `--stdout-format json` differs slightly between Bun (`null` / `util.inspect`) and Rust (empty / pretty JSON). (`fnetai/cli#532`)
+- After `wait:`/`signal:` releases a branch inside `parallel:`, continuation order can still differ between Bun and Rust. (`fnetai/cli#468`)
+- Rust `http:` validates TLS only against bundled `webpki-roots` (private CAs via `NODE_EXTRA_CA_CERTS` or `SSL_CERT_FILE` are not trusted). (`fnetai/cli#531`)
+- `gcloud` Docker deploy does not forward `env:` or `args:`, and `gcs` `dryRun: true` still uploads (`dry_run: true` passes `--dryRun`); deploy redesign is tracked separately. (`fnetai/cli#537`)
+- Generating the Rust input validator at build time (so `input:` nodes no longer need the `jsonschema` crate) is planned separately. (`fnetai/cli#532`)
+- Two projects with the same crate name and version that are built at the same time with one `CARGO_TARGET_DIR` can still get each other's program. A workspace with a name of its own is kept apart. (`fnetai/cli#513`)
+- `filemap:` cannot be stopped in the middle. (`fnetai/cli#515`)
+- A program started with `Bun.spawn`, `Bun.$`, or a synchronous call stays running when the parent ends by a signal nobody hears. (`fnetai/cli#515`)
+- On Windows, typed-ahead or piped lines after a `pause:` step are consumed by the first `node:readline` reader and lost for a second `pause:` or later command. (`fnetai/cli#531`)
+
+
 
 ### Features
 
