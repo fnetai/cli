@@ -282,6 +282,7 @@ async function runMacOs(opts, stageDir) {
   runSyncChecked('git', ['init', '-q'], { cwd: prDir });
   runSyncChecked('git', ['add', '--pathspec-from-file', path.join(stageDir, 'tracked.list'), '--pathspec-file-nul'], { cwd: prDir });
   runSyncChecked(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: prDir });
+  runSyncChecked(process.execPath, ['run', 'build'], { cwd: prDir });
   if (opts.suites.includes('compares')) {
     fs.cpSync(path.join(stageDir, 'base'), baseDir, { recursive: true });
     runSyncChecked(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: baseDir });
@@ -530,6 +531,7 @@ async function runLinuxDocker(opts, stageDir, runId) {
       'cd /work/pr',
       'git init -q && git add --pathspec-from-file=/src/tracked.list --pathspec-file-nul',
       'bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1',
+      'bun run build >/dev/null 2>&1',
       hasCompares
         ? 'mkdir -p /work/base && cp -a /src/base/. /work/base/ && (cd /work/base && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1)'
         : 'true',
@@ -688,6 +690,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "git add tracked.list failed ($LASTEXITCODE)" }
     & $bun install --frozen-lockfile --ignore-scripts | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "bun install failed ($LASTEXITCODE)" }
+    & $bun run build | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "bun run build failed ($LASTEXITCODE)" }
     & $bun (Join-Path $prDir "scripts\\preflight\\inner.mjs") --os windows --repo-dir $prDir
     $exitCode = $LASTEXITCODE
   } finally {

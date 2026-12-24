@@ -72,6 +72,7 @@ jobs:
         with:
           bun-version: 1.5.0
       - run: bun install --ignore-scripts
+      - run: bun run build
       - name: Run fast unit tests
         run: |
           bun test test \
@@ -98,6 +99,7 @@ jobs:
         with:
           bun-version: 1.5.0
       - run: bun install --ignore-scripts
+      - run: bun run build
       - name: Run call-bin, pipeline, Rust http, and Rust MCP resource/watch tests on Windows
         env:
           FNET_TEST_CARGO_TARGET_DIR: ${{ runner.temp }}/fnet-win-cargo-target
@@ -396,6 +398,7 @@ jobs:
           bun-version: 1.5.0
       - uses: dtolnay/rust-toolchain@stable
       - run: bun install --ignore-scripts
+      - run: bun run build
       - name: Check Rust call/1 Windows target compiles
         run: |
           rustup target add x86_64-pc-windows-gnu

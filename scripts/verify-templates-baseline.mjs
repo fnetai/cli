@@ -1409,7 +1409,7 @@ prompt_plain:
   addSynth('current-rust-host-app', 'fnode', {
     'fnode.yml': `name: b-rs-host\nfeatures:\n  s::runtime.type: rust\n  host: true\n  app: true\n`,
     'src/index.rs': NODE_INDEX_RS,
-  }, { expectedExit: 0, expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+  }, { expectedExit: 1, mustContainStderr: ['features.host', 't::rust::s::features.host: false'] });
 
   // Capability-table guarded refused/warned builds (exact exitCode + stderr locked vs fdeed827)
   addSynth('bun-warn-copy-transform', 'fnode', {
@@ -1744,7 +1744,7 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
   addSynth('bn-format-umd', 'fnode', {
     'fnode.yml': `name: bn-umd\nfeatures:\n  runtime:\n    type: bun\n  project:\n    format: umd\n  app: false\n  cli: false\n`,
     'src/index.js': NODE_INDEX_JS,
-  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/index.js'] });
+  }, { expectedExit: 1, mustContainStderr: ['features.project.format', 'umd', 'esm, cjs'] });
 
   // --- features.symlinks regression fixture (fnetai/cli#484 Step 3b) ---
   addSynth('bf-symlinks', 'fnet', {
@@ -1767,12 +1767,12 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
   addSynth('rn-host-ignored', 'fnode', {
     'fnode.yml': `name: rn-host-ign\nfeatures:\n  runtime:\n    type: rust\n  host: true\n`,
     'src/lib.rs': NODE_INDEX_RS,
-  }, { expectedRuntime: 'rust', expectedExit: 0 });
+  }, { expectedExit: 1, mustContainStderr: ['features.host', 't::rust::s::features.host: false'] });
 
   addSynth('rn-app-ignored', 'fnode', {
     'fnode.yml': `name: rn-app-ign\nfeatures:\n  runtime:\n    type: rust\n  app: true\n`,
     'src/lib.rs': NODE_INDEX_RS,
-  }, { expectedRuntime: 'rust', expectedExit: 0 });
+  }, { expectedExit: 1, mustContainStderr: ['features.app', 't::rust::s::features.app: false'] });
 
   addSynth('rn-deploy-atom-refused', 'fnode', {
     'fnode.yml': [
@@ -1804,7 +1804,7 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'fnode.yml': `name: rn-copy-ign\nfeatures:\n  runtime:\n    type: rust\n  copy:\n    options:\n      targets:\n        - src: a.txt\n          dest: b.txt\n`,
     'src/lib.rs': NODE_INDEX_RS,
     'a.txt': `hello\n`,
-  }, { expectedRuntime: 'rust', expectedExit: 0 });
+  }, { expectedExit: 1, mustContainStderr: ['features.copy', 't::rust::s::features.copy: false'] });
 
   // --- Step 4d Commit 0: close all 12 Bun MCP OPTIONAL COMBO coverage exceptions ---
   addSynth('bf-mcp1-project-tool-ask', 'fnet', {
