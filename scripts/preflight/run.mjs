@@ -2,10 +2,13 @@
 /**
  * `bun run preflight`: local 3-OS preflight harness (macOS host + Linux Docker + Windows 11 Parallels VM).
  *
- * Runs the full verification suite (`test:fast`, `rust-e2e`, `conformance` Bun+Rust, and the three
- * codegen/IR compares against `origin/main`) in parallel across macOS and Linux Docker (plus Windows 11
- * ARM64 VM when available), prints one summary line per OS, reports the slowest 10 test files, and
- * prints a single pasteable line for PR bodies. Exits non-zero on any failure.
+ * Mirrors the full `.github/workflows/regression.yml` and `.github/workflows/fbin.yml` suites
+ * (`fast`, `rust-e2e`, `conformance` Bun+Rust, `compares` against the merge-base with `origin/main`,
+ * `play`, `examples`, `matrix`, `fbin`, and `install-no-node`), running every suite with an empty
+ * temporary `HOME` across two parallel lanes per Unix OS (with a barrier keeping `play` and
+ * `rust-e2e` off port 8791 at the same time). Prints per-OS summaries, any >70% CI timeout warnings,
+ * slowest 10 entries, system load averages, and a single pasteable line for PR bodies. Exits non-zero
+ * on any failure.
  */
 import fs from 'node:fs';
 import os from 'node:os';

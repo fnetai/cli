@@ -192,9 +192,9 @@ passes when only the white space of the generated JavaScript differs. `--coverag
 the fixtures reach your change at all: it fails when a template, or one side of an `if` in it, is
 not reached. `bun run preflight` runs the comparison in its `compares` suite.
 
-## Proof and review for template PRs
+## The five checks of a template pull request
 
-Every template restructure PR runs these five:
+To prove a template restructure changes nothing, its baseline comparison (`bun scripts/verify-templates-baseline.mjs --base origin/main`) must end with `ZERO_DIFF`, and the pull request runs all five checks below (with `bun run preflight` running the full `regression.yml` and `fbin.yml` suites — `fast`, `rust-e2e`, `conformance`, `compares`, `play`, `examples`, `matrix`, `fbin`, and `install-no-node` — each under an empty `HOME`):
 
 1. **Architect review:** `flownet-template-architect` review before and after any PR that adds or restructures templates (and whenever a template grows past a few hundred lines).
 2. **Include, git hygiene & tag-free guard:** `test/template-includes-guard.test.js` (included in `bun run test:fast`) walks every relative `{% include %}` under `template/**` and asserts the target exists, is git-tracked and is not git-ignored, verifies that registered tag-free static partials contain no Nunjucks tag openers (`{{`, `{%`, `{#`) after their header comment (and that newly added tag-free partials are registered), and enforces Guards 5 (npm tarball parity) and 6 (`fnode -> fnet` includes).
