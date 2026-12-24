@@ -32,6 +32,7 @@ jobs:
     # A release starts from a `v*` tag push or a release-please workflow_call (`inputs.tag != ''`);
     # release, npm-publish and update-homebrew follow build and are skipped on direct workflow_dispatch.
     if: inputs.tag != '' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    timeout-minutes: 25
     strategy:
       matrix:
         include:
@@ -82,6 +83,10 @@ jobs:
           TARGET="${{ steps.platform.outputs.target }}"
           RUNNER_OS="${{ runner.os }}"
           if [ "$RUNNER_OS" = "macOS" ]; then
+            if [ "$(uname -m)" != "arm64" ]; then
+              echo "✗ expected arm64 macOS runner for $TARGET, got $(uname -m)" >&2
+              exit 1
+            fi
             # Build natively on macOS to get proper code signing
             bun scripts/release/compile-binaries.mjs --outdir release
           else
@@ -126,11 +131,12 @@ jobs:
             rm $CLI
           done
 
-      - name: Package templates (once per platform)
-        if: steps.platform.outputs.os != 'windows' && steps.platform.outputs.arch == 'arm64'
+      - name: Package templates (once, on linux-arm64)
+        if: steps.platform.outputs.os == 'linux' && steps.platform.outputs.arch == 'arm64'
         run: |
           cd template && tar -czf ../release/fnet-templates.tar.gz . && cd ..
-        # Templates are platform-independent, only package once (arm64 job)
+        # Templates are platform-independent; package only from linux-arm64 to avoid duplicate
+        # artifact upload/overwrite with darwin-arm64 and macOS extended attributes.
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
@@ -141,6 +147,7 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout release scripts
         uses: actions/checkout@v7
@@ -188,6 +195,7 @@ jobs:
   npm-publish:
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -229,11 +237,12 @@ jobs:
   install-verify-npm:
     needs: npm-publish
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.tag == '') || needs.npm-publish.result == 'success') }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && vars.RUNNER_MACOS || matrix.os }}
     steps:
       - name: Get the version
         id: version
@@ -339,11 +348,12 @@ jobs:
   install-verify-bun:
     needs: npm-publish
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.tag == '') || needs.npm-publish.result == 'success') }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && vars.RUNNER_MACOS || matrix.os }}
     steps:
       - name: Get the version
         id: version
@@ -446,6 +456,7 @@ jobs:
     needs: npm-publish
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.tag == '') || needs.npm-publish.result == 'success') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - name: Get the version
         id: version
@@ -531,6 +542,7 @@ jobs:
     needs: npm-publish
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.tag == '') || needs.npm-publish.result == 'success') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
       - name: Get the version
         id: version
@@ -615,6 +627,7 @@ jobs:
     needs: update-homebrew
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.tag == '') || needs.update-homebrew.result == 'success') }}
     runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - name: Get the version
         id: version
@@ -683,6 +696,7 @@ jobs:
   update-homebrew:
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Get version from tag
         id: version
