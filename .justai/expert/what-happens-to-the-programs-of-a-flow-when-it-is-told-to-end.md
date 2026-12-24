@@ -27,6 +27,8 @@ queries:
   - "What happens when an exit: step runs while another process or signal is active?"
   - "What does leave() in @fnet/end-tree do?"
   - "What happens to background programs when the flow is done?"
+  - "What happens to a fork: child when the step ends?"
+  - "Does a shell: step wait for its fork:?"
   - "What happens to a flow when the terminal window is closed?"
   - "What does isolate: true of a pipeline: step change?"
   - "How do I start a service from a flow that lives on?"
@@ -53,6 +55,7 @@ queries:
   - "My program was cut off when I pressed Ctrl+C"
   - "The flow takes five seconds to stop"
   - "A step with a timeout takes longer than its timeout"
+  - "My fork: is stopped before it is done"
 ---
 
 # What happens to the programs of a flow when it is told to end?
@@ -105,6 +108,28 @@ command and no next retry); and only then does it fail — with exit code `124` 
 code `TIMEOUT` for `pipeline:` and `call: bin:`. In `shell:`, bare-number `timeout:` means **seconds**
 everywhere (reversing `#512`). Because nested `fork:` does not wait, `timeout:` on nested `fork:`
 emits a warning. In-process `filemap:` is the one `G6` exception (it has no abort signal today).
+
+## What happens to a `fork:` child when the `shell:` step ends
+
+A `fork:` belongs to the `shell:` step it is written in, for flows built with Bun and with Rust:
+
+| Written as | When the step ends |
+| --- | --- |
+| one entry of a list (`shell: [{ fork: … }, …]`) | the other commands of the list are done, and the forked programs are **ended** with everything they started |
+| all there is (`shell: { fork: … }`) | the step **waits** until the forked programs are done |
+
+```yaml
+- test:
+    shell:
+      - fork:
+          - bun server.js       # runs while the commands below run, ended when the step ends
+      - sleep: 1
+      - curl -s http://localhost:8080/health
+```
+
+To keep a program for the later steps of the flow too, start it with `&` in a command
+(`bun server.js &`): it ends with the flow. Under `frun` a `fork:` is not cut off: `frun` stays
+until its forks are done.
 
 ## What lives on
 

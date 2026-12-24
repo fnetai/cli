@@ -121,11 +121,13 @@ which is read by both builders and `matrix/runtime-features.yml` (`generate-doc.
 bidirectional view-key contract (every view key is read and every referenced view key exists), and
 a 23-tree Nunjucks AST free-name guard.
 
-## Overlay folders and the 8 permanent overlays
+## How a flow template reuses a node template (overlay folders)
 
-A flow project reuses node templates through ordered overlay lookup: `context.templateDirs` is
-`[flowDir, nodeDir]`, and `PartialLoader` searches those directories in order for both root
-templates and relative `./` / `../` includes.
+A flow template reuses a node template by not existing: what `template/fnet/<runtime>/` does not
+have is taken from `template/fnode/<runtime>/`. `context.templateDirs` is `[flowDir, nodeDir]`, and
+`PartialLoader` searches those directories in order for both root templates and relative `./` /
+`../` includes. So write a template once, for the node; put a file of the same relative path under
+the flow folder only where a flow really differs, and only the smallest partial that differs.
 
 - **8 permanent Bun overlays** (files present in both `template/fnet/bun/` and `template/fnode/bun/`):
   `src/app/index.js.njk`, `src/cli/v2/core/imports.njk`, `src/cli/v2/core/invoke.njk`,
@@ -176,9 +178,23 @@ Four caveats to keep in mind when editing templates that read `*View` objects:
 3. Identity comparisons (`view.x == sameObject` / `===`) against an unwrapped reference to the same object evaluate to `false` because `view.x` is wrapped in a `Proxy`.
 4. `view.missing | default(...)` throws `Unknown key "missing"` before Nunjucks's `default` filter runs.
 
+## Prove that a template change alters nothing
+
+Build the same projects with the templates of `main` and with yours, and compare what comes out:
+
+```bash
+bun scripts/verify-templates-baseline.mjs --base origin/main
+```
+
+`ZERO_DIFF` means that every generated file, the output and the exit code are the same for every
+fixture. Differences are printed grouped by file, the most frequent first. `--code-only` also
+passes when only the white space of the generated JavaScript differs. `--coverage` tells whether
+the fixtures reach your change at all: it fails when a template, or one side of an `if` in it, is
+not reached. `bun run preflight` runs the comparison in its `compares` suite.
+
 ## Proof and review for template PRs
 
-Every template restructure PR runs:
+Every template restructure PR runs these five:
 
 1. **Architect review:** `flownet-template-architect` review before and after any PR that adds or restructures templates (and whenever a template grows past a few hundred lines).
 2. **Include, git hygiene & tag-free guard:** `test/template-includes-guard.test.js` (included in `bun run test:fast`) walks every relative `{% include %}` under `template/**` and asserts the target exists, is git-tracked and is not git-ignored, verifies that registered tag-free static partials contain no Nunjucks tag openers (`{{`, `{%`, `{#`) after their header comment (and that newly added tag-free partials are registered), and enforces Guards 5 (npm tarball parity) and 6 (`fnode -> fnet` includes).
