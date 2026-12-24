@@ -1562,4 +1562,66 @@ catch-win-timeout:
     expect(cancelErr?.code).toBe('CANCELLED');
     expect(await waitForPidDead(cGcPid, 6000)).toBe(true);
   }, 180_000);
+
+  test('Bun pipeline: exit 0 with empty stdout and non-empty stderr attaches stderrTail and names reason (#267)', () => {
+    const { dir, res, env } = buildFlow({
+      'fnet.yml': `name: pipe-empty-267\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: true\n  print_steps: false\n`,
+      'fnet/flows.yaml': `main:
+  params:
+    - mode: empty-stderr
+  steps:
+    - r:
+        switch:
+          - condition: e::v::mode == "empty-stderr"
+            steps:
+              - t:
+                  try:
+                    pipeline: ${JSON.stringify(process.execPath)}
+                    args: ["-e", "process.stderr.write('Error processing line: boom\\\\n');"]
+                    result: out
+                    return: v::out
+                  except:
+                    return:
+                      name: e::error.name
+                      code: e::error.code
+                      message: e::error.message
+                      stderrTail: e::error.stderrTail
+          - condition: e::v::mode == "empty-silent"
+            steps:
+              - t:
+                  try:
+                    pipeline: ${JSON.stringify(process.execPath)}
+                    args: ["-e", ""]
+                    result: out
+                    return: v::out
+                  except:
+                    return:
+                      name: e::error.name
+                      code: e::error.code
+                      message: e::error.message
+`,
+    });
+    expect({ status: res.status, err: res.stderr }).toMatchObject({ status: 0 });
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+
+    const r1 = spawnSync(process.execPath, [cliEntry, '--mode', 'empty-stderr', '--stdout-format', 'json'], {
+      cwd: dir, env, encoding: 'utf8', timeout: 20_000,
+    });
+    expect(r1.status, r1.stderr).toBe(0);
+    expect(JSON.parse(r1.stdout.trim())).toEqual({
+      name: 'PipelineError',
+      code: 'INVALID_OUTPUT',
+      message: `Pipeline '${process.execPath}' printed no output: Error processing line: boom`,
+      stderrTail: 'Error processing line: boom',
+    });
+
+    const r2 = spawnSync(process.execPath, [cliEntry, '--mode', 'empty-silent', '--stdout-format', 'json'], {
+      cwd: dir, env, encoding: 'utf8', timeout: 20_000,
+    });
+    expect(r2.status, r2.stderr).toBe(0);
+    const j2 = JSON.parse(r2.stdout.trim());
+    expect(j2.name).toBe('PipelineError');
+    expect(j2.code).toBe('INVALID_OUTPUT');
+    expect(j2.message).toMatch(/^Failed to parse pipeline output as JSON: /);
+  }, 120_000);
 });

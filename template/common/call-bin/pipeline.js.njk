@@ -259,6 +259,18 @@ export async function runPipeline({
         resolve(stdout);
         return;
       }
+      if (!stdout) {
+        const tail = decodeStderrTail();
+        if (tail) {
+          const emptyErr = makeFlowError(`Pipeline '${binary}' printed no output: ${tail}`, {
+            name: 'PipelineError',
+            code: 'INVALID_OUTPUT',
+          });
+          emptyErr.stderrTail = tail;
+          reject(emptyErr);
+          return;
+        }
+      }
       try {
         resolve(JSON.parse(stdout));
       } catch (err) {

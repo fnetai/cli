@@ -315,10 +315,11 @@ pub async fn run_pipeline(
     }
     followed.settle().await;
 
-    let full_stderr = stderr_buf_shared
+    let stderr_raw = stderr_buf_shared
         .lock()
-        .map(|b| String::from_utf8_lossy(&b).to_string())
+        .map(|b| b.clone())
         .unwrap_or_default();
+    let full_stderr = String::from_utf8_lossy(&stderr_raw).to_string();
 {%- if rust.secretsEnabled %}
     let full_stderr = redactor.redact(&full_stderr);
 {%- endif %}
@@ -344,6 +345,26 @@ pub async fn run_pipeline(
     let stdout_str = String::from_utf8_lossy(&stdout_collected).trim().to_string();
     if opts.format == "text" {
         return Ok(Value::String(stdout_str));
+    }
+
+    if stdout_str.is_empty() {
+        let stderr_tail = {
+{%- if rust.secretsEnabled %}
+            let cap = STDERR_TAIL_CAP + redactor.max_byte_len().saturating_sub(1);
+            let slice = if stderr_raw.len() > cap { &stderr_raw[stderr_raw.len() - cap..] } else { &stderr_raw[..] };
+            redactor.redact_tail(slice, STDERR_TAIL_CAP)
+{%- else %}
+            let slice = if stderr_raw.len() > STDERR_TAIL_CAP { &stderr_raw[stderr_raw.len() - STDERR_TAIL_CAP..] } else { &stderr_raw[..] };
+            String::from_utf8_lossy(slice).trim().to_string()
+{%- endif %}
+        };
+        if !stderr_tail.is_empty() {
+            return Err(crate::core::flow_engine::FlowStepError::new(format!(
+                "Pipeline '{binary}' printed no output: {stderr_tail}"
+            ))
+            .with_name("PipelineError")
+            .with_code(Value::String("INVALID_OUTPUT".to_string())));
+        }
     }
 
     serde_json::from_str::<Value>(&stdout_str).map_err(|e| {
