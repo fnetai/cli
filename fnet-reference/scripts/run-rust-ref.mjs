@@ -224,7 +224,7 @@ if (isMain) {
         'cargo',
         ['build', '--message-format=json', '--bin', 'fnet-reference'],
         {
-          cwd: path.join(refCopy, '.workspace'),
+          cwd: path.join(refCopy, '.workspace', 'rust'),
           env: isolatedEnv,
           label: `cargo build (${tag})`,
           capture: true,

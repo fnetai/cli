@@ -108,13 +108,13 @@ function main() {
   let allOk = true;
 
   // On Windows, mirror CI's Windows jobs: `call-bin (windows)` from regression.yml +
-  // `test/process-manager.test.js` from fbin.yml.
+  // `test/run-process.test.js` from fbin.yml.
   if (opts.os === 'windows') {
     const wfPath = path.join(opts.repoDir, '.github', 'workflows', 'regression.yml');
     const regWinFiles = fs.existsSync(wfPath)
       ? extractWindowsCiTestFiles(fs.readFileSync(wfPath, 'utf8'))
       : [];
-    const winFiles = [...new Set([...regWinFiles, 'test/process-manager.test.js'])].filter((rel) =>
+    const winFiles = [...new Set([...regWinFiles, 'test/run-process.test.js'])].filter((rel) =>
       fs.existsSync(path.join(opts.repoDir, rel))
     );
     if (regWinFiles.length === 0) {

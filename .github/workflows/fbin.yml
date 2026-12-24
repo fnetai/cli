@@ -14,8 +14,8 @@ on:
       - 'src/fbin-cli/**'
       - 'src/utils/fbin/**'
       - 'src/utils/bin-system.js'
-      - 'src/utils/process-manager.js'
-      - 'test/process-manager.test.js'
+      - 'src/utils/run-process.js'
+      - 'test/run-process.test.js'
       - 'src/fnode-cli/install-cmd.js'
       - 'src/fnet-cli/install-cmd.js'
       - '.github/scripts/fbin-lifecycle.mjs'
@@ -53,5 +53,5 @@ jobs:
           node-version: 24
       - run: bun install --ignore-scripts
       - run: bun run build
-      - run: bun test test/process-manager.test.js
+      - run: bun test test/run-process.test.js
       - run: node .github/scripts/fbin-lifecycle.mjs

@@ -197,13 +197,17 @@ t::mx-rust-secrets::secrets:
   api_key:
     description: Test API key
 
+t::mx-rust-ws::s::features.runtime.type: rust
+t::mx-rust-ws::entry: ./src/rust/matrix.rs
+t::mx-rust-ws::s::features.cli.websocket.enabled: true
+
 commands:
   bun-01:
     description: Reference Core in Bun
     usage: frun bun-01
     steps:
       - fnode build --ftag bun-01
-      - fnode cli --name Ada
+      - fnode cli --ftag bun-01 --name Ada
 
   rust-01:
     description: Typed serde Input/Output Rust Core with input schema
@@ -323,12 +327,12 @@ commands:
           fs.writeFileSync(path.join(dir, "fnode.yml"), "name: fnode-ref-crates\ndescription: Reference crates.io dry-run\nlicense: MIT\nfeatures:\n  runtime:\n    type: rust\n  cli:\n    enabled: true\n");
           fs.writeFileSync(path.join(dir, "fnet/targets.yaml"), "pub:\n  type: crates\n  enabled: true\n  dryRun: true\n  version: \"0.1.0\"\n");
           const env = { ...process.env };
-          if (fs.existsSync(path.resolve(".workspace/target"))) env.CARGO_TARGET_DIR = path.resolve(".workspace/target");
+          if (fs.existsSync(path.resolve(".workspace/rust/target"))) env.CARGO_TARGET_DIR = path.resolve(".workspace/rust/target");
           const r = Bun.spawnSync(["fnode", "deploy"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
           const out = r.stdout.toString();
           const err = r.stderr.toString();
           if (r.exitCode !== 0) throw new Error(`crates dryRun failed:\n${out}\n${err}`);
-          const crateFile = path.join(dir, ".workspace/.out/fnode-ref-crates/fnode-ref-crates-0.1.1.crate");
+          const crateFile = path.join(dir, ".workspace/rust/.out/fnode-ref-crates/fnode-ref-crates-0.1.1.crate");
           if (!fs.existsSync(crateFile)) throw new Error("missing .crate archive");
           if (!out.includes("Packaged files") || out.includes(".fnet") || out.includes(".env")) throw new Error("unexpected packaged files output");
           console.log("rust-deploy-crates OK:", path.basename(crateFile));
@@ -354,12 +358,12 @@ commands:
           fs.writeFileSync(path.join(dir, "fnode.yml"), "name: fnode-ref-bin\ndescription: Reference binary release dry-run\nlicense: MIT\nfeatures:\n  runtime:\n    type: rust\n  cli:\n    enabled: true\n    bin: fnode-ref-bin\n");
           fs.writeFileSync(path.join(dir, "fnet/targets.yaml"), "rel:\n  type: binary\n  enabled: true\n  dryRun: true\n  version: \"0.1.0\"\n  params:\n    targets: [auto]\n");
           const env = { ...process.env };
-          if (fs.existsSync(path.resolve(".workspace/target"))) env.CARGO_TARGET_DIR = path.resolve(".workspace/target");
+          if (fs.existsSync(path.resolve(".workspace/rust/target"))) env.CARGO_TARGET_DIR = path.resolve(".workspace/rust/target");
           const r = Bun.spawnSync(["fnode", "deploy"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
           const out = r.stdout.toString();
           const err = r.stderr.toString();
           if (r.exitCode !== 0) throw new Error(`binary dryRun failed:\n${out}\n${err}`);
-          const outDir = path.join(dir, ".workspace/.out/fnode-ref-bin-binary");
+          const outDir = path.join(dir, ".workspace/rust/.out/fnode-ref-bin-binary");
           const manifest = JSON.parse(fs.readFileSync(path.join(outDir, "manifest.json"), "utf8"));
           const checksums = fs.readFileSync(path.join(outDir, "checksums.txt"), "utf8");
           if (manifest.artifacts.length !== 1 || !checksums.includes(manifest.artifacts[0].sha256)) {
@@ -393,7 +397,7 @@ commands:
       - frun bun-01
 
   switch:
-    description: Verify switching between Bun and Rust in one workspace
+    description: Verify switching between Bun and Rust workspaces in one project
     usage: frun switch
     steps:
       - frun bun-01

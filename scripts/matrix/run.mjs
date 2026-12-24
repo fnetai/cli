@@ -38,7 +38,7 @@ const BASE_ENV = {
 
 const TAGS = {
   bun:    { base: 'bun-01',    core: 'mx-bun-core',  mcp: 'mx-bun-mcp',  ws: 'mx-bun-ws',   secrets: 'mx-bun-secrets',  async: 'bun-01',      buildArgs: [] },
-  rust:   { base: 'rust-01',   core: 'mx-rust-core', mcp: 'mx-rust-core', ws: 'mx-rust-core', secrets: 'mx-rust-secrets', async: 'rust-04',     buildArgs: ['--dev'] },
+  rust:   { base: 'rust-01',   core: 'mx-rust-core', mcp: 'mx-rust-core', ws: 'mx-rust-ws', secrets: 'mx-rust-secrets', async: 'rust-04',     buildArgs: ['--dev'] },
 };
 
 function runCmd(cmd, args, { cwd = FNODE_REF, env = BASE_ENV, input, timeout = 120000 } = {}) {
@@ -77,7 +77,8 @@ function assert(cond, msg) {
  * them to PASS automatically.
  */
 async function withCliServer(args, { env = BASE_ENV, probeUrl, testFn, timeoutMs = 6000 }) {
-  const srv = spawn('fnode', ['cli', ...args], {
+  const tagArgs = activeTag ? ['--ftag', activeTag] : [];
+  const srv = spawn('fnode', ['cli', ...tagArgs, ...args], {
     cwd: FNODE_REF,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -119,6 +120,7 @@ async function withCliServer(args, { env = BASE_ENV, probeUrl, testFn, timeoutMs
 }
 
 let activeTagKey = null;
+let activeTag = null;
 let nextPort = 19730;
 const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-matrix-'));
 const FAKE_HOME = path.join(SCRATCH, 'home');
@@ -134,10 +136,19 @@ function wsPath(rt, ...parts) {
 
 function ensureBuilt(tag, extraArgs = []) {
   const key = `${tag}:${extraArgs.join(' ')}`;
-  if (activeTagKey === key) return;
+  if (activeTagKey === key) {
+    activeTag = tag;
+    return;
+  }
   const r = runCmd('fnode', ['build', '--ftag', tag, ...extraArgs]);
   assert(r.status === 0, `fnode build --ftag ${tag} ${extraArgs.join(' ')} failed (${r.status}): ${r.stderr || r.stdout}`);
   activeTagKey = key;
+  activeTag = tag;
+}
+
+function runFnodeTagged(subcmd, args = [], opts = {}) {
+  const tagArgs = activeTag ? ['--ftag', activeTag] : [];
+  return runCmd('fnode', [subcmd, ...tagArgs, ...args], opts);
 }
 
 function ensureRuntimeBuilt(rt, kind = 'core', extraArgs = null) {
@@ -149,6 +160,7 @@ function ensureRuntimeBuilt(rt, kind = 'core', extraArgs = null) {
 
 function invalidateActive() {
   activeTagKey = null;
+  activeTag = null;
 }
 
 function parseJsonRpcResponses(stdout) {
@@ -204,13 +216,13 @@ export const PROBES = {
       return;
     }
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--name', 'Ada']);
+    const r = runFnodeTagged('cli', ['--name', 'Ada']);
     assert(r.status === 0 && r.stdout.includes('Ada') && r.stdout.includes(rt), r.stderr || r.stdout);
   },
 
   'async-core': async (rt) => {
     ensureRuntimeBuilt(rt, 'async');
-    const r = runCmd('fnode', ['cli', '--name', 'Ada', '--stdout-format', 'json']);
+    const r = runFnodeTagged('cli', ['--name', 'Ada', '--stdout-format', 'json']);
     assert(r.status === 0, r.stderr || r.stdout);
     assert(!r.stdout.includes('<coroutine object'), `unawaited coroutine: ${r.stdout}`);
     assert(r.stdout.includes('Ada'), `expected awaited output with Ada, got: ${r.stdout}`);
@@ -218,13 +230,13 @@ export const PROBES = {
 
   'error-exit-message': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--name', 'Ada', '--fail', 'true']);
+    const r = runFnodeTagged('cli', ['--name', 'Ada', '--fail', 'true']);
     assert(r.status !== 0 && `${r.stderr}\n${r.stdout}`.includes('The counter has no matcha'), `expected non-zero exit with message, got status=${r.status}`);
   },
 
   'structured-error-format': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--name', 'Ada', '--fail', 'true']);
+    const r = runFnodeTagged('cli', ['--name', 'Ada', '--fail', 'true']);
     assert(r.status !== 0 && `${r.stderr}\n${r.stdout}`.includes('The counter has no matcha'), `expected error exit, got status=${r.status}`);
   },
 
@@ -242,7 +254,7 @@ export const PROBES = {
       return;
     }
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--name', '007', '--count', '3', '--flag', '--stdout-format', 'json']);
+    const r = runFnodeTagged('cli', ['--name', '007', '--count', '3', '--flag', '--stdout-format', 'json']);
     assert(r.status === 0, r.stderr || r.stdout);
     const o = JSON.parse(r.stdout);
     assert(o.name === '007' && o.count === 3 && o.flag === true, `expected typed {name:"007", count:3, flag:true}, got: ${r.stdout}`);
@@ -255,12 +267,12 @@ export const PROBES = {
       return;
     }
     ensureRuntimeBuilt(rt, 'core');
-    const rMissing = runCmd('fnode', ['cli', '--count', '2']);
-    const rMin = runCmd('fnode', ['cli', '--name', 'Ada', '--count', '0', '--stdout-format', 'json']);
-    const rRefFormatBad = runCmd('fnode', ['cli', '--name', 'Ada', '--email', 'not-an-email', '--stdout-format', 'json']);
-    const rRefFormatOk = runCmd('fnode', ['cli', '--name', 'Ada', '--count', '2', '--email', 'ada@example.com', '--date', '2025-05-01', '--uri', 'https://example.com', '--stdout-format', 'json']);
-    const rBadDate = runCmd('fnode', ['cli', '--name', 'Ada', '--date', 'not-a-date']);
-    const rBadUri = runCmd('fnode', ['cli', '--name', 'Ada', '--uri', 'not-a-uri']);
+    const rMissing = runFnodeTagged('cli', ['--count', '2']);
+    const rMin = runFnodeTagged('cli', ['--name', 'Ada', '--count', '0', '--stdout-format', 'json']);
+    const rRefFormatBad = runFnodeTagged('cli', ['--name', 'Ada', '--email', 'not-an-email', '--stdout-format', 'json']);
+    const rRefFormatOk = runFnodeTagged('cli', ['--name', 'Ada', '--count', '2', '--email', 'ada@example.com', '--date', '2025-05-01', '--uri', 'https://example.com', '--stdout-format', 'json']);
+    const rBadDate = runFnodeTagged('cli', ['--name', 'Ada', '--date', 'not-a-date']);
+    const rBadUri = runFnodeTagged('cli', ['--name', 'Ada', '--uri', 'not-a-uri']);
     assert(rMissing.status !== 0 && rMin.status !== 0, `expected missing-required (${rMissing.status}) and minimum:1 (${rMin.status}) to fail`);
     assert(rRefFormatBad.status !== 0, `expected $ref + format:email violation to fail (got status=${rRefFormatBad.status})`);
     assert(rBadDate.status !== 0 && rBadUri.status !== 0, `expected invalid date (${rBadDate.status}) and uri (${rBadUri.status}) to fail`);
@@ -284,13 +296,13 @@ export const PROBES = {
 
   'stdout-format-json': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--name', 'Ada', '--stdout-format', 'json']);
+    const r = runFnodeTagged('cli', ['--name', 'Ada', '--stdout-format', 'json']);
     assert(r.status === 0 && JSON.parse(r.stdout).name === 'Ada', `stdout not valid JSON: ${r.stdout}`);
   },
 
   'json-input-flag': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--json', '{"name":"Grace","count":2,"user":{"id":1,"role":"ops"}}', '--user.id', '7', '--stdout-format', 'json']);
+    const r = runFnodeTagged('cli', ['--json', '{"name":"Grace","count":2,"user":{"id":1,"role":"ops"}}', '--user.id', '7', '--stdout-format', 'json']);
     assert(r.status === 0, r.stderr || r.stdout);
     const o = JSON.parse(r.stdout);
     assert(
@@ -301,8 +313,8 @@ export const PROBES = {
 
   'cli-help-version': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    const rh = runCmd('fnode', ['cli', '--help']);
-    const rv = runCmd('fnode', ['cli', '--version']);
+    const rh = runFnodeTagged('cli', ['--help']);
+    const rv = runFnodeTagged('cli', ['--version']);
     assert(rh.status === 0 && rv.status === 0, `help=${rh.status}, ver=${rv.status}`);
     assert(/\d+\.\d+\.\d+/.test(rv.stdout) && !rv.stdout.includes('runtime'), `--version did not print version cleanly: ${rv.stdout}`);
   },
@@ -315,7 +327,7 @@ export const PROBES = {
       return;
     }
     ensureRuntimeBuilt(rt, 'core');
-    const rh = runCmd('fnode', ['cli', '--help']);
+    const rh = runFnodeTagged('cli', ['--help']);
     assert(rh.status === 0, `help failed: ${rh.stderr || rh.stdout}`);
     const out = rh.stdout.replace(/\x1b\[[0-9;]*m/g, '');
     assert(out.includes('Caller name') && out.includes('Item count'), `help missing descriptions: ${out}`);
@@ -336,7 +348,7 @@ export const PROBES = {
   // === CLI Modes & Protocols (identical behavioral assertions across runtimes!) ===
   'pipeline-lines': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline'], {
+    const r = runFnodeTagged('cli', ['--cli-mode', 'pipeline'], {
       input: '{"name":"Ada","count":1}\n{"name":"Bad","fail":true}\n{"name":"Grace","count":2}\n',
     });
     assert(r.status === 0, r.stderr || r.stdout);
@@ -348,13 +360,13 @@ export const PROBES = {
 
   'pipeline-full': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline', '--pipeline-mode', 'full'], { input: '{\n  "name": "Full",\n  "count": 2\n}\n' });
+    const r = runFnodeTagged('cli', ['--cli-mode', 'pipeline', '--pipeline-mode', 'full'], { input: '{\n  "name": "Full",\n  "count": 2\n}\n' });
     assert(r.status === 0 && JSON.parse(r.stdout).name === 'Full', `pipeline full failed: ${r.stderr || r.stdout}`);
   },
 
   'pipeline-text': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--cli-mode', 'pipeline', '--pipeline-format', 'text'], { input: 'hello-text\n' });
+    const r = runFnodeTagged('cli', ['--cli-mode', 'pipeline', '--pipeline-format', 'text'], { input: 'hello-text\n' });
     assert(r.status === 0 && r.stdout.includes('hello-text') && !r.stdout.includes("'cli-mode'"), `pipeline text failed: ${r.stderr || r.stdout}`);
   },
 
@@ -400,7 +412,7 @@ export const PROBES = {
           body: '{not-json',
         });
         const badBody = await respBad.text();
-        assert(respBad.status === 500 && typeof JSON.parse(badBody).error === 'string', `HTTP bad JSON ${respBad.status}: ${badBody}`);
+        assert(respBad.status === 400 && typeof JSON.parse(badBody).error === 'string', `HTTP bad JSON ${respBad.status}: ${badBody}`);
       },
     });
   },
@@ -568,7 +580,7 @@ export const PROBES = {
       JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'fnode-reference', arguments: {} } }),
       JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'fnode-reference', arguments: { name: 'McpAda', fail: true } } }),
     ].join('\n') + '\n';
-    const r = runCmd('fnode', ['cli', '--cli-mode', 'mcp'], { input: reqs, timeout: 15000 });
+    const r = runFnodeTagged('cli', ['--cli-mode', 'mcp'], { input: reqs, timeout: 15000 });
     assert(r.status === 0, r.stderr || r.stdout);
     const msgs = parseJsonRpcResponses(r.stdout);
     const tools = msgs.find((m) => m.id === 2)?.result?.tools || [];
@@ -650,7 +662,7 @@ export const PROBES = {
       JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: 'flownet://fnode-reference/readme' } }),
       JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'flownet://fnode-reference/input' } }),
     ].join('\n') + '\n';
-    const r = runCmd('fnode', ['cli', '--cli-mode', 'mcp'], { input: reqs, timeout: 15000 });
+    const r = runFnodeTagged('cli', ['--cli-mode', 'mcp'], { input: reqs, timeout: 15000 });
     assert(r.status === 0, r.stderr || r.stdout);
     const msgs = parseJsonRpcResponses(r.stdout);
     const uris = (msgs.find((m) => m.id === 2)?.result?.resources || []).map((x) => x.uri);
@@ -691,7 +703,7 @@ export const PROBES = {
       if (rt === 'rust') {
         return runCmd(wsPath(rt, '.bin', 'fnode-reference'), args, { cwd, env });
       }
-      return runCmd('fnode', ['cli', ...args], { cwd: FNODE_REF, env });
+      return runFnodeTagged('cli', args, { cwd: FNODE_REF, env });
     };
 
     const isoRoot = fs.mkdtempSync(path.join(SCRATCH, `secrets-${rt}-`));
@@ -748,9 +760,9 @@ export const PROBES = {
         `expected Bun host-empty refusal, got status=${rHost.status}: ${rHost.stdout} ${rHost.stderr}`,
       );
     } else if (rt === 'rust') {
-      const rHost = runCmd(
-        'fnode',
-        ['cargo', 'test', '--lib', 'host_provider_empty_refuses_even_when_env_is_set'],
+      const rHost = runFnodeTagged(
+        'cargo',
+        ['test', '--lib', 'host_provider_empty_refuses_even_when_env_is_set'],
         { cwd: FNODE_REF, env: { ...BASE_ENV, API_KEY: 'env-must-not-be-used' } },
       );
       assert(rHost.status === 0, `expected Rust host-empty unit test to pass: ${rHost.stderr || rHost.stdout}`);
@@ -792,9 +804,9 @@ export const PROBES = {
     const binPath = wsPath(rt, '.bin', 'fnode-reference');
     fs.rmSync(binPath, { force: true });
     fs.rmSync(`${binPath}.fbin.json`, { force: true });
-    const r = runCmd('fnode', ['cli:compile']);
+    const r = runFnodeTagged('cli:compile');
     assert(r.status === 0, r.stderr || r.stdout);
-    assert(fs.existsSync(binPath), 'missing .workspace/rust/.bin/fnode-reference');
+    assert(fs.existsSync(binPath), `missing .workspace/${rt}/.bin/fnode-reference`);
     const rv = runCmd(binPath, ['--version']);
     assert(rv.status === 0, `compiled binary --version failed: ${rv.stderr || rv.stdout}`);
   },
@@ -821,10 +833,10 @@ export const PROBES = {
   'unit-test-passthrough': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     if (rt === 'bun') {
-      const r = runCmd('fnode', ['bun', '-e', 'console.log("ok-bun")']);
+      const r = runFnodeTagged('bun', ['-e', 'console.log("ok-bun")']);
       assert(r.status === 0 && r.stdout.includes('ok-bun'), r.stderr || r.stdout);
     } else if (rt === 'rust') {
-      const r = runCmd('fnode', ['cargo', 'test']);
+      const r = runFnodeTagged('cargo', ['test']);
       assert(r.status === 0, r.stderr || r.stdout);
     }
   },
@@ -1029,13 +1041,13 @@ export const PROBES = {
 
   'call-mode': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
-    const r = runCmd('fnode', ['cli', '--cli-mode', 'call'], {
+    const r = runFnodeTagged('cli', ['--cli-mode', 'call'], {
       input: JSON.stringify({ name: 'Matrix', count: 2 }) + '\n',
     });
     assert(r.status === 0, `call mode exited ${r.status}: ${r.stderr || r.stdout}`);
     const parsed = JSON.parse(r.stdout.trim());
     assert(parsed && typeof parsed === 'object', `expected JSON object result, got: ${r.stdout}`);
-    const rBad = runCmd('fnode', ['cli', '--cli-mode', 'call'], {
+    const rBad = runFnodeTagged('cli', ['--cli-mode', 'call'], {
       input: '{"n":NaN}\n',
     });
     assert(rBad.status === 1, `expected exit 1 on NaN input, got ${rBad.status}`);
@@ -1046,7 +1058,7 @@ export const PROBES = {
   'cross-runtime-pipeline': async (rt) => {
     // Compile the target runtime's binary and invoke it from a Bun flow via `pipeline:`.
     ensureRuntimeBuilt(rt, 'core');
-    const rc = runCmd('fnode', ['cli:compile']);
+    const rc = runFnodeTagged('cli:compile');
     assert(rc.status === 0, rc.stderr || rc.stdout);
     const targetBin = wsPath(rt, '.bin', 'fnode-reference');
     assert(fs.existsSync(targetBin), `missing compiled binary for ${rt}`);
