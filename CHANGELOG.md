@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.73.0](https://github.com/fnetai/cli/compare/v1.72.0...v1.73.0) (2026-12-24)
+
+
+### Features
+
+* **build:** build --update renews the chosen package versions ([#531](https://github.com/fnetai/cli/issues/531)) ([ddc9b06](https://github.com/fnetai/cli/commit/ddc9b0628b291ca6082424392f3509859395c4fc))
+* **compile:** compiled programs are trimmed by default ([#531](https://github.com/fnetai/cli/issues/531)) ([ddc9b06](https://github.com/fnetai/cli/commit/ddc9b0628b291ca6082424392f3509859395c4fc))
+* **deploy:** remove the gitlab deploy target ([#531](https://github.com/fnetai/cli/issues/531)) ([ddc9b06](https://github.com/fnetai/cli/commit/ddc9b0628b291ca6082424392f3509859395c4fc))
+* **input:** input is validated by default in the server and JSON pipeline modes ([#269](https://github.com/fnetai/cli/issues/269)) ([ddc9b06](https://github.com/fnetai/cli/commit/ddc9b0628b291ca6082424392f3509859395c4fc))
+* **pipeline:** a JSON pipeline step that prints nothing says why ([#267](https://github.com/fnetai/cli/issues/267)) ([ddc9b06](https://github.com/fnetai/cli/commit/ddc9b0628b291ca6082424392f3509859395c4fc))
+* **process:** all that a flow, frun or the CLI starts ends with it, in order, on Bun, Rust and Windows ([#515](https://github.com/fnetai/cli/issues/515), [#527](https://github.com/fnetai/cli/issues/527)) ([ddc9b06](https://github.com/fnetai/cli/commit/ddc9b0628b291ca6082424392f3509859395c4fc))
+* **rust:** shell: in Rust flows follows the rules of Bun ([#531](https://github.com/fnetai/cli/issues/531)) ([ddc9b06](https://github.com/fnetai/cli/commit/ddc9b0628b291ca6082424392f3509859395c4fc))
+* **workspace:** each runtime builds in its own .workspace/&lt;name&gt;/, and --fworkspace names one ([#484](https://github.com/fnetai/cli/issues/484)) ([ddc9b06](https://github.com/fnetai/cli/commit/ddc9b0628b291ca6082424392f3509859395c4fc))
+
+
+### Bug Fixes
+
+* **build:** a setting that a runtime does not support stops the build and names the way out ([#531](https://github.com/fnetai/cli/issues/531)) ([ddc9b06](https://github.com/fnetai/cli/commit/ddc9b0628b291ca6082424392f3509859395c4fc))
+* **templates:** undefined values fail, dead and doubled templates are gone ([#499](https://github.com/fnetai/cli/issues/499), [#518](https://github.com/fnetai/cli/issues/518)) ([ddc9b06](https://github.com/fnetai/cli/commit/ddc9b0628b291ca6082424392f3509859395c4fc))
+
+
+### Documentation
+
+* **changelog:** add visible-behaviour, fixed-issue and limit notes to 1.72.0 ([#530](https://github.com/fnetai/cli/issues/530)) ([6bc12f5](https://github.com/fnetai/cli/commit/6bc12f51e75bc24fbe8af8b294b8b81d2a79327d))
+
 ## [1.72.0](https://github.com/fnetai/cli/compare/v1.71.0...v1.72.0) (2026-12-22)
 
 
