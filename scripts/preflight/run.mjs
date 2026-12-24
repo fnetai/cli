@@ -10,6 +10,7 @@
  * slowest 10 entries, system load averages, and a single pasteable line for PR bodies. Exits non-zero
  * on any failure.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,6 +32,7 @@ import {
   parseWorkflowJobTimeouts,
   requiredDockerFreeSpaceMb,
   selectLeftoverPreflightVolumes,
+  selectStaleStageDirs,
 } from './lib.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..', '..');
@@ -182,17 +184,33 @@ function exportGitRefSnapshot(ref, destDir, tarPath) {
   runSyncChecked('tar', ['-xf', tarPath, '-C', destDir]);
 }
 
+const DOCKERFILE_SHA_LABEL = 'com.fnet.preflight.dockerfile-sha';
+
+function computeDockerfileSha() {
+  const content = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'preflight', 'Dockerfile'));
+  return crypto.createHash('sha256').update(content).digest('hex').slice(0, 16);
+}
+
 function ensureDockerImage(image, buildImage) {
+  const expectedSha = computeDockerfileSha();
   if (!buildImage) {
-    const chk = spawnSync('docker', ['image', 'inspect', image], { encoding: 'utf8', timeout: 15_000 });
-    if (chk.status === 0) return;
+    const chk = spawnSync(
+      'docker',
+      ['image', 'inspect', '--format', `{{index .Config.Labels "${DOCKERFILE_SHA_LABEL}"}}`, image],
+      { encoding: 'utf8', timeout: 15_000 }
+    );
+    if (chk.status === 0 && String(chk.stdout || '').trim() === expectedSha) return;
   }
   const dockerfileDir = path.join(REPO_ROOT, 'scripts', 'preflight');
   process.stderr.write(`[preflight:linux] building Docker image ${image} from scripts/preflight/Dockerfile...\n`);
-  runSyncChecked('docker', ['build', '--label', DOCKER_LABEL, '-t', image, dockerfileDir], {
-    cwd: REPO_ROOT,
-    stdio: 'inherit',
-  });
+  runSyncChecked(
+    'docker',
+    ['build', '--label', DOCKER_LABEL, '--label', `${DOCKERFILE_SHA_LABEL}=${expectedSha}`, '-t', image, dockerfileDir],
+    {
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+    }
+  );
   // Prune only dangling images carrying our own label (never -a, never unfiltered).
   spawnSync('docker', ['image', 'prune', '-f', '--filter', `label=${DOCKER_LABEL}`], {
     encoding: 'utf8',
@@ -469,6 +487,30 @@ fbin list >/dev/null
   } else {
     fail += 1;
     failures.push({ suite: 'install-no-node', target: 'debian:bookworm-slim', tail: `${rSlim.stdout}\n${rSlim.stderr}`.slice(-2000) });
+  }
+
+  // 4. Mirror regression.yml scripts/postinstall.js syntax check under Node 22 (no Bun).
+  process.stderr.write('[preflight:linux] install-no-node: verifying scripts/postinstall.js under node:22-slim (no bun)...\n');
+  const nodeSh = `
+set -euo pipefail
+if command -v bun >/dev/null 2>&1; then
+  echo "✗ bun must not be present in node-slim container"
+  exit 1
+fi
+node --check /scripts/postinstall.js
+`;
+  const rNode = await spawnAsync('docker', [
+    'run', '--rm', '--label', DOCKER_LABEL,
+    '-v', `${path.join(prSrc, 'scripts')}:/scripts:ro`,
+    'node:22-slim',
+    'bash', '-c', nodeSh,
+  ], { cwd: REPO_ROOT, streamStderrPrefix: 'linux' });
+  fileTimes.push({ suite: 'install-no-node', file: 'install-no-node (node:22-slim postinstall)', ms: rNode.ms, pass: rNode.status === 0 ? 1 : 0, fail: rNode.status === 0 ? 0 : 1, ok: rNode.status === 0 });
+  if (rNode.status === 0) {
+    pass += 1;
+  } else {
+    fail += 1;
+    failures.push({ suite: 'install-no-node', target: 'node:22-slim', tail: `${rNode.stdout}\n${rNode.stderr}`.slice(-2000) });
   }
 
   const ok = fail === 0;
@@ -798,9 +840,25 @@ async function main() {
 
   const runId = `${Date.now()}-${process.pid}`;
   // Stage under ~/.cache/fnet-preflight/ so both macOS/Docker AND Parallels \\Mac\Home share the same snapshot.
-  const homeRelStage = `.cache/fnet-preflight/run-${runId}`;
-  const stageDir = path.join(os.homedir(), homeRelStage);
+  const cacheRoot = path.join(os.homedir(), '.cache', 'fnet-preflight');
+  const currentRunDir = `run-${runId}`;
+  const stageDir = path.join(cacheRoot, currentRunDir);
   fs.mkdirSync(stageDir, { recursive: true });
+  if (!opts.keepTemp) {
+    try {
+      const stale = selectStaleStageDirs(fs.readdirSync(cacheRoot), { currentRunDir });
+      let removed = 0;
+      for (const name of stale) {
+        try {
+          fs.rmSync(path.join(cacheRoot, name), { recursive: true, force: true });
+          removed += 1;
+        } catch {}
+      }
+      if (removed > 0) {
+        process.stderr.write(`[preflight] removed ${removed} stale staging dir(s) under ${cacheRoot}.\n`);
+      }
+    } catch {}
+  }
 
   const overallStart = performance.now();
   let exitCode = 1;
@@ -894,6 +952,16 @@ async function main() {
       }
     }
 
+    const processWarnings = results.flatMap((r) => (r.warnings || []).map((w) => ({ os: r.os, ...w })));
+    if (processWarnings.length > 0) {
+      console.log('\n=== Leftover Process Warnings ===');
+      for (const w of processWarnings) {
+        console.log(
+          `  WARN [${w.os.padEnd(7)}] ${w.suite}: ${w.target} exited ${w.status} but left a program holding output open`
+        );
+      }
+    }
+
     const prLine = formatPrPreflightLine(results, { headSha, baseSha });
     console.log(`\nTotal wall time: ${formatDuration(totalWallMs)}`);
     console.log(`Host load (1m): peak ${hostLoad.peak1m.toFixed(2)}, end ${hostLoad.end1m.toFixed(2)} (${hostLoad.cpus} CPUs)`);
@@ -916,6 +984,7 @@ async function main() {
               totalWallMs,
               hostLoad,
               timeoutWarnings,
+              processWarnings,
               prLine,
               results,
               slowest,

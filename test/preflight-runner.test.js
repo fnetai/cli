@@ -34,8 +34,12 @@ import {
   parsePreflightArgs,
   parseWorkflowJobTimeouts,
   requiredDockerFreeSpaceMb,
+  runCmdAsync,
   selectLeftoverPreflightVolumes,
+  selectStaleStageDirs,
+  verifyWorkflowParity,
 } from '../scripts/preflight/lib.mjs';
+import { normalizeText } from '../scripts/verify-templates-baseline.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 
@@ -47,6 +51,7 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(dockerfile).toContain('NODE_VERSION=24.');
     expect(dockerfile).toContain('sha256sum -c -');
     expect(dockerfile).toContain('sh.rustup.rs');
+    expect(dockerfile).toContain('rustup target add x86_64-pc-windows-gnu');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
     expect(pkg.scripts.preflight).toBe('bun scripts/preflight/run.mjs');
@@ -184,7 +189,9 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(requiredDockerFreeSpaceMb(['conformance'])).toBe(6144);
     expect(requiredDockerFreeSpaceMb(['examples'])).toBe(6144);
     expect(requiredDockerFreeSpaceMb(['matrix'])).toBe(6144);
-    expect(requiredDockerFreeSpaceMb(['fast', 'compares'])).toBe(2048);
+    expect(requiredDockerFreeSpaceMb(['compares'])).toBe(6144);
+    expect(requiredDockerFreeSpaceMb(['fast', 'compares'])).toBe(6144);
+    expect(requiredDockerFreeSpaceMb(['fast'])).toBe(2048);
     expect(requiredDockerFreeSpaceMb(['play', 'fbin'])).toBe(2048);
 
     expect(needsTwoLanes(['fast', 'play'])).toBe(true);
@@ -250,48 +257,53 @@ describe('preflight harness helpers & repo wiring', () => {
     }
   }, 60_000);
 
-  test('regression.yml and fbin.yml stay in 1:1 parity with preflight suites, play groups, examples, fbin checks, and pipefail', () => {
+  test('regression.yml and fbin.yml stay in 1:1 step-level parity with preflight and detect CI mutations', () => {
     const regYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/regression.yml'), 'utf8');
     const fbinYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/fbin.yml'), 'utf8');
-    const regDoc = YAML.parse(regYml);
-    const fbinDoc = YAML.parse(fbinYml);
+
+    const baseParity = verifyWorkflowParity(regYml, fbinYml);
+    expect(baseParity.mismatches).toEqual([]);
+    expect(baseParity.ok).toBe(true);
 
     // Every job in regression.yml must be mapped and no stale keys may linger.
+    const regDoc = YAML.parse(regYml);
     expect(Object.keys(REGRESSION_JOB_COVERAGE).sort()).toEqual(Object.keys(regDoc.jobs || {}).sort());
-    for (const [jobId, mapping] of Object.entries(REGRESSION_JOB_COVERAGE)) {
-      if (mapping.exempt) {
-        expect(typeof mapping.reason).toBe('string');
-      } else {
-        expect(
-          ALL_SUITES.includes(mapping.suite) || mapping.suite === 'windows-ci',
-          `job '${jobId}' maps to unknown suite '${mapping.suite}'`
-        ).toBe(true);
-      }
-    }
-
-    // Play groups match regression.yml matrix verbatim.
     expect(extractPlayGroupsFromWorkflow(regYml)).toEqual(PLAY_GROUPS);
-
-    // fnode-reference frun commands match regression.yml verbatim.
     expect(extractFnodeReferenceCommands(regYml)).toEqual(EXAMPLE_COMMANDS);
-
-    // fbin lifecycle commands match fbin.yml verbatim.
     const expectedFbinCmds = FBIN_CHECKS.map((c) =>
       c.kind === 'bun-test' ? `bun test ${c.target}` : `node ${c.target}`
     );
     expect(extractFbinLifecycleCommands(fbinYml)).toEqual(expectedFbinCmds);
 
-    // Every run: step piping to tee enables pipefail.
-    for (const [wfName, doc] of [['regression.yml', regDoc], ['fbin.yml', fbinDoc]]) {
-      for (const [jobId, job] of Object.entries(doc.jobs || {})) {
-        for (const step of job.steps || []) {
-          const run = String(step.run || '');
-          if (/\|\s*tee\b/.test(run)) {
-            expect(run, `${wfName} job '${jobId}' pipes to tee without pipefail`).toMatch(/\bset\s+-[a-zA-Z]*o\s+pipefail\b/);
-          }
-        }
-      }
-    }
+    // Mutation (a): extra command in runtime-matrix must fail parity.
+    const mutMatrix = regYml.replace(
+      'bun scripts/matrix/run.mjs --markdown-summary | tee -a "$GITHUB_STEP_SUMMARY"',
+      'bun scripts/matrix/run.mjs --markdown-summary | tee -a "$GITHUB_STEP_SUMMARY"\n          echo extra-check'
+    );
+    expect(mutMatrix).not.toBe(regYml);
+    const pMatrix = verifyWorkflowParity(mutMatrix, fbinYml);
+    expect(pMatrix.ok).toBe(false);
+    expect(pMatrix.mismatches.some((m) => m.includes('runtime-matrix'))).toBe(true);
+
+    // Mutation (b): --strict added to conformance --runtime rust must fail parity.
+    const mutConf = regYml.replace(
+      'bun scripts/conformance/run.mjs --runtime rust',
+      'bun scripts/conformance/run.mjs --runtime rust --strict'
+    );
+    expect(mutConf).not.toBe(regYml);
+    const pConf = verifyWorkflowParity(mutConf, fbinYml);
+    expect(pConf.ok).toBe(false);
+    expect(pConf.mismatches.some((m) => m.includes('conformance'))).toBe(true);
+
+    // Mutation (c): another --path-ignore-patterns added to unit must fail parity.
+    const mutUnit = regYml.replace(
+      "--path-ignore-patterns 'test/default-loopback-host.test.js'",
+      "--path-ignore-patterns 'test/default-loopback-host.test.js' \\\n            --path-ignore-patterns 'test/extra.test.js'"
+    );
+    expect(mutUnit).not.toBe(regYml);
+    const pUnit = verifyWorkflowParity(mutUnit, fbinYml);
+    expect(pUnit.ok).toBe(false);
+    expect(pUnit.mismatches.some((m) => m.includes("'unit'"))).toBe(true);
 
     // inner.mjs judges play strictly by exit code (never greps for DIFFERS) and waits on playDone before rust-e2e.
     const innerSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/inner.mjs'), 'utf8');
@@ -304,6 +316,101 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(playBody).not.toContain('compareFoundDifferences');
     expect(innerSrc).toContain('await playDone;');
     expect(innerSrc).toContain('withEmptyHome(');
+  });
+
+  test('runCmdAsync resolves promptly with leftoverStreams when a grandchild keeps stdout open', async () => {
+    const killPid = (pid) => {
+      if (Number.isInteger(pid) && pid > 0) {
+        try { process.kill(pid, 'SIGKILL'); } catch {}
+      }
+    };
+
+    // Case 1: direct child exits 0 while a detached grandchild holds stdout open.
+    const scriptExit = `
+      import { spawn } from 'node:child_process';
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], {
+        detached: true,
+        stdio: ['ignore', 'inherit', 'inherit'],
+      });
+      console.log('PID=' + child.pid);
+      child.unref();
+      process.exit(0);
+    `;
+    let pid1 = null;
+    try {
+      const r = await runCmdAsync(process.execPath, ['-e', scriptExit], {
+        cwd: REPO_ROOT,
+        timeout: 3_000,
+        streamGraceMs: 300,
+      });
+      const m = /PID=(\d+)/.exec(r.stdout);
+      pid1 = m ? Number(m[1]) : null;
+      expect(r.ok).toBe(true);
+      expect(r.status).toBe(0);
+      expect(r.leftoverStreams).toBe(true);
+      expect(r.ms).toBeLessThan(2_000);
+    } finally {
+      killPid(pid1);
+    }
+
+    // Case 2: direct child times out while a detached grandchild holds stdout open.
+    const scriptTimeout = `
+      import { spawn } from 'node:child_process';
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], {
+        detached: true,
+        stdio: ['ignore', 'inherit', 'inherit'],
+      });
+      console.log('PID=' + child.pid);
+      child.unref();
+      setTimeout(() => {}, 15000);
+    `;
+    let pid2 = null;
+    try {
+      const r = await runCmdAsync(process.execPath, ['-e', scriptTimeout], {
+        cwd: REPO_ROOT,
+        timeout: 300,
+        streamGraceMs: 300,
+      });
+      const m = /PID=(\d+)/.exec(r.stdout);
+      pid2 = m ? Number(m[1]) : null;
+      expect(r.ok).toBe(false);
+      expect(r.timedOut).toBe(true);
+      expect(r.leftoverStreams).toBe(true);
+      expect(r.ms).toBeLessThan(3_500);
+    } finally {
+      killPid(pid2);
+    }
+  }, 15_000);
+
+  test('normalizeText strips Cargo status lines while keeping warnings and errors verbatim', () => {
+    const raw = [
+      '    Blocking waiting for file lock on build directory',
+      '     Locking 12 packages to latest compatible versions',
+      '    Checking serde v1.0.0',
+      '   Compiling exist-fn-rust v0.1.0 (/tmp/proj/.workspace/rust)',
+      '       Fresh tokio v1.40.0',
+      'warning: unused variable: `x`',
+      'error[E0308]: mismatched types',
+      '    Finished `release` profile [optimized] target(s) in 12.34s',
+    ].join('\n');
+    expect(normalizeText(raw)).toBe(
+      ['warning: unused variable: `x`', 'error[E0308]: mismatched types'].join('\n')
+    );
+  });
+
+  test('selectStaleStageDirs picks only run-* directories whose PID is dead and skips currentRunDir', () => {
+    const entries = [
+      'run-1000-111',
+      'run-2000-222',
+      'run-3000-333',
+      'not-a-run-dir',
+      'run-bad',
+    ];
+    const picked = selectStaleStageDirs(entries, {
+      currentRunDir: 'run-2000-222',
+      isPidAlive: (pid) => pid === 333,
+    });
+    expect(picked).toEqual(['run-1000-111']);
   });
 
   test('buildIsolatedSuiteEnv isolates HOME/USERPROFILE, drops CI on Windows, preserves toolchain vars, and prepends repo bin', () => {

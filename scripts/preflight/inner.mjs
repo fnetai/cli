@@ -11,26 +11,27 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import {
   JSON_BEGIN,
   JSON_END,
   ALL_SUITES,
   COMPARES,
+  CONFORMANCE_RUNTIMES,
   PLAY_GROUPS,
   EXAMPLE_COMMANDS,
   FBIN_CHECKS,
+  RUST_WINDOWS_TARGET_SCRIPT,
   buildIsolatedSuiteEnv,
   compareFoundDifferences,
   extractWindowsCiTestFiles,
   formatDuration,
   parseBunTestCounts,
   parseConformanceCounts,
+  runCmdAsync,
 } from './lib.mjs';
 
 const IS_WIN = process.platform === 'win32';
 const REAL_HOME = (IS_WIN ? process.env.USERPROFILE : process.env.HOME) || os.homedir();
-const MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
 
 function parseArgs(argv) {
   const opts = {
@@ -86,60 +87,17 @@ function tailLines(text, maxLines = 40) {
   return lines.slice(-maxLines).join('\n');
 }
 
-function appendCapped(buf, chunk) {
-  const next = buf + chunk;
-  if (next.length <= MAX_CAPTURE_BYTES) return next;
-  return next.slice(next.length - MAX_CAPTURE_BYTES);
-}
-
-function runCmdAsync(cmd, args, { cwd, env = process.env, timeout = 300_000 }) {
-  return new Promise((resolve) => {
-    const t0 = performance.now();
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
-    let settled = false;
-    let killTimer = null;
-
-    const child = spawn(cmd, args, {
-      cwd,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try { child.kill('SIGTERM'); } catch {}
-      killTimer = setTimeout(() => {
-        try { child.kill('SIGKILL'); } catch {}
-      }, 2000);
-      if (typeof killTimer.unref === 'function') killTimer.unref();
-    }, timeout);
-
-    const finish = (status, err = null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (killTimer) clearTimeout(killTimer);
-      const ms = Math.round(performance.now() - t0);
-      const exitStatus = timedOut ? 124 : (status ?? 1);
-      const ok = !timedOut && exitStatus === 0 && !err;
-      const errMsg = timedOut
-        ? `timed out after ${Math.round(timeout / 1000)}s`
-        : err?.message || '';
-      const combined = `${stdout}\n${stderr}${errMsg ? `\n${errMsg}` : ''}`;
-      resolve({ ok, status: exitStatus, ms, stdout, stderr, combined, timedOut });
-    };
-
-    child.stdout?.on('data', (c) => {
-      stdout = appendCapped(stdout, c.toString('utf8'));
-    });
-    child.stderr?.on('data', (c) => {
-      stderr = appendCapped(stderr, c.toString('utf8'));
-    });
-    child.on('error', (err) => finish(1, err));
-    child.on('close', (code) => finish(code));
-  });
+async function execCheck(opts, collector, suite, target, cmd, args, runOpts) {
+  const r = await runCmdAsync(cmd, args, runOpts);
+  if (r.leftoverStreams) {
+    collector.warnings.push({ suite, target, status: r.status, ok: r.ok });
+    log(
+      opts.quiet,
+      opts.os,
+      `WARN [${suite}] ${target}: command exited ${r.status} but a program was left running (stdout/stderr still open after 5s)`
+    );
+  }
+  return r;
 }
 
 async function withEmptyHome(label, repoDir, fn) {
@@ -163,7 +121,7 @@ function log(quiet, osName, msg) {
 }
 
 function makeCollector() {
-  return { suites: {}, fileTimes: [], failures: [], ok: true };
+  return { suites: {}, fileTimes: [], failures: [], warnings: [], ok: true };
 }
 
 async function runFbin(opts, repoDir, collector) {
@@ -176,7 +134,7 @@ async function runFbin(opts, repoDir, collector) {
       const cmd = chk.kind === 'bun-test' ? process.execPath : 'node';
       const args = chk.kind === 'bun-test' ? ['test', chk.target] : [chk.target];
       const timeout = chk.kind === 'bun-test' ? 600_000 : 900_000;
-      const r = await runCmdAsync(cmd, args, { cwd: repoDir, env, timeout });
+      const r = await execCheck(opts, collector, 'fbin', chk.name, cmd, args, { cwd: repoDir, env, timeout });
       suiteMs += r.ms;
       let pCount = 0;
       let fCount = 0;
@@ -211,7 +169,7 @@ async function runPlay(opts, repoDir, collector) {
     let suiteMs = 0;
     log(opts.quiet, opts.os, `running play groups (${PLAY_GROUPS.join(', ')})...`);
     for (const group of PLAY_GROUPS) {
-      const r = await runCmdAsync(process.execPath, [frunPath, group], {
+      const r = await execCheck(opts, collector, 'play', `play ${group}`, process.execPath, [frunPath, group], {
         cwd: playCwd,
         env,
         timeout: 1_500_000,
@@ -278,7 +236,11 @@ async function runCompares(opts, repoDir, collector) {
     log(opts.quiet, opts.os, `running ${checks.length} compares against base...`);
     for (const chk of checks) {
       // The 260 flow examples, built with both CLIs, take about 4 minutes on an idle machine.
-      const r = await runCmdAsync(chk.cmd, chk.args, { cwd: repoDir, env, timeout: 1_200_000 });
+      const r = await execCheck(opts, collector, 'compares', chk.name, chk.cmd, chk.args, {
+        cwd: repoDir,
+        env,
+        timeout: 1_200_000,
+      });
       suiteMs += r.ms;
       collector.fileTimes.push({
         suite: 'compares',
@@ -318,7 +280,11 @@ async function runFast(opts, repoDir, fastFiles, collector) {
       { name: 'scripts/matrix/generate-doc.mjs --check', args: ['scripts/matrix/generate-doc.mjs', '--check'] },
     ];
     for (const chk of staticChecks) {
-      const r = await runCmdAsync(process.execPath, chk.args, { cwd: repoDir, env, timeout: 60_000 });
+      const r = await execCheck(opts, collector, 'fast', chk.name, process.execPath, chk.args, {
+        cwd: repoDir,
+        env,
+        timeout: 60_000,
+      });
       suiteMs += r.ms;
       collector.fileTimes.push({
         suite: 'fast',
@@ -338,7 +304,11 @@ async function runFast(opts, repoDir, fastFiles, collector) {
     }
 
     for (const rel of fastFiles) {
-      const r = await runCmdAsync(process.execPath, ['test', rel], { cwd: repoDir, env, timeout: 240_000 });
+      const r = await execCheck(opts, collector, 'fast', rel, process.execPath, ['test', rel], {
+        cwd: repoDir,
+        env,
+        timeout: 240_000,
+      });
       suiteMs += r.ms;
       const counts = parseBunTestCounts(r.combined);
       const pCount = counts.pass;
@@ -361,13 +331,17 @@ async function runConformance(opts, repoDir, collector) {
   return withEmptyHome('conformance', repoDir, async (env) => {
     const conf = {};
     let suiteMs = 0;
-    for (const rt of ['bun', 'rust']) {
+    for (const rt of CONFORMANCE_RUNTIMES) {
       log(opts.quiet, opts.os, `running conformance (${rt})...`);
-      const r = await runCmdAsync(process.execPath, ['scripts/conformance/run.mjs', '--runtime', rt], {
-        cwd: repoDir,
-        env,
-        timeout: 600_000,
-      });
+      const r = await execCheck(
+        opts,
+        collector,
+        'conformance',
+        `conformance (${rt})`,
+        process.execPath,
+        ['scripts/conformance/run.mjs', '--runtime', rt],
+        { cwd: repoDir, env, timeout: 600_000 }
+      );
       suiteMs += r.ms;
       const counts = parseConformanceCounts(r.combined);
       const fCount = r.ok ? counts.fail : Math.max(1, counts.fail);
@@ -407,7 +381,7 @@ async function runExamples(opts, repoDir, collector) {
     for (const ex of EXAMPLE_COMMANDS) {
       const [, ...cmdArgs] = ex.cmd.split(/\s+/);
       const label = `${ex.dir}: ${ex.cmd}`;
-      const r = await runCmdAsync(process.execPath, [frunPath, ...cmdArgs], {
+      const r = await execCheck(opts, collector, 'examples', label, process.execPath, [frunPath, ...cmdArgs], {
         cwd: path.join(repoDir, ex.dir),
         env,
         timeout: 900_000,
@@ -440,7 +414,11 @@ async function runMatrix(opts, repoDir, collector) {
     ];
     log(opts.quiet, opts.os, 'running runtime x feature matrix...');
     for (const chk of checks) {
-      const r = await runCmdAsync(process.execPath, chk.args, { cwd: repoDir, env, timeout: chk.timeout });
+      const r = await execCheck(opts, collector, 'matrix', chk.name, process.execPath, chk.args, {
+        cwd: repoDir,
+        env,
+        timeout: chk.timeout,
+      });
       suiteMs += r.ms;
       const pCount = r.ok ? 1 : 0;
       const fCount = r.ok ? 0 : 1;
@@ -463,9 +441,67 @@ async function runRustE2e(opts, repoDir, rustE2eFiles, collector) {
     let pass = 0;
     let fail = 0;
     let suiteMs = 0;
+    let extraFiles = 0;
+
+    // Mirror regression.yml `unit-rust` Windows-target compile check without silently installing
+    // rustup targets on the macOS host.
+    let runWinTargetCheck = opts.os === 'linux';
+    if (opts.os === 'macos') {
+      const targetRes = await runCmdAsync('rustup', ['target', 'list', '--installed'], {
+        cwd: repoDir,
+        env,
+        timeout: 15_000,
+      });
+      const hasTarget = targetRes.ok && targetRes.stdout.split(/\r?\n/).some((l) => l.trim() === 'x86_64-pc-windows-gnu');
+      if (hasTarget) {
+        log(opts.quiet, opts.os, 'rust-windows-target: running check (x86_64-pc-windows-gnu installed)');
+        runWinTargetCheck = true;
+      } else {
+        log(
+          opts.quiet,
+          opts.os,
+          'rust-windows-target: skipped (x86_64-pc-windows-gnu not installed on host; covered in Linux container)'
+        );
+      }
+    }
+    if (runWinTargetCheck) {
+      extraFiles += 1;
+      const wr = await execCheck(
+        opts,
+        collector,
+        'rust-e2e',
+        RUST_WINDOWS_TARGET_SCRIPT,
+        process.execPath,
+        [RUST_WINDOWS_TARGET_SCRIPT],
+        { cwd: repoDir, env, timeout: 300_000 }
+      );
+      suiteMs += wr.ms;
+      const wp = wr.ok ? 1 : 0;
+      const wf = wr.ok ? 0 : 1;
+      pass += wp;
+      fail += wf;
+      collector.fileTimes.push({
+        suite: 'rust-e2e',
+        file: RUST_WINDOWS_TARGET_SCRIPT,
+        ms: wr.ms,
+        pass: wp,
+        fail: wf,
+        ok: wr.ok,
+      });
+      if (!wr.ok) {
+        collector.ok = false;
+        collector.failures.push({ suite: 'rust-e2e', target: RUST_WINDOWS_TARGET_SCRIPT, tail: tailLines(wr.combined) });
+        log(opts.quiet, opts.os, `FAIL ${RUST_WINDOWS_TARGET_SCRIPT} (${formatDuration(wr.ms)})`);
+      }
+    }
+
     log(opts.quiet, opts.os, `running ${rustE2eFiles.length} rust-e2e test files...`);
     for (const rel of rustE2eFiles) {
-      const r = await runCmdAsync(process.execPath, ['test', rel], { cwd: repoDir, env, timeout: 600_000 });
+      const r = await execCheck(opts, collector, 'rust-e2e', rel, process.execPath, ['test', rel], {
+        cwd: repoDir,
+        env,
+        timeout: 600_000,
+      });
       suiteMs += r.ms;
       const counts = parseBunTestCounts(r.combined);
       const pCount = counts.pass;
@@ -479,7 +515,7 @@ async function runRustE2e(opts, repoDir, rustE2eFiles, collector) {
         log(opts.quiet, opts.os, `FAIL ${rel} (${formatDuration(r.ms)})`);
       }
     }
-    collector.suites['rust-e2e'] = { pass, fail, files: rustE2eFiles.length, ms: suiteMs, ok: fail === 0 };
+    collector.suites['rust-e2e'] = { pass, fail, files: rustE2eFiles.length + extraFiles, ms: suiteMs, ok: fail === 0 };
     log(opts.quiet, opts.os, `rust-e2e: ${pass}/${pass + fail} (${formatDuration(suiteMs)})`);
   });
 }
@@ -509,7 +545,7 @@ async function runWindowsCi(opts, repoDir, suiteSet, collector) {
     let suiteMs = 0;
     log(opts.quiet, opts.os, `running ${winFiles.length} CI Windows test files...`);
     for (const rel of winFiles) {
-      const r = await runCmdAsync(process.execPath, ['test', rel], {
+      const r = await execCheck(opts, collector, 'windows-ci', rel, process.execPath, ['test', rel], {
         cwd: repoDir,
         env,
         timeout: 600_000,
@@ -565,6 +601,7 @@ async function main() {
         suites: collector.suites,
         fileTimes: collector.fileTimes,
         failures: collector.failures,
+        warnings: collector.warnings,
         load: {
           peak1m: Number(peakLoad1m.toFixed(2)),
           end1m: Number(end1m.toFixed(2)),
@@ -641,6 +678,7 @@ async function main() {
         suites: mergedSuites,
         fileTimes: [...lane1.fileTimes, ...lane2.fileTimes],
         failures: [...lane1.failures, ...lane2.failures],
+        warnings: [...lane1.warnings, ...lane2.warnings],
         load: {
           peak1m: Number(peakLoad1m.toFixed(2)),
           end1m: Number(end1m.toFixed(2)),
