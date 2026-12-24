@@ -23,6 +23,8 @@ queries:
   - "Where is the build output of a Flownet project?"
   - "Where is the package.json of a Flownet project?"
   - "Why is there a second fnode.yml inside .workspace?"
+  - "What is stored in .workspace/<name>/.cache?"
+  - "How does Flownet pick and cache npm package versions?"
 
   # Noun/keyword phrases
   - ".workspace"
@@ -48,6 +50,7 @@ queries:
   - "I edited package.json in .workspace and the change is gone"
   - "There is no package.json in my project folder"
   - "The command line entry is gone from .workspace after a plain build"
+  - "My build does not take the new version of an npm package"
 ---
 
 # What is the `.workspace` folder?
@@ -88,7 +91,11 @@ bundler, and npm understand:
   coexist side by side in `.workspace/bun/` and `.workspace/rust/` without overwriting each
   other.
 
-## Chosen package versions (`.cache/`, lockfiles, and `build --update`)
+## How npm package versions are picked and cached (`.cache/`, `build --update`)
+
+A package that your code imports and your project file does not name gets a version from the CLI:
+the newest release on npm at the first build. That choice is stored in `.workspace/<name>/.cache/`,
+one JSON file for each package, and every later build reads it from there.
 
 - On Bun, `.workspace/<name>/.cache/` keeps the version range first picked for each unpinned
   npm package (e.g. `^1.0`), so ordinary rebuilds never silently jump to a new minor or major
