@@ -305,6 +305,21 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
       expect(hasKey(doc.on, 'pull_request_target')).toBe(false);
     }
   });
+
+  test('every workflow run: step piping to tee enables pipefail', () => {
+    const files = fs.readdirSync(WORKFLOWS_DIR).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'));
+    for (const f of files) {
+      const { doc } = readWorkflow(f);
+      for (const [jobId, job] of Object.entries(doc.jobs || {})) {
+        for (const step of job.steps || []) {
+          const run = String(step.run || '');
+          if (/\|\s*tee\b/.test(run)) {
+            expect(run, `${f} job '${jobId}' step '${step.name || '(unnamed)'}' pipes to tee without pipefail`).toMatch(/\bset\s+-[a-zA-Z]*o\s+pipefail\b/);
+          }
+        }
+      }
+    }
+  });
 });
 
 describe('scripts/ci/tier.mjs unit tests (RT1–RT3)', () => {

@@ -381,7 +381,9 @@ jobs:
       - name: Verify matrix doc is in sync
         run: bun scripts/matrix/generate-doc.mjs --check
       - name: Verify matrix probes match reality
-        run: bun scripts/matrix/run.mjs --markdown-summary | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          set -o pipefail
+          bun scripts/matrix/run.mjs --markdown-summary | tee -a "$GITHUB_STEP_SUMMARY"
 
   unit-rust:
     # Heavy Rust cargo-compiling end-to-end tests, split out from `unit tests` so cargo builds

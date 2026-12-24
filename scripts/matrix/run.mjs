@@ -89,8 +89,16 @@ async function withCliServer(args, { env = BASE_ENV, probeUrl, testFn, timeoutMs
   let stdout = '';
   srv.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
   srv.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
-  srv.once('exit', (code) => { exited = true; exitCode = code; });
+  const exitedPromise = new Promise((resolve) => {
+    srv.once('exit', (code) => {
+      exited = true;
+      exitCode = code;
+      resolve();
+    });
+  });
 
+  let primaryErr = null;
+  let shutdownErr = null;
   try {
     const deadline = Date.now() + timeoutMs;
     if (probeUrl) {
@@ -110,12 +118,22 @@ async function withCliServer(args, { env = BASE_ENV, probeUrl, testFn, timeoutMs
       assert(ready, `server did not listen at ${probeUrl} within ${timeoutMs}ms`);
     }
     await testFn(() => ({ exited, exitCode, stdout, stderr }));
+  } catch (err) {
+    primaryErr = err;
+    throw err;
   } finally {
     if (!exited) {
-      srv.kill('SIGTERM');
-      await new Promise((r) => setTimeout(r, 100));
-      if (!exited) srv.kill('SIGKILL');
+      try { srv.kill('SIGTERM'); } catch {}
+      await Promise.race([exitedPromise, new Promise((r) => setTimeout(r, 6000))]);
+      if (!exited) {
+        try { srv.kill('SIGKILL'); } catch {}
+        await Promise.race([exitedPromise, new Promise((r) => setTimeout(r, 1000))]);
+        shutdownErr = new Error(`server did not end within 6 s of SIGTERM: fnode cli ${args.join(' ')}`);
+      }
     }
+    try { srv.stdout?.destroy(); } catch {}
+    try { srv.stderr?.destroy(); } catch {}
+    if (!primaryErr && shutdownErr) throw shutdownErr;
   }
 }
 
@@ -856,8 +874,10 @@ export const PROBES = {
     const dir = path.join(SCRATCH, `dep-${rt}-${targetType}`);
     fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.fnet'), { recursive: true });
     fs.mkdirSync(path.join(dir, '.workspace', rt), { recursive: true });
     if (rt === 'bun') {
+      fs.writeFileSync(path.join(dir, '.fnet', 'npm.fnet'), 'env:\n  NPM_TOKEN: dry-token\n', 'utf8');
       fs.writeFileSync(path.join(dir, 'src', 'index.js'), 'export default async ({ name = "world" } = {}) => ({ name });\n');
     } else if (rt === 'rust') {
       ensureRuntimeBuilt('rust', 'core');
@@ -868,7 +888,13 @@ export const PROBES = {
     const extraMeta = rt === 'rust' ? 'description: "Matrix Rust crate dry-run probe"\nlicense: MIT\n' : '';
     fs.writeFileSync(path.join(dir, 'fnode.yml'), `name: dep-${rt}-${targetType}\n${extraMeta}features:\n  s::runtime.type: ${rt}\n  app: false\n  cli: false\n`);
     fs.writeFileSync(path.join(dir, 'fnet', 'targets.yaml'), `t1:\n  type: ${targetType}\n  enabled: true\n  dryRun: true\n  version: "0.1.0"\n  params:\n    name: "${pkgName}"\n`);
-    const r = runCmd('fnode', ['deploy'], { cwd: dir, env: { ...BASE_ENV, NPM_TOKEN: 'dry' }, input: '' });
+    const deployEnv = {
+      ...BASE_ENV,
+      HOME: FAKE_HOME,
+      RUSTUP_HOME: process.env.RUSTUP_HOME || path.join(os.homedir(), '.rustup'),
+      CARGO_HOME: process.env.CARGO_HOME || path.join(os.homedir(), '.cargo'),
+    };
+    const r = runCmd('fnode', ['deploy'], { cwd: dir, env: deployEnv, input: '' });
     assert(r.status === 0, r.stderr || r.stdout);
     if (rt === 'bun') {
       const pkg = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'bun', 'package.json'), 'utf8'));
@@ -909,7 +935,14 @@ export const PROBES = {
       fs.writeFileSync(path.join(dir, 'fnet', 'targets.yaml'), `t1:\n  type: atom\n  enabled: true\n  dryRun: true\n  version: "0.1.0"\n  params:\n    name: "@fnet/dep-${rt}-atom"\n`);
       const r = await runCmdAsync('fnode', ['deploy'], {
         cwd: dir,
-        env: { ...BASE_ENV, ATOM_URL: `http://127.0.0.1:${mockAtom.port}`, ATOM_TOKEN: 'atom_dry' },
+        env: {
+          ...BASE_ENV,
+          HOME: FAKE_HOME,
+          RUSTUP_HOME: process.env.RUSTUP_HOME || path.join(os.homedir(), '.rustup'),
+          CARGO_HOME: process.env.CARGO_HOME || path.join(os.homedir(), '.cargo'),
+          ATOM_URL: `http://127.0.0.1:${mockAtom.port}`,
+          ATOM_TOKEN: 'atom_dry',
+        },
       });
       assert(r.status === 0 && r.stdout.includes('Dry run:'), r.stderr || r.stdout);
     } finally {
