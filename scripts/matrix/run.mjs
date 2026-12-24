@@ -41,27 +41,51 @@ const TAGS = {
   rust:   { base: 'rust-01',   core: 'mx-rust-core', mcp: 'mx-rust-core', ws: 'mx-rust-ws', secrets: 'mx-rust-secrets', async: 'rust-04',     buildArgs: ['--dev'] },
 };
 
-function runCmd(cmd, args, { cwd = FNODE_REF, env = BASE_ENV, input, timeout = 120000 } = {}) {
+function formatCmdLabel(cmd, args = []) {
+  const first = args[0];
+  return typeof first === 'string' && first.length > 0 && !first.startsWith('-') ? `${cmd} ${first}` : String(cmd);
+}
+
+function runCmd(cmd, args, { cwd = FNODE_REF, env = BASE_ENV, input, timeout = 600000 } = {}) {
   const res = spawnSync(cmd, args, { cwd, env, input, encoding: 'utf8', timeout });
+  const timedOut = res.error?.code === 'ETIMEDOUT';
+  const timeoutMsg = timedOut
+    ? `timed out after ${Math.round(timeout / 1000)} s: ${formatCmdLabel(cmd, args)}`
+    : null;
+  const rawStderr = (res.stderr || '').trim();
+  const stderr = timeoutMsg ? (rawStderr ? `${timeoutMsg}\n${rawStderr}` : timeoutMsg) : rawStderr;
   return {
     status: res.status ?? 1,
     stdout: (res.stdout || '').trim(),
-    stderr: (res.stderr || '').trim(),
-    error: res.error?.message || null,
+    stderr,
+    error: timeoutMsg || res.error?.message || null,
   };
 }
 
-function runCmdAsync(cmd, args, { cwd = FNODE_REF, env = BASE_ENV, timeout = 120000 } = {}) {
+function runCmdAsync(cmd, args, { cwd = FNODE_REF, env = BASE_ENV, timeout = 600000 } = {}) {
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
-    const timer = setTimeout(() => { child.kill('SIGKILL'); }, timeout);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill('SIGKILL'); } catch {}
+    }, timeout);
     child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
     child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ status: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() });
+      const timeoutMsg = timedOut
+        ? `timed out after ${Math.round(timeout / 1000)} s: ${formatCmdLabel(cmd, args)}`
+        : null;
+      const rawStderr = stderr.trim();
+      resolve({
+        status: code ?? 1,
+        stdout: stdout.trim(),
+        stderr: timeoutMsg ? (rawStderr ? `${timeoutMsg}\n${rawStderr}` : timeoutMsg) : rawStderr,
+        error: timeoutMsg,
+      });
     });
   });
 }
