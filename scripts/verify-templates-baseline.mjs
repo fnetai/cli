@@ -167,7 +167,7 @@ function snapshotDir(dir, { includeOut = false, normalizeUuid = false, codeOnly 
   return files;
 }
 
-function normalizeText(text, replacers = []) {
+export function normalizeText(text, replacers = []) {
   let out = String(text || '').replace(/\r\n/g, '\n');
   for (const [needle, sub] of replacers) {
     if (!needle) continue;
@@ -179,17 +179,16 @@ function normalizeText(text, replacers = []) {
   }
   // Concurrent `bun install` runs inside deploy/project-update fixtures intermittently emit
   // progress/lockfile status lines on stderr depending on cache timing while all output files
-  // stay byte-identical. Concurrent `cargo build` runs similarly emit lock-wait lines and
-  // reorder independent `Compiling ...` lines even with CARGO_BUILD_JOBS=1. Normalize only
-  // those nondeterministic status lines (sorting contiguous Compiling blocks so the exact
-  // crate set is still compared; real warnings and errors are preserved verbatim).
+  // stay byte-identical. Cargo similarly emits right-aligned progress/status lines
+  // (Compiling, Finished, Fresh, Checking, Locking, etc.) that vary with cache warmth.
+  // Drop only those nondeterministic status lines; real warnings and errors stay verbatim.
   out = out.replace(/^Saved lockfile\r?\n?/gm, '');
   out = out.replace(/^No packages! Deleted empty lockfile\r?\n?/gm, '');
   out = out.replace(/^Resolving dependencies\r?\n?/gm, '');
   out = out.replace(/^Resolved, downloaded and extracted \[\d+\]\r?\n?/gm, '');
-  out = out.replace(/^\s*Blocking waiting for file lock on [^\n]*\r?\n?/gm, '');
-  out = out.replace(/(?:^[ ]{3}Compiling [^\n]+\n)+/gm, (block) =>
-    block.trimEnd().split('\n').sort().join('\n') + '\n'
+  out = out.replace(
+    /^[ ]+(?:Blocking waiting for file lock on|Locking|Updating|Adding|Removing|Downloading|Downloaded|Checking|Compiling|Fresh|Finished|Scraping|Packaging|Archiving)\s+[^\n]*\r?\n?/gm,
+    ''
   );
   out = out.replace(/\b\d+(?:\.\d+)?(?:ms|s)\b/g, '<TIME>');
   return out.trim();
@@ -2760,4 +2759,6 @@ async function main() {
   }
 }
 
-await main();
+if (import.meta.main) {
+  await main();
+}

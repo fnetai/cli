@@ -3,16 +3,28 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import YAML from 'yaml';
 import {
+  ALL_SUITES,
   COMPARES,
   DOCKER_LABEL,
+  EXAMPLE_COMMANDS,
+  FBIN_CHECKS,
   JSON_BEGIN,
   JSON_END,
+  PLAY_GROUPS,
+  REGRESSION_JOB_COVERAGE,
   SHARED_CACHE_VOLUMES,
+  buildIsolatedSuiteEnv,
   compareFoundDifferences,
+  computeTimeoutWarnings,
   encodePowerShellCommand,
+  extractFbinLifecycleCommands,
+  extractFnodeReferenceCommands,
+  extractPlayGroupsFromWorkflow,
   extractWindowsCiTestFiles,
   formatDuration,
+  needsTwoLanes,
   parseBunTestCounts,
   parseConformanceCounts,
   extractPreflightJson,
@@ -20,9 +32,14 @@ import {
   computeSlowestFiles,
   formatPrPreflightLine,
   parsePreflightArgs,
+  parseWorkflowJobTimeouts,
   requiredDockerFreeSpaceMb,
+  runCmdAsync,
   selectLeftoverPreflightVolumes,
+  selectStaleStageDirs,
+  verifyWorkflowParity,
 } from '../scripts/preflight/lib.mjs';
+import { normalizeText } from '../scripts/verify-templates-baseline.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 
@@ -34,6 +51,7 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(dockerfile).toContain('NODE_VERSION=24.');
     expect(dockerfile).toContain('sha256sum -c -');
     expect(dockerfile).toContain('sh.rustup.rs');
+    expect(dockerfile).toContain('rustup target add x86_64-pc-windows-gnu');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
     expect(pkg.scripts.preflight).toBe('bun scripts/preflight/run.mjs');
@@ -168,7 +186,17 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(parsePreflightArgs(['--suites', 'install-no-node']).suites).toEqual(['install-no-node']);
 
     expect(requiredDockerFreeSpaceMb(['fast', 'rust-e2e'])).toBe(6144);
-    expect(requiredDockerFreeSpaceMb(['fast', 'compares'])).toBe(2048);
+    expect(requiredDockerFreeSpaceMb(['conformance'])).toBe(6144);
+    expect(requiredDockerFreeSpaceMb(['examples'])).toBe(6144);
+    expect(requiredDockerFreeSpaceMb(['matrix'])).toBe(6144);
+    expect(requiredDockerFreeSpaceMb(['compares'])).toBe(6144);
+    expect(requiredDockerFreeSpaceMb(['fast', 'compares'])).toBe(6144);
+    expect(requiredDockerFreeSpaceMb(['fast'])).toBe(2048);
+    expect(requiredDockerFreeSpaceMb(['play', 'fbin'])).toBe(2048);
+
+    expect(needsTwoLanes(['fast', 'play'])).toBe(true);
+    expect(needsTwoLanes(['fast', 'rust-e2e'])).toBe(false);
+    expect(needsTwoLanes(['fbin', 'play', 'compares'])).toBe(false);
 
     expect(
       selectLeftoverPreflightVolumes(['fnet-preflight-linux-cargo-target-123', SHARED_CACHE_VOLUMES[0]], { keepCache: false })
@@ -228,4 +256,244 @@ describe('preflight harness helpers & repo wiring', () => {
       fs.rmSync(tmpHome, { recursive: true, force: true });
     }
   }, 60_000);
+
+  test('regression.yml and fbin.yml stay in 1:1 step-level parity with preflight and detect CI mutations', () => {
+    const regYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/regression.yml'), 'utf8');
+    const fbinYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/fbin.yml'), 'utf8');
+
+    const baseParity = verifyWorkflowParity(regYml, fbinYml);
+    expect(baseParity.mismatches).toEqual([]);
+    expect(baseParity.ok).toBe(true);
+
+    // Every job in regression.yml must be mapped and no stale keys may linger.
+    const regDoc = YAML.parse(regYml);
+    expect(Object.keys(REGRESSION_JOB_COVERAGE).sort()).toEqual(Object.keys(regDoc.jobs || {}).sort());
+    expect(extractPlayGroupsFromWorkflow(regYml)).toEqual(PLAY_GROUPS);
+    expect(extractFnodeReferenceCommands(regYml)).toEqual(EXAMPLE_COMMANDS);
+    const expectedFbinCmds = FBIN_CHECKS.map((c) =>
+      c.kind === 'bun-test' ? `bun test ${c.target}` : `node ${c.target}`
+    );
+    expect(extractFbinLifecycleCommands(fbinYml)).toEqual(expectedFbinCmds);
+
+    // Mutation (a): extra command in runtime-matrix must fail parity.
+    const mutMatrix = regYml.replace(
+      'bun scripts/matrix/run.mjs --markdown-summary | tee -a "$GITHUB_STEP_SUMMARY"',
+      'bun scripts/matrix/run.mjs --markdown-summary | tee -a "$GITHUB_STEP_SUMMARY"\n          echo extra-check'
+    );
+    expect(mutMatrix).not.toBe(regYml);
+    const pMatrix = verifyWorkflowParity(mutMatrix, fbinYml);
+    expect(pMatrix.ok).toBe(false);
+    expect(pMatrix.mismatches.some((m) => m.includes('runtime-matrix'))).toBe(true);
+
+    // Mutation (b): --strict added to conformance --runtime rust must fail parity.
+    const mutConf = regYml.replace(
+      'bun scripts/conformance/run.mjs --runtime rust',
+      'bun scripts/conformance/run.mjs --runtime rust --strict'
+    );
+    expect(mutConf).not.toBe(regYml);
+    const pConf = verifyWorkflowParity(mutConf, fbinYml);
+    expect(pConf.ok).toBe(false);
+    expect(pConf.mismatches.some((m) => m.includes('conformance'))).toBe(true);
+
+    // Mutation (c): another --path-ignore-patterns added to unit must fail parity.
+    const mutUnit = regYml.replace(
+      "--path-ignore-patterns 'test/default-loopback-host.test.js'",
+      "--path-ignore-patterns 'test/default-loopback-host.test.js' \\\n            --path-ignore-patterns 'test/extra.test.js'"
+    );
+    expect(mutUnit).not.toBe(regYml);
+    const pUnit = verifyWorkflowParity(mutUnit, fbinYml);
+    expect(pUnit.ok).toBe(false);
+    expect(pUnit.mismatches.some((m) => m.includes("'unit'"))).toBe(true);
+
+    // inner.mjs judges play strictly by exit code (never greps for DIFFERS) and waits on playDone before rust-e2e.
+    const innerSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/inner.mjs'), 'utf8');
+    const playStart = innerSrc.indexOf('async function runPlay(');
+    const playEnd = innerSrc.indexOf('async function runCompares(');
+    expect(playStart).toBeGreaterThan(-1);
+    expect(playEnd).toBeGreaterThan(playStart);
+    const playBody = innerSrc.slice(playStart, playEnd);
+    expect(playBody).not.toContain('DIFFERS');
+    expect(playBody).not.toContain('compareFoundDifferences');
+    expect(innerSrc).toContain('await playDone;');
+    expect(innerSrc).toContain('withEmptyHome(');
+  });
+
+  test('runCmdAsync resolves promptly with leftoverStreams when a grandchild keeps stdout open', async () => {
+    const killPid = (pid) => {
+      if (Number.isInteger(pid) && pid > 0) {
+        try { process.kill(pid, 'SIGKILL'); } catch {}
+      }
+    };
+
+    // Case 1: direct child exits 0 while a detached grandchild holds stdout open.
+    const scriptExit = `
+      import { spawn } from 'node:child_process';
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], {
+        detached: true,
+        stdio: ['ignore', 'inherit', 'inherit'],
+      });
+      console.log('PID=' + child.pid);
+      child.unref();
+      process.exit(0);
+    `;
+    let pid1 = null;
+    try {
+      const r = await runCmdAsync(process.execPath, ['-e', scriptExit], {
+        cwd: REPO_ROOT,
+        timeout: 3_000,
+        streamGraceMs: 300,
+      });
+      const m = /PID=(\d+)/.exec(r.stdout);
+      pid1 = m ? Number(m[1]) : null;
+      expect(r.ok).toBe(true);
+      expect(r.status).toBe(0);
+      expect(r.leftoverStreams).toBe(true);
+      expect(r.ms).toBeLessThan(2_000);
+    } finally {
+      killPid(pid1);
+    }
+
+    // Case 2: direct child times out while a detached grandchild holds stdout open.
+    const scriptTimeout = `
+      import { spawn } from 'node:child_process';
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], {
+        detached: true,
+        stdio: ['ignore', 'inherit', 'inherit'],
+      });
+      console.log('PID=' + child.pid);
+      child.unref();
+      setTimeout(() => {}, 15000);
+    `;
+    let pid2 = null;
+    try {
+      const r = await runCmdAsync(process.execPath, ['-e', scriptTimeout], {
+        cwd: REPO_ROOT,
+        timeout: 300,
+        streamGraceMs: 300,
+      });
+      const m = /PID=(\d+)/.exec(r.stdout);
+      pid2 = m ? Number(m[1]) : null;
+      expect(r.ok).toBe(false);
+      expect(r.timedOut).toBe(true);
+      expect(r.leftoverStreams).toBe(true);
+      expect(r.ms).toBeLessThan(3_500);
+    } finally {
+      killPid(pid2);
+    }
+  }, 15_000);
+
+  test('normalizeText strips Cargo status lines while keeping warnings and errors verbatim', () => {
+    const raw = [
+      '    Blocking waiting for file lock on build directory',
+      '     Locking 12 packages to latest compatible versions',
+      '    Checking serde v1.0.0',
+      '   Compiling exist-fn-rust v0.1.0 (/tmp/proj/.workspace/rust)',
+      '       Fresh tokio v1.40.0',
+      'warning: unused variable: `x`',
+      'error[E0308]: mismatched types',
+      '    Finished `release` profile [optimized] target(s) in 12.34s',
+    ].join('\n');
+    expect(normalizeText(raw)).toBe(
+      ['warning: unused variable: `x`', 'error[E0308]: mismatched types'].join('\n')
+    );
+  });
+
+  test('selectStaleStageDirs picks only run-* directories whose PID is dead and skips currentRunDir', () => {
+    const entries = [
+      'run-1000-111',
+      'run-2000-222',
+      'run-3000-333',
+      'not-a-run-dir',
+      'run-bad',
+    ];
+    const picked = selectStaleStageDirs(entries, {
+      currentRunDir: 'run-2000-222',
+      isPidAlive: (pid) => pid === 333,
+    });
+    expect(picked).toEqual(['run-1000-111']);
+  });
+
+  test('buildIsolatedSuiteEnv isolates HOME/USERPROFILE, drops CI on Windows, preserves toolchain vars, and prepends repo bin', () => {
+    const posixEnv = buildIsolatedSuiteEnv(
+      {
+        HOME: '/real/home',
+        PATH: '/usr/bin:/bin',
+        CARGO_TARGET_DIR: '/shared/cargo-target',
+        FNET_TEST_CARGO_TARGET_DIR: '/shared/fnet-cargo-target',
+      },
+      '/tmp/empty-home',
+      '/work/pr',
+      { realHome: '/real/home', isWin: false, execDir: '/opt/bun/bin' }
+    );
+    expect(posixEnv.HOME).toBe('/tmp/empty-home');
+    expect(posixEnv.RUSTUP_HOME).toBe('/real/home/.rustup');
+    expect(posixEnv.CARGO_HOME).toBe('/real/home/.cargo');
+    expect(posixEnv.BUN_INSTALL_CACHE_DIR).toBe('/real/home/.bun/install/cache');
+    expect(posixEnv.CARGO_TARGET_DIR).toBe('/shared/cargo-target');
+    expect(posixEnv.FNET_TEST_CARGO_TARGET_DIR).toBe('/shared/fnet-cargo-target');
+    expect(posixEnv.PATH).toBe('/work/pr/bin:/opt/bun/bin:/usr/bin:/bin');
+
+    const winEnv = buildIsolatedSuiteEnv(
+      {
+        USERPROFILE: 'C:\\real\\profile',
+        Path: 'C:\\Windows\\System32',
+        CI: 'true',
+      },
+      'C:\\temp\\empty-home',
+      'C:\\work\\pr',
+      { realHome: 'C:\\real\\profile', isWin: true, execDir: 'C:\\bun\\bin' }
+    );
+    expect(winEnv.HOME).toBe('C:\\temp\\empty-home');
+    expect(winEnv.USERPROFILE).toBe('C:\\temp\\empty-home');
+    expect(winEnv.CI).toBeUndefined();
+    expect(winEnv.RUSTUP_HOME).toBe('C:\\real\\profile\\.rustup');
+    expect(winEnv.CARGO_HOME).toBe('C:\\real\\profile\\.cargo');
+    expect(winEnv.BUN_INSTALL_CACHE_DIR).toBe('C:\\real\\profile\\.bun\\install\\cache');
+    expect(winEnv.Path).toBeUndefined();
+    expect(winEnv.PATH).toBe('C:\\work\\pr\\bin;C:\\bun\\bin;C:\\Windows\\System32');
+  });
+
+  test('computeTimeoutWarnings warns strictly above 70% and formats new suites in summaries', () => {
+    const regYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/regression.yml'), 'utf8');
+    const fbinYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/fbin.yml'), 'utf8');
+    const timeouts = parseWorkflowJobTimeouts(regYml, fbinYml);
+    expect(timeouts.unit).toBe(20);
+    expect(timeouts.play).toBe(45);
+    expect(timeouts.fbin).toBe(25);
+    expect(timeouts.generated).toBe(60);
+
+    const results = [
+      {
+        os: 'macos',
+        ok: true,
+        wallMs: 600_000,
+        suites: {
+          fast: { pass: 10, fail: 0, ms: 14 * 60_000 }, // exact 70% -> silent
+          'rust-e2e': { pass: 5, fail: 0, ms: 22 * 60_000 }, // 73.3% of 30m -> warn
+          play: { pass: 5, fail: 0 },
+          examples: { pass: 3, fail: 0 },
+          matrix: { pass: 2, fail: 0 },
+          fbin: { pass: 2, fail: 0 },
+        },
+        fileTimes: [
+          { suite: 'play', file: 'play all', ms: 32 * 60_000, ok: true }, // 71.1% of 45m -> warn
+          { suite: 'compares', file: 'compare-generated', ms: 45 * 60_000, ok: true }, // 75% of 60m -> warn
+          { suite: 'compares', file: 'compare-rust-flow-ir', ms: 7 * 60_000, ok: true }, // exact 70% -> silent
+        ],
+      },
+    ];
+
+    const warnings = computeTimeoutWarnings(results, timeouts, 0.7);
+    expect(warnings.map((w) => w.target)).toEqual(['compare-generated', 'rust-e2e', 'play all']);
+    expect(warnings[0].pct).toBeCloseTo(75.0, 1);
+
+    expect(formatOsSummaryLine(results[0])).toBe(
+      'macos:    PASS  fast=10/10  rust-e2e=5/5  play=5/5  examples=3/3  matrix=2/2  fbin=2/2  (10m00s)'
+    );
+    const prLine = formatPrPreflightLine(results, { headSha: 'aaa', baseSha: 'bbb' });
+    expect(prLine).toContain('play 5/5');
+    expect(prLine).toContain('ex 3/3');
+    expect(prLine).toContain('mx 2/2');
+    expect(prLine).toContain('fbin 2/2');
+  });
 });

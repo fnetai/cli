@@ -298,6 +298,36 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(sectionTypes).toContain('docs');
   });
 
+  test('release-binaries.yml bounds every job with timeout-minutes, routes only npm/bun macOS verifies to RUNNER_MACOS, guards arm64 build, and packages templates once on linux-arm64', () => {
+    const { doc } = readWorkflow('release-binaries.yml');
+    const jobs = doc.jobs || {};
+    expect(Object.keys(jobs).length).toBeGreaterThanOrEqual(9);
+
+    for (const [jobId, job] of Object.entries(jobs)) {
+      expect(typeof job['timeout-minutes'], `job '${jobId}' missing timeout-minutes`).toBe('number');
+      expect(job['timeout-minutes'], `job '${jobId}' timeout-minutes must be > 0`).toBeGreaterThan(0);
+      expect(job['timeout-minutes'], `job '${jobId}' timeout-minutes must be <= 60`).toBeLessThanOrEqual(60);
+    }
+
+    const darwinArm64 = jobs.build.strategy.matrix.include.find((m) => m.target === 'bun-darwin-arm64');
+    expect(darwinArm64?.runner).toBe('macos-latest');
+    const compileStep = jobs.build.steps.find((s) => s.name === 'Compile binaries');
+    expect(String(compileStep?.run || '')).toContain('uname -m');
+    expect(String(compileStep?.run || '')).toContain('arm64');
+
+    const tplStep = jobs.build.steps.find((s) => String(s.name || '').startsWith('Package templates'));
+    expect(String(tplStep?.if || '')).toContain("steps.platform.outputs.os == 'linux'");
+    expect(String(tplStep?.if || '')).toContain("steps.platform.outputs.arch == 'arm64'");
+
+    expect(jobs['install-verify-brew']['runs-on']).toBe('macos-latest');
+
+    for (const jobId of ['install-verify-npm', 'install-verify-bun']) {
+      expect(String(jobs[jobId]['runs-on'] || '')).toBe(
+        "${{ matrix.os == 'macos-latest' && vars.RUNNER_MACOS || matrix.os }}"
+      );
+    }
+  });
+
   test('security: no credential-bearing workflow can trigger on pull_request', () => {
     for (const f of ['release-binaries.yml', 'release-please.yml', 'nightly-next.yml', 'expert.yml']) {
       const { doc } = readWorkflow(f);
