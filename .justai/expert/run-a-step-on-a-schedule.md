@@ -77,8 +77,8 @@ main:
 - **Both Bun and Rust runtimes are supported.** The Rust runtime parses the same cron rules and
   reuses `jiff` for IANA time zones (no extra time crate).
 - **DST transitions (both runtimes):** A spring-forward nonexistent wall time (such as `30 2 * * *`
-  in `America/New_York` on `2026-03-08`) is skipped in Rust to the next matching day
-  (`2026-03-09T06:30:00Z`). When the clock goes back in autumn, both `node-cron` and Rust do
+  in `America/New_York` on `2026-03-08`) is skipped in both `node-cron` and Rust to the next
+  matching day (`2026-03-09T06:30:00Z`). When the clock goes back in autumn, both `node-cron` and Rust do
   nothing in the second of the two repeated hours — a fall-back wall time (such as `30 1 * * *`
   on `2026-11-01`) runs once on the first occurrence (`2026-11-01T05:30:00Z`), and even
   `* * * * *` jumps from `01:59` to `02:00` an hour later. If you need every minute across a
