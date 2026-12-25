@@ -387,12 +387,17 @@ jobs:
 
   unit-rust:
     # Heavy Rust cargo-compiling end-to-end tests, split out from `unit tests` so cargo builds
-    # run in parallel with ample headroom.
-    name: unit tests (rust e2e)
+    # run in parallel with ample headroom. Two shards, because the whole suite takes 20 to 30
+    # minutes on one runner, and a slow runner ended it at its time limit.
+    name: unit tests (rust e2e ${{ matrix.shard }}/2)
     needs: plan
     if: needs.plan.outputs.run_full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -408,7 +413,7 @@ jobs:
       - name: Run Rust e2e tests
         env:
           FNET_TEST_CARGO_TARGET_DIR: ${{ runner.temp }}/fnet-rust-e2e-target
-        run: bun test test/rust-*.test.js test/default-loopback-host.test.js
+        run: bun test test/rust-*.test.js test/default-loopback-host.test.js --shard=${{ matrix.shard }}/2
 
   install-no-node:
     # Proves the CLI itself runs without Node.js (#229):
