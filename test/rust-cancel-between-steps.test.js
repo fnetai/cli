@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const CLI_ENTRY = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
 const TMP_DIRS = [];
+const CARGO_TARGET = resolveTestCargoTargetDir('fnet-cancel-between-target-');
 
 function makeTmpDir(prefix) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -25,18 +27,25 @@ async function waitForCondition(checkFn, timeoutMs, label) {
 
 function workspaceBin(dir, name) {
   const binName = process.platform === 'win32' ? `${name}.exe` : name;
+  for (const prof of ['release', 'debug']) {
+    const shared = path.join(CARGO_TARGET.dir, prof, binName);
+    if (fs.existsSync(shared)) return shared;
+  }
   const ws = path.join(dir, '.workspace');
   for (const entry of fs.readdirSync(ws, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
+    const staged = path.join(ws, entry.name, '.bin', binName);
+    if (fs.existsSync(staged)) return staged;
     for (const prof of ['release', 'debug']) {
       const cand = path.join(ws, entry.name, 'target', prof, binName);
       if (fs.existsSync(cand)) return cand;
     }
   }
-  throw new Error(`Built binary '${binName}' not found under ${ws}`);
+  throw new Error(`Built binary '${binName}' not found in ${CARGO_TARGET.dir} or under ${ws}`);
 }
 
 afterAll(() => {
+  CARGO_TARGET.cleanup();
   for (const d of TMP_DIRS) {
     try {
       fs.rmSync(d, { recursive: true, force: true });
@@ -137,7 +146,7 @@ pub fn default(input: TouchIn) -> Result<(), Box<dyn std::error::Error>> {
     const b = spawnSync('bun', [CLI_ENTRY, 'build'], {
       cwd: projDir,
       encoding: 'utf8',
-      env: { ...process.env, RUSTFLAGS: '-D warnings' },
+      env: { ...process.env, CARGO_TARGET_DIR: CARGO_TARGET.dir, RUSTFLAGS: '-D warnings' },
       timeout: 240_000,
     });
     if (b.status !== 0) {
@@ -295,7 +304,7 @@ pub fn default(input: FailIn) -> Result<(), Box<dyn std::error::Error>> {
     const b = spawnSync('bun', [CLI_ENTRY, 'build'], {
       cwd: projDir,
       encoding: 'utf8',
-      env: { ...process.env, RUSTFLAGS: '-D warnings' },
+      env: { ...process.env, CARGO_TARGET_DIR: CARGO_TARGET.dir, RUSTFLAGS: '-D warnings' },
       timeout: 240_000,
     });
     if (b.status !== 0) {
