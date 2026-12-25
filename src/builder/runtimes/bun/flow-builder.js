@@ -14,6 +14,7 @@ import { createSecrets, checkSecretReads, checkPlaySecrets } from "../../common/
 import { createAsk } from "../../common/ask.js";
 import { createCallBin, parseBinTarget } from "../../common/call-bin.js";
 import { buildFlowView } from "../../common/views/flow.js";
+import { buildStepView } from "./block-views.js";
 import createBuildJs from "../../api/create-build-js/index.js";
 import createInputArgs from "../../api/create-input-args/index.js";
 import createGitIgnore from "../../common/create-git-ignore.js";
@@ -661,9 +662,11 @@ class Builder {
 
   async createBlockFromTemplate({ node }) {
     const template = this.getBlockTemplate({ node });
+    const flowView = buildFlowView(this.#atom, { flow: node.workflow });
+    const stepView = buildStepView(node, { flowView });
     node.context.render = await renderTemplate(
       template,
-      { ...node, flowView: buildFlowView(this.#atom, { flow: node.workflow }) },
+      { ...node, flowView, stepView },
       `of step ${node.indexKey} (${node.type})`
     );
     this.createStepFile({ node });
