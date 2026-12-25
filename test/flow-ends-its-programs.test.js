@@ -227,14 +227,15 @@ for (const runtime of ['bun', 'rust']) {
       );
       for (const name of Object.keys(flows)) if (runtime === 'rust' || name !== 'exitsitself') built[name] = build(runtime, name);
     }, 600_000);
-    const start = (name, args = []) => {
+    const start = (name, args = [], extraEnv = {}) => {
       fs.rmSync(said, { force: true });
+      const baseEnv = name === 'exitwithcallbin'
+        ? { ...process.env, HOME: path.join(root, 'cb-home'), USERPROFILE: path.join(root, 'cb-home') }
+        : process.env;
       const child = spawn(built[name][0], [...built[name].slice(1), ...args], {
         stdio: ['pipe', 'ignore', 'ignore'],
         detached: true,
-        env: name === 'exitwithcallbin'
-          ? { ...process.env, HOME: path.join(root, 'cb-home'), USERPROFILE: path.join(root, 'cb-home') }
-          : process.env,
+        env: { ...baseEnv, ...extraEnv },
       });
       child.stdin.on('error', () => {});
       child.stdin.end('{}');
@@ -300,10 +301,10 @@ for (const runtime of ['bun', 'rust']) {
     // In Bun `process.exit` blocks the one thread there is
     test.if(runtime === 'rust')('when code of the flow exits on a thread of its own, also while a signal is ending it', async () => {
       const seen = [];
-      const speaking = () => fs.readdirSync(os.tmpdir()).filter((one) => one.startsWith('fnet-ending-')).length;
-      const before = speaking();
+      const tmpDir = fs.mkdtempSync(path.join(root, 'speaking-'));
+      const speaking = () => fs.readdirSync(tmpDir).filter((one) => one.startsWith('fnet-ending-')).length;
       for (const [first, second] of [[null], ['SIGTERM'], ['SIGINT', 'SIGINT']]) {
-        const { child, over } = start('exitsitself');
+        const { child, over } = start('exitsitself', [], { TMPDIR: tmpDir });
         await longAfterItSaid(600);
         const began = Date.now();
         if (first) process.kill(-child.pid, first);
@@ -314,7 +315,7 @@ for (const runtime of ['bun', 'rust']) {
         seen.push([by, second ? ms < 2500 : !first || (ms > 4500 && ms < 5900), await leftAfter(500)]);
       }
       expect(seen).toEqual([[9, true, 0], ['SIGTERM', true, 0], ['SIGINT', true, 0]]);
-      expect(speaking()).toBe(before);
+      expect(speaking()).toBe(0);
     }, 60_000);
 
     test('of a command that is about to start when a fork exits, and of a step that would go on after an error', async () => {
