@@ -4,6 +4,8 @@
 {%- include "./bin.rs.njk" %}
 {%- elif step.callKind == 'shell' %}
 {%- include "./shell.rs.njk" %}
+{%- elif step.callKind == 'prompt' %}
+{%- include "./prompt.rs.njk" %}
 {%- elif step.callKind == 'subworkflow' %}
 {%- include "./subworkflow.rs.njk" %}
 {%- elif step.callKind == 'function' %}

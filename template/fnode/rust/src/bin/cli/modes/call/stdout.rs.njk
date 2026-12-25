@@ -180,7 +180,7 @@ fn extract_call_panic_message(payload: Box<dyn std::any::Any + Send>) -> String 
     } else {
         String::from("panic")
     };
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
     {{ rust.libIdent }}::redact(&raw)
 {%- else %}
     raw

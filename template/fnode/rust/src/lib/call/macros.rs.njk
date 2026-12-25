@@ -1,0 +1,2 @@
+{# Imported by `lib/call/plain.rs.njk` to apply `redact_core_error` only when `rust.needsRedaction` is true without duplicating branches. -#}
+{%- macro core_err(expr, redact) %}{% if redact %}redact_core_error({{ expr | safe }}){% else %}{{ expr | safe }}{% endif %}{% endmacro %}

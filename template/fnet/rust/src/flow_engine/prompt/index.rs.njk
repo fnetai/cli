@@ -11,3 +11,10 @@
 {%- if rust.shellNeedsPause %}
 {%- include "./shell-pause.rs.njk" %}
 {%- endif %}
+{%- if rust.flowNeedsPromptStep %}
+{%- include "./step-types.rs.njk" %}
+{%- include "./widget-text.rs.njk" %}
+{%- include "./widget-bool.rs.njk" %}
+{%- include "./widget-choice.rs.njk" %}
+{%- include "./step-runner.rs.njk" %}
+{%- endif %}

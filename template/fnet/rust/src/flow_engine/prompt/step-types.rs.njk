@@ -1,0 +1,325 @@
+{# Tag-free shared types, choice normalization, and error helpers for prompt: flow steps. #}
+
+pub trait PromptValidateResult {
+    fn into_validate_result(self) -> Result<(), String>;
+}
+
+impl PromptValidateResult for bool {
+    fn into_validate_result(self) -> Result<(), String> {
+        if self {
+            Ok(())
+        } else {
+            Err("Invalid value".to_string())
+        }
+    }
+}
+
+impl PromptValidateResult for String {
+    fn into_validate_result(self) -> Result<(), String> {
+        Err(self)
+    }
+}
+
+impl PromptValidateResult for &str {
+    fn into_validate_result(self) -> Result<(), String> {
+        Err(self.to_string())
+    }
+}
+
+impl PromptValidateResult for Result<(), String> {
+    fn into_validate_result(self) -> Result<(), String> {
+        self
+    }
+}
+
+impl PromptValidateResult for Result<(), &str> {
+    fn into_validate_result(self) -> Result<(), String> {
+        self.map_err(|s| s.to_string())
+    }
+}
+
+pub struct PromptQuestionInput<'a> {
+    pub spec: Value,
+    pub validate: Option<Box<dyn Fn(&Value) -> Result<(), String> + Send + 'a>>,
+    pub skip: Option<Box<dyn Fn(&str, &Value) -> bool + Send + 'a>>,
+}
+
+#[derive(Debug, Clone)]
+struct PromptChoice {
+    name: String,
+    message: String,
+    value_str: String,
+    hint: String,
+    disabled: bool,
+    is_non_selectable_role: bool,
+    enabled: bool,
+}
+
+impl PromptChoice {
+    fn is_selectable(&self) -> bool {
+        !self.disabled && !self.is_non_selectable_role
+    }
+}
+
+const SUPPORTED_PROMPT_TYPES: &[&str] = &[
+    "input",
+    "text",
+    "password",
+    "invisible",
+    "number",
+    "numeral",
+    "confirm",
+    "toggle",
+    "select",
+    "multiselect",
+    "list",
+];
+
+fn validate_prompt_type_runtime(ty: &str) -> Result<(), FlowStepError> {
+    if SUPPORTED_PROMPT_TYPES.contains(&ty) {
+        Ok(())
+    } else {
+        Err(FlowStepError::new(format!(
+            "prompt: type '{ty}' is not supported in Rust flows yet. Supported types: {}.",
+            SUPPORTED_PROMPT_TYPES.join(", ")
+        ))
+        .with_name("InputError"))
+    }
+}
+
+fn prompt_cancelled_error() -> FlowStepError {
+    FlowStepError::new("The question was cancelled.")
+        .with_code(Value::String("PROMPT_CANCELLED".to_string()))
+}
+
+fn prompt_input_ended_error(message: &str) -> FlowStepError {
+    let text = if message.is_empty() {
+        "The input ended before the question was answered. A prompt needs a terminal.".to_string()
+    } else {
+        format!(
+            "The input ended before the question \"{message}\" was answered. A prompt needs a terminal."
+        )
+    };
+    FlowStepError::new(text).with_code(Value::String("PROMPT_INPUT_ENDED".to_string()))
+}
+
+fn prompt_value_text(val: &Value) -> String {
+    match val {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => crate::js_json::to_string(other).unwrap_or_else(|_| other.to_string()),
+    }
+}
+
+fn prompt_truthy_str(map: &Map<String, Value>, keys: &[&str]) -> Option<String> {
+    for &k in keys {
+        let Some(v) = map.get(k) else { continue };
+        match v {
+            Value::Null | Value::Bool(false) => continue,
+            Value::String(s) if s.is_empty() => continue,
+            Value::Number(n) if n.as_f64().is_none_or(|f| f == 0.0 || f.is_nan()) => continue,
+            Value::Bool(true) => return Some("true".to_string()),
+            other => return Some(prompt_value_text(other)),
+        }
+    }
+    None
+}
+
+fn normalize_prompt_choices(raw_choices: Option<&Value>) -> Result<Vec<PromptChoice>, FlowStepError> {
+    let Some(Value::Array(items)) = raw_choices else {
+        return Err(FlowStepError::new("At least one choice must be selectable").with_name("InputError"));
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            Value::String(s) => {
+                out.push(PromptChoice {
+                    name: s.clone(),
+                    message: s.clone(),
+                    value_str: s.clone(),
+                    hint: String::new(),
+                    disabled: false,
+                    is_non_selectable_role: false,
+                    enabled: false,
+                });
+            }
+            Value::Object(map) => {
+                let role = map.get("role").and_then(Value::as_str).unwrap_or("");
+                let is_non_selectable_role = role == "separator" || role == "heading";
+                let (disabled, mut hint) = match map.get("disabled") {
+                    Some(Value::Bool(true)) => (true, "(disabled)".to_string()),
+                    Some(Value::String(s)) => (true, s.clone()),
+                    _ => (false, String::new()),
+                };
+                if let Some(h) = map.get("hint").and_then(Value::as_str) {
+                    if !h.is_empty() {
+                        hint = h.to_string();
+                    }
+                }
+                let name = prompt_truthy_str(map, &["name", "key", "title", "value", "message"])
+                    .unwrap_or_default();
+                let message = prompt_truthy_str(map, &["message"])
+                    .unwrap_or_else(|| name.clone());
+                let value_str = map
+                    .get("value")
+                    .filter(|v| !v.is_null())
+                    .map(prompt_value_text)
+                    .unwrap_or_else(|| name.clone());
+                let enabled = map.get("enabled").and_then(Value::as_bool).unwrap_or(false)
+                    && !disabled
+                    && !is_non_selectable_role;
+                out.push(PromptChoice {
+                    name,
+                    message,
+                    value_str,
+                    hint,
+                    disabled,
+                    is_non_selectable_role,
+                    enabled,
+                });
+            }
+            other => {
+                let s = prompt_value_text(other);
+                out.push(PromptChoice {
+                    name: s.clone(),
+                    message: s.clone(),
+                    value_str: s,
+                    hint: String::new(),
+                    disabled: false,
+                    is_non_selectable_role: false,
+                    enabled: false,
+                });
+            }
+        }
+    }
+    if !out.iter().any(|c| c.is_selectable()) {
+        return Err(FlowStepError::new("At least one choice must be selectable").with_name("InputError"));
+    }
+    Ok(out)
+}
+
+fn match_prompt_choice(choices: &[PromptChoice], raw: &str) -> Option<usize> {
+    if let Some(idx) = choices.iter().position(|c| {
+        c.is_selectable() && (c.name == raw || c.value_str == raw || c.message == raw)
+    }) {
+        return Some(idx);
+    }
+    let lower = raw.to_lowercase();
+    choices.iter().position(|c| {
+        c.is_selectable()
+            && (c.name.to_lowercase() == lower
+                || c.value_str.to_lowercase() == lower
+                || c.message.to_lowercase() == lower)
+    })
+}
+
+fn is_valid_enquirer_number(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut i = 0usize;
+    if bytes[i] == b'+' || bytes[i] == b'-' {
+        i += 1;
+    }
+    let digits_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == digits_start {
+        return false;
+    }
+    if i == bytes.len() {
+        return true;
+    }
+    if bytes[i] != b'.' {
+        return false;
+    }
+    i += 1;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    i == bytes.len()
+}
+
+fn json_number_from_f64(n: f64, is_float: bool) -> Value {
+    let val = if !is_float { (n + 0.5).floor() } else { n };
+    let val = if val == 0.0 { 0.0 } else { val };
+    if val.is_finite() && val.fract() == 0.0 && val >= i64::MIN as f64 && val <= i64::MAX as f64 {
+        Value::Number((val as i64).into())
+    } else {
+        serde_json::Number::from_f64(val)
+            .map(Value::Number)
+            .unwrap_or(Value::Number(0.into()))
+    }
+}
+
+fn split_prompt_list(raw: &str, sep: Option<&str>) -> Vec<String> {
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    if let Some(delim) = sep {
+        return raw.split(delim).map(|s| s.to_string()).collect();
+    }
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == ',' {
+            out.push(cur);
+            cur = String::new();
+            while let Some(&next) = chars.peek() {
+                if next == ' ' {
+                    let _ = chars.next();
+                } else {
+                    break;
+                }
+            }
+        } else {
+            cur.push(ch);
+        }
+    }
+    out.push(cur);
+    out
+}
+
+fn prompt_prefix_line(message: &str, hint: &str) -> String {
+    if hint.is_empty() {
+        format!("? {message} › ")
+    } else {
+        format!("? {message} {hint} › ")
+    }
+}
+
+fn prompt_error_suffix(err: Option<&str>) -> String {
+    match err {
+        Some(msg) if !msg.is_empty() => format!("\n» {}", msg.trim()),
+        _ => String::new(),
+    }
+}
+
+fn js_is_true_bool(s: &str) -> bool {
+    matches!(s.chars().next(), Some('t' | 'T' | 'y' | 'Y' | '1'))
+}
+
+fn js_is_false_bool(s: &str) -> bool {
+    matches!(s.chars().next(), Some('f' | 'F' | 'n' | 'N' | '0'))
+}
+
+fn parse_prompt_initial_bool(val: Option<&Value>) -> bool {
+    match val {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => js_is_true_bool(s),
+        Some(Value::Number(n)) => js_is_true_bool(&n.to_string()),
+        _ => false,
+    }
+}
+
+fn prompt_initial_text(map: &Map<String, Value>) -> String {
+    match map.get("initial") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}

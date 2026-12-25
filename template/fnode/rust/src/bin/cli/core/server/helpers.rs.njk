@@ -13,7 +13,7 @@ async fn invoke_server_core(parsed: Value) -> Result<Value, String> {
     .await
     {
         Ok(res) => res,
-        Err(e) => Err({% if rust.secretsEnabled %}{{ rust.libIdent }}::redact(&e.to_string()){% else %}e.to_string(){% endif %}),
+        Err(e) => Err({% if rust.needsRedaction %}{{ rust.libIdent }}::redact(&e.to_string()){% else %}e.to_string(){% endif %}),
     }
 {% else %}    match tokio::task::spawn_blocking(move || {
         {{ rust.libIdent }}::call(parsed).map_err(|e| e.to_string())
@@ -21,7 +21,7 @@ async fn invoke_server_core(parsed: Value) -> Result<Value, String> {
     .await
     {
         Ok(res) => res,
-        Err(e) => Err({% if rust.secretsEnabled %}{{ rust.libIdent }}::redact(&e.to_string()){% else %}e.to_string(){% endif %}),
+        Err(e) => Err({% if rust.needsRedaction %}{{ rust.libIdent }}::redact(&e.to_string()){% else %}e.to_string(){% endif %}),
     }
 {% endif %}}
 {%- endif %}

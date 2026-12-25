@@ -1,0 +1,11 @@
+{# Imported by `cli/core/main-async.rs.njk` to map uncaught PROMPT_CANCELLED errors to exit 130 when `rust.flowNeedsPromptStep` is true. -#}
+{%- macro flow_err_exit(prompt_step, lib_ident, indent) %}{% if prompt_step %}match e {
+{{ indent }}    CallError::Core(inner)
+{{ indent }}        if inner
+{{ indent }}            .downcast_ref::<{{ lib_ident }}::FlowError>()
+{{ indent }}            .is_some_and(|fe| fe.code.as_deref() == Some("PROMPT_CANCELLED")) =>
+{{ indent }}    {
+{{ indent }}        std::process::exit(130);
+{{ indent }}    }
+{{ indent }}    _ => std::process::exit(1),
+{{ indent }}}{% else %}std::process::exit(1);{% endif %}{% endmacro %}

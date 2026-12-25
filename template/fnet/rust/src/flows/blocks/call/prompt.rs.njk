@@ -1,0 +1,52 @@
+{# Included by `blocks/call/index.rs.njk` when `step.callKind == 'prompt'` (native Rust `prompt:` flow step). #}
+    let __prompt_register_secret: fn(&str, &str) = {% if flow.needsRedaction %}crate::register_secret{% else %}|_, _| {}{% endif %};
+{%- if step.callPrompt.isDynamic %}
+    let __prompt_args: serde_json::Value = ({{ step.callPrompt.argsExpr | safe }}).unwrap_or(serde_json::Value::Null);
+    let __step_result: Option<serde_json::Value> = Some(
+        crate::core::flow_engine::run_prompt_step_dynamic(
+            __prompt_args,
+            {{ 'true' if step.callPrompt.isArgList else 'false' }},
+            Some(&ctx.cancel),
+            __prompt_register_secret,
+        )
+        .await?,
+    );
+{%- else %}
+    let __prompt_questions: Vec<crate::core::flow_engine::PromptQuestionInput<'_>> = vec![
+{%- for q in step.callPrompt.questions %}
+        crate::core::flow_engine::PromptQuestionInput {
+            spec: ({{ q.specExpr | safe }}).unwrap_or(serde_json::Value::Null),
+            validate: {% if q.hasValidate %}Some(Box::new(|__v| {
+                fn __run<R: crate::core::flow_engine::PromptValidateResult>(
+                    f: impl FnOnce(&serde_json::Value) -> R,
+                    v: &serde_json::Value,
+                ) -> Result<(), String> {
+                    f(v).into_validate_result()
+                }
+                __run({{ q.validateExpr | safe }}, __v)
+            })){% else %}None{% endif %},
+            skip: {% if q.hasSkipFn %}Some(Box::new(|__name, __val| {
+                {% if q.skipArity == 0 %}
+                fn __run(f: impl FnOnce() -> bool) -> bool { f() }
+                __run({{ q.skipExpr | safe }})
+                {% elif q.skipArity == 1 %}
+                fn __run(f: impl FnOnce(&str) -> bool, n: &str) -> bool { f(n) }
+                __run({{ q.skipExpr | safe }}, __name)
+                {% else %}
+                fn __run(f: impl FnOnce(&str, &serde_json::Value) -> bool, n: &str, v: &serde_json::Value) -> bool { f(n, v) }
+                __run({{ q.skipExpr | safe }}, __name, __val)
+                {% endif %}
+            })){% else %}None{% endif %},
+        },
+{%- endfor %}
+    ];
+    let __step_result: Option<serde_json::Value> = Some(
+        crate::core::flow_engine::run_prompt_step(
+            __prompt_questions,
+            {{ 'true' if step.callPrompt.isArray else 'false' }},
+            Some(&ctx.cancel),
+            __prompt_register_secret,
+        )
+        .await?,
+    );
+{%- endif %}

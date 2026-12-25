@@ -1,0 +1,491 @@
+{# Tag-free select and multiselect widgets for prompt: flow steps. #}
+
+fn choice_move_up(choices: &[PromptChoice], idx: usize, scroll: bool) -> usize {
+    if choices.is_empty() {
+        return 0;
+    }
+    if !scroll && idx == 0 {
+        return idx;
+    }
+    let len = choices.len();
+    let mut cur = idx;
+    for _ in 0..len {
+        cur = if cur == 0 { len - 1 } else { cur - 1 };
+        if choices[cur].is_selectable() {
+            return cur;
+        }
+    }
+    idx
+}
+
+fn choice_move_down(choices: &[PromptChoice], idx: usize, scroll: bool) -> usize {
+    if choices.is_empty() {
+        return 0;
+    }
+    if !scroll && idx + 1 >= choices.len() {
+        return idx;
+    }
+    let len = choices.len();
+    let mut cur = idx;
+    for _ in 0..len {
+        cur = (cur + 1) % len;
+        if choices[cur].is_selectable() {
+            return cur;
+        }
+    }
+    idx
+}
+
+fn apply_choice_initial(choices: &mut [PromptChoice], initial: Option<&Value>, multiple: bool) -> usize {
+    let mut idx = 0usize;
+    let find_by_val = |list: &[PromptChoice], v: &Value| -> Option<usize> {
+        match v {
+            Value::Number(n) => {
+                let i = n.as_u64()? as usize;
+                (i < list.len()).then_some(i)
+            }
+            Value::String(s) => list.iter().position(|c| c.name == *s),
+            _ => None,
+        }
+    };
+    if let Some(init) = initial {
+        if multiple {
+            match init {
+                Value::Array(items) => {
+                    for it in items {
+                        if let Some(i) = find_by_val(choices, it) {
+                            if choices[i].is_selectable() {
+                                choices[i].enabled = true;
+                            }
+                        }
+                    }
+                }
+                Value::Object(obj) => {
+                    for k in obj.keys() {
+                        if let Some(i) = choices.iter().position(|c| c.name == *k) {
+                            if choices[i].is_selectable() {
+                                choices[i].enabled = true;
+                            }
+                        }
+                    }
+                }
+                other => {
+                    if let Some(i) = find_by_val(choices, other) {
+                        idx = i;
+                        if choices[i].is_selectable() {
+                            choices[i].enabled = true;
+                        }
+                    }
+                }
+            }
+        } else if let Some(i) = find_by_val(choices, init) {
+            idx = i;
+        }
+    }
+    if idx < choices.len() && !choices[idx].is_selectable() {
+        idx = choice_move_down(choices, idx, true);
+    }
+    idx
+}
+
+fn format_choice_line(ch: &PromptChoice, i: usize, focused: usize, multiple: bool) -> String {
+    let ptr = if i == focused { "❯" } else { " " };
+    let check = if multiple && !ch.is_non_selectable_role {
+        if ch.enabled { "● " } else { "◯ " }
+    } else {
+        ""
+    };
+    let hint = if !ch.hint.is_empty() {
+        format!(" ({})", ch.hint)
+    } else {
+        String::new()
+    };
+    format!("{ptr} {check}{}{hint}", ch.message)
+}
+
+fn choice_window_rows_budget(term_rows: usize) -> usize {
+    term_rows.saturating_sub(1).max(1)
+}
+
+fn adjust_choice_offset(
+    choices: &[PromptChoice],
+    message: &str,
+    focused: usize,
+    multiple: bool,
+    limit: usize,
+    term_cols: usize,
+    term_rows: usize,
+    offset: &mut usize,
+) {
+    if focused < *offset {
+        *offset = focused;
+    } else if focused >= *offset + limit {
+        *offset = focused + 1 - limit;
+    }
+    let budget = choice_window_rows_budget(term_rows);
+    let header = format!("? {message} …");
+    while *offset < focused {
+        let mut rows_used = rendered_end_row(&header, term_cols) + 1;
+        let end = (*offset + limit).min(choices.len());
+        let mut fits_focused = false;
+        for (i, ch) in choices.iter().enumerate().take(end).skip(*offset) {
+            let line = format_choice_line(ch, i, focused, multiple);
+            let h = rendered_end_row(&line, term_cols) + 1;
+            if i > *offset && rows_used + h > budget {
+                break;
+            }
+            rows_used += h;
+            if i == focused {
+                fits_focused = true;
+                break;
+            }
+        }
+        if fits_focused {
+            break;
+        }
+        *offset += 1;
+    }
+}
+
+fn draw_choice_list(
+    message: &str,
+    choices: &[PromptChoice],
+    focused: usize,
+    multiple: bool,
+    limit: usize,
+    offset: usize,
+    term_cols: usize,
+    term_rows: usize,
+    err_msg: Option<&str>,
+    prev_rows: &mut usize,
+) {
+    use std::io::Write;
+    let header = match err_msg {
+        Some(err) if !err.is_empty() => format!("? {message} › » {}", err.trim()),
+        _ => format!("? {message} …"),
+    };
+    let budget = choice_window_rows_budget(term_rows);
+    let mut lines = vec![header.clone()];
+    let mut rows_used = rendered_end_row(&header, term_cols) + 1;
+    let end = (offset + limit).min(choices.len());
+    for (i, ch) in choices.iter().enumerate().take(end).skip(offset) {
+        let line = format_choice_line(ch, i, focused, multiple);
+        let h = rendered_end_row(&line, term_cols) + 1;
+        if lines.len() > 1 && rows_used + h > budget {
+            break;
+        }
+        rows_used += h;
+        lines.push(line);
+    }
+    let rendered = lines.join("\n");
+    let mut out_buf = String::new();
+    if *prev_rows > 0 {
+        out_buf.push_str(&format!("\x1b[{}A", *prev_rows));
+    }
+    out_buf.push_str("\r\x1b[0J");
+    out_buf.push_str(&rendered);
+    let mut out = std::io::stdout();
+    let _ = out.write_all(out_buf.as_bytes());
+    let _ = out.flush();
+    *prev_rows = rendered_end_row(&rendered, term_cols);
+}
+
+fn selected_choice_value(choices: &[PromptChoice], focused: usize, multiple: bool) -> Value {
+    if multiple {
+        let vals = choices
+            .iter()
+            .filter(|c| c.enabled && c.is_selectable())
+            .map(|c| Value::String(c.name.clone()))
+            .collect();
+        Value::Array(vals)
+    } else {
+        Value::String(
+            choices
+                .get(focused)
+                .map(|c| c.name.clone())
+                .unwrap_or_default(),
+        )
+    }
+}
+
+async fn prompt_choice_pipe(
+    message: &str,
+    choices: &mut [PromptChoice],
+    focused: &mut usize,
+    multiple: bool,
+    max_selected: usize,
+    err_msg: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<Value, FlowStepError> {
+    use std::io::Write;
+    let mut local_err = err_msg.map(|s| s.to_string());
+    loop {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(format!("? {message} …\n").as_bytes());
+        if let Some(err) = &local_err {
+            if !err.is_empty() {
+                let _ = out.write_all(format!("» {}\n", err.trim()).as_bytes());
+            }
+        }
+        let _ = out.flush();
+
+        let Some(raw) = read_non_tty_line(cancel).await? else {
+            return Err(prompt_input_ended_error(message));
+        };
+        if raw.is_empty() {
+            return Ok(selected_choice_value(choices, *focused, multiple));
+        }
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            local_err = Some("Invalid choice: \"\"".to_string());
+            continue;
+        }
+        let all_digits = trimmed.bytes().all(|b| b.is_ascii_digit());
+
+        if !multiple {
+            if let Some(idx) = match_prompt_choice(choices, trimmed) {
+                *focused = idx;
+                return Ok(Value::String(choices[idx].name.clone()));
+            }
+            if all_digits {
+                let mut cur = *focused;
+                for b in trimmed.bytes() {
+                    let i = (b - b'0') as usize;
+                    if i < choices.len() && choices[i].is_selectable() {
+                        cur = i;
+                    }
+                }
+                *focused = cur;
+                return Ok(Value::String(choices[cur].name.clone()));
+            }
+            local_err = Some(format!("Invalid choice: \"{trimmed}\""));
+            continue;
+        }
+
+        if all_digits && match_prompt_choice(choices, trimmed).is_none() {
+            for b in trimmed.bytes() {
+                let i = (b - b'0') as usize;
+                if i < choices.len() && choices[i].is_selectable() {
+                    if choices[i].enabled {
+                        choices[i].enabled = false;
+                        *focused = i;
+                    } else if choices.iter().filter(|c| c.enabled).count() < max_selected {
+                        choices[i].enabled = true;
+                        *focused = i;
+                    }
+                }
+            }
+            return Ok(selected_choice_value(choices, *focused, true));
+        }
+
+        let tokens: Vec<&str> = trimmed
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if tokens.is_empty() {
+            local_err = Some("Invalid choice: \"\"".to_string());
+            continue;
+        }
+        let mut matched_indices = Vec::new();
+        let mut bad: Option<&str> = None;
+        for tok in &tokens {
+            if let Some(idx) = match_prompt_choice(choices, tok) {
+                matched_indices.push(idx);
+            } else {
+                bad = Some(tok);
+                break;
+            }
+        }
+        if let Some(tok) = bad {
+            local_err = Some(format!("Invalid choice: \"{tok}\""));
+            continue;
+        }
+        for c in choices.iter_mut() {
+            if c.is_selectable() {
+                c.enabled = false;
+            }
+        }
+        let mut count = 0usize;
+        for idx in matched_indices {
+            if !choices[idx].enabled && count < max_selected {
+                choices[idx].enabled = true;
+                count += 1;
+            }
+        }
+        return Ok(selected_choice_value(choices, *focused, true));
+    }
+}
+
+async fn prompt_choice_widget(
+    map: &Map<String, Value>,
+    message: &str,
+    multiple: bool,
+    err_msg: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<Value, FlowStepError> {
+    use std::io::IsTerminal;
+    use std::io::Write;
+
+    let mut choices = normalize_prompt_choices(map.get("choices"))?;
+    let mut focused = apply_choice_initial(&mut choices, map.get("initial"), multiple);
+    let scroll = map.get("scroll").and_then(Value::as_bool).unwrap_or(true);
+    let max_selected = map
+        .get("maxSelected")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or(usize::MAX);
+    let requested_limit = map
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|n| (n as usize).max(1))
+        .unwrap_or(choices.len())
+        .min(choices.len())
+        .max(1);
+
+    if !std::io::stdin().is_terminal() {
+        return prompt_choice_pipe(
+            message,
+            &mut choices,
+            &mut focused,
+            multiple,
+            max_selected,
+            err_msg,
+            cancel,
+        )
+        .await;
+    }
+
+    let (term_cols, term_rows) = crossterm::terminal::size()
+        .map(|(c, r)| ((c as usize).max(1), (r as usize).max(1)))
+        .unwrap_or((80, 24));
+    let limit = requested_limit.min(term_rows.saturating_sub(2).max(1)).max(1);
+
+    let mut offset = 0usize;
+    adjust_choice_offset(&choices, message, focused, multiple, limit, term_cols, term_rows, &mut offset);
+
+    let guard = RawModeGuard::enter()
+        .map_err(|e| FlowStepError::new(format!("Failed to enter terminal raw mode: {e}")))?;
+    let mut prev_rows = 0usize;
+    draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, err_msg, &mut prev_rows);
+
+    loop {
+        let key = next_key(cancel).await?;
+
+        match from_crossterm_key(key) {
+            LineEditKey::Enter => {
+                let val = selected_choice_value(&choices, focused, multiple);
+                let summary = match &val {
+                    Value::String(s) => s.clone(),
+                    Value::Array(arr) => arr
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    _ => String::new(),
+                };
+                drop(guard);
+                let mut out_buf = String::new();
+                if prev_rows > 0 {
+                    out_buf.push_str(&format!("\x1b[{prev_rows}A"));
+                }
+                out_buf.push_str(&format!("\r\x1b[0J? {message} › {summary}\n"));
+                let mut out = std::io::stdout();
+                let _ = out.write_all(out_buf.as_bytes());
+                let _ = out.flush();
+                return Ok(val);
+            }
+            LineEditKey::Esc | LineEditKey::CtrlC => {
+                drop(guard);
+                finish_tty_line(prev_rows, prev_rows);
+                return Err(prompt_cancelled_error());
+            }
+            LineEditKey::Up | LineEditKey::ShiftTab => {
+                focused = choice_move_up(&choices, focused, scroll);
+                adjust_choice_offset(&choices, message, focused, multiple, limit, term_cols, term_rows, &mut offset);
+                draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, None, &mut prev_rows);
+            }
+            LineEditKey::Down | LineEditKey::Tab => {
+                focused = choice_move_down(&choices, focused, scroll);
+                adjust_choice_offset(&choices, message, focused, multiple, limit, term_cols, term_rows, &mut offset);
+                draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, None, &mut prev_rows);
+            }
+            LineEditKey::Home => {
+                focused = 0;
+                if !choices[focused].is_selectable() {
+                    focused = choice_move_down(&choices, focused, true);
+                }
+                adjust_choice_offset(&choices, message, focused, multiple, limit, term_cols, term_rows, &mut offset);
+                draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, None, &mut prev_rows);
+            }
+            LineEditKey::End => {
+                focused = choices.len().saturating_sub(1);
+                if !choices[focused].is_selectable() {
+                    focused = choice_move_up(&choices, focused, true);
+                }
+                adjust_choice_offset(&choices, message, focused, multiple, limit, term_cols, term_rows, &mut offset);
+                draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, None, &mut prev_rows);
+            }
+            LineEditKey::Char(' ') if multiple => {
+                if focused < choices.len() && choices[focused].is_selectable() {
+                    if choices[focused].enabled {
+                        choices[focused].enabled = false;
+                    } else if choices.iter().filter(|c| c.enabled).count() < max_selected {
+                        choices[focused].enabled = true;
+                    }
+                }
+                draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, None, &mut prev_rows);
+            }
+            LineEditKey::Char('a' | 'A') if multiple => {
+                if choices.len() <= max_selected {
+                    let all_on = choices
+                        .iter()
+                        .filter(|c| c.is_selectable())
+                        .all(|c| c.enabled);
+                    for c in choices.iter_mut() {
+                        if c.is_selectable() {
+                            c.enabled = !all_on;
+                        }
+                    }
+                    draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, None, &mut prev_rows);
+                }
+            }
+            LineEditKey::Char('i' | 'I') if multiple => {
+                // Match Enquirer ArrayPrompt.i(): compares total choices (including disabled) minus selected.
+                let selected_count = choices.iter().filter(|c| c.is_selectable() && c.enabled).count();
+                if choices.len().saturating_sub(selected_count) <= max_selected {
+                    for c in choices.iter_mut() {
+                        if c.is_selectable() {
+                            c.enabled = !c.enabled;
+                        }
+                    }
+                    draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, None, &mut prev_rows);
+                }
+            }
+            LineEditKey::Char(d) if d.is_ascii_digit() => {
+                let i = (d as u8 - b'0') as usize;
+                if i < choices.len() && choices[i].is_selectable() {
+                    let can_move = if multiple {
+                        if choices[i].enabled {
+                            choices[i].enabled = false;
+                            true
+                        } else if choices.iter().filter(|c| c.enabled).count() < max_selected {
+                            choices[i].enabled = true;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        true
+                    };
+                    if can_move {
+                        focused = i;
+                        adjust_choice_offset(&choices, message, focused, multiple, limit, term_cols, term_rows, &mut offset);
+                        draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, None, &mut prev_rows);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}

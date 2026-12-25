@@ -1309,6 +1309,16 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - pause: true\n        result: out\n    - d:\n        return: v::out\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  addSynth('rf-prompt-plain', 'fnet', {
+    'fnet.yml': `name: rf-pplain\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - ask:\n        prompt:\n          -\n            - type: input\n              name: who\n              message: "Who?"\n              validate: "e::|v| !v.as_str().unwrap_or(\\"\\").is_empty()"\n              skip: "e::|_name, _val| false"\n            - type: confirm\n              name: ok\n              message: "OK?"\n              skip: "e::|| true"\n            - type: text\n              name: note\n              message: "Note?"\n              skip: "e::|_name| false"\n        result: ans\n    - d:\n        return: v::ans\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-prompt-secret-dyn', 'fnet', {
+    'fnet.yml': `name: rf-psec\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  params:\n    - qs\n  steps:\n    - ask_pw:\n        prompt:\n          type: password\n          name: pw\n          message: "Password?"\n        result: pw_ans\n    - ask_dyn:\n        call: npm:@fnet/prompt\n        args: v::qs\n        result: dyn_ans\n    - d:\n        return: v::dyn_ans\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('rf-shell-prompt-secrets', 'fnet', {
     'fnet.yml': `name: rf-sps\nsecrets:\n  sp_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - prompt::text::who: "Name?"\n        result: out\n    - d:\n        return: v::out\n`,
