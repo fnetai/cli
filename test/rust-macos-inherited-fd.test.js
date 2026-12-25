@@ -247,7 +247,8 @@ describe.skipIf(!IS_MAC)('Rust macOS inherited-pipe mark (fnetai/end-tree#7)', (
         nsh.stdout.on('data', (c) => { out += c; });
         nsh.once('exit', () => res(out.trim()));
       })));
-      await sleepMs(50);
+      const nDeadline = Date.now() + 2000;
+      while (!isAlive(neighbourPid) && Date.now() < nDeadline) await sleepMs(15);
       expect(isAlive(neighbourPid)).toBe(true);
 
       spawnSync(bin, [], { encoding: 'utf8', timeout: 15_000 });
@@ -297,11 +298,15 @@ describe.skipIf(!IS_MAC)('Rust macOS inherited-pipe mark (fnetai/end-tree#7)', (
       });
       outerPipe.closeRead();
       rustOrphanPid = Number(await waitForFileContent(rustPidFile));
-      await sleepMs(60);
+      const rAliveDeadline = Date.now() + 2000;
+      while (!outerPipe.pipeHandlesOf(rustOrphanPid).some((h) => h.handle === outerPipe.handle) && Date.now() < rAliveDeadline) {
+        await sleepMs(15);
+      }
 
       rustInnerProc.kill('SIGKILL');
       await new Promise((r) => rustInnerProc.once('exit', r));
-      await sleepMs(80);
+      const rAfterDeadline = Date.now() + 2000;
+      while (!isAlive(rustOrphanPid) && Date.now() < rAfterDeadline) await sleepMs(15);
       expect(isAlive(rustOrphanPid)).toBe(true);
       const handles = outerPipe.pipeHandlesOf(rustOrphanPid);
       expect(handles.some((h) => h.handle === outerPipe.handle)).toBe(true);
@@ -355,7 +360,8 @@ setTimeout(() => {}, 30000);
       expect(info.fd).toBe(3);
       expect(info.handle).toMatch(/^[0-9a-f]{1,16}$/);
       bunOrphanPid = Number(await waitForFileContent(bunPidFile));
-      await sleepMs(60);
+      const bAliveDeadline = Date.now() + 2000;
+      while (!isAlive(bunOrphanPid) && Date.now() < bAliveDeadline) await sleepMs(15);
 
       // SIGKILL inner Bun while outer Rust timeout is still running.
       killSafe(info.bunPid);
