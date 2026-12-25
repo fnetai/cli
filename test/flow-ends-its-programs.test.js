@@ -14,7 +14,7 @@ const IS_WIN = process.platform === 'win32';
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-ends-its-')));
 const CARGO_TARGET = resolveTestCargoTargetDir('fnet-ends-its-target-');
 afterAll(() => {
-  end();
+  if (!IS_WIN) end(); // all tests here are skipped on Windows, and it has no pgrep
   for (const dir of CARGO_TARGET.owned ? [root, CARGO_TARGET.dir] : [root]) fs.rmSync(dir, { recursive: true, force: true });
 });
 

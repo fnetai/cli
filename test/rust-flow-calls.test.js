@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
+import { writeProgram } from './helpers/program.js';
 
 const IS_WIN = process.platform === 'win32';
 const HAS_PYTHON3 = !IS_WIN && spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
@@ -136,13 +137,6 @@ function runBunFlow(entry, cliArgs = [], { env = process.env, input } = {}) {
     stderr: r.stderr,
     json: r.status === 0 && r.stdout.trim() ? JSON.parse(r.stdout.trim()) : null,
   };
-}
-
-function makeExecutableScript(dir, name, jsBody) {
-  const full = path.join(dir, name);
-  fs.writeFileSync(full, `#!/usr/bin/env bun\n${jsBody}\n`, 'utf8');
-  fs.chmodSync(full, 0o755);
-  return full;
 }
 
 afterAll(() => {
@@ -389,7 +383,7 @@ pub fn default(_input: Value, ctx: &crate::Context) -> Result<Value, crate::Flow
 
     // Mock call/1 binary covering success, omitted args -> {}, env/cwd, stderr prefix, exit 1 FlowError,
     // exit 1 invalid envelope, exit 2 crash, slow timeout, and oversized output.
-    const helperBin = makeExecutableScript(
+    const helperBin = writeProgram(
       binsDir,
       'mock-call1',
       `
@@ -450,7 +444,7 @@ process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, ke
     );
 
     const helperSha = sha256File(helperBin);
-    const symlinkTarget = path.join(binsDir, 'mock-symlink');
+    const symlinkTarget = path.join(binsDir, IS_WIN ? 'mock-symlink.exe' : 'mock-symlink');
     fs.symlinkSync(helperBin, symlinkTarget);
 
     // Build a real Rust target binary to verify Rust flow -> Rust binary over call/1 too!
@@ -738,7 +732,7 @@ process.stdout.write(JSON.stringify({ empty: Object.keys(input).length === 0, ke
 
   test('pipeline: exact #335/#339 contract (ZERO extra flags, json/text, stderr forward, exact errors, timeout, Bun-vs-Rust parity)', () => {
     const scriptsDir = makeTempDir('fnet-pipe-scripts-');
-    const pipeBin = makeExecutableScript(
+    const pipeBin = writeProgram(
       scriptsDir,
       'pipe-tool',
       `
@@ -866,8 +860,7 @@ if (mode === 'sigkill_self') {
           enoent_code: v::enoent_code
           enoent_msg: v::enoent_msg
           sigkill_code: v::sigkill_code
-          sigkill_signal: v::sigkill_signal
-          js_args_out: v::js_args_out
+${IS_WIN ? '' /* no signals there: Bun has no error.signal */ : '          sigkill_signal: v::sigkill_signal\n'}          js_args_out: v::js_args_out
           badjson_ok: v::badjson_ok
           timeout_code: v::timeout_code
           utf8_out: v::utf8_out
@@ -896,7 +889,7 @@ if (mode === 'sigkill_self') {
     // F4: spawn ENOENT, signal death error.signal, JS String() args, exact Bun InputError env wording
     expect(rustRes.json.enoent_name).toBe('PipelineError');
     expect(rustRes.json.enoent_code).toBe('ENOENT');
-    expect(rustRes.json.enoent_msg).toBe("Failed to execute pipeline '/no/such/fnet-pipe-binary-xyz': ENOENT: no such file or directory, posix_spawn '/no/such/fnet-pipe-binary-xyz'");
+    expect(rustRes.json.enoent_msg).toBe(`Failed to execute pipeline '/no/such/fnet-pipe-binary-xyz': ENOENT: no such file or directory, ${IS_WIN ? 'uv_spawn' : 'posix_spawn'} '/no/such/fnet-pipe-binary-xyz'`);
     if (!IS_WIN) {
       expect(rustRes.json.sigkill_code).toBe('SIGKILL');
       expect(rustRes.json.sigkill_signal).toBe('SIGKILL');
@@ -915,13 +908,33 @@ if (mode === 'sigkill_self') {
   test('native Rust shell: Bun-vs-Rust twins (cases/shell & cases/shell2: result/$ shape, onError stop exit code & omitted capture, numeric throw code, forwarded stdout/stderr, parent SIGTERM)', async () => {
     const workDir = makeTempDir('fnet-rs-shell-cwd-');
     const realWorkDir = fs.realpathSync(workDir);
+    // The same steps in the words of each system: cmd.exe has no printf, pwd or sh.
+    const js = (code) => `bun -e "${code}"`;
+    const cmd = IS_WIN
+      ? {
+          print: (text) => js(`process.stdout.write('${text}')`),
+          token: js('process.stdout.write(process.env.SH_TOKEN)'),
+          folder: js('process.stdout.write(process.cwd())'),
+          exit: (code) => `cmd /d /c exit ${code}`,
+          lineOut: js("console.log('fwd-out-line')"),
+          lineErr: js("console.error('fwd-err-line')"),
+        }
+      : {
+          print: (text) => `printf ${text}`,
+          token: 'printf %s $SH_TOKEN',
+          folder: 'pwd',
+          exit: (code) => `sh -c 'exit ${code}'`,
+          lineOut: "printf 'fwd-out-line\\n'",
+          lineErr: "printf 'fwd-err-line\\n' >&2",
+        };
+    const yaml = (text) => JSON.stringify(text);
 
     // Twin 1 (cases/shell): capture:: + "$" mirror, wdir, env, onError: continue (omits failed capture),
     // and onError: throw (numeric error.code).
     const shellTwin1Yaml = (runtime) => `main:
   steps:
     - s1:
-        shell: "capture::hi::printf hello-shell"
+        shell: ${yaml(`capture::hi::${cmd.print('hello-shell')}`)}
         result: r1
     - s2:
         shell:
@@ -929,16 +942,16 @@ if (mode === 'sigkill_self') {
           env:
             SH_TOKEN: xyz
           commands:
-            - "capture::env_out::printf %s $SH_TOKEN"
-            - "capture::pwd_out::pwd"
+            - ${yaml(`capture::env_out::${cmd.token}`)}
+            - ${yaml(`capture::pwd_out::${cmd.folder}`)}
         result: r2
     - s_cont:
         shell:
           onError: continue
           commands:
-            - "capture::first::printf ok1"
-            - "capture::bad::sh -c 'exit 5'"
-            - "capture::after::printf ok2"
+            - ${yaml(`capture::first::${cmd.print('ok1')}`)}
+            - ${yaml(`capture::bad::${cmd.exit(5)}`)}
+            - ${yaml(`capture::after::${cmd.print('ok2')}`)}
         result: r_cont
     - s_throw:
         try:
@@ -988,9 +1001,9 @@ if (mode === 'sigkill_self') {
         shell:
           onError: stop
           commands:
-            - "capture::before::printf ok-before"
-            - "capture::failed::sh -c 'exit 3'"
-            - "capture::never::printf nope"
+            - ${yaml(`capture::before::${cmd.print('ok-before')}`)}
+            - ${yaml(`capture::failed::${cmd.exit(3)}`)}
+            - ${yaml(`capture::never::${cmd.print('nope')}`)}
         result: r_stop
     - finish:
         return: v::r_stop
@@ -1016,8 +1029,8 @@ if (mode === 'sigkill_self') {
     - s_fwd:
         shell:
           commands:
-            - "printf 'fwd-out-line\\n'"
-            - "printf 'fwd-err-line\\n' >&2"
+            - ${yaml(cmd.lineOut)}
+            - ${yaml(cmd.lineErr)}
         return: { ok: true }
 `;
     const { binPath: rsFwd } = buildRustFlow('rs-shell-fwd', shellFwdYaml);
@@ -1621,7 +1634,7 @@ while True:
     expect(bnLogTxt).toContain('done-TERM');
 
     // --- F1: MCP notifications/cancelled kills call: bin: callee + grandchild on BOTH Bun & Rust ---
-    const slowCallee = makeExecutableScript(
+    const slowCallee = writeProgram(
       binsDir,
       'slow-mcp-bin',
       `

@@ -93,7 +93,7 @@ features:
     });
 
     const fakeHome = makeTempDir('fnet-call1-bun-home-');
-    const buildEnv = { ...process.env, NO_COLOR: '1', BUN_INSTALL_CACHE_DIR, HOME: fakeHome };
+    const buildEnv = { ...process.env, NO_COLOR: '1', BUN_INSTALL_CACHE_DIR, HOME: fakeHome, USERPROFILE: fakeHome };
     const rBuild = spawnSync('bun', [FNODE_CLI, 'build'], { cwd: dir, env: buildEnv, encoding: 'utf8', timeout: 120_000 });
     if (rBuild.status !== 0) {
       throw new Error(`Bun node build failed:\n${rBuild.stdout}\n${rBuild.stderr}`);
@@ -117,7 +117,7 @@ features:
       runtime: 'bun',
       bin: entry.path,
       cwd: dir,
-      baseEnv: { HOME: fakeHome },
+      baseEnv: { HOME: fakeHome, USERPROFILE: fakeHome },
     });
   }, 180_000);
 
@@ -199,7 +199,7 @@ features:
     });
 
     const fakeHome = makeTempDir('fnet-call1-flow-home-');
-    const buildEnv = { ...process.env, NO_COLOR: '1', BUN_INSTALL_CACHE_DIR, HOME: fakeHome };
+    const buildEnv = { ...process.env, NO_COLOR: '1', BUN_INSTALL_CACHE_DIR, HOME: fakeHome, USERPROFILE: fakeHome };
     const rBuild = spawnSync('bun', [FNET_CLI, 'build'], { cwd: dir, env: buildEnv, encoding: 'utf8', timeout: 120_000 });
     if (rBuild.status !== 0) {
       throw new Error(`Bun flow build failed:\n${rBuild.stdout}\n${rBuild.stderr}`);
@@ -222,7 +222,7 @@ features:
       runtime: 'bun-flow',
       bin: entry.path,
       cwd: dir,
-      baseEnv: { HOME: fakeHome },
+      baseEnv: { HOME: fakeHome, USERPROFILE: fakeHome },
     });
   }, 180_000);
 
@@ -405,7 +405,8 @@ features:
     const decoyFbin = path.join(decoyBinDir, process.platform === 'win32' ? 'fbin.cmd' : 'fbin');
     fs.writeFileSync(decoyFbin, process.platform === 'win32' ? '@echo DECOY_FBIN 1>&2\r\n@exit /b 99\r\n' : '#!/bin/sh\necho DECOY_FBIN >&2\nexit 99\n');
     if (process.platform !== 'win32') fs.chmodSync(decoyFbin, 0o755);
-    const decoyEnv = { ...isolatedEnv, PATH: `${decoyBinDir}${path.delimiter}${isolatedEnv.PATH}` };
+    const decoyEnv = { ...isolatedEnv, PATH: `${decoyBinDir}${path.delimiter}${process.env.PATH}` };
+    if (process.platform === 'win32') delete decoyEnv.Path; // Windows may spell it Path: one name, not two
 
     const rCompile = spawnSync('bun', [FNODE_CLI, 'cli:compile'], { cwd: nameDir, env: decoyEnv, encoding: 'utf8' });
     expect({ status: rCompile.status, out: rCompile.stdout, err: rCompile.stderr }).toMatchObject({ status: 0 });
