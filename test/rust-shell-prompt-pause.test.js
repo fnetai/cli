@@ -187,6 +187,7 @@ describe('Rust shell: prompt:: and pause: (#460 PR 1)', () => {
     const cargo = fs.readFileSync(path.join(plain, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     const fe = fs.readFileSync(path.join(plain, '.workspace', 'rust', 'src', 'flow_engine.rs'), 'utf8');
     expect(cargo).not.toContain('crossterm');
+    expect(cargo).not.toContain('unicode-width');
     expect(fe).not.toContain('PROMPTS_DISABLED');
 
     const pauseOnly = writeProject(
@@ -198,6 +199,7 @@ describe('Rust shell: prompt:: and pause: (#460 PR 1)', () => {
     expect(bpa.status).toBe(0);
     const cargoPause = fs.readFileSync(path.join(pauseOnly, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(cargoPause).not.toContain('crossterm');
+    expect(cargoPause).not.toContain('unicode-width');
 
     const badOp = writeProject(
       'fnet-bad-pop-',
@@ -269,6 +271,24 @@ describe('Rust shell: prompt:: and pause: (#460 PR 1)', () => {
           - condition: e::v::mode == "ok_line"
             steps:
               - r: { return: "ok2" }
+          - condition: e::v::mode == "parity"
+            steps:
+              - s:
+                  shell:
+                    - 'prompt::text::n': { message: 7 }
+                    - 'prompt::confirm::bom': 'BOM?'
+                  result: out
+              - r: { return: v::out }
+          - condition: e::v::mode == "abort_cont"
+            steps:
+              - s:
+                  shell:
+                    onError: continue
+                    commands:
+                      - 'prompt::ok': { message: 'Go?', abort: true }
+                      - 'echo "ok={{$.ok}}"'
+                  result: out
+              - r: { return: v::out }
           - condition: e::v::mode == "pause_only"
             steps:
               - s:
@@ -303,6 +323,26 @@ describe('Rust shell: prompt:: and pause: (#460 PR 1)', () => {
     const tailJson = JSON.parse(rTail.stdout.slice(rTail.stdout.indexOf('{')));
     expect(tailJson.$.who).toBe('  a\\b');
     expect(fs.readFileSync(catOut, 'utf8')).toBe('last-for-cat');
+
+    // Piped parity: numeric message 7, U+FEFF trim on confirm, abort: true writes false before throwing
+    const rParity = spawnSync(bin, ['--mode', 'parity', '--stdout-format', 'json'], {
+      input: 'hi\n\ufeffy\n',
+      encoding: 'utf8',
+    });
+    expect(rParity.status).toBe(0);
+    expect(rParity.stdout).toContain('7 ');
+    expect(JSON.parse(rParity.stdout.slice(rParity.stdout.indexOf('{'))).$).toEqual({
+      n: 'hi',
+      bom: true,
+    });
+
+    const rAbortCont = spawnSync(bin, ['--mode', 'abort_cont', '--stdout-format', 'json'], {
+      input: 'n\n',
+      encoding: 'utf8',
+    });
+    expect(rAbortCont.status).toBe(0);
+    const acJson = JSON.parse(rAbortCont.stdout.slice(rAbortCont.stdout.indexOf('{')));
+    expect(acJson.$.ok).toBe(false);
 
     // Shorthand prompt::ok with abort: true on false
     const rAbort = spawnSync(bin, ['--mode', 'shorthand', '--stdout-format', 'json'], {
@@ -476,6 +516,14 @@ describe('Rust shell: prompt:: and pause: (#460 PR 1)', () => {
                           - 'prompt::text::t2': 'Second?'
                         result: r2
               - r: { return: { r1: v::r1, r2: v::r2 } }
+          - condition: e::v::mode == "two_q"
+            steps:
+              - s:
+                  shell:
+                    - 'prompt::text::q1': 'Q1?'
+                    - 'prompt::text::q2': 'Q2?'
+                  result: out
+              - r: { return: v::out }
 `,
       {
         'src/boom.rs': `use serde::Deserialize;
@@ -564,6 +612,98 @@ pub async fn default(input: BoomIn) -> Result<(), Box<dyn std::error::Error>> {
       ? ['First? ', firstIdx, secondIdx]
       : ['Second? ', secondIdx, firstIdx];
     expect(par.out.slice(earlyIdx + earlyPrompt.length, lateIdx)).toContain('\n');
+
+    // 9. Second question stays in raw mode (stty -a DURING Q2? has -icanon -echo) and handles Delete/arrows
+    const twoQPy = `
+import fcntl, json, os, pty, select, subprocess, sys, termios, time
+bin_path = sys.argv[1]
+master, slave = pty.openpty()
+def setup_ctty():
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+stty_fd = master if sys.platform == "darwin" else slave
+def stty_of():
+    r = subprocess.run(["stty", "-a"], stdin=stty_fd, capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        other = slave if stty_fd == master else master
+        r = subprocess.run(["stty", "-a"], stdin=other, capture_output=True, text=True)
+    return r.stdout
+before = stty_of()
+proc = subprocess.Popen([bin_path, "--mode", "two_q", "--stdout-format", "json"], stdin=slave, stdout=slave, stderr=slave, preexec_fn=setup_ctty)
+buf = b""
+stage = 0
+seen_q2_at = None
+during_q2 = ""
+deadline = time.time() + 10.0
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.02)
+    if r:
+        try:
+            c = os.read(master, 4096)
+            if not c: break
+            buf += c
+        except OSError:
+            break
+    if stage == 0 and b"Q1? " in buf:
+        stage = 1
+        os.write(master, b"one\\r")
+    elif stage == 1 and b"Q2? " in buf:
+        if seen_q2_at is None:
+            seen_q2_at = time.time()
+        elif time.time() - seen_q2_at > 0.08:
+            during_q2 = stty_of()
+            stage = 2
+            for ch in [b"a", b"b", b"c", b"\\x1b[D", b"\\x1b[D", b"\\x1b[3~", b"X", b"\\r"]:
+                os.write(master, ch)
+                time.sleep(0.015)
+    if proc.poll() is not None:
+        while True:
+            r2, _, _ = select.select([master], [], [], 0.05)
+            if not r2: break
+            try:
+                c = os.read(master, 4096)
+                if not c: break
+                buf += c
+            except OSError:
+                break
+        break
+try:
+    proc.wait(timeout=2.0)
+    timed_out = False
+except subprocess.TimeoutExpired:
+    timed_out = True
+    proc.kill()
+    proc.wait()
+after = stty_of()
+os.close(slave)
+os.close(master)
+print(json.dumps({"rc": proc.returncode, "timed_out": timed_out, "before": before, "during_q2": during_q2, "after": after, "out": buf.decode("utf-8", "replace")}))
+`;
+    const rTwoQ = spawnSync('python3', ['-c', twoQPy, bin], {
+      env: { ...process.env, TERM: 'xterm-256color' },
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    if (rTwoQ.status !== 0) throw new Error(`two_q harness failed:\n${rTwoQ.stderr}`);
+    const twoQ = JSON.parse(rTwoQ.stdout.trim());
+    expect(twoQ.timed_out).toBe(false);
+    expect(twoQ.rc).toBe(0);
+    expect(twoQ.during_q2).toMatch(/(?:^|\s)-icanon(?:\s|$)/);
+    expect(twoQ.during_q2).toMatch(/(?:^|\s)-echo(?:\s|$)/);
+    expect(twoQ.after).toBe(twoQ.before);
+    expect(JSON.parse(twoQ.out.slice(twoQ.out.indexOf('{'))).$).toEqual({ q1: 'one', q2: 'aXc' });
+
+    // 10. Rust unit tests for pure line editor and display layout
+    const cargoUnit = spawnSync('cargo', ['test', '--lib', 'line_edit_tests'], {
+      cwd: path.join(dir, '.workspace', 'rust'),
+      env: { ...process.env, CARGO_TARGET_DIR: CARGO_TARGET.dir, RUSTFLAGS: '-D warnings' },
+      encoding: 'utf8',
+      timeout: 240_000,
+    });
+    if (cargoUnit.status !== 0) {
+      throw new Error(`cargo test failed:\n${cargoUnit.stdout}\n${cargoUnit.stderr}`);
+    }
+    expect(cargoUnit.stdout).toContain('line_edit_tests');
   }, 240_000);
 
   test.skipIf(!IS_WIN)('Windows: timeout: "700ms" on piped prompt::text with open stdin finishes promptly', () => {

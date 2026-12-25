@@ -32,12 +32,21 @@ async fn dispatch_shell_expr_object(
             ));
         }
         let res = match op {
-            "confirm" => crate::core::flow_engine::run_shell_prompt_confirm(
+            "confirm" => match crate::core::flow_engine::run_shell_prompt_confirm(
                 Some(&processed_val),
                 state.cancel.as_ref(),
             )
             .await
-            .map(Value::Bool),
+            {
+                Ok((val, aborted)) => {
+                    state.insert_runtime(ctx_name.to_string(), Value::Bool(val));
+                    if aborted {
+                        return Err(ShellRunErr::shell("Aborted by user", "prompt::confirm", 1));
+                    }
+                    return Ok(());
+                }
+                Err(err) => Err(err),
+            },
             "text" => crate::core::flow_engine::run_shell_prompt_text(
                 Some(&processed_val),
                 state.cancel.as_ref(),
@@ -232,14 +241,20 @@ async fn dispatch_shell_expr_object(
                                 None
                             };
                             let val = match op {
-                                "confirm" => Value::Bool(
-                                    crate::core::flow_engine::run_shell_prompt_confirm(
-                                        prompt_in.as_ref(),
-                                        state.cancel.as_ref(),
-                                    )
-                                    .await
-                                    .map_err(|e| ShellRunErr::from_flow(e, Some("prompt::confirm".to_string())))?,
-                                ),
+                                "confirm" => {
+                                    let (b, aborted) =
+                                        crate::core::flow_engine::run_shell_prompt_confirm(
+                                            prompt_in.as_ref(),
+                                            state.cancel.as_ref(),
+                                        )
+                                        .await
+                                        .map_err(|e| ShellRunErr::from_flow(e, Some("prompt::confirm".to_string())))?;
+                                    state.insert_runtime(ctx_name.to_string(), Value::Bool(b));
+                                    if aborted {
+                                        return Err(ShellRunErr::shell("Aborted by user", "prompt::confirm", 1));
+                                    }
+                                    Value::Bool(b)
+                                }
                                 "text" => Value::String(
                                     crate::core::flow_engine::run_shell_prompt_text(
                                         prompt_in.as_ref(),

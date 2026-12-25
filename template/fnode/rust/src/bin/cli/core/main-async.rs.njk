@@ -78,6 +78,11 @@ async fn run_async_node_main() {
             std::process::exit(1);
         }
     };
+{%- if rust.flowNeedsPrompt %}
+    if opts.cli_mode != "default" {
+        {{ rust.libIdent }}::core::flow_engine::set_prompts_disabled(true);
+    }
+{%- endif %}
 
     match opts.cli_mode.as_str() {
 {% if rust.validateInput %}        "default" => {
@@ -168,63 +173,7 @@ async fn run_async_node_main() {
                 std::process::exit(1);
             }
         },
-{% endif %}{% endif %}{% if rust.flowNeedsPrompt %}        "call" => {
-            {{ rust.libIdent }}::core::flow_engine::set_prompts_disabled(true);
-            run_call_mode().await
-        }
-        "pipeline" => {
-            {{ rust.libIdent }}::core::flow_engine::set_prompts_disabled(true);
-            run_pipeline_mode(
-                &opts.pipeline_mode,
-                &opts.pipeline_format,
-                opts.pipeline_order.as_deref(),
-                opts.pipeline_concurrency.as_deref(),
-            )
-            .await;
-        }
-{%- if rust.httpEnabled %}
-        "http" => {
-            {{ rust.libIdent }}::core::flow_engine::set_prompts_disabled(true);
-            run_http_server(opts.cli_host.as_deref(), opts.cli_port).await;
-        }
-{%- endif %}
-{%- if rust.webhookEnabled %}
-        "webhook" => {
-            {{ rust.libIdent }}::core::flow_engine::set_prompts_disabled(true);
-            let allow_headers = format!("Content-Type, {}", opts.webhook_signature_header);
-            let cfg = WebhookConfig {
-                path: opts.webhook_path,
-                secret: opts.webhook_secret,
-                signature_header: opts.webhook_signature_header,
-                allow_headers,
-            };
-            run_webhook_server(opts.cli_host.as_deref(), opts.cli_port, cfg).await;
-        }
-{%- endif %}
-{%- if rust.websocketEnabled %}
-        "websocket" => {
-            {{ rust.libIdent }}::core::flow_engine::set_prompts_disabled(true);
-            run_websocket_server(opts.cli_host.as_deref(), opts.cli_port, opts.ws_heartbeat).await;
-        }
-{%- endif %}
-{%- if rust.mcpEnabled %}
-        "mcp" => {
-            {{ rust.libIdent }}::core::flow_engine::set_prompts_disabled(true);
-            match opts.mcp_transport.as_str() {
-                "stdio" => {
-                    run_mcp_stdio_server().await;
-                }
-                "http" => {
-                    run_mcp_http_server(opts.cli_host.as_deref(), opts.cli_port, opts.cli_verbose).await;
-                }
-                other => {
-                    write_server_stderr_line(&format!("Unknown MCP transport type: {other}"));
-                    write_server_stderr_line("Supported types: stdio, http");
-                    std::process::exit(1);
-                }
-            }
-        }
-{%- endif %}{% else %}        "call" => run_call_mode().await,
+{% endif %}{% endif %}        "call" => run_call_mode().await,
         "pipeline" => {
             run_pipeline_mode(
                 &opts.pipeline_mode,
@@ -270,7 +219,7 @@ async fn run_async_node_main() {
                 std::process::exit(1);
             }
         },
-{%- endif %}{% endif %}
+{%- endif %}
         other => {
             eprintln!("Unknown CLI mode: {other}");
             eprintln!("Available modes: {{ rust.availableModes | join(', ') }}");

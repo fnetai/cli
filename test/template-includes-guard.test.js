@@ -82,6 +82,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/rust/src/call_bin/shell/state.rs.njk',
   'template/fnet/rust/src/call_bin/shell/templates.rs.njk',
   'template/fnet/rust/src/flow_engine/prompt/errors.rs.njk',
+  'template/fnet/rust/src/flow_engine/prompt/line-edit.rs.njk',
   'template/fnet/rust/src/flow_engine/prompt/raw-mode.rs.njk',
   'template/fnet/rust/src/flow_engine/prompt/reader.rs.njk',
   'template/fnet/rust/src/flow_engine/prompt/shell-pause.rs.njk',

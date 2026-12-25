@@ -13,6 +13,23 @@ fn prompt_value_to_str(val: &Value) -> String {
     }
 }
 
+fn prompt_message_or_default(val: Option<&Value>, fallback: &str) -> String {
+    match val {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => fallback.to_string(),
+        Some(Value::String(s)) if s.is_empty() => fallback.to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => {
+            if n.as_f64().is_none_or(|f| f == 0.0 || f.is_nan()) {
+                fallback.to_string()
+            } else {
+                n.to_string()
+            }
+        }
+        Some(Value::Bool(true)) => "true".to_string(),
+        Some(other) => prompt_value_to_str(other),
+    }
+}
+
 async fn read_shell_prompt_line(
     prefix: &str,
     cancel: Option<&CancelToken>,
@@ -29,21 +46,18 @@ async fn read_shell_prompt_line(
     }
 }
 
+/// Returns `(value, aborted)` so callers can write `value` into context before returning the abort error.
 pub async fn run_shell_prompt_confirm(
     input: Option<&Value>,
     cancel: Option<&CancelToken>,
-) -> Result<bool, FlowStepError> {
+) -> Result<(bool, bool), FlowStepError> {
     ensure_prompts_allowed("prompt::confirm")?;
     let _guard = lock_prompt().await;
 
     let (message, default_val, abort) = match input {
         Some(Value::String(s)) => (s.clone(), None, false),
         Some(Value::Object(map)) => (
-            map.get("message")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Confirm?")
-                .to_string(),
+            prompt_message_or_default(map.get("message"), "Confirm?"),
             map.get("default").and_then(Value::as_bool),
             map.get("abort").and_then(Value::as_bool).unwrap_or(false),
         ),
@@ -64,17 +78,16 @@ pub async fn run_shell_prompt_confirm(
         ));
     };
 
-    let ans = raw.trim().to_ascii_lowercase();
+    let ans = raw
+        .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .to_ascii_lowercase();
     let result = if ans.is_empty() {
         default_val.unwrap_or(false)
     } else {
         ans == "y" || ans == "yes"
     };
 
-    if abort && !result {
-        return Err(shell_prompt_err("Aborted by user"));
-    }
-    Ok(result)
+    Ok((result, abort && !result))
 }
 
 pub async fn run_shell_prompt_text(
@@ -87,11 +100,7 @@ pub async fn run_shell_prompt_text(
     let (message, default_val) = match input {
         Some(Value::String(s)) => (s.clone(), None),
         Some(Value::Object(map)) => (
-            map.get("message")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Input:")
-                .to_string(),
+            prompt_message_or_default(map.get("message"), "Input:"),
             map.get("default").filter(|v| !v.is_null()).map(prompt_value_to_str),
         ),
         _ => ("Input:".to_string(), None),

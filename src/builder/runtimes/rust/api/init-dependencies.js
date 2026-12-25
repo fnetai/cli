@@ -128,6 +128,7 @@ export default async function initDependenciesRust(apiContext) {
     }
     if (views.flowNeedsCrossterm) {
       depMap.set('crossterm', '0.28');
+      depMap.set('unicode-width', '0.2');
     }
     if (rust.flowNeedsHttp) {
       depMap.set('reqwest', {

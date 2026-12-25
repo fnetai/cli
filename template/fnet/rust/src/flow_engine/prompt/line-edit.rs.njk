@@ -1,0 +1,500 @@
+{# Tag-free pure line editor and display-layout helpers (included when rust.flowNeedsCrossterm). #}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LineEditState {
+    pub chars: Vec<char>,
+    pub cursor: usize,
+    pub kill_buf: Vec<char>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEditKey {
+    Enter,
+    CtrlC,
+    CtrlZ,
+    CtrlD,
+    CtrlA,
+    CtrlE,
+    CtrlU,
+    CtrlK,
+    CtrlW,
+    CtrlB,
+    CtrlF,
+    CtrlH,
+    CtrlL,
+    CtrlY,
+    AltB,
+    AltF,
+    AltD,
+    AltBackspace,
+    CtrlLeft,
+    CtrlRight,
+    CtrlDelete,
+    Left,
+    Right,
+    Home,
+    End,
+    Backspace,
+    Delete,
+    Tab,
+    Char(char),
+    Ignore,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEditOutcome {
+    Continue,
+    Redraw,
+    Submit,
+    Eof,
+    Cancel,
+    Noop,
+}
+
+pub fn from_crossterm_key(key: crossterm::event::KeyEvent) -> LineEditKey {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+
+    match key.code {
+        // Also accept Ctrl+J (LF): cooked-mode ICRNL between prompts or during type-ahead
+        // turns \r into \n, which crossterm reports as Ctrl+J once raw mode is active.
+        KeyCode::Enter => LineEditKey::Enter,
+        KeyCode::Char('j' | 'J') if ctrl && !alt => LineEditKey::Enter,
+        KeyCode::Char('c' | 'C') if ctrl && !alt => LineEditKey::CtrlC,
+        KeyCode::Char('z' | 'Z') if ctrl && !alt => LineEditKey::CtrlZ,
+        KeyCode::Char('d' | 'D') if ctrl && !alt => LineEditKey::CtrlD,
+        KeyCode::Char('a' | 'A') if ctrl && !alt => LineEditKey::CtrlA,
+        KeyCode::Char('e' | 'E') if ctrl && !alt => LineEditKey::CtrlE,
+        KeyCode::Char('u' | 'U') if ctrl && !alt => LineEditKey::CtrlU,
+        KeyCode::Char('k' | 'K') if ctrl && !alt => LineEditKey::CtrlK,
+        KeyCode::Char('w' | 'W') if ctrl && !alt => LineEditKey::CtrlW,
+        KeyCode::Char('b' | 'B') if ctrl && !alt => LineEditKey::CtrlB,
+        KeyCode::Char('f' | 'F') if ctrl && !alt => LineEditKey::CtrlF,
+        KeyCode::Char('h' | 'H') if ctrl && !alt => LineEditKey::CtrlH,
+        KeyCode::Char('l' | 'L') if ctrl && !alt => LineEditKey::CtrlL,
+        KeyCode::Char('y' | 'Y') if ctrl && !alt => LineEditKey::CtrlY,
+        KeyCode::Char('b' | 'B') if alt && !ctrl => LineEditKey::AltB,
+        KeyCode::Char('f' | 'F') if alt && !ctrl => LineEditKey::AltF,
+        KeyCode::Char('d' | 'D') if alt && !ctrl => LineEditKey::AltD,
+        KeyCode::Left if ctrl || alt => LineEditKey::CtrlLeft,
+        KeyCode::Right if ctrl || alt => LineEditKey::CtrlRight,
+        KeyCode::Left => LineEditKey::Left,
+        KeyCode::Right => LineEditKey::Right,
+        KeyCode::Backspace if ctrl || alt => LineEditKey::AltBackspace,
+        KeyCode::Backspace => LineEditKey::Backspace,
+        KeyCode::Delete if ctrl || alt => LineEditKey::CtrlDelete,
+        KeyCode::Delete => LineEditKey::Delete,
+        KeyCode::Home => LineEditKey::Home,
+        KeyCode::End => LineEditKey::End,
+        KeyCode::Tab if !ctrl && !alt => LineEditKey::Tab,
+        KeyCode::Char(c) if !ctrl && !alt => LineEditKey::Char(c),
+        _ => LineEditKey::Ignore,
+    }
+}
+
+fn is_js_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn is_js_space(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
+}
+
+// Matches Bun node:readline /(?:\s*(?:[^\w\s]+|\w+)?)/ on reversed prefix.
+fn word_left_pos(chars: &[char], cursor: usize) -> usize {
+    let mut i = cursor.min(chars.len());
+    while i > 0 && is_js_space(chars[i - 1]) {
+        i -= 1;
+    }
+    if i > 0 {
+        if is_js_word(chars[i - 1]) {
+            while i > 0 && is_js_word(chars[i - 1]) {
+                i -= 1;
+            }
+        } else {
+            while i > 0 && !is_js_word(chars[i - 1]) && !is_js_space(chars[i - 1]) {
+                i -= 1;
+            }
+        }
+    }
+    i
+}
+
+// Matches Bun node:readline /^(?:\s+|[^\w\s]+|\w+)\s*/ on trailing slice.
+fn word_right_pos(chars: &[char], cursor: usize) -> usize {
+    let len = chars.len();
+    let mut i = cursor.min(len);
+    if i >= len {
+        return len;
+    }
+    if is_js_space(chars[i]) {
+        while i < len && is_js_space(chars[i]) {
+            i += 1;
+        }
+    } else if is_js_word(chars[i]) {
+        while i < len && is_js_word(chars[i]) {
+            i += 1;
+        }
+    } else {
+        while i < len && !is_js_word(chars[i]) && !is_js_space(chars[i]) {
+            i += 1;
+        }
+    }
+    while i < len && is_js_space(chars[i]) {
+        i += 1;
+    }
+    i
+}
+
+// Matches Bun node:readline /^(?:\s+|\W+|\w+)\s*/ on trailing slice for delete-word-right.
+fn delete_word_right_pos(chars: &[char], cursor: usize) -> usize {
+    let len = chars.len();
+    let mut i = cursor.min(len);
+    if i >= len {
+        return len;
+    }
+    if is_js_space(chars[i]) {
+        while i < len && is_js_space(chars[i]) {
+            i += 1;
+        }
+    } else if is_js_word(chars[i]) {
+        while i < len && is_js_word(chars[i]) {
+            i += 1;
+        }
+    } else {
+        while i < len && !is_js_word(chars[i]) {
+            i += 1;
+        }
+    }
+    while i < len && is_js_space(chars[i]) {
+        i += 1;
+    }
+    i
+}
+
+pub fn apply_line_edit_key(state: &mut LineEditState, key: LineEditKey) -> LineEditOutcome {
+    match key {
+        LineEditKey::Enter => LineEditOutcome::Submit,
+        LineEditKey::CtrlC => LineEditOutcome::Cancel,
+        LineEditKey::CtrlZ | LineEditKey::Ignore => LineEditOutcome::Noop,
+        LineEditKey::CtrlL => LineEditOutcome::Redraw,
+        LineEditKey::CtrlD => {
+            if state.chars.is_empty() {
+                LineEditOutcome::Eof
+            } else if state.cursor < state.chars.len() {
+                state.chars.remove(state.cursor);
+                LineEditOutcome::Continue
+            } else {
+                LineEditOutcome::Noop
+            }
+        }
+        LineEditKey::CtrlA | LineEditKey::Home => {
+            state.cursor = 0;
+            LineEditOutcome::Continue
+        }
+        LineEditKey::CtrlE | LineEditKey::End => {
+            state.cursor = state.chars.len();
+            LineEditOutcome::Continue
+        }
+        LineEditKey::CtrlB | LineEditKey::Left => {
+            state.cursor = state.cursor.saturating_sub(1);
+            LineEditOutcome::Continue
+        }
+        LineEditKey::CtrlF | LineEditKey::Right => {
+            if state.cursor < state.chars.len() {
+                state.cursor += 1;
+            }
+            LineEditOutcome::Continue
+        }
+        LineEditKey::CtrlH | LineEditKey::Backspace => {
+            if state.cursor > 0 {
+                state.cursor -= 1;
+                state.chars.remove(state.cursor);
+            }
+            LineEditOutcome::Continue
+        }
+        LineEditKey::Delete => {
+            if state.cursor < state.chars.len() {
+                state.chars.remove(state.cursor);
+            }
+            LineEditOutcome::Continue
+        }
+        LineEditKey::CtrlU => {
+            if state.cursor > 0 {
+                state.kill_buf = state.chars.drain(..state.cursor).collect();
+                state.cursor = 0;
+            }
+            LineEditOutcome::Continue
+        }
+        LineEditKey::CtrlK => {
+            if state.cursor < state.chars.len() {
+                state.kill_buf = state.chars.drain(state.cursor..).collect();
+            }
+            LineEditOutcome::Continue
+        }
+        LineEditKey::CtrlW | LineEditKey::AltBackspace => {
+            let target = word_left_pos(&state.chars, state.cursor);
+            if target < state.cursor {
+                state.chars.drain(target..state.cursor);
+                state.cursor = target;
+            }
+            LineEditOutcome::Continue
+        }
+        LineEditKey::AltB | LineEditKey::CtrlLeft => {
+            state.cursor = word_left_pos(&state.chars, state.cursor);
+            LineEditOutcome::Continue
+        }
+        LineEditKey::AltF | LineEditKey::CtrlRight => {
+            state.cursor = word_right_pos(&state.chars, state.cursor);
+            LineEditOutcome::Continue
+        }
+        LineEditKey::AltD | LineEditKey::CtrlDelete => {
+            let target = delete_word_right_pos(&state.chars, state.cursor);
+            if target > state.cursor {
+                state.chars.drain(state.cursor..target);
+            }
+            LineEditOutcome::Continue
+        }
+        LineEditKey::CtrlY => {
+            if !state.kill_buf.is_empty() {
+                let saved = state.kill_buf.clone();
+                let count = saved.len();
+                let idx = state.cursor;
+                state.chars.splice(idx..idx, saved);
+                state.cursor += count;
+            }
+            LineEditOutcome::Continue
+        }
+        LineEditKey::Tab => {
+            state.chars.insert(state.cursor, '\t');
+            state.cursor += 1;
+            LineEditOutcome::Continue
+        }
+        LineEditKey::Char(c) => {
+            state.chars.insert(state.cursor, c);
+            state.cursor += 1;
+            LineEditOutcome::Continue
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorLayout {
+    pub end_row: usize,
+    pub cursor_row: usize,
+    pub cursor_col: usize,
+}
+
+fn char_display_width(ch: char) -> usize {
+    unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)
+}
+
+fn advance_display_pos(row: &mut usize, col: &mut usize, ch: char, cols: usize) {
+    let cols = cols.max(1);
+    match ch {
+        '\n' => {
+            *row += 1;
+            *col = 0;
+        }
+        '\r' => {
+            *col = 0;
+        }
+        '\t' => {
+            if *col == cols {
+                *row += 1;
+                *col = 0;
+            }
+            let next = ((*col / 8) + 1) * 8;
+            *col = next.min(cols.saturating_sub(1));
+        }
+        _ => {
+            let w = char_display_width(ch);
+            if w > 0 {
+                if *col == cols || (*col > 0 && *col + w > cols) {
+                    *row += 1;
+                    *col = 0;
+                }
+                if w >= cols {
+                    *col = cols;
+                } else {
+                    *col += w;
+                }
+            }
+        }
+    }
+}
+
+pub fn compute_cursor_layout(prefix: &str, chars: &[char], cursor: usize, cols: usize) -> CursorLayout {
+    let cols = cols.max(1);
+    let cursor = cursor.min(chars.len());
+    let mut row = 0usize;
+    let mut col = 0usize;
+    for ch in prefix.chars() {
+        advance_display_pos(&mut row, &mut col, ch, cols);
+    }
+    for &ch in &chars[..cursor] {
+        advance_display_pos(&mut row, &mut col, ch, cols);
+    }
+    let mut cursor_row = row;
+    let mut cursor_col = col;
+    if cursor < chars.len() {
+        let next = chars[cursor];
+        if next != '\n' && next != '\r' {
+            let w = if next == '\t' { 1 } else { char_display_width(next) };
+            if cursor_col == cols || (w > 0 && cursor_col > 0 && cursor_col + w > cols) {
+                cursor_row += 1;
+                cursor_col = 0;
+            }
+        }
+    }
+    for &ch in &chars[cursor..] {
+        advance_display_pos(&mut row, &mut col, ch, cols);
+    }
+    CursorLayout {
+        end_row: row,
+        cursor_row,
+        cursor_col,
+    }
+}
+
+#[cfg(test)]
+mod line_edit_tests {
+    use super::*;
+
+    fn mk(s: &str, cursor: usize) -> LineEditState {
+        LineEditState {
+            chars: s.chars().collect(),
+            cursor,
+            kill_buf: Vec::new(),
+        }
+    }
+
+    fn text(state: &LineEditState) -> String {
+        state.chars.iter().collect()
+    }
+
+    fn apply_with_x(s: &str, cursor: usize, key: LineEditKey) -> (String, LineEditOutcome) {
+        let mut st = mk(s, cursor);
+        let out = apply_line_edit_key(&mut st, key);
+        if matches!(out, LineEditOutcome::Continue | LineEditOutcome::Redraw) {
+            let _ = apply_line_edit_key(&mut st, LineEditKey::Char('X'));
+        }
+        (text(&st), out)
+    }
+
+    #[test]
+    fn matches_bun_readline_keys() {
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlA).0, "Xone two");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlE).0, "one twoX");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlU).0, "Xo");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlK).0, "one twX");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlW).0, "one Xo");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlB).0, "one tXwo");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlF).0, "one twoX");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlH).0, "one tXo");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlD).0, "one twX");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlL), ("one twXo".to_string(), LineEditOutcome::Redraw));
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::AltB).0, "one Xtwo");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::AltF).0, "one twoX");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::AltD).0, "one twX");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlLeft).0, "one Xtwo");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlRight).0, "one twoX");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::Tab).0, "one tw\tXo");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::Home).0, "Xone two");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::End).0, "one twoX");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::Backspace).0, "one tXo");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::Delete).0, "one twX");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::CtrlY).0, "one twXo");
+        assert_eq!(apply_with_x("one two", 6, LineEditKey::Ignore).1, LineEditOutcome::Noop);
+    }
+
+    #[test]
+    fn ctrl_d_empty_mid_and_end() {
+        let mut empty = mk("", 0);
+        assert_eq!(apply_line_edit_key(&mut empty, LineEditKey::CtrlD), LineEditOutcome::Eof);
+
+        let mut mid = mk("abc", 1);
+        assert_eq!(apply_line_edit_key(&mut mid, LineEditKey::CtrlD), LineEditOutcome::Continue);
+        assert_eq!(text(&mid), "ac");
+        assert_eq!(mid.cursor, 1);
+
+        let mut end = mk("abc", 3);
+        assert_eq!(apply_line_edit_key(&mut end, LineEditKey::CtrlD), LineEditOutcome::Noop);
+        assert_eq!(text(&end), "abc");
+    }
+
+    #[test]
+    fn ctrl_u_k_y_and_ctrl_w_kill_buf() {
+        let mut st = mk("hello world", 5);
+        assert_eq!(apply_line_edit_key(&mut st, LineEditKey::CtrlU), LineEditOutcome::Continue);
+        assert_eq!(text(&st), " world");
+        assert_eq!(st.cursor, 0);
+        assert_eq!(apply_line_edit_key(&mut st, LineEditKey::CtrlY), LineEditOutcome::Continue);
+        assert_eq!(text(&st), "hello world");
+        assert_eq!(st.cursor, 5);
+        assert_eq!(apply_line_edit_key(&mut st, LineEditKey::CtrlK), LineEditOutcome::Continue);
+        assert_eq!(text(&st), "hello");
+        assert_eq!(apply_line_edit_key(&mut st, LineEditKey::CtrlW), LineEditOutcome::Continue);
+        assert_eq!(text(&st), "");
+        assert_eq!(apply_line_edit_key(&mut st, LineEditKey::CtrlY), LineEditOutcome::Continue);
+        assert_eq!(text(&st), " world");
+    }
+
+    #[test]
+    fn word_boundaries_match_bun_readline() {
+        let mut st = mk("a--b", 0);
+        apply_line_edit_key(&mut st, LineEditKey::AltF);
+        assert_eq!(st.cursor, 1);
+        apply_line_edit_key(&mut st, LineEditKey::AltF);
+        assert_eq!(st.cursor, 3);
+        apply_line_edit_key(&mut st, LineEditKey::AltF);
+        assert_eq!(st.cursor, 4);
+
+        let mut st2 = mk("a  b  ", 6);
+        apply_line_edit_key(&mut st2, LineEditKey::AltB);
+        assert_eq!(st2.cursor, 3);
+        apply_line_edit_key(&mut st2, LineEditKey::AltB);
+        assert_eq!(st2.cursor, 0);
+
+        let mut st3 = mk("a  b", 0);
+        apply_line_edit_key(&mut st3, LineEditKey::AltD);
+        assert_eq!(text(&st3), "b");
+
+        let mut st4 = mk("a😀b", 3);
+        apply_line_edit_key(&mut st4, LineEditKey::CtrlW);
+        assert_eq!(text(&st4), "a😀");
+
+        let mut st5 = mk("a é界", 4);
+        apply_line_edit_key(&mut st5, LineEditKey::AltB);
+        assert_eq!(st5.cursor, 2);
+    }
+
+    #[test]
+    fn layout_wraps_and_counts_wide_chars() {
+        let chars: Vec<char> = "abcdefghijklmnopqrstuvwxyz".chars().collect();
+        let l = compute_cursor_layout("A? ", &chars, 26, 20);
+        assert_eq!(l, CursorLayout { end_row: 1, cursor_row: 1, cursor_col: 9 });
+
+        let exact: Vec<char> = "12345678901234567".chars().collect();
+        let le = compute_cursor_layout("A? ", &exact, 17, 20);
+        assert_eq!(le, CursorLayout { end_row: 0, cursor_row: 0, cursor_col: 20 });
+
+        let wrap_at_next: Vec<char> = "12345678901234567x".chars().collect();
+        let lw = compute_cursor_layout("A? ", &wrap_at_next, 17, 20);
+        assert_eq!(lw, CursorLayout { end_row: 1, cursor_row: 1, cursor_col: 0 });
+
+        let wide: Vec<char> = "界界界".chars().collect();
+        let lw2 = compute_cursor_layout("A? ", &wide, 2, 20);
+        assert_eq!(lw2, CursorLayout { end_row: 0, cursor_row: 0, cursor_col: 7 });
+
+        let emoji: Vec<char> = "😀a".chars().collect();
+        let lm = compute_cursor_layout("A? ", &emoji, 1, 20);
+        assert_eq!(lm, CursorLayout { end_row: 0, cursor_row: 0, cursor_col: 5 });
+
+        let wide_wrap: Vec<char> = "界".chars().collect();
+        let lww = compute_cursor_layout("1234567890123456789", &wide_wrap, 0, 20);
+        assert_eq!(lww, CursorLayout { end_row: 1, cursor_row: 1, cursor_col: 0 });
+    }
+}
