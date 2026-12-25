@@ -1,0 +1,133 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - form-group
+    - m::flow
+    - parallel
+    - back
+    - regression
+  queries:
+    - "form-group calling a flow with parallel steps"
+    - "Back inside a form-group that runs parallel steps between questions"
+    - "Outer parallel steps before and after a form-group"
+  notes:
+    - |
+      Exercises @fnet/form-group with m::flow calling a subflow that runs
+      parallel: steps before and between its questions (one branch with
+      sleep:), Back inside the group, and parallel: steps in the outer flow
+      before and after the group (fnetai/cli#468).
+
+$play:
+  entry: library
+  steps:
+    - screen: "Name | OK | press Enter ↵"
+    - type: Ada
+      into: .asya-field
+    - click: OK
+    - screen: "Your visit | Day | OK | press Enter ↵"
+    - type: Fri
+      into: .asya-field
+    - click: OK
+    - screen: "Your visit | People | OK | press Enter ↵"
+    - click: Back
+    - screen: "Your visit | Day | OK | press Enter ↵"
+    - click: OK
+    - screen: "Your visit | People | OK | press Enter ↵"
+    - type: "4"
+      into: .asya-field
+    - click: OK
+    - screen: "More | OK | press Enter ↵"
+    - type: "No"
+      into: .asya-field
+    - click: OK
+    - returns:
+        day: Fri
+        people: "4"
+        k: 2
+        more: "No"
+        tail: 1
+
+main:
+  features:
+    back: true
+    history: true
+  steps:
+    - load:
+        parallel:
+          - a:
+              assign:
+                - x: 1
+          - b:
+              assign:
+                - y: 1
+    - name:
+        form: "npm:@fnet/form-text"
+        props:
+          title: Name
+        result: name
+    - visit:
+        form: npm:@fnet/form-group
+        props:
+          title: Your visit
+          m::flow:
+            call: visit
+            return: "e::result?.value"
+        result: visit
+    - more:
+        form: "npm:@fnet/form-text"
+        props:
+          title: More
+        result: more
+    - tail:
+        parallel:
+          - e:
+              assign:
+                - t: 1
+          - f:
+              assign:
+                - u: 2
+    - finish:
+        return:
+          day: "v::visit.day"
+          people: "v::visit.people"
+          k: "v::visit.k"
+          more: "v::more"
+          tail: "v::t"
+
+visit:
+  features:
+    back: true
+  steps:
+    - pre:
+        parallel:
+          - c:
+              assign:
+                - k: 1
+          - d:
+              assign:
+                - m: 1
+    - day:
+        form: "npm:@fnet/form-text"
+        props:
+          title: Day
+        result: day
+    - mid:
+        parallel:
+          - c2:
+              assign:
+                - k: 2
+          - d2:
+              sleep: 20
+              assign:
+                - m: 2
+    - people:
+        form: "npm:@fnet/form-text"
+        props:
+          title: People
+        result: people
+    - out:
+        return:
+          day: "v::day"
+          people: "v::people"
+          k: "v::k"

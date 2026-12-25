@@ -10,13 +10,14 @@ $meta:
     - "Form after a parallel step hangs on Next"
     - "Form inside a parallel branch"
     - "Back arrow over a parallel step"
-    - "Form control m::action jumping into a parallel step"
+    - "Form control m::action running parallel before next"
   notes:
     - |
       Exercises forms with a parallel: step under the deterministic FIFO
       queue (fnetai/cli#468): form after parallel:, back arrow over parallel:
-      and re-running parallel:, a form control m::action jumping with next:,
-      and a form rendered inside a parallel: branch.
+      and re-running parallel:, a form control m::action running a parallel:
+      step and jumping with next:, and a form rendered inside a parallel:
+      branch.
 
 $play:
   entry: library
@@ -39,6 +40,8 @@ $play:
         x: 1
         y: 2
         bg_done: true
+        z: 3
+        w: 1
 
 main:
   features:
@@ -68,7 +71,23 @@ main:
             - title: Next
             - title: Skip
               m::action:
-                next: in_par
+                steps:
+                  - p:
+                      parallel:
+                        - c:
+                            assign:
+                              - z: 1
+                        - d:
+                            assign:
+                              - w: 1
+                  - q:
+                      assign:
+                        - z: "e::v::z + 1"
+                  - r:
+                      assign:
+                        - z: "e::v::z + 1"
+                  - go:
+                      next: in_par
 
     - two:
         form: npm:@fnet/form-dialog
@@ -94,3 +113,5 @@ main:
           x: v::x
           y: v::y
           bg_done: v::bg_done
+          z: v::z
+          w: v::w

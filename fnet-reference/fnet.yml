@@ -317,6 +317,7 @@ t::form-39::flows: g::file://./fnet/form/39.yml
 t::form-40::flows: g::file://./fnet/form/40.yml
 t::form-41::flows: g::file://./fnet/form/41.yml
 t::form-42::flows: g::file://./fnet/form/42.yml
+t::form-43::flows: g::file://./fnet/form/43.yml
 
 # The command line program of a project, played as a shell or a client uses it
 # (entry: program): its arguments and what it prints, and its pipeline, http, webhook and
@@ -701,6 +702,7 @@ commands:
       - frun form-40
       - frun form-41
       - frun form-42
+      - frun form-43
       - frun mcp
       - frun a2a
       - frun program
@@ -966,6 +968,7 @@ commands:
       - frun form-40
       - frun form-41
       - frun form-42
+      - frun form-43
 
   mcp:
     usage: frun mcp
@@ -1222,6 +1225,7 @@ commands:
   form-40: frun play --category form --index 40
   form-41: frun play --category form --index 41
   form-42: frun play --category form --index 42
+  form-43: frun play --category form --index 43
 
   mcp-01: frun play --category mcp --index 01
   mcp-02: frun play --category mcp --index 02
