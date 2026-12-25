@@ -36,8 +36,12 @@ pub async fn run_shell(
 
     let validated_env = validate_and_merge_env("shell", config.get("env"), true)?;
     let mut base_env = Map::new();
-    for (k, v) in std::env::vars() {
-        env_set_key(&mut base_env, &k, Value::String(v));
+    for (k, v) in std::env::vars_os() {
+        env_set_key(
+            &mut base_env,
+            &k.to_string_lossy(),
+            Value::String(v.to_string_lossy().into_owned()),
+        );
     }
     if let Some(Value::Object(map)) = config.get("env") {
         for (k, v) in map {
@@ -113,6 +117,8 @@ pub async fn run_shell(
             for cmd in fork_cmds {
                 let st = Arc::clone(&state);
                 let mut sc = root_scope.clone();
+                let branch_env = root_scope.step_env.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                sc.step_env = Arc::new(Mutex::new(branch_env));
                 sc.capture_name = None;
                 sc.mirror_capture_to_runtime = false;
                 set.spawn(async move { process_shell_commands(st, vec![cmd], None, sc).await });

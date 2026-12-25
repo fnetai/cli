@@ -98,7 +98,9 @@ fn validate_and_merge_env(
     env: Option<&Value>,
     omit_nullish: bool,
 ) -> Result<HashMap<String, String>, crate::core::flow_engine::FlowStepError> {
-    let mut merged: HashMap<String, String> = std::env::vars().collect();
+    let mut merged: HashMap<String, String> = std::env::vars_os()
+        .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
+        .collect();
     let Some(env_val) = env else {
         return Ok(merged);
     };

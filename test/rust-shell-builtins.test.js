@@ -956,4 +956,59 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
     expect(nRes.$.pp).toBe('{{k}}');
     expect(fs.existsSync(neverFile)).toBe(false);
   }, 120_000);
+
+  test('parallel: and fork: isolate branch step_env copies (5 cases from branch env review)', () => {
+    const later = [{ steps: ['sleep 0.2', { 'env::exists::e': 'B' }, { 'env::get::g': 'B' }] }];
+    const cases = {
+      parDel: [{ env: { B: '1' }, parallel: [{ 'env::delete::d': 'B' }, ...later] }],
+      parSet: [{ env: { B: '1' }, parallel: [{ 'env::set::d': ['B', '2'] }, ...later] }],
+      forkDel: [{ env: { B: '1' }, steps: [{ fork: [{ 'env::delete::d': 'B' }] }, 'sleep 0.2', { 'env::exists::e': 'B' }] }],
+      forkOwn: [{ env: { B: '1' }, steps: [{ fork: [...later] }, { 'env::delete::d': 'B' }, 'sleep 0.4'] }],
+      topParBranchSteps: [{ env: { B: '1' }, steps: [{ parallel: [{ steps: [{ 'env::delete::d': 'B' }] }] }, { 'env::exists::e': 'B' }] }],
+    };
+    for (const [name, commands] of Object.entries(cases)) {
+      const r = runPayload('rust', rustDyn, { commands });
+      if (MERGED_SHELL_FLOW) {
+        const b = runMergedShellFlow({ commands });
+        expect([r.$?.e, r.$?.g], name).toEqual([b.$?.e, b.$?.g]);
+      }
+      // Sibling/group env must stay isolated (and wait — env::delete in parDel hits overlay so g is checked via exists/overlay).
+      if (name === 'parDel') expect(r.$.e, name).toBe(true);
+      if (name === 'parSet') expect([r.$.e, r.$.g], name).toEqual([true, '1']);
+      if (name === 'forkDel') expect(r.$.e, name).toBe(true);
+      if (name === 'forkOwn') expect([r.$.e, r.$.g], name).toEqual([true, '1']);
+      if (name === 'topParBranchSteps') expect(r.$.e, name).toBe(true);
+    }
+  }, 60_000);
+
+  test('non-UTF-8 env var does not panic or leak value in shell: or call: bin: (Unix)', () => {
+    if (IS_WIN) return;
+    const py = spawnSync('python3', [
+      '-c',
+      `import os, sys; os.execve(sys.argv[1], sys.argv[1:], {**{k.encode(): v.encode() for k, v in os.environ.items()}, b'FNET_NON_UTF8': b'a\\xffb'})`,
+      rustDyn.binPath,
+      '--stdout-format',
+      'json',
+      '--json',
+      JSON.stringify({ payload: { commands: [{ 'env::get::bad': 'FNET_NON_UTF8' }] } }),
+    ], { cwd: rustDyn.dir, encoding: 'utf8', timeout: 30_000 });
+    expect(py.status).toBe(0);
+    expect(py.stderr).not.toContain('panicked');
+    expect(JSON.parse(py.stdout).$.bad).toBe('a\uFFFDb');
+
+    // Also test call: bin: (env-and-stdio.rs.njk validate_and_merge_env)
+    const callBin = buildRustShellRunner(
+      'sh5b-nonutf8-bin',
+      `main:\n  steps:\n    - r:\n        call: bin:echo-nonexistent\n        env:\n          SAFE_VAR: "ok"\n`
+    );
+    const py2 = spawnSync('python3', [
+      '-c',
+      `import os, sys; os.execve(sys.argv[1], sys.argv[1:], {**{k.encode(): v.encode() for k, v in os.environ.items()}, b'FNET_NON_UTF8': b's\\xffsecret'})`,
+      callBin.binPath,
+      '--stdout-format',
+      'json',
+    ], { cwd: callBin.dir, encoding: 'utf8', timeout: 30_000 });
+    expect(py2.stderr).not.toContain('panicked');
+    expect(`${py2.stdout}\n${py2.stderr}`).not.toContain('secret');
+  }, 180_000);
 });

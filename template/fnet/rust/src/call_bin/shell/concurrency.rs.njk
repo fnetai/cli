@@ -17,6 +17,8 @@ async fn handle_shell_parallel(
         let raw_one = raw_cmds.as_ref().and_then(|v| v.get(i)).cloned().map(|x| vec![x]);
         let st = Arc::clone(&state);
         let mut child_scope = scope.clone();
+        let branch_env = scope.step_env.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        child_scope.step_env = Arc::new(Mutex::new(branch_env));
         child_scope.capture_name = None;
         child_scope.mirror_capture_to_runtime = false;
         child_scope.ending = ending.clone();
@@ -79,6 +81,8 @@ fn handle_shell_fork(
         let raw_one = raw_cmds.as_ref().and_then(|v| v.get(i)).cloned().map(|x| vec![x]);
         let st = Arc::clone(&state);
         let mut child_scope = scope.clone();
+        let branch_env = scope.step_env.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        child_scope.step_env = Arc::new(Mutex::new(branch_env));
         child_scope.capture_name = None;
         child_scope.mirror_capture_to_runtime = false;
         // Whoever waits for this block does not wait for its forks: they end with the step.

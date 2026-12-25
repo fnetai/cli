@@ -96,6 +96,7 @@ mod shell_proc {
     }
 {%- endif %}
 {%- if rust.shellNeedsTime %}
+{%- include "./time-parse.rs.njk" %}
 {%- include "./time.rs.njk" %}
 {%- endif %}
 {%- if rust.shellNeedsAssert %}

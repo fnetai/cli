@@ -519,6 +519,7 @@ All 10 non-interactive families are supported natively and gated per family/per 
 - `time::format` rejects `format: "locale"` and non-numeric timestamps or non-string `format` values (instead of returning `"Invalid Date"`), and `format: "time"` always prints the IANA zone name (e.g. `(America/New_York)`, `(Europe/London)`) rather than OS/ICU localized zone names.
 - `http::` returns unrequested `Content-Encoding: gzip` response bodies raw (`reqwest` is built without the `gzip` feature) whereas Bun transparently decompresses them.
 - `http::` refuses `file:` and `data:` URLs cleanly whereas Bun's `fetch` supports them.
+- `http::` joins duplicate `Set-Cookie` response headers with `", "` (whereas Bun's `Object.fromEntries(headers.entries())` keeps the last one) and checks `Content-Type` case-insensitively before adding `application/json` (whereas Bun's `shell-flow` may send both).
 - `prompt::`, `pause:`, and `filemap:` remain refused at build time on Rust.
 
 ## Updating Rust dependencies
