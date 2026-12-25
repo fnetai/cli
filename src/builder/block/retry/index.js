@@ -27,8 +27,9 @@ async function init({ node, initNode }) {
     }
     // Full object: retry: { attempts: 3, delay: 1000, ... }
     retrySettings = {
-      attempts: retryConfig.attempts || 3,
-      delay: retryConfig.delay || 1000,
+      // A written 0 is not a missing one: delay: 0 tries again at once, attempts: 0 is refused below.
+      attempts: retryConfig.attempts ?? 3,
+      delay: retryConfig.delay ?? 1000,
       backoff: retryConfig.backoff || 'exponential',
       maxDelay: retryConfig.maxDelay || null,
       on: retryConfig.on,

@@ -197,3 +197,48 @@ describe('Group 4 B4: Bun retry.onRetry & dead flow key warnings (fnetai/cli#531
     }
   }, 60_000);
 });
+
+describe('retry: a written 0 is not a missing number (fnetai/cli#545)', () => {
+  const flow = (type, retry) => mkTemp('fnet-retry-zero-', {
+    'fnet.yml': `name: retry-zero\nfeatures:\n  s::runtime.type: ${type}\nflows: g::file://./src/index.yml\n`,
+    'src/index.yml': `main:\n  steps:\n    - flaky:\n        retry: ${retry}\n        steps:\n          - fail:\n              raise: always\n`,
+  });
+  const build = (cwd) => runCmd(process.execPath, [FNET_ENTRY, 'build', '--mode', 'file'], { cwd });
+
+  test('delay: 0 waits 0 ms on Bun and Rust, and a missing delay waits one second', async () => {
+    const seen = {};
+    for (const [type, name, file, find] of [
+      ['bun', 'zero', 'src/default/blocks/B_0_0_retry.js', /initialDelay = (\d+)/],
+      ['bun', 'none', 'src/default/blocks/B_0_0_retry.js', /initialDelay = (\d+)/],
+      ['rust', 'zero', null, /__base_delay = [^;]*?json!\((\d+)/],
+      ['rust', 'none', null, /__base_delay = [^;]*?json!\((\d+)/],
+    ]) {
+      const dir = flow(type, name === 'zero' ? '{ attempts: 2, delay: 0 }' : '{ attempts: 2 }');
+      try {
+        const run = await build(dir);
+        expect(run.status, run.stderr).toBe(0);
+        const root = path.join(dir, '.workspace', type);
+        const text = file
+          ? fs.readFileSync(path.join(root, file), 'utf8')
+          : [...new Bun.Glob('src/**/*.rs').scanSync(root)].map((f) => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
+        seen[`${type} ${name}`] = text.match(find)?.[1];
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    expect(seen).toEqual({ 'bun zero': '0', 'bun none': '1000', 'rust zero': '0', 'rust none': '1000' });
+  });
+
+  test('attempts: 0 is refused, as retry: 0 is', async () => {
+    for (const retry of ['{ attempts: 0 }', '0']) {
+      const dir = flow('bun', retry);
+      try {
+        const run = await build(dir);
+        expect(run.status).not.toBe(0);
+        expect(run.stdout + run.stderr).toContain('requires attempts >= 1');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+});
