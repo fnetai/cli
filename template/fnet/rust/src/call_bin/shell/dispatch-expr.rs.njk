@@ -17,6 +17,52 @@ async fn dispatch_shell_expr_object(
             &format!("{}::", &expr_key[..idx]),
         )));
     };
+{%- if rust.shellNeedsPrompt %}
+
+    if proc_name == "prompt" {
+        let (op, ctx_name) = match stmt.find("::") {
+            Some(sep) => (stmt[..sep].trim(), stmt[sep + 2..].trim()),
+            None => ("confirm", stmt.trim()),
+        };
+        if ctx_name.is_empty() {
+            return Err(ShellRunErr::shell(
+                "Invalid prompt expression format. Expected: prompt::<operation>::<contextName>",
+                expr_key,
+                1,
+            ));
+        }
+        let res = match op {
+            "confirm" => crate::core::flow_engine::run_shell_prompt_confirm(
+                Some(&processed_val),
+                state.cancel.as_ref(),
+            )
+            .await
+            .map(Value::Bool),
+            "text" => crate::core::flow_engine::run_shell_prompt_text(
+                Some(&processed_val),
+                state.cancel.as_ref(),
+            )
+            .await
+            .map(Value::String),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown prompt operation: {other}. Supported: confirm, text"),
+                    expr_key,
+                    1,
+                ));
+            }
+        };
+        match res {
+            Ok(val) => {
+                state.insert_runtime(ctx_name.to_string(), val);
+                return Ok(());
+            }
+            Err(err) => {
+                return Err(ShellRunErr::from_flow(err, Some(format!("prompt::{op}"))));
+            }
+        }
+    }
+{%- endif %}
 
     if IMPLEMENTED_SHELL_PROCESSORS.contains(&proc_name) {
         return shell_proc::dispatch_builtin(
@@ -163,6 +209,58 @@ async fn dispatch_shell_expr_object(
                 let processed_step = step;
                 if let Some(s) = processed_step.as_str() {
                     if let Some((p, rest)) = parse_shell_expr_head(s) {
+{%- if rust.shellNeedsPrompt %}
+                        if p == "prompt" {
+                            let (op, ctx_name) = match rest.find("::") {
+                                Some(sep) => (rest[..sep].trim(), rest[sep + 2..].trim()),
+                                None => ("confirm", rest.trim()),
+                            };
+                            if ctx_name.is_empty() {
+                                return Err(ShellRunErr::shell(
+                                    "Invalid prompt expression format. Expected: prompt::<operation>::<contextName>",
+                                    s,
+                                    1,
+                                ));
+                            }
+                            let from_pipe = !matches!(pipe_state, PipeState::Unset);
+                            let prompt_in = if from_pipe {
+                                match &pipe_state {
+                                    PipeState::Value(v) => Some(v.clone()),
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
+                            let val = match op {
+                                "confirm" => Value::Bool(
+                                    crate::core::flow_engine::run_shell_prompt_confirm(
+                                        prompt_in.as_ref(),
+                                        state.cancel.as_ref(),
+                                    )
+                                    .await
+                                    .map_err(|e| ShellRunErr::from_flow(e, Some("prompt::confirm".to_string())))?,
+                                ),
+                                "text" => Value::String(
+                                    crate::core::flow_engine::run_shell_prompt_text(
+                                        prompt_in.as_ref(),
+                                        state.cancel.as_ref(),
+                                    )
+                                    .await
+                                    .map_err(|e| ShellRunErr::from_flow(e, Some("prompt::text".to_string())))?,
+                                ),
+                                other => {
+                                    return Err(ShellRunErr::shell(
+                                        format!("Unknown prompt operation: {other}. Supported: confirm, text"),
+                                        s,
+                                        1,
+                                    ));
+                                }
+                            };
+                            state.insert_runtime(ctx_name.to_string(), val.clone());
+                            pipe_state = PipeState::Value(val);
+                            continue;
+                        }
+{%- endif %}
                         if IMPLEMENTED_SHELL_PROCESSORS.contains(&p) {
                             let Some(colon_idx) = rest.find("::") else {
                                 return Err(ShellRunErr::shell(

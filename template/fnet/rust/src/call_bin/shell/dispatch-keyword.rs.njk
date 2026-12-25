@@ -49,6 +49,20 @@ async fn dispatch_shell_keyword_object(
         }
         return execute_shell_echo(&state, echo_val, scope).await;
     }
+{%- if rust.shellNeedsPause %}
+    if let Some(pause_val) = obj.get("pause") {
+        let st_outer = Arc::clone(&state);
+        let pv = pause_val.clone();
+        let group = GroupScope::new();
+        let grace = scope.ending.grace;
+        let fut = async move {
+            crate::core::flow_engine::run_shell_pause(Some(&pv), st_outer.cancel.as_ref())
+                .await
+                .map_err(|e| ShellRunErr::from_flow(e, Some("pause".to_string())))
+        };
+        return with_shell_timeout(timeout_spec, &group, grace, fut).await;
+    }
+{%- endif %}
 
     if let Some(steps_val) = obj.get("steps") {
         let mut child_scope = child_scope_from_obj(scope, &obj)?;

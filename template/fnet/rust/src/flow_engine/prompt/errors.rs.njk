@@ -1,0 +1,30 @@
+{# Tag-free shared prompt error guard and FIFO prompt serialization lock. #}
+
+static PROMPTS_DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_prompts_disabled(disabled: bool) {
+    PROMPTS_DISABLED.store(disabled, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn ensure_prompts_allowed(kind: &str) -> Result<(), FlowStepError> {
+    if PROMPTS_DISABLED.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(
+            FlowStepError::new(format!(
+                "Cannot ask '{kind}' in a non-interactive mode; run the flow in a terminal."
+            ))
+            .with_name("InputError")
+            .with_code(Value::String("PROMPT_NOT_ASKED".to_string())),
+        );
+    }
+    Ok(())
+}
+
+/// Serializes concurrent prompts (e.g. `parallel:`, overlapping `schedule:` runs) in FIFO order
+/// across both drawing and reading. A cancelled prompt drops the guard and releases the lock.
+async fn lock_prompt() -> tokio::sync::MutexGuard<'static, ()> {
+    static PROMPT_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    PROMPT_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}

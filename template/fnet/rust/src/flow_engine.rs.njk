@@ -32,6 +32,9 @@ static NULL_VALUE: Value = Value::Null;
 {%- include "./flow_engine/schedule/cron-next.rs.njk" %}
 {%- include "./flow_engine/schedule/runner.rs.njk" %}
 {%- endif %}
+{%- if rust.flowNeedsPrompt %}
+{%- include "./flow_engine/prompt/index.rs.njk" %}
+{%- endif %}
 {%- if rust.printStepsTimestamp %}
 {%- include "./flow_engine/print-step-timestamp.rs.njk" %}
 {%- endif %}

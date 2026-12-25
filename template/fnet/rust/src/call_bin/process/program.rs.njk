@@ -241,6 +241,9 @@ impl Program {
 
     #[cfg(windows)]
     fn on_windows_ctrl(&'static self, ctrl_type: u32) {
+{%- if rust.flowNeedsCrossterm %}
+        crate::core::flow_engine::restore_raw_mode_if_active();
+{%- endif %}
         let now = Instant::now();
         if ctrl_type == CTRL_CLOSE_EVENT {
             self.win_closing.store(true, Ordering::SeqCst);
@@ -293,6 +296,9 @@ impl Program {
 
     #[cfg(unix)]
     fn on_signal(&'static self, sig: i32) {
+{%- if rust.flowNeedsCrossterm %}
+        crate::core::flow_engine::restore_raw_mode_if_active();
+{%- endif %}
         let now = Instant::now();
         let mut state = self.state();
         if self.is_leaving() {
@@ -443,6 +449,9 @@ pub async fn end_what_is_left() {
 /// very thread which waits here, so this does not rely on them: it ends the tree itself. Nobody is told twice.
 #[cfg(unix)]
 extern "C" fn on_exit() {
+{%- if rust.flowNeedsCrossterm %}
+    crate::core::flow_engine::restore_raw_mode_if_active();
+{%- endif %}
     let program = program();
     if program.over.load(Ordering::SeqCst) {
         return;
@@ -474,6 +483,9 @@ extern "C" fn on_exit() {
 
 /// By the signal itself, so that whoever started this program sees how it ended.
 fn leave_by(sig: i32) -> ! {
+{%- if rust.flowNeedsCrossterm %}
+    crate::core::flow_engine::restore_raw_mode_if_active();
+{%- endif %}
     #[cfg(unix)]
     unsafe {
         signal(sig, 0); // SIG_DFL

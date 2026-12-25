@@ -1,0 +1,119 @@
+{# Tag-free shell prompt::confirm and prompt::text implementations (included when rust.shellNeedsPrompt). #}
+
+fn shell_prompt_err(message: impl Into<String>) -> FlowStepError {
+    FlowStepError::new(message)
+        .with_name("ShellError")
+        .with_code(Value::Number(1.into()))
+}
+
+fn prompt_value_to_str(val: &Value) -> String {
+    match val {
+        Value::String(s) => s.clone(),
+        other => crate::js_json::to_string(other).unwrap_or_else(|_| other.to_string()),
+    }
+}
+
+async fn read_shell_prompt_line(
+    prefix: &str,
+    cancel: Option<&CancelToken>,
+) -> Result<Option<String>, FlowStepError> {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() {
+        read_tty_text_line(prefix, cancel, true).await
+    } else {
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let _ = out.write_all(prefix.as_bytes());
+        let _ = out.flush();
+        read_non_tty_line(cancel).await
+    }
+}
+
+pub async fn run_shell_prompt_confirm(
+    input: Option<&Value>,
+    cancel: Option<&CancelToken>,
+) -> Result<bool, FlowStepError> {
+    ensure_prompts_allowed("prompt::confirm")?;
+    let _guard = lock_prompt().await;
+
+    let (message, default_val, abort) = match input {
+        Some(Value::String(s)) => (s.clone(), None, false),
+        Some(Value::Object(map)) => (
+            map.get("message")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Confirm?")
+                .to_string(),
+            map.get("default").and_then(Value::as_bool),
+            map.get("abort").and_then(Value::as_bool).unwrap_or(false),
+        ),
+        _ => ("Confirm?".to_string(), None, false),
+    };
+
+    let hint = match default_val {
+        Some(true) => " (Y/n)",
+        Some(false) => " (y/N)",
+        None => " (y/n)",
+    };
+    let prefix = format!("{message}{hint} ");
+    let line = read_shell_prompt_line(&prefix, cancel).await?;
+
+    let Some(raw) = line else {
+        return Err(shell_prompt_err(
+            "prompt::confirm failed: the input ended before an answer was given",
+        ));
+    };
+
+    let ans = raw.trim().to_ascii_lowercase();
+    let result = if ans.is_empty() {
+        default_val.unwrap_or(false)
+    } else {
+        ans == "y" || ans == "yes"
+    };
+
+    if abort && !result {
+        return Err(shell_prompt_err("Aborted by user"));
+    }
+    Ok(result)
+}
+
+pub async fn run_shell_prompt_text(
+    input: Option<&Value>,
+    cancel: Option<&CancelToken>,
+) -> Result<String, FlowStepError> {
+    ensure_prompts_allowed("prompt::text")?;
+    let _guard = lock_prompt().await;
+
+    let (message, default_val) = match input {
+        Some(Value::String(s)) => (s.clone(), None),
+        Some(Value::Object(map)) => (
+            map.get("message")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Input:")
+                .to_string(),
+            map.get("default").filter(|v| !v.is_null()).map(prompt_value_to_str),
+        ),
+        _ => ("Input:".to_string(), None),
+    };
+
+    let hint = match &default_val {
+        Some(d) => format!(" ({d})"),
+        None => String::new(),
+    };
+    let prefix = format!("{message}{hint} ");
+    let line = read_shell_prompt_line(&prefix, cancel).await?;
+
+    let Some(raw) = line else {
+        return Err(shell_prompt_err(
+            "prompt::text failed: the input ended before an answer was given",
+        ));
+    };
+
+    if raw.is_empty() {
+        if let Some(d) = default_val {
+            return Ok(d);
+        }
+    }
+    Ok(raw)
+}

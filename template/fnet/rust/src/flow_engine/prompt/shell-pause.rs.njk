@@ -1,0 +1,42 @@
+{# Tag-free shell pause: implementation (included when rust.shellNeedsPause). #}
+
+pub async fn run_shell_pause(
+    input: Option<&Value>,
+    cancel: Option<&CancelToken>,
+) -> Result<(), FlowStepError> {
+    ensure_prompts_allowed("pause")?;
+    let _guard = lock_prompt().await;
+
+    let msg = match input {
+        Some(Value::Bool(true)) | None | Some(Value::Null) => "Press Enter to continue...".to_string(),
+        Some(Value::String(s)) if s.is_empty() => "Press Enter to continue...".to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => crate::js_json::to_string(other).unwrap_or_else(|_| other.to_string()),
+    };
+
+    {
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let _ = out.write_all(msg.as_bytes());
+        let _ = out.write_all(b"\n");
+        let _ = out.flush();
+    }
+
+    let line = {
+        use std::io::IsTerminal;
+        if std::io::stdin().is_terminal() {
+            read_cooked_tty_line(cancel).await?
+        } else {
+            read_non_tty_line(cancel).await?
+        }
+    };
+
+    if line.is_none() {
+        return Err(
+            FlowStepError::new("Pause operation failed: the input ended before Enter was pressed")
+                .with_name("ShellError")
+                .with_code(Value::Number(1.into())),
+        );
+    }
+    Ok(())
+}

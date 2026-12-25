@@ -285,6 +285,8 @@ export function detectRustFlowRequirements(ir) {
   let needsShellFile = false;
   let needsShellHttp = false;
   let needsShellRegress = false;
+  let needsShellPrompt = false;
+  let needsShellPause = false;
   let needsHttp = false;
   let needsSignals = false;
   let needsParallel = false;
@@ -334,7 +336,10 @@ export function detectRustFlowRequirements(ir) {
           needsShellHttp = true;
           needsHttp = true;
           needsShellRegress = true;
+          needsShellPrompt = true;
+          needsShellPause = true;
         } else {
+          if (found.hasPause) needsShellPause = true;
           for (const op of found.ops) {
             if (op.startsWith('json::')) needsShellJson = true;
             if (op.startsWith('txt::')) needsShellTxt = true;
@@ -352,6 +357,7 @@ export function detectRustFlowRequirements(ir) {
             if (op === 'txt::replace' || op === 'txt::*' || op === 'env::list' || op === 'env::*') {
               needsShellRegress = true;
             }
+            if (op.startsWith('prompt::')) needsShellPrompt = true;
           }
         }
         continue;
@@ -387,6 +393,8 @@ export function detectRustFlowRequirements(ir) {
     needsShellFile,
     needsShellHttp,
     needsShellRegress,
+    needsShellPrompt,
+    needsShellPause,
     needsHttp,
     needsSignals,
     needsParallel,
@@ -416,6 +424,10 @@ function collectShellOpsFromString(s, state) {
   }
   if (rest.startsWith('{{')) {
     state.ops.add(`${proc}::*`);
+    return;
+  }
+  if (proc === 'prompt' && !rest.includes('::')) {
+    state.ops.add('prompt::confirm');
     return;
   }
   const op = rest.split('::')[0].trim();
@@ -464,6 +476,8 @@ function collectShellOpsFromEntry(entry, state, inPipe = false) {
       } else if (typeof v === 'string') {
         collectShellOpsFromString(v, state);
       }
+    } else if (k === 'pause') {
+      state.hasPause = true;
     } else if (k === 'steps' || k === 'parallel' || k === 'fork') {
       collectShellOpsFromEntry(v, state);
     }
@@ -471,7 +485,7 @@ function collectShellOpsFromEntry(entry, state, inPipe = false) {
 }
 
 function collectShellOps(args) {
-  const state = { all: false, ops: new Set() };
+  const state = { all: false, ops: new Set(), hasPause: false };
   if (args === undefined || args === null) return state;
   if (isExprIR(args) && args.$expr !== 'object') {
     state.all = true;
@@ -496,15 +510,13 @@ function collectShellOps(args) {
 }
 
 const IMPLEMENTED_SHELL_PROCESSORS = new Set([
-  'json', 'txt', 'encode', 'decode', 'hash', 'time', 'assert', 'env', 'file', 'http',
+  'json', 'txt', 'encode', 'decode', 'hash', 'time', 'assert', 'env', 'file', 'http', 'prompt',
 ]);
 
-const STEP5B_SHELL_PROCESSORS = new Set([
-  'prompt',
-]);
+const STEP5B_SHELL_PROCESSORS = new Set([]);
 
 const STEP5B_SHELL_KEYS = new Set([
-  'filemap', 'pause',
+  'filemap',
 ]);
 
 const ALLOWED_SHELL_TOP_KEYS = new Set([
@@ -513,12 +525,12 @@ const ALLOWED_SHELL_TOP_KEYS = new Set([
 ]);
 
 const ALLOWED_SHELL_CMD_KEYS = new Set([
-  'command', 'steps', 'parallel', 'fork', 'useScript', 'sleep', 'echo', 'exit',
+  'command', 'steps', 'parallel', 'fork', 'useScript', 'sleep', 'echo', 'exit', 'pause',
   'when', 'retry', 'env', 'wdir', 'cwd', 'onError', 'timeout', 'captureName', 'context',
 ]);
 
 const SHELL_ACTION_KEYS = new Set([
-  'command', 'steps', 'parallel', 'fork', 'sleep', 'echo', 'exit',
+  'command', 'steps', 'parallel', 'fork', 'sleep', 'echo', 'exit', 'pause',
 ]);
 
 function shellUnsupportedError(stepKey, form) {
@@ -604,6 +616,7 @@ const KNOWN_SHELL_OPS = new Map([
   ['env', new Set(['get', 'set', 'exists', 'list', 'delete'])],
   ['file', new Set(['read', 'write', 'exists', 'delete', 'copy', 'list'])],
   ['http', new Set(['get', 'post', 'put', 'delete'])],
+  ['prompt', new Set(['confirm', 'text'])],
 ]);
 
 function checkKnownShellOp(stepKey, proc, op) {
@@ -752,6 +765,14 @@ function validateShellCommandEntry(stepKey, entry, warn = true) {
       const stmt = m[2];
       if (IMPLEMENTED_SHELL_PROCESSORS.has(proc)) {
         if (!containsTemplateBraces(stmt)) {
+          if (proc === 'prompt' && !stmt.includes('::')) {
+            if (!stmt.trim()) {
+              throw new Error(
+                `Step ${stepKey}: shell: invalid prompt expression '${exprKey}'. Expected 'prompt::<contextName>' or 'prompt::<operation>::<contextName>'.`
+              );
+            }
+            return;
+          }
           const sep = stmt.indexOf('::');
           if (sep === -1 || !stmt.slice(0, sep).trim() || !stmt.slice(sep + 2).trim()) {
             throw new Error(

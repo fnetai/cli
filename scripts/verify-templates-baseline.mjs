@@ -1299,6 +1299,21 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  steps:\n    - p:\n        parallel:\n          - a: { assign: [ { x: 1 } ] }\n          - b: { assign: [ { y: 1 } ] }\n    - s_retry:\n        retry:\n          attempts: 2\n          delay: 10\n        assign:\n          - r: true\n    - d:\n        return: ok\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  addSynth('rf-shell-prompt-pause', 'fnet', {
+    'fnet.yml': `name: rf-spp\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    http:\n      enabled: true\n    webhook:\n      enabled: true\n    websocket:\n      enabled: true\n    mcp:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - prompt::confirm::ok: "Proceed?"\n            - prompt::text::who: "Name?"\n            - pause: "Press enter"\n        result: out\n    - d:\n        return: v::out\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-shell-pause-only', 'fnet', {
+    'fnet.yml': `name: rf-spo\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - pause: true\n        result: out\n    - d:\n        return: v::out\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-shell-prompt-secrets', 'fnet', {
+    'fnet.yml': `name: rf-sps\nsecrets:\n  sp_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - prompt::text::who: "Name?"\n        result: out\n    - d:\n        return: v::out\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('rf-shell-proc-regress', 'fnet', {
     'fnet.yml': `name: rf-spr\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - json::parse::obj: '{"a":"hello"}'\n            - txt::replace::out:\n                input: "{{$.obj.a}}"\n                search: "l"\n                replace: "L"\n`,

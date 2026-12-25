@@ -1,0 +1,247 @@
+{# Tag-free raw-mode guard and TTY text line widget (included when rust.flowNeedsCrossterm). #}
+
+static RAW_MODE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(unix)]
+struct SavedTermiosCell(std::cell::UnsafeCell<std::mem::MaybeUninit<libc::termios>>);
+#[cfg(unix)]
+unsafe impl Sync for SavedTermiosCell {}
+
+#[cfg(unix)]
+static SAVED_TERMIOS: SavedTermiosCell =
+    SavedTermiosCell(std::cell::UnsafeCell::new(std::mem::MaybeUninit::uninit()));
+#[cfg(unix)]
+static HAS_SAVED_TERMIOS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(unix)]
+static ATEXIT_REGISTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Restores terminal raw mode if this process enabled it.
+/// On Unix, async-signal-safe (`tcsetattr` on snapshotted `termios` with `SIGTTOU` blocked).
+pub fn restore_raw_mode_if_active() {
+    if !RAW_MODE_ACTIVE.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        if HAS_SAVED_TERMIOS.load(std::sync::atomic::Ordering::SeqCst) {
+            unsafe {
+                let mut block: libc::sigset_t = std::mem::zeroed();
+                let mut prev: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&mut block);
+                libc::sigaddset(&mut block, libc::SIGTTOU);
+                let masked = libc::sigprocmask(libc::SIG_BLOCK, &block, &mut prev) == 0;
+                let ptr = (*SAVED_TERMIOS.0.get()).as_ptr();
+                let _ = libc::tcsetattr(0, libc::TCSANOW, ptr);
+                if masked {
+                    let _ = libc::sigprocmask(libc::SIG_SETMASK, &prev, std::ptr::null_mut());
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = crossterm::terminal::disable_raw_mode();
+    }
+}
+
+#[cfg(unix)]
+extern "C" fn restore_raw_mode_atexit() {
+    restore_raw_mode_if_active();
+}
+
+struct RawModeGuard;
+
+impl RawModeGuard {
+    fn enter() -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            if !ATEXIT_REGISTERED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                unsafe {
+                    libc::atexit(restore_raw_mode_atexit);
+                }
+            }
+            unsafe {
+                let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
+                if libc::tcgetattr(0, termios.as_mut_ptr()) == 0 {
+                    (*SAVED_TERMIOS.0.get()).write(termios.assume_init());
+                    HAS_SAVED_TERMIOS.store(true, std::sync::atomic::Ordering::SeqCst);
+                } else {
+                    HAS_SAVED_TERMIOS.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }
+        RAW_MODE_ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Err(e) = crossterm::terminal::enable_raw_mode() {
+            RAW_MODE_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+            return Err(e);
+        }
+        Ok(Self)
+    }
+}
+
+impl Drop for RawModeGuard {
+    fn drop(&mut self) {
+        restore_raw_mode_if_active();
+    }
+}
+
+fn redraw_tty_line(prefix: &str, chars: &[char], cursor: usize) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let tail_len = chars.len().saturating_sub(cursor);
+    let mut line = String::with_capacity(prefix.len() + chars.len() + 32);
+    line.push_str("\r\x1b[2K");
+    line.push_str(prefix);
+    for ch in chars {
+        line.push(*ch);
+    }
+    if tail_len > 0 {
+        line.push_str(&format!("\x1b[{tail_len}D"));
+    }
+    let _ = out.write_all(line.as_bytes());
+    let _ = out.flush();
+}
+
+async fn read_tty_text_line(
+    prefix: &str,
+    cancel: Option<&CancelToken>,
+    on_ctrl_c_sigint: bool,
+) -> Result<Option<String>, FlowStepError> {
+    use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    use std::io::Write;
+
+    let guard = RawModeGuard::enter().map_err(|e| {
+        FlowStepError::new(format!("Failed to enter terminal raw mode: {e}"))
+    })?;
+
+    {
+        let mut out = std::io::stdout();
+        let raw_prefix = if prefix.contains('\n') {
+            prefix.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            prefix.to_string()
+        };
+        let _ = out.write_all(raw_prefix.as_bytes());
+        let _ = out.flush();
+    }
+
+    let mut chars: Vec<char> = Vec::new();
+    let mut cursor: usize = 0;
+
+    loop {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            drop(guard);
+            return Err(
+                FlowStepError::new("The run was stopped.")
+                    .with_code(Value::String("RUN_STOPPED".to_string())),
+            );
+        }
+
+        let ready = event::poll(std::time::Duration::from_millis(10)).map_err(|e| {
+            FlowStepError::new(format!("Failed to read terminal input: {e}"))
+        })?;
+        if !ready {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            continue;
+        }
+
+        let ev = event::read().map_err(|e| {
+            FlowStepError::new(format!("Failed to read terminal input: {e}"))
+        })?;
+        let Event::Key(key) = ev else { continue };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            // Also accept Ctrl+J (LF): cooked-mode ICRNL between prompts turns \r into \n,
+            // which crossterm reports as Ctrl+J once raw mode is enabled.
+            code if matches!(code, KeyCode::Enter)
+                || (ctrl && matches!(code, KeyCode::Char('j') | KeyCode::Char('J'))) =>
+            {
+                drop(guard);
+                let mut out = std::io::stdout();
+                let _ = out.write_all(b"\n");
+                let _ = out.flush();
+                return Ok(Some(chars.into_iter().collect()));
+            }
+            KeyCode::Char('c') | KeyCode::Char('C') if ctrl => {
+                drop(guard);
+                {
+                    let mut out = std::io::stdout();
+                    let _ = out.write_all(b"\n");
+                    let _ = out.flush();
+                }
+                if on_ctrl_c_sigint {
+                    #[cfg(unix)]
+                    unsafe {
+                        libc::raise(libc::SIGINT);
+                    }
+                    #[cfg(windows)]
+                    std::process::exit(130);
+                    std::future::pending::<()>().await;
+                }
+                return Err(
+                    FlowStepError::new("The question was cancelled.")
+                        .with_code(Value::String("PROMPT_CANCELLED".to_string())),
+                );
+            }
+            KeyCode::Char('z') | KeyCode::Char('Z') if ctrl => {
+                // Match Enquirer: ignore Ctrl+Z in raw mode.
+            }
+            KeyCode::Char('d') | KeyCode::Char('D') if ctrl => {
+                if chars.is_empty() {
+                    drop(guard);
+                    let mut out = std::io::stdout();
+                    let _ = out.write_all(b"\n");
+                    let _ = out.flush();
+                    return Ok(None);
+                }
+            }
+            KeyCode::Backspace => {
+                if cursor > 0 {
+                    cursor -= 1;
+                    chars.remove(cursor);
+                    redraw_tty_line(prefix, &chars, cursor);
+                }
+            }
+            KeyCode::Delete => {
+                if cursor < chars.len() {
+                    chars.remove(cursor);
+                    redraw_tty_line(prefix, &chars, cursor);
+                }
+            }
+            KeyCode::Left => {
+                if cursor > 0 {
+                    cursor -= 1;
+                    redraw_tty_line(prefix, &chars, cursor);
+                }
+            }
+            KeyCode::Right => {
+                if cursor < chars.len() {
+                    cursor += 1;
+                    redraw_tty_line(prefix, &chars, cursor);
+                }
+            }
+            KeyCode::Home => {
+                if cursor != 0 {
+                    cursor = 0;
+                    redraw_tty_line(prefix, &chars, cursor);
+                }
+            }
+            KeyCode::End => {
+                if cursor != chars.len() {
+                    cursor = chars.len();
+                    redraw_tty_line(prefix, &chars, cursor);
+                }
+            }
+            KeyCode::Char(c) if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => {
+                chars.insert(cursor, c);
+                cursor += 1;
+                redraw_tty_line(prefix, &chars, cursor);
+            }
+            _ => {}
+        }
+    }
+}

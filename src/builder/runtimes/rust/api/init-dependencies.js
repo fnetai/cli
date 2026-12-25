@@ -123,6 +123,12 @@ export default async function initDependenciesRust(apiContext) {
     if (views.flowNeedsJiff) {
       depMap.set('jiff', '1');
     }
+    if (views.flowNeedsPrompt) {
+      depMap.set('libc', '0.2');
+    }
+    if (views.flowNeedsCrossterm) {
+      depMap.set('crossterm', '0.28');
+    }
     if (rust.flowNeedsHttp) {
       depMap.set('reqwest', {
         version: '0.12',
