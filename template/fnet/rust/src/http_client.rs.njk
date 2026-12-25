@@ -144,7 +144,7 @@ fn parse_timeout_ms(timeout: &Option<Value>) -> u64 {
     }
 }
 
-fn format_error_chain(err: &reqwest::Error) -> (String, Option<&'static str>) {
+pub(crate) fn format_error_chain(err: &reqwest::Error) -> (String, Option<&'static str>) {
     let mut parts = vec![err.to_string()];
     let mut code: Option<&'static str> = None;
 

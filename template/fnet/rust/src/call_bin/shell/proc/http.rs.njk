@@ -1,5 +1,27 @@
 {# Built-in http:: shell processors (get, post, put, delete; reuses crate::core::http_client). #}
 
+    fn format_shell_http_err(err: reqwest::Error) -> String {
+        let e = err.without_url();
+        let (msg, code) = crate::core::http_client::format_error_chain(&e);
+        match code {
+            Some(c) if !msg.contains(c) => format!("{c}: {msg}"),
+            _ => msg,
+        }
+    }
+
+    fn parse_shell_http_header_value(name: &str, raw: &str) -> Result<reqwest::header::HeaderValue, String> {
+        let mut bytes = Vec::with_capacity(raw.len());
+        for ch in raw.chars() {
+            let cp = ch as u32;
+            if cp > 0xFF {
+                return Err(format!("Invalid header value for \"{name}\""));
+            }
+            bytes.push(cp as u8);
+        }
+        reqwest::header::HeaderValue::from_bytes(&bytes)
+            .map_err(|_| format!("Invalid header value for \"{name}\""))
+    }
+
     async fn run_shell_http_req(
         cancel: &Option<crate::core::flow_engine::CancelToken>,
         method_str: &str,
@@ -10,7 +32,11 @@
             return Err("CANCELLED".to_string());
         }
         let (url_opt, headers_opt, body_opt) = match input {
-            Some(Value::String(s)) if !with_body => (Some(s.clone()), None, None),
+            Some(Value::String(s)) if !with_body => (
+                if s.is_empty() { None } else { Some(s.clone()) },
+                None,
+                None,
+            ),
             Some(Value::Object(map)) => (
                 map.get("url").filter(|v| !is_js_falsy(Some(v))).map(js_value_to_string),
                 map.get("headers").and_then(|v| v.as_object()),
@@ -18,7 +44,7 @@
             ),
             _ => (None, None, None),
         };
-        let Some(url) = url_opt else {
+        let Some(url) = url_opt.filter(|s| !s.is_empty()) else {
             return Err(format!("{method_str} requires: url"));
         };
         let client = crate::core::http_client::shared_client().map_err(|e| e.message)?;
@@ -30,7 +56,10 @@
                 if k.eq_ignore_ascii_case("content-type") {
                     has_ct = true;
                 }
-                req = req.header(k.as_str(), js_value_to_string(v));
+                let hname = reqwest::header::HeaderName::from_bytes(k.as_bytes())
+                    .map_err(|_| format!("Invalid header name: \"{k}\""))?;
+                let hval = parse_shell_http_header_value(k, &js_value_to_string(v))?;
+                req = req.header(hname, hval);
             }
         }
         if with_body {
@@ -46,21 +75,30 @@
             }
         }
         let resp = tokio::select! {
-            r = req.send() => r.map_err(|e| e.without_url().to_string())?,
+            r = req.send() => r.map_err(format_shell_http_err)?,
             _ = wait_cancelled(cancel) => return Err("CANCELLED".to_string()),
         };
         let status = resp.status().as_u16();
         let status_text = crate::core::http_client::extract_status_reason(&resp);
         let mut resp_headers = Map::new();
         for (k, v) in resp.headers() {
-            if let Ok(s) = v.to_str() {
-                resp_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(s.to_string()));
+            let decoded: String = v.as_bytes().iter().map(|&b| b as char).collect();
+            let key = k.as_str().to_ascii_lowercase();
+            match resp_headers.get_mut(&key) {
+                Some(Value::String(existing)) => {
+                    existing.push_str(", ");
+                    existing.push_str(&decoded);
+                }
+                _ => {
+                    resp_headers.insert(key, Value::String(decoded));
+                }
             }
         }
-        let body = tokio::select! {
-            r = resp.text() => r.map_err(|e| e.without_url().to_string())?,
+        let raw_body = tokio::select! {
+            r = resp.text() => r.map_err(format_shell_http_err)?,
             _ = wait_cancelled(cancel) => return Err("CANCELLED".to_string()),
         };
+        let body = raw_body.strip_prefix('\u{FEFF}').unwrap_or(&raw_body).to_string();
         Ok(ShellProcOut::Value(serde_json::json!({
             "status": status,
             "statusText": status_text,

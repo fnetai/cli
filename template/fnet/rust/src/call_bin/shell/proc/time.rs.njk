@@ -14,29 +14,13 @@
                 if trimmed.is_empty() {
                     return Err(format!("Invalid {field_name}: must be a finite number"));
                 }
-                let num: f64 = trimmed
-                    .parse()
-                    .map_err(|_| format!("Invalid {field_name}: \"{s}\" is not a valid number"))?;
+                let num = js_parse_number_str(trimmed);
                 if !num.is_finite() {
                     return Err(format!("Invalid {field_name}: \"{s}\" is not a valid number"));
                 }
                 Ok(num)
             }
             _ => Err(format!("Invalid {field_name}: must be a finite number")),
-        }
-    }
-
-    fn f64_to_json_number(f: f64) -> Value {
-        if f.is_finite() && f.fract() == 0.0 && f.abs() <= 9_007_199_254_740_991.0 {
-            if f == 0.0 {
-                Value::Number(serde_json::Number::from(0i64))
-            } else {
-                Value::Number(serde_json::Number::from(f as i64))
-            }
-        } else {
-            serde_json::Number::from_f64(f)
-                .map(Value::Number)
-                .unwrap_or(Value::Null)
         }
     }
 
@@ -100,6 +84,86 @@
         None
     }
 
+    fn split_iso_date_time(s: &str) -> Option<(String, String, String)> {
+        if s.len() < 11 {
+            return None;
+        }
+        let b = s.as_bytes();
+        // Match YYYY-MM-DD (or ±YYYYYY-MM-DD) followed by 'T', 't', or ' '.
+        let date_end = if (b[0] == b'+' || b[0] == b'-') && s.len() > 14 && b[7] == b'-' && b[10] == b'-' {
+            13
+        } else if b[4] == b'-' && b[7] == b'-' {
+            10
+        } else {
+            return None;
+        };
+        if date_end >= s.len() {
+            return None;
+        }
+        let sep = s.as_bytes()[date_end];
+        if sep != b'T' && sep != b't' && sep != b' ' {
+            return None;
+        }
+        let date_part = s[..date_end].to_string();
+        let rest = &s[date_end + 1..];
+        let trimmed_rest = rest.trim_end();
+        let mut zone_idx = trimmed_rest.len();
+        for (i, ch) in trimmed_rest.char_indices() {
+            if ch == 'Z' || ch == 'z' || ch == '+' || ch == '-' {
+                zone_idx = i;
+                break;
+            }
+        }
+        let time_part = trimmed_rest[..zone_idx].trim_end().to_string();
+        let zone_raw = &trimmed_rest[zone_idx..];
+        let zone_part = if zone_raw.eq_ignore_ascii_case("z") {
+            "Z".to_string()
+        } else {
+            zone_raw.to_string()
+        };
+        Some((date_part, time_part, zone_part))
+    }
+
+    fn normalize_iso_candidate(s: &str) -> Result<Option<String>, ()> {
+        let Some((date_part, time_part, zone_part)) = split_iso_date_time(s) else {
+            return Ok(None);
+        };
+        // Reject hour-only time with no minutes (e.g. 2026-12-25T10).
+        if !time_part.contains(':') {
+            return Err(());
+        }
+        // Reject leap second :60.
+        let mut parts = time_part.split(':');
+        let hh = parts.next().unwrap_or("");
+        let mm = parts.next().unwrap_or("");
+        let ss_full = parts.next();
+        if let Some(ss_s) = ss_full {
+            let ss_int = ss_s.split('.').next().unwrap_or("");
+            if ss_int == "60" {
+                return Err(());
+            }
+        }
+        // Handle T24:00[:00[.0...]] by advancing date by 1 day.
+        if hh == "24" {
+            let ok_mm = mm == "00";
+            let ok_ss = match ss_full {
+                None => true,
+                Some(ss_s) => {
+                    let mut sp = ss_s.split('.');
+                    sp.next() == Some("00")
+                        && sp.next().is_none_or(|f| !f.is_empty() && f.bytes().all(|c| c == b'0'))
+                }
+            };
+            if !ok_mm || !ok_ss {
+                return Err(());
+            }
+            let d: jiff::civil::Date = date_part.parse().map_err(|_| ())?;
+            let next_d = d.tomorrow().map_err(|_| ())?;
+            return Ok(Some(format!("{next_d}T00:00:00{zone_part}")));
+        }
+        Ok(Some(format!("{date_part}T{time_part}{zone_part}")))
+    }
+
     fn parse_local_datetime_ms(s: &str) -> Option<i64> {
         let iso = if s.len() > 10 && s.as_bytes()[10] == b' ' {
             format!("{}T{}", &s[..10], &s[11..])
@@ -161,6 +225,19 @@
                 ))));
             }
         }
+        if let Ok(Some(norm)) = normalize_iso_candidate(s) {
+            if let Ok(ts) = norm.parse::<jiff::Timestamp>() {
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(
+                    ts.as_millisecond(),
+                ))));
+            }
+            if let Some(ms) = parse_local_datetime_ms(&norm) {
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(ms))));
+            }
+            return Err(format!("Invalid date string: {raw}"));
+        } else if matches!(normalize_iso_candidate(s), Err(())) {
+            return Err(format!("Invalid date string: {raw}"));
+        }
         if let Ok(ts) = s.parse::<jiff::Timestamp>() {
             return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(
                 ts.as_millisecond(),
@@ -178,10 +255,16 @@
     fn op_time_format(input: Option<&Value>) -> Result<ShellProcOut, String> {
         let (ts_val, format_str): (Option<&Value>, String) = match input {
             Some(Value::Object(map)) => {
-                let fmt = map
-                    .get("format")
-                    .map(js_value_to_string)
-                    .unwrap_or_else(|| "iso".to_string());
+                let fmt = match map.get("format") {
+                    None => "iso".to_string(),
+                    Some(Value::String(s)) => s.clone(),
+                    Some(other) => {
+                        return Err(format!(
+                            "Invalid format: expected string, got {}",
+                            value_type_name(other)
+                        ));
+                    }
+                };
                 (map.get("timestamp"), fmt)
             }
             other => (other, "iso".to_string()),
@@ -194,14 +277,18 @@
             );
         }
 
-        let ms: i64 = match ts_val {
-            None | Some(Value::Null) | Some(Value::Bool(false)) => op_time_now_ms()?,
-            Some(Value::String(s)) if s.is_empty() => op_time_now_ms()?,
-            Some(Value::Number(n)) if n.as_f64().is_some_and(|f| f == 0.0) => op_time_now_ms()?,
-            Some(v) => {
-                let n = parse_finite_time_number(v, "timestamp")?;
-                n as i64
+        let ms: i64 = if is_js_falsy(ts_val) {
+            op_time_now_ms()?
+        } else {
+            let num = shell_when_to_number(ts_val.unwrap());
+            let t = num.trunc();
+            if !t.is_finite() || t.abs() > 8_640_000_000_000_000.0 {
+                return Err(format!(
+                    "Invalid timestamp: {}",
+                    js_opt_to_string(ts_val)
+                ));
             }
+            if t == 0.0 { 0 } else { t as i64 }
         };
 
         let ts = jiff::Timestamp::from_millisecond(ms).map_err(|e| e.to_string())?;
@@ -236,7 +323,7 @@
                 )
             } else {
                 format_str
-                    .replacen("YYYY", &format!("{:04}", local.year()), 1)
+                    .replacen("YYYY", &local.year().to_string(), 1)
                     .replacen("MM", &format!("{:02}", local.month()), 1)
                     .replacen("DD", &format!("{:02}", local.day()), 1)
                     .replacen("HH", &format!("{:02}", local.hour()), 1)

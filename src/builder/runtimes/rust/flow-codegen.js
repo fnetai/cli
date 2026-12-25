@@ -586,6 +586,28 @@ function validateShellEntryList(stepKey, val, warn = true) {
   }
 }
 
+const KNOWN_SHELL_OPS = new Map([
+  ['json', new Set(['parse', 'stringify', 'get'])],
+  ['txt', new Set(['upper', 'uppercase', 'lower', 'lowercase', 'trim', 'replace', 'split', 'join'])],
+  ['encode', new Set(['base64', 'url'])],
+  ['decode', new Set(['base64', 'url'])],
+  ['hash', new Set(['sha256', 'md5'])],
+  ['time', new Set(['now', 'format', 'parse', 'add', 'diff'])],
+  ['assert', new Set(['equal', 'not_equal', 'contains', 'exists', 'truthy', 'gt', 'gte', 'lt', 'lte'])],
+  ['env', new Set(['get', 'set', 'exists', 'list', 'delete'])],
+  ['file', new Set(['read', 'write', 'exists', 'delete', 'copy', 'list'])],
+  ['http', new Set(['get', 'post', 'put', 'delete'])],
+]);
+
+function checkKnownShellOp(stepKey, proc, op) {
+  const allowed = KNOWN_SHELL_OPS.get(proc);
+  if (allowed && !allowed.has(op)) {
+    throw new Error(
+      `Step ${stepKey}: shell: unknown ${proc} operation '${op}'. Supported: ${[...allowed].join(', ')}.`
+    );
+  }
+}
+
 function validateShellPipeSteps(stepKey, val) {
   if (val === undefined || val === null) return;
   if (isExprIR(val) && val.$expr !== 'object') return;
@@ -593,8 +615,16 @@ function validateShellPipeSteps(stepKey, val) {
   for (const s of steps) {
     if (typeof s === 'string') {
       const m = /^([a-z][a-z0-9_-]*)::([^\s][\s\S]*)$/.exec(s);
-      if (m && STEP5B_SHELL_PROCESSORS.has(m[1])) {
-        throw shellUnsupportedError(stepKey, `${m[1]}::`);
+      if (m) {
+        if (STEP5B_SHELL_PROCESSORS.has(m[1])) {
+          throw shellUnsupportedError(stepKey, `${m[1]}::`);
+        }
+        if (IMPLEMENTED_SHELL_PROCESSORS.has(m[1]) && !containsTemplateBraces(m[2])) {
+          const sep = m[2].indexOf('::');
+          if (sep !== -1) {
+            checkKnownShellOp(stepKey, m[1], m[2].slice(0, sep).trim());
+          }
+        }
       }
     }
   }
@@ -721,6 +751,7 @@ function validateShellCommandEntry(stepKey, entry, warn = true) {
               `Step ${stepKey}: shell: invalid ${proc} expression '${exprKey}'. Expected '${proc}::<operation>::<contextName>'.`
             );
           }
+          checkKnownShellOp(stepKey, proc, stmt.slice(0, sep).trim());
           if (proc === 'time' && stmt.slice(0, sep).trim() === 'format') {
             const valEntries = shellEntriesOf(exprVal);
             const fmtEntry = valEntries?.find(([k]) => k === 'format');
