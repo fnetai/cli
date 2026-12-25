@@ -362,7 +362,7 @@ The action is the key that says what the step is. A step has one action.
 | `switch` | the same, as a list of `condition:` branches with an optional `default` | `switch/` |
 | `for` | runs its steps once for each item of `in`. `as` names the item, which the steps read as `for::<name>`; it is required, and the build stops with `requires 'as'` without it | `for/` |
 | `steps` | a group of steps | `steps/` |
-| `parallel` | runs its branches on one deterministic FIFO queue per run (one leaf step per turn, written order at start; `all`, `race`, `any`, `allSettled`). Use `unordered: true` to run branches concurrently across cores without ordering guarantees. See "`parallel` ordering and sibling lifecycle" below | `parallel/` |
+| `parallel` | runs its branches on one deterministic FIFO queue per run on Bun (one leaf step per turn, written order at start; `all`, `race`, `any`, `allSettled`). On Rust, branches have no promised order yet (`fnetai/cli#468`). Use `unordered: true` to take branches out of the queue (on Rust, this also lets them run across cores). See "`parallel` ordering and sibling lifecycle" below | `parallel/` |
 | `next` | jumps to another step | `next/` |
 | `try`, `except` | runs `except` when a step in `try` fails | `try/` |
 | `raise` | throws an error: a text is its message; an object gives `message` and what the error is called and carries (`name`, `code`, `status`) | `try/`, `try/11.yml` |
@@ -717,7 +717,11 @@ or a regular expression, gives a different value.
 
 **`parallel` ordering and sibling lifecycle.**
 
-- **One queue per run (default):** branches share a single FIFO queue for the run and start in
+> **Runtime status (`fnetai/cli#468`):** The single-FIFO-queue order below is implemented on
+> **Bun** today. On **Rust**, `parallel:` branches do not yet have a promised order; the
+> follow-up Rust PR will update this note when it lands.
+
+- **One queue per run (default on Bun):** branches share a single FIFO queue for the run and start in
   the order you wrote them. Each turn runs **one leaf step**. Containers (`steps`, `for`,
   `switch`, `try`/`except`, `retry`, called flows) claim the turn before evaluating their own
   conditions/expressions and take zero extra turns of their own; nothing of a branch runs between
@@ -733,18 +737,19 @@ or a regular expression, gives a different value.
   *next* step can miss an immediate reply. Put `wait` on the **same step** as `signal`.
 - **Branch results:** the `result` list keeps the order you wrote.
 - **Early settle (`all` error, `race`, `any`):** the step settles at once with the first error
-  or winner. The remaining branches are neither cancelled nor awaited; they stay in the **same**
-  queue until they finish, may still mutate shared flow variables (`assign`) and run side
-  effects (`call`, `pipeline`, `call: bin:`, `print`), and their own subsequent rejections are
-  swallowed. Do not rely on shared flow variables written by branches that can lose a
+  or winner. The remaining branches are neither cancelled nor awaited; on Bun they stay in the
+  **same** queue until they finish, may still mutate shared flow variables (`assign`) and run
+  side effects (`call`, `pipeline`, `call: bin:`, `print`), and their own subsequent rejections
+  are swallowed. Do not rely on shared flow variables written by branches that can lose a
   `race`/`any` or run alongside a failing branch.
 - **Uncaught `all` failure:** rejects immediately even if a sibling waits on a signal that never
   comes.
 - **`unordered: true`:** optional boolean sibling key next to `parallel:` (accepts only `true`
-  or `false`; any other value stops the build with the step path). Runs branches without the
-  shared queue so they can run concurrently on all cores (an ordered `parallel:` inside an
-  unordered branch gets its own isolated queue). Use it when you want multi-core speed and do
-  not rely on interleaving order.
+  or `false`; any other value stops the build with the step path). Takes the branches out of
+  the shared queue (an ordered `parallel:` inside an unordered branch gets its own isolated
+  queue) and gives up deterministic interleaving order. On Bun a run is still one JavaScript
+  thread, so `unordered: true` only removes the queue; running branches across multiple CPU
+  cores applies to Rust once `#468` lands there.
 - **Process drain:** in `--cli-mode call`, still-running siblings drain before the process
   exits on both success and error (both Bun and Rust; see `call-a-node-binary-from-a-flow.md`).
   In default CLI mode, both Bun and Rust drain remaining siblings on success, and both exit
@@ -754,14 +759,15 @@ or a regular expression, gives a different value.
 
 **Common `parallel` questions.**
 
-- *In which order do the branches of a `parallel` step run?* — In written order on one FIFO
-  queue per run, one leaf step per turn; a branch that waits leaves the queue and re-enters at
-  the back.
-- *How do I run branches on all cores / without order?* — Add `unordered: true` next to
-  `parallel:`.
-- *Can I rely on the order of a `parallel` step?* — Yes for the default queue (deterministic
-  step turns and global signal wait order); no for `unordered: true` or races between two
-  external timers.
+- *In which order do the branches of a `parallel` step run?* — On Bun, in written order on one
+  FIFO queue per run, one leaf step per turn; a branch that waits leaves the queue and
+  re-enters at the back. On Rust, there is no promised order yet (`fnetai/cli#468`).
+- *How do I run branches without order (or across cores on Rust)?* — Add `unordered: true` next
+  to `parallel:`. On Bun it takes the branches out of the queue (one JS thread, not extra
+  cores); on Rust it lets Tokio run them across cores.
+- *Can I rely on the order of a `parallel` step?* — Yes on Bun with the default queue
+  (deterministic step turns and global signal wait order); no on Rust yet, and never with
+  `unordered: true` or races between two external timers.
 
 **`next`.**
 
