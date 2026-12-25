@@ -805,7 +805,7 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
     expect(maxSelDigit.rc).toBe(0);
     expect(maxSelDigit.stty_equal).toBe(true);
     expect(JSON.parse(maxSelDigit.out.slice(maxSelDigit.out.indexOf('{')))).toEqual({
-      ms: ['red', 'cyan'],
+      ms: { ms: ['red', 'cyan'] },
     });
 
     const escUncaught = runPtySeq(bin, ['--mode', 'cancel_uncaught'], [['X?', ['\x1b']]]);
