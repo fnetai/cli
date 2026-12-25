@@ -369,6 +369,29 @@ q2_container_end_modifier:
                 - b2: { assign: [ { _t: 1 } ], print: B2 }
                 - b3: { assign: [ { _t: 1 } ], print: B3 }
 
+# 11b. Q2 container with sleep: 0 and own end modifier does not carry wait into next step
+q2_container_sleep_zero_end_modifier:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a1: { assign: [ { _t: 1 } ], print: A1 }
+                - grp:
+                    sleep: 0
+                    steps:
+                      - a2: { assign: [ { _t: 1 } ], print: A2 }
+                    assign: [ { _t: 1 } ]
+                    print: E_end
+                - a3: { assign: [ { _t: 1 } ], print: A3 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+                - b4: { assign: [ { _t: 1 } ], print: B4 }
+                - b5: { assign: [ { _t: 1 } ], print: B5 }
+
 # 12. Q2 return is a turn and exits branch
 q2_return_turn:
   steps:

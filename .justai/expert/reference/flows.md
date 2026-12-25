@@ -724,7 +724,7 @@ or a regular expression, gives a different value.
   the order you wrote them. Each turn runs **one leaf step**. Containers (`steps`, `for`,
   `switch`, `try`/`except`, `retry`, called flows) claim the turn before evaluating their own
   conditions/expressions and take zero extra turns of their own; nothing of a branch runs between
-  its turns.
+  its turns. The end work of a container is a step of its own in the order.
 - **Waiting and returning to the back:** a branch that waits (`sleep`, `wait`, `retry` delay, a
   pending HTTP request or `call: bin:`, or an inner `parallel`) leaves the queue and re-enters
   at the **back** when ready. A step that waited keeps its turn into the branch's next step

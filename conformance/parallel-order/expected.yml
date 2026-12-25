@@ -105,6 +105,12 @@ cases:
     repeat: 20
     expected_trace: [A1, B1, A_mod, B2, A2, B3]
 
+  - id: "11b"
+    flow: q2_container_sleep_zero_end_modifier
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, B2, A2, B3, E_end, B4, A3, B5]
+
   - id: "12"
     flow: q2_return_turn
     kind: result_and_trace

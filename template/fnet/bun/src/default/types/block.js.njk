@@ -181,7 +181,10 @@ if(!wait.signalled) {
               {% if flowView.parallelEnabled %}
               {% if stepView.isContainer %}
               {% if stepView.hasOwnEndWork %}
-              if (_qBranch) await _qBranch.queue.acquireTurn(_qBranch);
+              if (_qBranch) {
+                await _qBranch.queue.acquireTurn(_qBranch);
+                _stepWaited = false;
+              }
               {% endif %}
               {% elseif stepView.kind !== 'parallel' %}
               if (_qBranch?.turn?.parked) {
