@@ -117,7 +117,7 @@ fn child_scope_from_obj(
         next.on_error = oe.to_string();
     }
     if let Some(ev) = obj.get("env") {
-        next.env = validate_and_merge_env("shell", Some(ev), true)?;
+        next.env = merge_shell_env_overlay(&base.env, ev)?;
     }
     if let Some(w) = obj
         .get("wdir")
