@@ -492,12 +492,13 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
       skipped_f: 'keptF',
     });
 
-    // select / multiselect pipe matching: unknown refused & re-asked, value/message, digit index
+    // select / multiselect pipe matching: spaces-only line refused as Invalid choice: "", unknown refused & re-asked, value/message, digit index
     const rChoice = spawnSync(bin, ['--mode', 'choice_pipe', '--stdout-format', 'json'], {
-      input: 'bogus\n20\n2\nZ, x\n',
+      input: '   \nbogus\n20\n2\nZ, x\n',
       encoding: 'utf8',
     });
     expect(rChoice.status).toBe(0);
+    expect(rChoice.stdout).toContain('Invalid choice: ""');
     expect(rChoice.stdout).toContain('Invalid choice: "bogus"');
     expect(JSON.parse(rChoice.stdout.slice(rChoice.stdout.indexOf('{')))).toEqual({
       s1: 'b',
