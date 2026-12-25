@@ -133,6 +133,11 @@ mod kernel {
     extern "C" {
         fn proc_listallpids(buffer: *mut c_void, size: i32) -> i32;
         fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut c_void, size: i32) -> i32;
+        fn proc_pidfdinfo(pid: i32, fd: i32, flavor: i32, buffer: *mut c_void, size: i32) -> i32;
+        fn pipe(fds: *mut i32) -> i32;
+        fn close(fd: i32) -> i32;
+        fn dup2(oldfd: i32, newfd: i32) -> i32;
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
         fn sysctl(
             name: *mut i32,
             length: u32,
@@ -147,9 +152,17 @@ mod kernel {
     const KERN_PROC: i32 = 14;
     const KERN_PROC_PID: i32 = 1;
     const KERN_PROCARGS2: i32 = 49;
+    const PROC_PIDLISTFDS: i32 = 1;
     const PROC_PIDTBSDINFO: i32 = 3;
+    const PROC_PIDFDPIPEINFO: i32 = 6;
     const PROC_PIDT_SHORTBSDINFO: i32 = 13;
     const PROC_PIDUNIQIDENTIFIERINFO: i32 = 17;
+    const PROX_FDTYPE_PIPE: u32 = 6;
+    const PIPE_FDINFO_SIZE: i32 = 184;
+    const F_GETFD: i32 = 1;
+    const F_SETFD: i32 = 2;
+    const FD_CLOEXEC: i32 = 1;
+    const F_DUPFD_CLOEXEC: i32 = 67;
     const SZOMB: u32 = 5;
 
     pub fn pids() -> Vec<u32> {
@@ -241,6 +254,121 @@ mod kernel {
         let mut about = [0u8; 648];
         let length = ask(&mut [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid as i32], &mut about);
         (length == 648).then(|| u32::from_ne_bytes([about[236], about[237], about[238], about[239]]) & (1 << (sig - 1)) != 0)
+    }
+
+    /// Reads `(pipe_handle, pipe_peerhandle)` for one open pipe descriptor of `pid`.
+    /// Verified via `<sys/proc_info.h>`: sizeof(pipe_fdinfo)=184, pipe_handle@160, pipe_peerhandle@168.
+    pub fn pipe_info(pid: u32, fd: i32) -> Option<(u64, u64)> {
+        let mut info = [0u8; PIPE_FDINFO_SIZE as usize];
+        let got = unsafe {
+            proc_pidfdinfo(pid as i32, fd, PROC_PIDFDPIPEINFO, info.as_mut_ptr().cast(), PIPE_FDINFO_SIZE)
+        };
+        if got != PIPE_FDINFO_SIZE {
+            return None;
+        }
+        let handle = u64::from_ne_bytes([
+            info[160], info[161], info[162], info[163], info[164], info[165], info[166], info[167],
+        ]);
+        let peer = u64::from_ne_bytes([
+            info[168], info[169], info[170], info[171], info[172], info[173], info[174], info[175],
+        ]);
+        Some((handle, peer))
+    }
+
+    pub fn pipe_handle(pid: u32, fd: i32) -> Option<u64> {
+        pipe_info(pid, fd).map(|(handle, _)| handle)
+    }
+
+    pub fn pipe_has_reader(wfd: i32) -> bool {
+        wfd >= 0 && pipe_info(std::process::id(), wfd).is_some_and(|(_, peer)| peer != 0)
+    }
+
+    pub fn has_any_pipe_handle(pid: u32, handles: &std::collections::HashSet<u64>) -> bool {
+        if handles.is_empty() {
+            return false;
+        }
+        let needed = unsafe { proc_pidinfo(pid as i32, PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        if needed <= 0 {
+            return false;
+        }
+        let cap = (needed as usize) + 64 * 8;
+        let mut buf = vec![0u8; cap];
+        let got = unsafe {
+            proc_pidinfo(pid as i32, PROC_PIDLISTFDS, 0, buf.as_mut_ptr().cast(), cap as i32)
+        };
+        if got <= 0 {
+            return false;
+        }
+        for chunk in buf[..got as usize].chunks_exact(8) {
+            let fdtype = u32::from_ne_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+            if fdtype != PROX_FDTYPE_PIPE {
+                continue;
+            }
+            let fd = i32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            if pipe_handle(pid, fd).is_some_and(|h| handles.contains(&h)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// True iff `fd` is open in this process without `FD_CLOEXEC` (so child processes inherit it).
+    pub fn is_inheritable_fd(fd: i32) -> bool {
+        let flags = unsafe { fcntl(fd, F_GETFD) };
+        flags >= 0 && (flags & FD_CLOEXEC) == 0
+    }
+
+    /// Creates a unit pipe `(rfd, wfd, handle)` with `FD_CLOEXEC` on `wfd`.
+    /// Uses `min_fd` as the `F_DUPFD_CLOEXEC` minimum (keeping `rfd` in place if `pipe()` already
+    /// returned `min_fd`) so `std`'s internal exec-error pipe inside `spawn()` cannot claim `min_fd`.
+    pub fn create_unit_pipe(min_fd: i32) -> Option<(i32, i32, u64)> {
+        let mut fds = [0i32; 2];
+        if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        let (mut rfd, wfd) = (fds[0], fds[1]);
+        if unsafe { fcntl(wfd, F_SETFD, FD_CLOEXEC) } == -1 {
+            close_fd(rfd);
+            close_fd(wfd);
+            return None;
+        }
+        if rfd == min_fd {
+            if unsafe { fcntl(rfd, F_SETFD, FD_CLOEXEC) } == -1 {
+                close_fd(rfd);
+                close_fd(wfd);
+                return None;
+            }
+        } else {
+            let hi = unsafe { fcntl(rfd, F_DUPFD_CLOEXEC, min_fd) };
+            if hi != -1 {
+                close_fd(rfd);
+                rfd = hi;
+            } else {
+                let _ = unsafe { fcntl(rfd, F_SETFD, FD_CLOEXEC) };
+            }
+        }
+        let Some(handle) = pipe_handle(std::process::id(), rfd) else {
+            close_fd(rfd);
+            close_fd(wfd);
+            return None;
+        };
+        Some((rfd, wfd, handle))
+    }
+
+    pub fn close_fd(fd: i32) {
+        if fd >= 0 {
+            unsafe {
+                let _ = close(fd);
+            }
+        }
+    }
+
+    pub unsafe fn clear_cloexec(fd: i32) -> i32 {
+        unsafe { fcntl(fd, F_SETFD, 0) }
+    }
+
+    pub unsafe fn dup2_fd(oldfd: i32, newfd: i32) -> i32 {
+        unsafe { dup2(oldfd, newfd) }
     }
 }
 

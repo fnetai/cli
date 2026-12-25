@@ -27,10 +27,18 @@ struct Followed(Arc<StepProgram>);
 /// Starts a program, one at a time. A pipe is not closed for others in the moment in which it is made (macOS), so
 /// two that start at once can inherit each other's: `spawn` then does not return, and an output does not end,
 /// before the other program has ended.
-fn spawn_alone(cmd: &mut Command) -> std::io::Result<tokio::process::Child> {
+fn spawn_alone_in(cmd: &mut Command, step_marks: &[&str]) -> std::io::Result<tokio::process::Child> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    cmd.spawn()
+    #[cfg(target_os = "macos")]
+    {
+        spawn_with_pipe(cmd, step_marks)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = step_marks;
+        cmd.spawn()
+    }
 }
 
 /// Follows the program of a step, so that it ends with the flow. It was started with `marks(mark)` as FNET_RUNS.
@@ -121,7 +129,11 @@ impl StepProgram {
         {
             let groups = program().state().groups.clone();
             let tree = Tree::new(vec![self.root.clone()], self.mark.clone(), groups, self.seen_starts());
+            #[cfg(target_os = "macos")]
+            let tree = tree.with_handles(handles_for(&self.mark));
             end_tree(tree, self.grace, None, false, || self.say_blind()).await;
+            #[cfg(target_os = "macos")]
+            prune_pipes();
         }
         #[cfg(windows)]
         end_on_windows(&self.root, Some(self.mark.as_str())).await;
@@ -155,6 +167,8 @@ impl StepProgram {
             for gs in &self.group_starts {
                 gs.lock().unwrap_or_else(|e| e.into_inner()).extend(seen_starts.iter().copied());
             }
+            drop(state);
+            prune_pipes();
         }
     }
 }

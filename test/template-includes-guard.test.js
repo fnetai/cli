@@ -50,6 +50,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/rust/src/call_bin/call/value-type.rs.njk',
   'template/fnet/rust/src/call_bin/process/end-tree.rs.njk',
   'template/fnet/rust/src/call_bin/process/machine.rs.njk',
+  'template/fnet/rust/src/call_bin/process/pipes.rs.njk',
   'template/fnet/rust/src/call_bin/process/program.rs.njk',
   'template/fnet/rust/src/call_bin/process/root-sync.rs.njk',
   'template/fnet/rust/src/call_bin/process/speaking.rs.njk',

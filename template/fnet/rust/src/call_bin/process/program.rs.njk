@@ -233,6 +233,7 @@ impl Program {
                         one.seen.lock().unwrap_or_else(|e| e.into_inner()).update(&table);
                     }
                 }
+                prune_pipes();
                 wait = (wait * 2).min(Duration::from_secs(1));
             }
         }
@@ -366,7 +367,11 @@ impl Program {
             let roots = running.iter().map(|one| one.root.clone()).collect();
             let mut tree = Tree::new(roots, self.id.clone(), groups, starts);
             tree.whole = true;
+            #[cfg(target_os = "macos")]
+            let tree = tree.with_handles(handles_for(&self.id));
             end_tree(tree, grace, heard, signalled, || running.iter().for_each(|one| one.say_blind())).await;
+            #[cfg(target_os = "macos")]
+            prune_pipes();
         }
         #[cfg(windows)]
         {
