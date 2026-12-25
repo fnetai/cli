@@ -1,15 +1,9 @@
-{% set assign=true %}
-{% set signal=true %}
-{% set resolve=true %}
-{# context.next is the first child: when the children end, the group ends #}
-{% set endsWithChildren=true %}
+{% import "src/default/types/block.js.njk" as block %}
 
-{% import "src/default/types/block.js.njk" as block with context %}
-
-{% call block.header() %}
+{% call block.header(stepView, flowView) %}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
 
   {% if hasEndModifiers %}
   let ended;
@@ -66,5 +60,5 @@
   
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

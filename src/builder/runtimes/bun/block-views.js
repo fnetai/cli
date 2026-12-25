@@ -222,8 +222,8 @@ export function buildLibraryView(node, flowView) {
   if (!lib) {
     if (targetIsUse) {
       return {
-        type: 'atom',
-        importKind: 'use',
+        type: 'inline-use',
+        importKind: 'none',
         defaultMode: 'plain',
         protocol: 'use:',
         name: node.target.atom.name ?? null,

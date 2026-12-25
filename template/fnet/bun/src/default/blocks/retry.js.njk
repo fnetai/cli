@@ -1,8 +1,6 @@
-{% set resolve=true %}
+{% import "src/default/types/block.js.njk" as block %}
 
-{% import "src/default/types/block.js.njk" as block with context %}
-
-{% call block.header() %}
+{% call block.header(stepView, flowView) %}
   {% for child in childs %}
     {% if not child.definition.dynamic %}
       // RETRYABLE CHILD: {{child.indexKey | jsComment | safe}}
@@ -11,7 +9,7 @@
   {% endfor %}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
   // Retry configuration (always an object)
   const attempts = {{ context.transform.retry.attempts | safe }};
   const initialDelay = {{ context.transform.retry.delay | safe }};
@@ -85,5 +83,5 @@
 
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

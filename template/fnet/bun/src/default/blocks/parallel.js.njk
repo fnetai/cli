@@ -1,11 +1,6 @@
-{% set assign=true %}
-{% set signal=true %}
-{% set resolve=true %}
-{% set result=true %}
+{% import "src/default/types/block.js.njk" as block %}
 
-{% import "src/default/types/block.js.njk" as block with context %}
-
-{% call block.header() %}
+{% call block.header(stepView, flowView) %}
   {% for child in childs %}
     {% if not child.definition.dynamic %}
       // PARALLEL CHILD: {{child.indexKey | jsComment | safe}}
@@ -14,7 +9,7 @@
   {% endfor %}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
   // PARALLEL EXECUTION
   const promises = [];
 {%- if childs.length %}
@@ -80,5 +75,5 @@
 
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

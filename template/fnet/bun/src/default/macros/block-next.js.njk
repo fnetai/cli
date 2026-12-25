@@ -1,8 +1,9 @@
-{% if context.next %}
+{% macro step_next(stepView) -%}
+{% if stepView.nextBlock %}
 
-  // NEXT : {{context.next.indexKey | jsComment | safe}}
-  {% if context.next.definition.dynamic %}
-    const { default: {{context.next.codeKey}} } = await import("./{{context.next.codeKey}}.js");
+  // NEXT : {{ stepView.nextBlock.indexKey | jsComment | safe }}
+  {% if stepView.nextBlock.dynamic %}
+    const { default: {{ stepView.nextBlock.codeKey }} } = await import("./{{ stepView.nextBlock.codeKey }}.js");
   {% endif %}
 
 
@@ -11,15 +12,16 @@ resolve ({
     from: _this,
     fromType: _this.constructor,
     fromClosure: c,
-    toType:{{context.next.codeKey}},
+    toType:{{ stepView.nextBlock.codeKey }},
     error,
-    {% if context.ends and context.ends.length %}
+    {% if stepView.nextBlock.ends.length %}
     {# The steps whose end this way passes: each runs its own modifiers, then hands this on. #}
-    ends: [{% for step in context.ends %}{{ step.typeId | dump | safe }}{% if not loop.last %},{% endif %}{% endfor %}],
+    ends: [{% for typeId in stepView.nextBlock.ends %}{{ typeId | dump | safe }}{% if not loop.last %},{% endif %}{% endfor %}],
     {% endif %}
-    {% if context.transform.output %}
-    input: {{context.transform.output | safe}},
+    {% if stepView.after.hasOutput %}
+    input: {{ stepView.after.output | safe }},
     {% endif %}
 });
 
 {% endif %}
+{%- endmacro %}

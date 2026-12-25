@@ -1,15 +1,11 @@
-{% set assign=true %}
-{% set signal=true %}
-{% set resolve=true %}
-{% set result=true %}
+{% import "src/default/types/block.js.njk" as block %}
+{% from "src/default/macros/block-library-header.js.njk" import step_library_header %}
 
-{% import "src/default/types/block.js.njk" as block with context %}
-
-{% call block.header() %}
-  {% include "src/default/macros/block-library-header.js.njk" %}
+{% call block.header(stepView, flowView) %}
+  {{ step_library_header(stepView) }}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
 
   {% if context.isBinCall %}
     const result = await callBin({
@@ -140,5 +136,5 @@
 
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

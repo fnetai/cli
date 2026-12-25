@@ -1,8 +1,7 @@
-{% set resolve=true %}
+{% import "src/default/types/block.js.njk" as block %}
+{% from "src/default/macros/block-next.js.njk" import step_next %}
 
-{% import "src/default/types/block.js.njk" as block with context %}
-
-{% call block.header() %}
+{% call block.header(stepView, flowView) %}
   {% for child in childs %}
     {% if not child.definition.dynamic %}
       // SCHEDULED CHILD: {{child.indexKey | jsComment | safe}}
@@ -11,7 +10,7 @@
   {% endfor %}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
   // Import node-cron for scheduling
   const cron = await import('node-cron');
 
@@ -23,7 +22,7 @@
   // Check if schedule is enabled
   if (!enabled) {
     // Schedule is disabled, skip to next block
-    {% include "src/default/macros/block-next.js.njk" %}
+    {{ step_next(stepView) }}
     return;
   }
 
@@ -62,5 +61,5 @@
 
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

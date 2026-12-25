@@ -1,29 +1,29 @@
-{% if context.transform.props %}
-  const formProps ={{context.transform.props | safe}} ;
+{% if stepView.payload.hasProps %}
+  const formProps ={{ stepView.payload.props | safe }} ;
 {% else %}
   const formProps={};
 {% endif %}{% if flowView.secretsEnabled %}
 {# secrets: (fnetai/cli#215): a form shows what it is given to whoever is at the screen, so props
    (defaults among them) that hold a secret read in this leg are refused before it is shown. #}
-engine?.[Symbol.for('fnet.secrets.shown')]?.(formProps, {{ indexKey | dump | safe }});{% endif %}
+engine?.[Symbol.for('fnet.secrets.shown')]?.(formProps, {{ stepView.indexKey | dump | safe }});{% endif %}
 
 {# How far: with features: progress on the flow, the form is told its place among the form
    steps of the flow. With progress: true that is a share, and a line that fills; with a kind
    (steps, dots, count, ring ...) it is the step, the number of steps and the kind. A step that
    writes progress: itself has no place given; with a kind on the flow, a share it says is
    shown in that kind. #}
-{% if context.screen and context.screen.own %}
-if(typeof formProps.progress==='number') formProps.progress={ value:formProps.progress, of:{{ context.screen.of }}, kind:{{ context.screen.kind | dump | safe }} };
-{% elif context.screen and context.screen.kind %}
-formProps.progress={ step:{{ context.screen.index + 1 }}, of:{{ context.screen.of }}, kind:{{ context.screen.kind | dump | safe }} };
-{% elif context.screen %}
-formProps.progress={{ context.screen.index }}/{{ context.screen.of }};
+{% if stepView.payload.screen and stepView.payload.screen.own %}
+if(typeof formProps.progress==='number') formProps.progress={ value:formProps.progress, of:{{ stepView.payload.screen.of }}, kind:{{ stepView.payload.screen.kind | dump | safe }} };
+{% elif stepView.payload.screen and stepView.payload.screen.kind %}
+formProps.progress={ step:{{ stepView.payload.screen.index + 1 }}, of:{{ stepView.payload.screen.of }}, kind:{{ stepView.payload.screen.kind | dump | safe }} };
+{% elif stepView.payload.screen %}
+formProps.progress={{ stepView.payload.screen.index }}/{{ stepView.payload.screen.of }};
 {% endif %}
 
 {# How the screens change: with features: transition on the flow, a form whose props do not
    say one is given the one of the flow. #}
-{% if context.transition %}
-if(formProps.transition===undefined) formProps.transition={{ context.transition.value | dump | safe }};
+{% if stepView.payload.transition %}
+if(formProps.transition===undefined) formProps.transition={{ stepView.payload.transition.value | dump | safe }};
 {% endif %}
 
 {# The way back: with features: back: true on the flow, the flow keeps the screens it showed.
@@ -32,7 +32,7 @@ if(formProps.transition===undefined) formProps.transition={{ context.transition.
    given the way back (actionBack). #}
 
 {% if flowView.backEnabled %}
-const screen=flow.enterScreen({ block:_this, args{% if context.transform.back === false %}, closed:true{% endif %} });
+const screen=flow.enterScreen({ block:_this, args{% if stepView.payload.backFalse %}, closed:true{% endif %} });
 {# A screen is left once, whichever way the step ends: its answer, a function of the form
    that jumps, an error. After that its way back does nothing. #}
 {
@@ -62,7 +62,7 @@ function actionClick(){
   screen.leave('click');
   screen.left=true;
   {% endif %}
-  flow.continueForNext({key:{{indexKey | jsSingleString | safe}},wait});
+  flow.continueForNext({key:{{ stepView.indexKey | jsSingleString | safe }},wait});
 }
 
 // The form is done, and this is its answer. The answer is the result of the step: result:
@@ -78,7 +78,7 @@ function actionAnswer(value){
   screen.leave('answer');
   screen.left=true;
   {% endif %}
-  flow.continueForNext({key:{{indexKey | jsSingleString | safe}},wait});
+  flow.continueForNext({key:{{ stepView.indexKey | jsSingleString | safe }},wait});
 }
 
 formProps.form=form;
@@ -91,12 +91,12 @@ function Form(){
   React.useEffect(()=>{
 
     {% if flowView.printFormMounts %}
-      console.log('MOUNT:',{{indexKey | jsSingleString | safe}});
+      console.log('MOUNT:',{{ stepView.indexKey | jsSingleString | safe }});
     {% endif %}
 
     return ()=>{
       {% if flowView.printFormMounts %}
-        console.log('UNMOUNT:',{{indexKey | jsSingleString | safe}});
+        console.log('UNMOUNT:',{{ stepView.indexKey | jsSingleString | safe }});
       {% endif %}
     }
   },[]);

@@ -1,8 +1,4 @@
-{% set assign=true %}
-{% set signal=true %}
-{% set resolve=true %}
-
-{% import "src/default/types/block.js.njk" as block with context %}
+{% import "src/default/types/block.js.njk" as block %}
 
 {# The children that are the step's own (its try and except, its body, its branches): not its
    modules, which block.header imports and block.definition sets up. A module among them was
@@ -11,7 +7,7 @@
 {% set own = [] %}
 {% for child in childs %}{% if child.module !== true %}{% set _ = own.push(child) %}{% endif %}{% endfor %}
 
-{% call block.header() %}
+{% call block.header(stepView, flowView) %}
 
   {% for child in own %}
     {% if not child.definition.dynamic %}
@@ -22,7 +18,7 @@
 
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
 
   {% if hasEndModifiers %}
   let ended;
@@ -76,5 +72,5 @@
 
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

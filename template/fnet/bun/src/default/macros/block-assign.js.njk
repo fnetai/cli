@@ -1,3 +1,5 @@
-{% for assign in context.transform.assign %}
-flow.set({{assign.key | safe}},{{assign.value | safe}});
-{% endfor%}
+{% macro step_assign(entries) -%}
+{% for assign in entries %}
+flow.set({{ assign.key | safe }},{{ assign.value | safe }});
+{% endfor %}
+{%- endmacro %}

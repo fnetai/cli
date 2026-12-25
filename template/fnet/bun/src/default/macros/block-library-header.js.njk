@@ -5,16 +5,12 @@
    build does. Only there, and only where the package itself is what is called, made or shown
    (what require() gives is then never it): every other build, and a step that reads a part of
    the package (call: use:e::...), is written as before. #}
-{% set unwrapsDefault = context.lib.type==='atom' and context.lib.atom.protocol==='npm:' and not context.transform.libExp and flowView.cjsCompat %}
 {# A step that reads a part of a package (import: npm:<package> with call: use:e::<member>):
    the member is a part of what the package gives by default, or one of its named exports.
    Which of the two was read depended on the library: the ES module one read the default, the
-   CommonJS one of bun read the whole of what require() gives (fnetai/cli#157). The member is
-   looked for first where each library always found it, then where the other did: a step that
-   found its member finds the same one, and one that failed in one of the two now runs. #}
-{% set readsPart = context.lib.type==='atom' and context.lib.atom.protocol==='npm:' and context.transform.libExp and context.transform.libMember %}
-{% macro defaultOf(path) %}
-  {% if readsPart %}
+   CommonJS one of bun read the whole of what require() gives (fnetai/cli#157). #}
+{% macro defaultOf(path, lib) -%}
+  {% if lib.defaultMode === 'reads-part' %}
         import * as LIBRARY_ALL from {{ path | jsDoubleString | safe }};
         const LIBRARY = ((all, member) => {
           const has = (part) => part !== null && part !== undefined && member in Object(part);
@@ -23,50 +19,30 @@
           if (has(first)) return first;
           if (first?.__esModule === true && has(first.default)) return first.default;
           return has(all) ? all : first;
-        })(LIBRARY_ALL, {{ context.transform.libMember | dump | safe }});
-  {% elif unwrapsDefault %}
+        })(LIBRARY_ALL, {{ lib.libMember | dump | safe }});
+  {% elif lib.defaultMode === 'unwrap-default' %}
         import { default as LIBRARY_GIVEN } from {{ path | jsDoubleString | safe }};
         const LIBRARY = LIBRARY_GIVEN !== null && typeof LIBRARY_GIVEN === 'object' && LIBRARY_GIVEN.__esModule === true && Object.hasOwn(LIBRARY_GIVEN, 'default') ? LIBRARY_GIVEN.default : LIBRARY_GIVEN;
   {% else %}
         import { default as LIBRARY } from {{ path | jsDoubleString | safe }};
   {% endif %}
-{% endmacro %}
-{% if context.lib.type==='atom'%}
-  {# Check if this is a use: protocol (native JS) #}
-  {% if context.lib.atom.protocol==='use:' %}
+{%- endmacro %}
+{% macro step_library_header(stepView) -%}
+{% if stepView.library.importKind === 'use' %}
     {# NO IMPORT for use: protocol - it's native JS #}
-    // LIBRARY: {{context.lib.atom.name | jsComment | safe}} (native)
-  {% elseif context.lib.atom.protocol==='bin:' %}
-    // BINARY: bin:{{context.lib.atom.name | jsComment | safe}}
+    // LIBRARY: {{ stepView.library.name | jsComment | safe }} (native)
+{% elseif stepView.library.importKind === 'bin' %}
+    // BINARY: bin:{{ stepView.library.name | jsComment | safe }}
     import { callBin } from "../call-bin.js";
-  {% else %}
-    // LIBRARY: {{context.lib.atom.name | jsComment | safe}}
-    {% if context.transform.from and context.transform.import %}
-      {# NEW: from + import pattern (e.g., from: npm:eventemitter3, import: EventEmitter) #}
-      {% if context.transform.import === 'default' %}
-        {{ defaultOf(context.lib.atom.relativePath) }}
-      {% else %}
-        import { {{ context.transform.import | safe }} as LIBRARY } from {{ context.lib.atom.relativePath | jsDoubleString | safe }};
-      {% endif %}
-    {% elseif context.transform.import %}
-      {# EXISTING: import pattern (e.g., import: npm:lodash, call: cloneDeep) #}
-      {% if context.transform.libExp %}
-        {{ defaultOf(context.lib.atom.relativePath) }}
-      {% elseif context.transform.new !== undefined %}
-        {# import: <package or file> with new: the class is what it gives by default; a call:
-           next to it is a method of the new object, not a name to import. (It was written as
-           an import of that method's name, or of no name at all, and could not run:
-           fnetai/cli#160.) #}
-        {{ defaultOf(context.lib.atom.relativePath) }}
-      {% else %}
-        import { {{ context.transform.call | safe  }} as LIBRARY } from {{ context.lib.atom.relativePath | jsDoubleString | safe }};
-      {% endif %}
-    {% else %}
-      {# EXISTING: default import #}
-      {{ defaultOf(context.lib.atom.relativePath) }}
-    {% endif %}
-  {% endif %}
-{% elseif context.lib.type==='subworkflow' %}
-  // LIBRARY: {{context.lib.indexKey | jsComment | safe}}
-  import { default as {{context.lib.codeKey}} } from "../{{context.lib.codeKey}}.js";
+{% elseif stepView.library.importKind === 'subworkflow' %}
+  // LIBRARY: {{ stepView.library.indexKey | jsComment | safe }}
+  import { default as {{ stepView.library.codeKey }} } from "../{{ stepView.library.codeKey }}.js";
+{% elseif stepView.library.importKind === 'named' %}
+    // LIBRARY: {{ stepView.library.name | jsComment | safe }}
+
+    import { {{ stepView.library.importName | safe }} as LIBRARY } from {{ stepView.library.relativePath | jsDoubleString | safe }};
+{% elseif stepView.library.importKind === 'default' %}
+    // LIBRARY: {{ stepView.library.name | jsComment | safe }}
+    {{ defaultOf(stepView.library.relativePath, stepView.library) }}
 {% endif %}
+{%- endmacro %}

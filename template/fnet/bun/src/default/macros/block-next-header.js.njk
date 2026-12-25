@@ -1,6 +1,6 @@
-{% if context.next %}
-  {% if not context.next.definition.dynamic %}
-    // NEXT : {{context.next.indexKey | jsComment | safe}}
-    import { default as {{context.next.codeKey}} } from "./{{context.next.codeKey}}.js";
+{% if stepView.nextBlock %}
+  {% if not stepView.nextBlock.dynamic %}
+    // NEXT : {{ stepView.nextBlock.indexKey | jsComment | safe }}
+    import { default as {{ stepView.nextBlock.codeKey }} } from "./{{ stepView.nextBlock.codeKey }}.js";
   {% endif %}
 {% endif %}

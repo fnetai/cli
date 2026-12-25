@@ -204,7 +204,8 @@ describe('Bun flow block-views (#536)', () => {
       context: { lib: undefined, transform: {} },
     });
     const useView = buildStepView(useNoLib, { flowView: baseFlowView });
-    expect(useView.library.importKind).toBe('use');
+    expect(useView.library.type).toBe('inline-use');
+    expect(useView.library.importKind).toBe('none');
     expect(useView.payload.targetIsUseProtocol).toBe(true);
 
     expect(() => buildLibraryView(makeNode('form', { context: { lib: undefined, transform: {} } }), baseFlowView)).toThrow(/no resolved library/);

@@ -1,14 +1,9 @@
-{% set assign=true %}
-{% set signal=true %}
-{% set resolve=true %}
-{% set result=true %}
+{% import "src/default/types/block.js.njk" as block %}
 
-{% import "src/default/types/block.js.njk" as block with context %}
-
-{% call block.header() %}
+{% call block.header(stepView, flowView) %}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
   
   // HTTP configuration
   let url = {{ context.transform.http.url | safe }};
@@ -138,5 +133,5 @@
   }
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

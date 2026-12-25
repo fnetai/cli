@@ -1,9 +1,9 @@
-{% import "src/default/types/block.js.njk" as block with context %}
+{% import "src/default/types/block.js.njk" as block %}
 
-{% call block.header() %}
+{% call block.header(stepView, flowView) %}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
 
   const raise = {{context.transform.raise | safe}};
 
@@ -27,5 +27,5 @@
 
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

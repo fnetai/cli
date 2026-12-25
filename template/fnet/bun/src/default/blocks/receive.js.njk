@@ -1,9 +1,10 @@
-{% import "src/default/types/block.js.njk" as block with context %}
+{% import "src/default/types/block.js.njk" as block %}
+{% from "src/default/macros/block-next.js.njk" import step_next %}
 
-{% call block.header() %}
+{% call block.header(stepView, flowView) %}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
   {# RECEIVE (fnetai/cli#212): the run waits here for a message, or a time, in a host that keeps
      runs that wait (an Atom: the-runs-that-wait.md). The leg returns what engine.wait gives
      back, and keeps the place and the variables of the flow; the next leg begins at the step
@@ -53,7 +54,7 @@
     flow.set({{ context.transform.receiveAs | dump | safe }}, answered);
     {% endif %}
     {% if context.next %}
-    {% include "src/default/macros/block-next.js.njk" %}
+    {{ step_next(stepView) }}
     {% else %}
     resolve();
     {% endif %}
@@ -66,5 +67,5 @@
   resolve({ type: 'return', value: wait(asked) });
 {% endcall %}
 
-{% call block.footer()%}
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

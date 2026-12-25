@@ -1,15 +1,16 @@
+{% from "src/default/macros/block-modules.js.njk" import step_modules %}
 {# variables #}
 const v=flow.get();
 
 {# module #}
-{% if hasModules %}
+{% if stepView.hasModules %}
 const m={};
 {% else %}
 const m = null;
 {% endif %}
 
 {# form #}
-{% if type === 'form' %}
+{% if stepView.kind === 'form' %}
 const form={};
 {% else %}
 const form=null;
@@ -22,7 +23,7 @@ const c={
   reject,
   args,
   get form(){return form||caller?.form},
-  {% if hasModules %}
+  {% if stepView.hasModules %}
   {# The modules of this step, and behind them those of the steps around it: a step inside
      a step with modules (a try in a for, a module with modules of its own) calls both, its own
      first. Before, its own hid the others (fnetai/cli#160). #}
@@ -35,12 +36,12 @@ const c={
     // Inner loops shadow outer loops, but parent scope is accessible via fallback
     return caller?.for || {};
   }
-};{% if definesAfterWait %}
+};{% if stepView.definesAfterWait %}
 
 {# A leg after a wait at a receive: step defines the functions this step exports again (its
    modules), and nothing else of it runs: not its sleep, its progress or its action. #}
 if (_this.context?.definesOnly === true) {
-  {% include "src/default/macros/block-modules.js.njk" %}
+  {{ step_modules(stepView, flowView) }}
   return resolve();
 }{% endif %}
 
@@ -51,18 +52,18 @@ if (engine?.signal?.aborted) throw Object.assign(new Error('The run was stopped.
 
 {% if flowView.printSteps %}
 {% if flowView.printStepsTimestamp -%}
-console.log(new Date().toISOString(),{{indexKey | dump | safe}});
+console.log(new Date().toISOString(),{{ stepView.indexKey | dump | safe }});
 {% else -%}
-console.log({{indexKey | dump | safe}});
+console.log({{ stepView.indexKey | dump | safe }});
 {% endif -%}
 {% endif %}
 
-engine?.step?.({{indexKey | dump | safe}});
+engine?.step?.({{ stepView.indexKey | dump | safe }});
 
-{% if context.transform.debugger %}
+{% if stepView.debugger %}
 debugger;
 {% endif %}
 
-{% if context.transform.sleep %}
-await sleep({{context.transform.sleep | safe}});
+{% if stepView.hasSleep %}
+await sleep({{ stepView.sleep | safe }});
 {% endif %}
