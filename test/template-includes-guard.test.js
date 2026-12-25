@@ -501,11 +501,7 @@ describe('Template include & git-tracking guard (#356)', () => {
   // ---------------------------------------------------------------------------
   test('template .features reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
     const FEATURE_READ_CEILINGS = {};
-    const SET_TAG_CEILINGS = {
-      'fnet/bun/blocks': 67,
-      'fnet/bun/macros': 2,
-      'fnet/bun/types': 6,
-    };
+    const SET_TAG_CEILINGS = {};
 
     const bucketOf = (rel) => {
       if (rel.startsWith('template/fnet/bun/src/default/blocks/')) return 'fnet/bun/blocks';

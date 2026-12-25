@@ -14,6 +14,25 @@ const PROXY_PASSTHROUGH = new Set([
   'inspect',
 ]);
 
+const STRICT_ARRAY = Symbol('fnet.strictArray');
+
+/**
+ * Marks a closed view array so `sealStrictViews` wraps each item in a strict Proxy
+ * (throwing on unknown property reads, e.g. `stepView.modules[0].typo`).
+ * Arrays without this marker stay unwrapped for legacy views with optional item keys.
+ */
+export function markStrictArray(arr) {
+  if (Array.isArray(arr)) {
+    Object.defineProperty(arr, STRICT_ARRAY, {
+      value: true,
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+  }
+  return arr;
+}
+
 function wrapStrictView(obj, viewPath, templateName) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
   const proto = Object.getPrototypeOf(obj);
@@ -28,7 +47,16 @@ function wrapStrictView(obj, viewPath, templateName) {
         throw new Error(`Unknown key "${String(prop)}" on ${viewPath} in template ${templateName}`);
       }
       const val = target[prop];
-      if (val && typeof val === 'object' && !Array.isArray(val)) {
+      if (val && typeof val === 'object') {
+        if (Array.isArray(val)) {
+          if (val[STRICT_ARRAY]) {
+            if (!cache.has(prop)) {
+              cache.set(prop, val.map((item, i) => wrapStrictView(item, `${viewPath}.${String(prop)}[${i}]`, templateName)));
+            }
+            return cache.get(prop);
+          }
+          return val;
+        }
         if (!cache.has(prop)) {
           cache.set(prop, wrapStrictView(val, `${viewPath}.${String(prop)}`, templateName));
         }

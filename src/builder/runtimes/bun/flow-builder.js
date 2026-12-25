@@ -664,7 +664,7 @@ class Builder {
     const stepView = buildStepView(node, { flowView });
     node.context.render = await renderTemplate(
       template,
-      { ...node, flowView, stepView },
+      { flowView, stepView },
       `of step ${node.indexKey} (${node.type})`
     );
     this.createStepFile({ node });

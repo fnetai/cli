@@ -17,6 +17,8 @@
  *   in `lower-ir.js`.
  */
 
+import { markStrictArray } from '../../common/render-template.js';
+
 const hasOwn = (obj, key) => obj !== null && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key);
 
 function need(obj, key, node, label = key) {
@@ -495,7 +497,7 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
     case 'parallel':
       return {
         strategy: need(t, 'strategy', node),
-        children: childs.map(buildChildRef),
+        children: markStrictArray(childs.map(buildChildRef)),
       };
 
     case 'retry': {
@@ -582,8 +584,8 @@ export function buildStepView(node, { flowView } = {}) {
   const ctx = node.context || {};
   const t = ctx.transform || {};
   const childs = Array.isArray(node.childs) ? node.childs : [];
-  const modules = childs.filter((c) => c.module === true).map(buildModuleRef);
-  const ownChildren = childs.filter((c) => c.module !== true).map(buildChildRef);
+  const modules = markStrictArray(childs.filter((c) => c.module === true).map(buildModuleRef));
+  const ownChildren = markStrictArray(childs.filter((c) => c.module !== true).map(buildChildRef));
   const { wait, handsOn } = buildWaitView(t, node, caps);
 
   const hasSleep = hasOwn(t, 'sleep') && Boolean(t.sleep);
@@ -594,12 +596,16 @@ export function buildStepView(node, { flowView } = {}) {
   const hasOutput = hasOwn(t, 'output') && Boolean(t.output);
   const hasSignal = hasOwn(t, 'signal') && Boolean(t.signal);
 
-  const assignEntries = Array.isArray(t.assign)
-    ? t.assign.map((a) => ({ key: a.key, value: a.value }))
-    : [];
-  const resultEntries = Array.isArray(t.result)
-    ? t.result.map((a) => ({ key: a.key, value: a.value }))
-    : [];
+  const assignEntries = markStrictArray(
+    Array.isArray(t.assign)
+      ? t.assign.map((a) => ({ key: a.key, value: a.value }))
+      : []
+  );
+  const resultEntries = markStrictArray(
+    Array.isArray(t.result)
+      ? t.result.map((a) => ({ key: a.key, value: a.value }))
+      : []
+  );
 
   const nextBlock = ctx.next
     ? {

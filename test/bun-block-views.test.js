@@ -241,4 +241,26 @@ describe('Bun flow block-views (#536)', () => {
     );
     expect(raiseWait.wait.waits).toBe(true);
   });
+
+  test('sealStrictViews seals list items on closed stepView arrays', () => {
+    const callNode = makeNode('call', {
+      node: { childs: [{ ...makeChild('mod0'), module: true }, makeChild('own0')] },
+      context: {
+        lib: { type: 'atom', atom: { protocol: 'src:', name: 'src:x', relativePath: './x.js' } },
+        transform: { assign: [{ key: '"a"', value: '1' }], result: [{ key: '"r"', value: 'result' }] },
+      },
+    });
+    const sealedCall = sealStrictViews({ stepView: buildStepView(callNode, { flowView: baseFlowView }) }, 'call.js.njk');
+    expect(() => sealedCall.stepView.modules[0].typo).toThrow(/Unknown key "typo" on stepView\.modules\[0\]/);
+    expect(() => sealedCall.stepView.ownChildren[0].typo).toThrow(/Unknown key "typo" on stepView\.ownChildren\[0\]/);
+    expect(() => sealedCall.stepView.after.assign[0].typo).toThrow(/Unknown key "typo" on stepView\.after\.assign\[0\]/);
+    expect(() => sealedCall.stepView.after.result[0].typo).toThrow(/Unknown key "typo" on stepView\.after\.result\[0\]/);
+
+    const parNode = makeNode('parallel', {
+      node: { childs: [makeChild('b0')] },
+      context: { transform: { strategy: 'all' } },
+    });
+    const sealedPar = sealStrictViews({ stepView: buildStepView(parNode, { flowView: baseFlowView }) }, 'parallel.js.njk');
+    expect(() => sealedPar.stepView.payload.children[0].typo).toThrow(/Unknown key "typo" on stepView\.payload\.children\[0\]/);
+  });
 });

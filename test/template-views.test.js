@@ -729,12 +729,15 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       inputArgsView: ['cliFargs'],
     };
 
-    // Sole allowlist: cliView.serves is passed whole to portFind/portOr/hostOr in serves.njk.
+    // Allowlist:
+    // - cliView.serves is passed whole to portFind/portOr/hostOr in serves.njk.
+    // - flowView.cjsCompat is read in JS by src/builder/runtimes/bun/block-views.js (buildLibraryView).
     const UNREAD_ALLOWLIST = new Set([
       'cliView.serves.portEnv',
       'cliView.serves.hostEnv',
       'cliView.serves.port',
       'cliView.serves.host',
+      'flowView.cjsCompat',
     ]);
 
     const expectedTopKeys = {};
@@ -820,7 +823,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       'common/static': new Set([]),
       'deploy/to-docker': new Set(['config', 'dockerView', 'params']),
       'deploy/to-rust': new Set(['params']),
-      'fnet/bun/blocks': new Set(['answers', 'assign', 'block', 'caller', 'childs', 'context', 'definesAfterWait', 'endIsPassed', 'endsWithChildren', 'flowView', 'hasEndModifiers', 'hasModules', 'indexKey', 'name', 'parent', 'resolve', 'result', 'signal', 'target', 'type', 'typeId', 'waitForNext', 'workflow']),
+      'fnet/bun/blocks': new Set(['caller', 'flowView', 'stepView']),
       'fnet/bun/engine': new Set(['flow', 'flowView', 'library', 'ui']),
       'fnet/bun/workflow': new Set(['context', 'fingerprint', 'flowView', 'indexKey', 'name', 'receiveDefines', 'receives', 'typeId']),
       'fnet/project': new Set(['name', 'npm', 'runtime']),
@@ -904,12 +907,13 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
             return;
           }
           case 'Import':
-            if (node.target) scope.add(node.target);
+            if (node.target) scope.add(typeof node.target === 'string' ? node.target : node.target.value);
             return;
           case 'FromImport':
             for (const n of node.names?.children || []) {
               if (typeof n === 'string') scope.add(n);
-              else if (n && typeof n === 'object') for (const alias of Object.values(n)) scope.add(alias);
+              else if (n?.typename === 'Symbol' && n.value) scope.add(n.value);
+              else if (n && typeof n === 'object') for (const alias of Object.values(n)) scope.add(typeof alias === 'string' ? alias : alias?.value);
             }
             return;
           case 'Include':
@@ -1047,5 +1051,169 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  test('Bun flow block/macro/type templates pass explicit macro args with zero with-context imports (#536)', () => {
+    const BUILTINS = new Set(['true', 'false', 'null', 'undefined', 'none', 'loop', 'super', 'range', 'cycler', 'joiner', 'caller']);
+    const BASE = path.join(CLI_ROOT, 'template', 'fnet', 'bun', 'src', 'default');
+    const DIRS = ['blocks', 'macros', 'types'];
+    const walkNjk = (dir) => {
+      const out = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walkNjk(full));
+        else if (entry.name.endsWith('.njk')) out.push(full);
+      }
+      return out.sort();
+    };
+
+    const files = DIRS.flatMap((d) => walkNjk(path.join(BASE, d)));
+    const macroArities = {
+      'block.header': 2,
+      'block.definition': 2,
+      'block.footer': 2,
+      step_next: 1,
+      step_assign: 1,
+      step_modules: 2,
+      step_library_header: 1,
+      defaultOf: 2,
+      hold_for_signal: 1,
+    };
+
+    const withContextViolations = [];
+    const macroFreeViolations = [];
+    const arityViolations = [];
+    const seenMacros = new Set();
+
+    const visit = (node, { rel, inMacro, macroName, scope, importedMacros }) => {
+      if (!node || typeof node !== 'object') return;
+      switch (node.typename) {
+        case 'Import':
+        case 'FromImport': {
+          if (node.withContext) {
+            withContextViolations.push(`${rel}:${node.lineno} uses with context`);
+          }
+          if (node.typename === 'Import' && node.target?.value) {
+            importedMacros.add(node.target.value);
+          } else if (node.typename === 'FromImport') {
+            for (const n of node.names?.children || []) {
+              if (typeof n === 'string') importedMacros.add(n);
+              else if (n?.typename === 'Symbol' && n.value) importedMacros.add(n.value);
+              else if (n && typeof n === 'object') {
+                for (const alias of Object.values(n)) {
+                  importedMacros.add(typeof alias === 'string' ? alias : alias?.value);
+                }
+              }
+            }
+          }
+          return;
+        }
+        case 'Macro': {
+          const name = node.name?.value;
+          if (name) {
+            seenMacros.add(name);
+            importedMacros.add(name);
+          }
+          const mScope = new Set([...importedMacros, ...BUILTINS]);
+          for (const arg of node.args?.children || []) {
+            if (arg.typename === 'Symbol' && arg.value) mScope.add(arg.value);
+          }
+          visit(node.body, { rel, inMacro: true, macroName: name, scope: mScope, importedMacros });
+          return;
+        }
+        case 'For': {
+          visit(node.arr, { rel, inMacro, macroName, scope, importedMacros });
+          const fScope = new Set(scope);
+          const addTargets = (n) => {
+            if (!n) return;
+            if (n.typename === 'Symbol') fScope.add(n.value);
+            else if (n.children) n.children.forEach(addTargets);
+          };
+          addTargets(node.name);
+          visit(node.body, { rel, inMacro, macroName, scope: fScope, importedMacros });
+          if (node.else_) visit(node.else_, { rel, inMacro, macroName, scope, importedMacros });
+          return;
+        }
+        case 'Symbol':
+          if (inMacro && !scope.has(node.value)) {
+            macroFreeViolations.push(`${rel} macro ${macroName}: free symbol '${node.value}'`);
+          }
+          return;
+        case 'LookupVal':
+          visit(node.target, { rel, inMacro, macroName, scope, importedMacros });
+          if (node.val && node.val.typename !== 'Literal') {
+            visit(node.val, { rel, inMacro, macroName, scope, importedMacros });
+          }
+          return;
+        case 'Filter':
+          visit(node.args, { rel, inMacro, macroName, scope, importedMacros });
+          return;
+        case 'FunCall': {
+          let callName = null;
+          if (node.name?.typename === 'Symbol') {
+            callName = node.name.value;
+          } else if (
+            node.name?.typename === 'LookupVal' &&
+            node.name.target?.typename === 'Symbol' &&
+            node.name.val?.typename === 'Literal'
+          ) {
+            callName = `${node.name.target.value}.${node.name.val.value}`;
+          }
+          if (callName && Object.hasOwn(macroArities, callName)) {
+            const positional = (node.args?.children || []).filter((a) => a.typename !== 'KeywordArgs');
+            const expected = macroArities[callName];
+            if (positional.length !== expected) {
+              arityViolations.push(`${rel}:${node.lineno} ${callName} called with ${positional.length} args (expected ${expected})`);
+            }
+          }
+          // Skip validating callName itself as a free symbol when it's a known local/imported macro
+          if (!(callName && importedMacros.has(callName))) {
+            visit(node.name, { rel, inMacro, macroName, scope, importedMacros });
+          }
+          visit(node.args, { rel, inMacro, macroName, scope, importedMacros });
+          return;
+        }
+        case 'KeywordArgs':
+        case 'Dict':
+          for (const pair of node.children || []) {
+            visit(pair.value, { rel, inMacro, macroName, scope, importedMacros });
+          }
+          return;
+        case 'Include':
+        case 'Extends':
+          return;
+        default: {
+          if (Array.isArray(node.children)) {
+            const localMacros = new Set(importedMacros);
+            for (const ch of node.children) {
+              if (ch?.typename === 'Macro' && ch.name?.value) localMacros.add(ch.name.value);
+            }
+            for (const ch of node.children) {
+              visit(ch, { rel, inMacro, macroName, scope: new Set([...scope, ...localMacros]), importedMacros: localMacros });
+            }
+            return;
+          }
+          for (const [k, v] of Object.entries(node)) {
+            if (k === 'typename' || k === 'lineno' || k === 'colno') continue;
+            if (Array.isArray(v)) {
+              for (const item of v) visit(item, { rel, inMacro, macroName, scope, importedMacros });
+            } else if (v && typeof v === 'object' && v.typename) {
+              visit(v, { rel, inMacro, macroName, scope, importedMacros });
+            }
+          }
+        }
+      }
+    };
+
+    for (const file of files) {
+      const rel = path.relative(CLI_ROOT, file).split(path.sep).join('/');
+      const ast = nunjucks.parser.parse(fs.readFileSync(file, 'utf8'));
+      visit(ast, { rel, inMacro: false, macroName: null, scope: new Set(BUILTINS), importedMacros: new Set() });
+    }
+
+    expect(withContextViolations).toEqual([]);
+    expect(macroFreeViolations).toEqual([]);
+    expect(arityViolations).toEqual([]);
+    expect(seenMacros.size).toBe(9);
   });
 });
