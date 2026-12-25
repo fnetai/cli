@@ -196,7 +196,8 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(supports('host-bundle', 'rust', 'node')).toBe('no');
     expect(supports('cli-mode-a2a', 'bun', 'node')).toBe('no');
     expect(supports('cli-mode-a2a', 'bun', 'flow')).toBe('yes');
-    expect(supports('cli-mode-a2a', 'rust', 'flow')).toBe('no');
+    expect(supports('cli-mode-a2a', 'rust', 'node')).toBe('no');
+    expect(supports('cli-mode-a2a', 'rust', 'flow')).toBe('yes');
     expect(() => supports('does-not-exist', 'bun')).toThrow(/Unknown capability id/);
 
     expect(isDisablingOnlyFeatureValue(false)).toBe(true);
@@ -223,10 +224,17 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(() =>
       evaluateFeatureCapabilities({
         runtime: 'rust',
-        kind: 'flow',
+        kind: 'node',
         features: { cli: { a2a: true } },
       })
     ).toThrow("Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.a2a: false");
+    expect(() =>
+      evaluateFeatureCapabilities({
+        runtime: 'rust',
+        kind: 'flow',
+        features: { cli: { a2a: true } },
+      })
+    ).not.toThrow();
 
     // Exact Bun activation parity: cli.a2a only activates on true or { enabled: true }, NOT { port: 8792 }
     expect(() =>
@@ -263,7 +271,15 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
         key: '/main',
         node: { kind: 'workflow', name: 'main', triggers: { skill: {} } },
       })
-    ).toThrow("Flow 'main' uses 'skill:'");
+    ).not.toThrow();
+    expect(() =>
+      evaluateIrNodeCapabilities({
+        runtime: 'rust',
+        kind: 'flow',
+        key: '/main',
+        node: { kind: 'workflow', name: 'main', triggers: { agentDesk: {} } },
+      })
+    ).not.toThrow();
     expect(() =>
       evaluateIrNodeCapabilities({
         runtime: 'rust',
