@@ -268,6 +268,53 @@ export const SUPPORTED_PROMPT_TYPES = new Set([
   'confirm', 'toggle', 'select', 'multiselect', 'list',
 ]);
 
+export function findMcpPromptFlowUsingPromptStep(ir, mcpPrompts) {
+  if (!ir || !Array.isArray(mcpPrompts) || mcpPrompts.length === 0) return null;
+  const nodes = ir.nodes || {};
+  const flowByName = new Map();
+  for (const fk of ir.flows || []) {
+    const flowNode = nodes[fk];
+    if (flowNode?.name) flowByName.set(flowNode.name, fk);
+  }
+  for (const prompt of mcpPrompts) {
+    if (!prompt?.flow) continue;
+    const startKey = flowByName.get(prompt.flow);
+    if (!startKey) continue;
+    const queue = [startKey];
+    const visitedFlows = new Set();
+    while (queue.length > 0) {
+      const fk = queue.shift();
+      if (!fk || visitedFlows.has(fk)) continue;
+      visitedFlows.add(fk);
+      const flowNode = nodes[fk];
+      if (!flowNode) continue;
+      const stack = [...(flowNode.children || [])];
+      const visitedNodes = new Set();
+      while (stack.length > 0) {
+        const nk = stack.pop();
+        if (!nk || visitedNodes.has(nk)) continue;
+        visitedNodes.add(nk);
+        const node = nodes[nk];
+        if (!node) continue;
+        if (node.kind === 'call') {
+          const p = node.payload || {};
+          if (isPromptStepCall(p)) {
+            return { promptName: prompt.name, flowName: prompt.flow, stepKey: node.indexKey || nk };
+          }
+          if (p.callKind === 'subworkflow') {
+            const targetKey = flowByName.get(p.target || p.call);
+            if (targetKey) queue.push(targetKey);
+          }
+        }
+        if (Array.isArray(node.children)) {
+          for (const ck of node.children) stack.push(ck);
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function isPromptStepCall(p) {
   if (!p || typeof p !== 'object') return false;
   if (p.shorthand === 'prompt') return true;

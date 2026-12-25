@@ -14,6 +14,9 @@
 
 {{ header_is_json_content_type_fn("header_is_json_content_type") }}
 {%- include "./body.rs.njk" %}
+{%- if rust.mcpNeedsElicitation %}
+{%- include "./sse-cancel.rs.njk" %}
+{%- endif %}
 {%- include "./state.rs.njk" %}
 {%- if rust.mcpWsEndpointEnabled %}
 {%- include "./ws.rs.njk" %}

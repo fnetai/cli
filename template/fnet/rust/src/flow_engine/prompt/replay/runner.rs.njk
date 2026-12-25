@@ -5,6 +5,7 @@ async fn a2a_run_prompt_replay<'a>(
     questions: Vec<PromptQuestionInput<'a>>,
     is_array: bool,
 ) -> Result<Value, FlowStepError> {
+    let (mode, redact_fn) = asker.mode_and_redact();
     let mut answers = Map::new();
     let dynamic = questions.iter().any(|q| q.skip.is_some());
     let mut normalized: Vec<(String, Map<String, Value>, PromptQuestionInput<'a>)> = Vec::new();
@@ -68,7 +69,7 @@ async fn a2a_run_prompt_replay<'a>(
                 .and_then(Value::as_str)
                 .unwrap_or(&name)
                 .to_string();
-            let def = a2a_fields_of(&name, &spec_obj)?;
+            let def = a2a_fields_of(&name, &spec_obj, mode)?;
             msg_parts.push(text);
             asking.push((def, q));
         }
@@ -108,18 +109,39 @@ async fn a2a_run_prompt_replay<'a>(
             unreachable!();
         };
 
+        // For MCP, comparing redacted with redacted keeps secrets out of requestState; a change
+        // of only a secret's value is intentionally not detected.
+        let cmp_msg = redact_fn
+            .map(|f| f(&message))
+            .unwrap_or_else(|| message.clone());
         if let Some(ref prev_msg) = reply.message {
-            if prev_msg != &message {
+            if prev_msg != &cmp_msg {
+                let tail = match mode {
+                    ReplayAskerMode::A2a => "A skill runs its flow again with each answer, so its questions have to be the same each time.",
+                    ReplayAskerMode::Mcp => "A tool runs its flow again with each answer, so its questions have to be the same each time.",
+                };
                 return Err(a2a_question_error(
-                    format!("The flow asked \"{message}\" where it asked \"{prev_msg}\" when it ran before. A skill runs its flow again with each answer, so its questions have to be the same each time."),
+                    format!("The flow asked \"{cmp_msg}\" where it asked \"{prev_msg}\" when it ran before. {tail}"),
                     "PROMPT_CHANGED",
                 ));
             }
+        }
+        if reply.cancelled {
+            return Err(a2a_question_error(
+                "The question was cancelled.",
+                "PROMPT_CANCELLED",
+            ));
         }
 
         let filled = match a2a_content_of_reply(&reply, &requested_schema) {
             Ok(c) => c,
             Err(problem) => {
+                if mode == ReplayAskerMode::Mcp {
+                    return Err(a2a_question_error(
+                        format!("The answer to \"{cmp_msg}\" does not fit the question: {problem}"),
+                        "PROMPT_INVALID",
+                    ));
+                }
                 let shown = format!("That answer does not fit the question: {problem}.\n{message}");
                 asker.leave(message, shown, requested_schema, Some(index));
                 std::future::pending::<()>().await;
@@ -127,6 +149,12 @@ async fn a2a_run_prompt_replay<'a>(
             }
         };
         if let Some(wrong) = a2a_fit_of_answer(&requested_schema, &filled) {
+            if mode == ReplayAskerMode::Mcp {
+                return Err(a2a_question_error(
+                    format!("The answer to \"{cmp_msg}\" does not fit the question: {wrong}"),
+                    "PROMPT_INVALID",
+                ));
+            }
             let shown = format!("That answer does not fit the question: {wrong}.\n{message}");
             asker.leave(message, shown, requested_schema, Some(index));
             std::future::pending::<()>().await;
@@ -155,7 +183,7 @@ async fn a2a_run_prompt_replay<'a>(
         {
             let mut st = asker.state.lock().unwrap_or_else(|e| e.into_inner());
             let stored = A2aStoredAnswer {
-                question: reply.message.unwrap_or_else(|| message.clone()),
+                question: reply.message.unwrap_or_else(|| cmp_msg),
                 answer: Value::Object(filled),
             };
             if index < st.accepted.len() {

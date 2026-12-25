@@ -1,0 +1,373 @@
+{# MCP elicitation tool runner for both 2025-era direct elicitation/create and 2026-07-28 MRTR input_required; included by cli/modes/mcp/index.rs.njk when rust.mcpNeedsElicitation #}
+
+enum McpReplayRunOutcome {
+    Finished(Result<Value, (String, Option<Map<String, Value>>)>),
+    Asked({{ rust.libIdent }}::core::flow_engine::A2aAskQuestion),
+    Cancelled,
+}
+
+fn mcp_join_err_to_call_error(join_err: tokio::task::JoinError) -> (String, Option<Map<String, Value>>) {
+    let msg = if join_err.is_panic() {
+        let payload = join_err.into_panic();
+        if let Some(s) = payload.downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = payload.downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "task panicked".to_string()
+        }
+    } else {
+        join_err.to_string()
+    };
+    (mcp_redact_str(&msg), None)
+}
+
+async fn mcp_run_flow_replay_once<C>(
+    flow_name: &'static str,
+    input: Value,
+    known: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply>,
+    cancel_fut: C,
+) -> McpReplayRunOutcome
+where
+    C: std::future::Future<Output = ()>,
+{
+    let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
+    let cancel_for_task = cancel.clone();
+    let redact_fn: Option<fn(&str) -> String> = {% if rust.needsRedaction %}Some({{ rust.libIdent }}::redact){% else %}None{% endif %};
+    let (asker, question_rx) =
+        {{ rust.libIdent }}::core::flow_engine::A2aReplayAsker::new_mcp(known, redact_fn);
+    let asker_for_run = std::sync::Arc::clone(&asker);
+    let mut handle = tokio::spawn(async move {
+        {{ rust.libIdent }}::core::flow_engine::A2A_ASKER
+            .scope(
+                asker_for_run,
+                {{ rust.libIdent }}::call_flow_checked_with_cancel(flow_name, input, cancel_for_task),
+            )
+            .await
+            .map_err(|err| extract_mcp_call_error(&err))
+    });
+
+    tokio::select! {
+        biased;
+        _ = cancel_fut => {
+            cancel.cancel();
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut handle).await;
+            handle.abort();
+            McpReplayRunOutcome::Cancelled
+        }
+        q_res = question_rx => {
+            cancel.cancel();
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut handle).await;
+            handle.abort();
+            match q_res {
+                Ok(q) => McpReplayRunOutcome::Asked(q),
+                Err(_) => McpReplayRunOutcome::Cancelled,
+            }
+        }
+        join_res = &mut handle => match join_res {
+            Ok(r) => McpReplayRunOutcome::Finished(r),
+            Err(join_err) => McpReplayRunOutcome::Finished(Err(mcp_join_err_to_call_error(join_err))),
+        },
+    }
+}
+
+async fn finish_mcp_tool_result(
+    server: &FlownetMcpServer,
+    entry: &McpFlowToolEntry,
+{%- if rust.mcpHasToolChanges %}
+    changes_args: &Value,
+{%- endif %}
+    core_result: Result<Value, (String, Option<Map<String, Value>>)>,
+) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+{%- if not rust.mcpHasToolChanges %}
+    let _ = server;
+{%- endif %}
+    match core_result {
+        Ok(val) => {
+{%- if rust.mcpHasToolChanges %}
+            if !entry.changes.is_empty() {
+                announce_mcp_tool_changes(&server.subscriptions, entry.changes, changes_args).await;
+            }
+{%- endif %}
+            let serialized = js_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
+            if let Some(ref output_validator) = entry.output_validator {
+                if !val.is_object() {
+                    let res = rmcp::model::CallToolResult::error(vec![
+                        rmcp::model::ContentBlock::text(format!(
+                            "Error: the flow of {} returned {serialized}, and its output is an object",
+                            entry.name
+                        )),
+                    ]);
+                    return Ok(rmcp::model::CallToolResponse::from(res));
+                }
+                let mut val = val;
+                js_json::normalize_value(&mut val);
+                let out_errors: Vec<String> = output_validator
+                    .iter_errors(&val)
+                    .map(|e| format_mcp_validation_error(&e))
+                    .collect();
+                if !out_errors.is_empty() {
+                    let res = rmcp::model::CallToolResult::error(vec![
+                        rmcp::model::ContentBlock::text(format!(
+                            "Output validation error: Invalid structured content for tool {}: {}",
+                            entry.name,
+                            out_errors.join(", ")
+                        )),
+                    ]);
+                    return Ok(rmcp::model::CallToolResponse::from(res));
+                }
+                let mut res = rmcp::model::CallToolResult::success(vec![
+                    rmcp::model::ContentBlock::text(serialized),
+                ]);
+                res.structured_content = Some(val);
+                res.is_error = None;
+                Ok(rmcp::model::CallToolResponse::from(res))
+            } else {
+                let mut res = rmcp::model::CallToolResult::success(vec![
+                    rmcp::model::ContentBlock::text(serialized),
+                ]);
+                res.is_error = None;
+                Ok(rmcp::model::CallToolResponse::from(res))
+            }
+        }
+        Err((msg, facts)) => {
+            let mut res = rmcp::model::CallToolResult::error(vec![
+                rmcp::model::ContentBlock::text(format!("Error: {msg}")),
+            ]);
+            if let Some(facts_map) = facts {
+                let mut meta = Map::new();
+                meta.insert(String::from("ai.flownet/error"), Value::Object(facts_map));
+                res.meta = Some(rmcp::model::MetaObject(meta));
+            }
+            Ok(rmcp::model::CallToolResponse::from(res))
+        }
+    }
+}
+
+async fn run_mcp_eliciting_tool(
+    server: &FlownetMcpServer,
+    entry: &McpFlowToolEntry,
+    input: Value,
+    request_state: Option<String>,
+    input_responses: Option<rmcp::model::InputResponses>,
+    context: rmcp::service::RequestContext<rmcp::RoleServer>,
+) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+    let is_2026 = mcp_is_2026_request(&context);
+{%- if rust.mcpHasToolChanges %}
+    let changes_args = input.clone();
+{%- endif %}
+
+    if is_2026 {
+        let mut known: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> = Vec::new();
+        if let Some(ref token) = request_state {
+            let state = server.state_codec.open(entry.name, &input, token)?;
+            for ans in state.answers {
+                known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                    message: Some(ans.message),
+                    content: ans.content,
+                    text: None,
+                    cancelled: false,
+                });
+            }
+            if let Some(ref responses) = input_responses {
+                let expected_key = format!("q{}", known.len());
+                if let Some(raw_resp) = responses.get(&expected_key) {
+                    let (cancelled, content) = mcp_parse_elicit_response(raw_resp);
+                    known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                        message: Some(state.asking),
+                        content,
+                        text: None,
+                        cancelled,
+                    });
+                }
+            }
+        }
+
+        return match mcp_run_flow_replay_once(entry.flow_name, input.clone(), known, context.ct.cancelled()).await {
+            McpReplayRunOutcome::Cancelled => Err(rmcp::ErrorData::new(
+                rmcp::model::ErrorCode(-32800),
+                "Request cancelled",
+                None,
+            )),
+            McpReplayRunOutcome::Finished(core_result) => {
+                finish_mcp_tool_result(
+                    server,
+                    entry,
+{%- if rust.mcpHasToolChanges %}
+                    &changes_args,
+{%- endif %}
+                    core_result,
+                )
+                .await
+            }
+            McpReplayRunOutcome::Asked(q) => {
+                let q_key = format!("q{}", q.accepted_answers.len());
+                if !mcp_client_supports_elicitation(&context, true) {
+                    return mcp_missing_cap_response(&q_key, true);
+                }
+                let shown_redacted = mcp_redact_str(&q.shown);
+                let msg_redacted = mcp_redact_str(&q.message);
+                let schema_redacted = mcp_redact_value(q.requested_schema);
+                let requested_schema = mcp_json_to_elicitation_schema(&schema_redacted)
+                    .map_err(|e| rmcp::ErrorData::internal_error(e, None))?;
+                let stored_answers: Vec<McpStoredAnswer> = q
+                    .accepted_answers
+                    .into_iter()
+                    .map(|a| McpStoredAnswer {
+                        message: mcp_redact_str(&a.question),
+                        content: a.answer.as_object().cloned().unwrap_or_default(),
+                    })
+                    .collect();
+                let payload = McpRequestStatePayload {
+                    answers: stored_answers,
+                    asking: msg_redacted,
+                };
+                let sealed = server.state_codec.seal(entry.name, &input, &payload)?;
+                let elicit_req = rmcp::model::ElicitRequest::new(
+                    rmcp::model::ElicitRequestParams::FormElicitationParams {
+                        meta: None,
+                        message: shown_redacted,
+                        requested_schema,
+                    },
+                );
+                let mut input_requests = rmcp::model::InputRequests::new();
+                input_requests.insert(q_key, rmcp::model::InputRequest::Elicitation(elicit_req));
+                Ok(rmcp::model::CallToolResponse::InputRequired(
+                    rmcp::model::InputRequiredResult::new(Some(input_requests), Some(sealed)),
+                ))
+            }
+        };
+    }
+
+    // 2025-era direct elicitation/create loop (rmcp rejects InputRequiredResult on < 2026-07-28).
+    let mut known: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> = Vec::new();
+    loop {
+        match mcp_run_flow_replay_once(entry.flow_name, input.clone(), known.clone(), context.ct.cancelled()).await {
+            McpReplayRunOutcome::Cancelled => {
+                return Err(rmcp::ErrorData::new(
+                    rmcp::model::ErrorCode(-32800),
+                    "Request cancelled",
+                    None,
+                ));
+            }
+            McpReplayRunOutcome::Finished(core_result) => {
+                return finish_mcp_tool_result(
+                    server,
+                    entry,
+{%- if rust.mcpHasToolChanges %}
+                    &changes_args,
+{%- endif %}
+                    core_result,
+                )
+                .await;
+            }
+            McpReplayRunOutcome::Asked(q) => {
+                let q_index = q.accepted_answers.len();
+                let q_key = format!("q{q_index}");
+                if !mcp_client_supports_elicitation(&context, false) {
+                    return mcp_missing_cap_response(&q_key, false);
+                }
+                let shown_redacted = mcp_redact_str(&q.shown);
+                let msg_redacted = mcp_redact_str(&q.message);
+                let schema_redacted = mcp_redact_value(q.requested_schema);
+                let requested_schema = mcp_json_to_elicitation_schema(&schema_redacted)
+                    .map_err(|e| rmcp::ErrorData::internal_error(e, None))?;
+                let elicit_req = rmcp::model::ServerRequest::ElicitRequest(
+                    rmcp::model::ElicitRequest::new(
+                        rmcp::model::ElicitRequestParams::FormElicitationParams {
+                            meta: None,
+                            message: shown_redacted,
+                            requested_schema,
+                        },
+                    ),
+                );
+
+                let req_handle = tokio::select! {
+                    biased;
+                    _ = context.ct.cancelled() => {
+                        return Err(rmcp::ErrorData::new(
+                            rmcp::model::ErrorCode(-32800),
+                            "Request cancelled",
+                            None,
+                        ));
+                    }
+                    res = context.peer.send_cancellable_request(
+                        elicit_req,
+                        rmcp::service::PeerRequestOptions::no_options(),
+                    ) => match res {
+                        Ok(h) => h,
+                        Err(err) => {
+                            if context.ct.is_cancelled() {
+                                return Err(rmcp::ErrorData::new(
+                                    rmcp::model::ErrorCode(-32800),
+                                    "Request cancelled",
+                                    None,
+                                ));
+                            }
+                            return Err(rmcp::ErrorData::internal_error(err.to_string(), None));
+                        }
+                    },
+                };
+
+                let elicit_id = req_handle.id.clone();
+                let elicit_resp = tokio::select! {
+                    biased;
+                    _ = context.ct.cancelled() => {
+                        let reason = server
+                            .cancel_reasons
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&context.id)
+                            .flatten();
+                        let _ = context
+                            .peer
+                            .notify_cancelled(rmcp::model::CancelledNotificationParam::new(
+                                Some(elicit_id),
+                                reason,
+                            ))
+                            .await;
+                        return Err(rmcp::ErrorData::new(
+                            rmcp::model::ErrorCode(-32800),
+                            "Request cancelled",
+                            None,
+                        ));
+                    }
+                    r = req_handle.await_response() => r,
+                };
+
+                match elicit_resp {
+                    Ok(rmcp::model::ClientResult::ElicitResult(elicit_res)) => {
+                        known.truncate(q_index);
+                        let cancelled = elicit_res.action != rmcp::model::ElicitationAction::Accept;
+                        let content = elicit_res
+                            .content
+                            .and_then(|v| v.as_object().cloned())
+                            .unwrap_or_default();
+                        known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                            message: Some(msg_redacted),
+                            content,
+                            text: None,
+                            cancelled,
+                        });
+                    }
+                    Ok(_) => {
+                        return Err(rmcp::ErrorData::internal_error(
+                            "Unexpected response to elicitation/create",
+                            None,
+                        ));
+                    }
+                    Err(err) => {
+                        if context.ct.is_cancelled() {
+                            return Err(rmcp::ErrorData::new(
+                                rmcp::model::ErrorCode(-32800),
+                                "Request cancelled",
+                                None,
+                            ));
+                        }
+                        return Err(rmcp::ErrorData::internal_error(err.to_string(), None));
+                    }
+                }
+            }
+        }
+    }
+}

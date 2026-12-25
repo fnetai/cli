@@ -46,6 +46,11 @@ const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ rust.mcpToolAnnotationsJson | dump | 
 {%- if rust.mcpHasCompletions %}
 {%- include "./completions/index.rs.njk" %}
 {%- endif %}
+{%- if rust.mcpNeedsElicitation %}
+{%- include "./elicitation/state.rs.njk" %}
+{%- include "./elicitation/schema.rs.njk" %}
+{%- include "./elicitation/runner.rs.njk" %}
+{%- endif %}
 {%- if rust.mcpFlowTools %}
 {%- include "./tools.rs.njk" %}
 {%- else %}

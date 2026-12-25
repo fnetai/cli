@@ -1,0 +1,15 @@
+{# Tag-free static JSON-RPC notifications/cancelled builder for 2025 HTTP batch guard; included by transport-http/index.rs.njk when rust.mcpNeedsElicitation #}
+
+fn mcp_build_cancel_message(request_id: Value, reason: Option<&str>) -> rmcp::model::ClientJsonRpcMessage {
+    let mut params = Map::new();
+    params.insert(String::from("requestId"), request_id);
+    if let Some(r) = reason {
+        params.insert(String::from("reason"), Value::String(r.to_string()));
+    }
+    let notif = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled",
+        "params": params,
+    });
+    serde_json::from_value(notif).expect("valid notifications/cancelled JSON-RPC message")
+}

@@ -97,8 +97,6 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     (base.mcpEnabled && (base.mcpHttpEndpointEnabled || base.mcpWsEndpointEnabled))
   );
 
-  // Matches init-dependencies.js: webhook pins sha2@0.10, so call: bin: aliases sha2@0.11 as sha2_callbin.
-  const callBinSha2Crate = base.webhookEnabled ? 'sha2_callbin' : 'sha2';
   const shellNeedsJson = Boolean(base.flowNeedsShell && base.flowNeedsShellJson);
   const shellNeedsTxt = Boolean(base.flowNeedsShell && base.flowNeedsShellTxt);
   const shellNeedsEncode = Boolean(base.flowNeedsShell && base.flowNeedsShellEncode);
@@ -115,6 +113,10 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   const shellNeedsPause = Boolean(base.flowNeedsShell && base.flowNeedsShellPause);
   const flowNeedsPromptStep = Boolean(base.flowNeedsPromptStep);
   const flowNeedsPromptSecret = Boolean(base.flowNeedsPromptSecret);
+  const mcpNeedsElicitation = Boolean(base.mcpEnabled && mcpHasFlowTools && flowNeedsPromptStep);
+  const flowNeedsPromptReplay = Boolean(flowNeedsPromptStep && (base.a2aEnabled || mcpNeedsElicitation));
+  // Matches init-dependencies.js: webhook and mcpNeedsElicitation pin sha2@0.10, so call: bin: aliases sha2@0.11 as sha2_callbin.
+  const callBinSha2Crate = (base.webhookEnabled || mcpNeedsElicitation) ? 'sha2_callbin' : 'sha2';
   const flowNeedsPrompt = Boolean(shellNeedsPrompt || shellNeedsPause || flowNeedsPromptStep);
   const flowNeedsCrossterm = Boolean(shellNeedsPrompt || flowNeedsPromptStep);
   const needsRedaction = Boolean(base.secretsEnabled || flowNeedsPromptSecret);
@@ -173,6 +175,8 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     shellNeedsPause,
     flowNeedsPromptStep,
     flowNeedsPromptSecret,
+    mcpNeedsElicitation,
+    flowNeedsPromptReplay,
     flowNeedsPrompt,
     flowNeedsCrossterm,
     needsRedaction,

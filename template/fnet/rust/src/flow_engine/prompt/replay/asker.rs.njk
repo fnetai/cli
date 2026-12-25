@@ -1,10 +1,17 @@
-{# Tag-free shared prompt replay asker state & task-local hook; included by prompt/index.rs.njk when rust.flowNeedsPromptStep and rust.a2aEnabled. #}
+{# Tag-free shared prompt replay asker state & task-local hook; included by prompt/index.rs.njk when rust.flowNeedsPromptStep and (rust.a2aEnabled or rust.mcpNeedsElicitation). #}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayAskerMode {
+    A2a,
+    Mcp,
+}
 
 #[derive(Debug, Clone)]
 pub struct A2aKnownReply {
     pub message: Option<String>,
     pub content: Map<String, Value>,
     pub text: Option<String>,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -22,6 +29,8 @@ pub struct A2aAskQuestion {
 }
 
 struct A2aAskerState {
+    mode: ReplayAskerMode,
+    redact_for_compare: Option<fn(&str) -> String>,
     known: Vec<A2aKnownReply>,
     asked: usize,
     accepted: Vec<A2aStoredAnswer>,
@@ -38,9 +47,26 @@ tokio::task_local! {
 
 impl A2aReplayAsker {
     pub fn new(known: Vec<A2aKnownReply>) -> (Arc<Self>, tokio::sync::oneshot::Receiver<A2aAskQuestion>) {
+        Self::new_with_mode(known, ReplayAskerMode::A2a, None)
+    }
+
+    pub fn new_mcp(
+        known: Vec<A2aKnownReply>,
+        redact_for_compare: Option<fn(&str) -> String>,
+    ) -> (Arc<Self>, tokio::sync::oneshot::Receiver<A2aAskQuestion>) {
+        Self::new_with_mode(known, ReplayAskerMode::Mcp, redact_for_compare)
+    }
+
+    fn new_with_mode(
+        known: Vec<A2aKnownReply>,
+        mode: ReplayAskerMode,
+        redact_for_compare: Option<fn(&str) -> String>,
+    ) -> (Arc<Self>, tokio::sync::oneshot::Receiver<A2aAskQuestion>) {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let asker = Arc::new(Self {
             state: Mutex::new(A2aAskerState {
+                mode,
+                redact_for_compare,
                 known,
                 asked: 0,
                 accepted: Vec::new(),
@@ -48,6 +74,11 @@ impl A2aReplayAsker {
             }),
         });
         (asker, rx)
+    }
+
+    fn mode_and_redact(&self) -> (ReplayAskerMode, Option<fn(&str) -> String>) {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        (st.mode, st.redact_for_compare)
     }
 
     pub fn accepted_answers(&self) -> Vec<A2aStoredAnswer> {

@@ -31,7 +31,7 @@ struct A2aFieldDef {
     initial: Option<Value>,
 }
 
-fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>) -> Result<A2aFieldDef, FlowStepError> {
+fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>, mode: ReplayAskerMode) -> Result<A2aFieldDef, FlowStepError> {
     let ty = spec_obj
         .get("type")
         .and_then(Value::as_str)
@@ -43,10 +43,11 @@ fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>) -> Result<A2aFieldDe
         .unwrap_or(name);
 
     if matches!(ty, "password" | "invisible" | "basicauth") {
-        return Err(a2a_question_error(
-            format!("The question \"{text}\" asks for a secret ({ty}); a skill does not ask the agent that sent the task for one (A2A asks for credentials apart, not in a message)."),
-            "PROMPT_NOT_ASKED",
-        ));
+        let msg = match mode {
+            ReplayAskerMode::A2a => format!("The question \"{text}\" asks for a secret ({ty}); a skill does not ask the agent that sent the task for one (A2A asks for credentials apart, not in a message)."),
+            ReplayAskerMode::Mcp => format!("The question \"{text}\" asks for a secret ({ty}); a tool does not ask its client for one, as MCP keeps secrets out of its forms."),
+        };
+        return Err(a2a_question_error(msg, "PROMPT_NOT_ASKED"));
     }
 
     let choices_arr: Vec<Value> = spec_obj
@@ -194,10 +195,11 @@ fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>) -> Result<A2aFieldDe
             A2aFieldValueKind::Plain
         }
         _ => {
-            return Err(a2a_question_error(
-                format!("The question \"{text}\" is a {ty}, which a skill cannot ask: it asks with the flat fields of a schema (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form)."),
-                "PROMPT_NOT_ASKED",
-            ));
+            let msg = match mode {
+                ReplayAskerMode::A2a => format!("The question \"{text}\" is a {ty}, which a skill cannot ask: it asks with the flat fields of a schema (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form)."),
+                ReplayAskerMode::Mcp => format!("The question \"{text}\" is a {ty}, which a tool cannot ask its client: MCP asks with flat fields (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form)."),
+            };
+            return Err(a2a_question_error(msg, "PROMPT_NOT_ASKED"));
         }
     };
 
