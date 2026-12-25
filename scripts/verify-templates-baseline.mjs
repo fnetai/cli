@@ -1289,6 +1289,16 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  steps:\n    - p_all:\n        unordered: true\n        parallel:\n          - a: { assign: [ { x: 1 } ] }\n          - b: { assign: [ { y: 1 } ] }\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  addSynth('rf-retry-plain', 'fnet', {
+    'fnet.yml': `name: rf-rp\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s_retry:\n        retry:\n          attempts: 2\n          delay: 10\n        assign:\n          - r: true\n    - d:\n        return: ok\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-retry-parallel', 'fnet', {
+    'fnet.yml': `name: rf-rpar\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - p:\n        parallel:\n          - a: { assign: [ { x: 1 } ] }\n          - b: { assign: [ { y: 1 } ] }\n    - s_retry:\n        retry:\n          attempts: 2\n          delay: 10\n        assign:\n          - r: true\n    - d:\n        return: ok\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('rf-readme-full', 'fnet', {
     'fnet.yml': `name: rf-readme\ndescription: Rust flow readme\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\n`,

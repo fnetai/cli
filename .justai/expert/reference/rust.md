@@ -480,8 +480,7 @@ This is the single reference for `shell:` in Rust flows (linked from `write-a-fl
 
 #### Environment merge
 
-- On the Rust `command:` form, `env:` merges onto the root `env:` (root overrides of process variables survive, and setting a key to `null` unsets an inherited root variable).
-- On `steps:`, `parallel:`, and `fork:`, `env:` replaces the step scope (matching Bun).
+- `env:` is additive: process environment < `env:` of the run < `env:` of the outer group < `env:` of the inner group, as in `@fnet/shell-flow` 0.9 and later. A variable set to `null` is unset for that run or group only; an inner group can set it again, and `""` stays an empty string.
 
 #### Templates
 
@@ -513,6 +512,7 @@ Run `fnode build --update` (or `fnet build --update`) to run `cargo update` in `
      - Back-to-back signal handshakes (e.g., waiter `wait: go` → `wait: back`, signaller `signal: go` → `signal: back` with no intervening sleep) can run the signaller's next step before the released waiter resumes (and mirror cases behave inversely to Bun).
      - Print/side-effect interleaving immediately after signal release (e.g., `B1 A1 C1 B2 A2` vs `C1 A1 B1 A2 B2`) and between a `for:` loop and a sibling `steps:` branch (`O1 O2 1 O3 2 3 4 5` vs `1 O1 2 O2 3 O3 4 5`) differ in turn granularity.
      - Non-signal `parallel:` blocks still spawn branches on the multi-thread Tokio runtime, so zero-sleep branch completion order is nondeterministic compared to Bun.
+  8. **Cancellation in process-free flows:** a Rust flow without a process step (`call: bin:`, `pipeline:`, `shell:`) carries no `CancelToken`, so MCP `notifications/cancelled` does nothing between two `src:` steps while Bun stops. Flows that include a process step check `CancelToken` at the start of every step and interrupt `retry:` backoff immediately.
 
 ## Related
 

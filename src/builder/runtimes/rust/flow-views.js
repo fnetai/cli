@@ -757,6 +757,7 @@ export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
     usesWrapValue,
     flowNeedsSignals: Boolean(codegenCtx.flowNeedsSignals),
     flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
+    flowNeedsProcess: Boolean(codegenCtx.flowNeedsProcess),
     modules,
     steps,
     params,
