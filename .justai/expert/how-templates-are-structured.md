@@ -109,6 +109,10 @@ owns one job and the builder computes decisions before rendering.
 - **Bun CLI (`template/fnode/bun/src/cli/`):** `core/*` and `modes/<mode>/*` include tree (the reference layout that Rust mirrors). Shared/Bun monoliths under `template/common/` and `template/fnet/bun/` follow the same rules as they are split.
 - **A published file carried as it is:** `template/common/end-tree.js` is the built file of `@fnet/end-tree`, copied into a flow that has a `pipeline:` or `call: bin:` step. It is not a template and is never edited here: change the node, publish it, then set its exact version in `package.json` and copy the file (`test/end-tree-vendored.test.js` compares the two). Its Rust counterpart is `template/fnet/rust/src/call_bin/process/**`, written by hand part for part (`machine`, `tree`, `end-tree`, `program`; `speaking` is part of the node's `program`): a change of the rules goes into both. How a step uses it is `call_bin/process/step-program.rs.njk` in Rust and `call-bin/step-process.js.njk` for Bun.
 
+## Change what a Bun flow step generates
+
+Each Bun flow step is built from `src/builder/runtimes/bun/block-views.js` (`STEP_CAPABILITIES` and `buildStepView`), which supplies the closed `stepView` object rendered by `template/fnet/bun/src/default/blocks/<kind>.js.njk` (or `blocks/simple.js.njk` for plain kinds) inside the shared wrapper `template/fnet/bun/src/default/types/block.js.njk`. Put step-level flags and lowered payload fields in `block-views.js`, runtime-wide feature rules in `src/builder/common/capabilities.json` (and the matching `src/builder/common/views/` module), and generated JS in `template/fnet/bun/src/default/`. Prove any change with `bun test test/template-views.test.js test/template-includes-guard.test.js`, `bun scripts/verify-templates-baseline.mjs --coverage`, and `bun scripts/verify-templates-baseline.mjs --base origin/main`.
+
 ## Views and the capability table
 
 Every derived feature flag or default that a template reacts to is computed in one of the 11 pure,
