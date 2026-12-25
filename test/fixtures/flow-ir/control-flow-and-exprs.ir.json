@@ -416,7 +416,9 @@
         "/main/fan-out/worker-a",
         "/main/fan-out/worker-b"
       ],
-      "payload": {}
+      "payload": {
+        "strategy": "all"
+      }
     },
     "/main/fan-out/worker-a": {
       "kind": "signal",

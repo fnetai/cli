@@ -6,7 +6,7 @@
     export * from {{ ('../libs/' + (atom.id or atom.doc.name)) | jsDoubleString | safe }};
     export { default } from {{ ('../libs/' + (atom.id or atom.doc.name)) | jsDoubleString | safe }};
   {% endif %}
-{% elif projectFormat === 'cjs' %}
+{% else %}
   {% if atom.relativePath %}
     const moduleExports = require({{ atom.relativePath | jsDoubleString | safe }});
     module.exports = { ...moduleExports, default: moduleExports.default || moduleExports };

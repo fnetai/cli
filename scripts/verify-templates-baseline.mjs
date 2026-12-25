@@ -2012,6 +2012,12 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     mustContain: { 'dk-user-gcloud/build.sh': 'USER_GCLOUD_OK' },
   });
 
+  // --- #536: close last Rust node coverage gap (Cargo.toml.njk#4:F, cli.trim: false) ---
+  addSynth('rn-cli-trim-false', 'fnode', {
+    'fnode.yml': `name: rn-cli-trim-false\nfeatures:\n  s::runtime.type: rust\n  cli:\n    enabled: true\n    trim: false\n`,
+    'src/index.rs': `pub fn default(_input: serde_json::Value) -> serde_json::Value { serde_json::json!({ "ok": true }) }\n`,
+  }, { expectedRuntime: 'rust', expectedExit: 0, mustExist: ['Cargo.toml'] });
+
   // --- #536 Step (a): Bun flow block branch-coverage fixtures ---
   addSynth('bf-cov-536-calls', 'fnet', {
     'fnet.yml': [

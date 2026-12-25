@@ -447,12 +447,10 @@ export async function initNodeFormLibs({ root }) {
   for await (const node of forms) {
     const formName = node.definition.from || node.definition.import || node.definition.form;
 
-    const targetNode =
-      await findNodeCallTarget({ refNode: node, curNode: node.parent }) ||
-      {
-        name: formName,
-        type: 'atom',
-      };
+    const targetNode = {
+      name: formName,
+      type: 'atom',
+    };
 
     const foundTargetNode = libs.find((w) => w.name === targetNode.name && w.type === targetNode.type);
     if (!foundTargetNode) libs.push(targetNode);
