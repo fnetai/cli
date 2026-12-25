@@ -26,6 +26,30 @@ fn {{ step.fnIdent }}<'a>(flow: &'a FlowState, ctx: &'a FlowContext, raw_args: V
             _ => { let first = raw_args.first().cloned().unwrap_or(Value::Null); (Value::Array(raw_args), first) }
         };
         if sub_ctx.depth > 0 && sub_ctx.depth % 64 == 0 {
+{%- if flow.flowNeedsParallel %}
+            if let Some(__sched) = sub_ctx.scheduler.clone() {
+                let __slot: std::sync::Arc<std::sync::Mutex<Option<Result<Option<Value>, FlowStepError>>>> =
+                    std::sync::Arc::new(std::sync::Mutex::new(None));
+                let __slot_w = std::sync::Arc::clone(&__slot);
+                let __tid = sub_ctx.task_id;
+                __sched.queue_deep_frame(__tid, Box::pin(async move {
+                    let __res = match crate::core::flow_engine::CatchUnwindFuture({{ step.bodyFnIdent }}(&mut mflow, &sub_ctx, input, args)).await {
+                        Ok(__r) => __r.map(|__o| match __o {
+                            StepOutcome::Return(v) => v,
+                            _ => None,
+                        }),
+                        Err(__payload) => Err(crate::core::flow_engine::panic_payload_to_error(__payload)),
+                    };
+                    *__slot_w.lock().unwrap_or_else(|e| e.into_inner()) = Some(__res);
+                }));
+                crate::core::flow_engine::deep_frame_wait().await;
+                return __slot
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                    .unwrap_or_else(|| Err(FlowStepError::new("Deep module frame dropped").with_name("InternalError")));
+            }
+{%- endif %}
             let spawned = tokio::spawn(async move {
                 let __res = match crate::core::flow_engine::CatchUnwindFuture({{ step.bodyFnIdent }}(&mut mflow, &sub_ctx, input, args)).await {
                     Ok(__r) => __r?,
@@ -99,6 +123,27 @@ pub fn run_subflow_with_undef<'a>(input: Value, explicit_undef: Vec<String>, ctx
     Box::pin(async move {
         let sub_ctx = ctx.enter_subflow()?;
         if sub_ctx.depth > 0 && sub_ctx.depth % 64 == 0 {
+{%- if flow.flowNeedsParallel %}
+            if let Some(__sched) = sub_ctx.scheduler.clone() {
+                let __slot: std::sync::Arc<std::sync::Mutex<Option<Result<Option<Value>, FlowStepError>>>> =
+                    std::sync::Arc::new(std::sync::Mutex::new(None));
+                let __slot_w = std::sync::Arc::clone(&__slot);
+                let __tid = sub_ctx.task_id;
+                __sched.queue_deep_frame(__tid, Box::pin(async move {
+                    let __res = match crate::core::flow_engine::CatchUnwindFuture(run_subflow_inner(input, explicit_undef, sub_ctx)).await {
+                        Ok(__r) => __r,
+                        Err(__payload) => Err(crate::core::flow_engine::panic_payload_to_error(__payload)),
+                    };
+                    *__slot_w.lock().unwrap_or_else(|e| e.into_inner()) = Some(__res);
+                }));
+                crate::core::flow_engine::deep_frame_wait().await;
+                return __slot
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                    .unwrap_or_else(|| Err(FlowStepError::new("Deep subflow frame dropped").with_name("InternalError")));
+            }
+{%- endif %}
             let spawned = tokio::spawn(async move { run_subflow_inner(input, explicit_undef, sub_ctx).await });
             return match spawned.await {
                 Ok(res) => res,
@@ -148,9 +193,6 @@ async fn run_subflow_inner(input: Value, explicit_undef: Vec<String>, sub_ctx: F
             StepOutcome::Block { target, input: next_in, .. } => {
                 cursor = Some(target);
                 cur_input = next_in.unwrap_or(serde_json::Value::Null);
-{%- if flow.flowNeedsSignals %}
-                crate::core::flow_engine::signal_step_yield().await;
-{%- endif %}
             }
             StepOutcome::Return(val_opt) => {
                 let mut envelope = serde_json::Map::new();

@@ -274,6 +274,7 @@ function buildParallelView(ctx) {
       : 'all';
   view.parallelBlock = {
     strategy,
+    unordered: Boolean(node.payload?.unordered),
     branches: ownChildren.map((ck, idx) => ({
       idx,
       keyLit: toRustStringLiteral(ck),
@@ -639,6 +640,18 @@ function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) 
   const view = {
     kind: node.kind,
     block,
+    flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
+    isContainer:
+      ['steps', 'for', 'switch', 'tryexcept', 'retry'].includes(block) ||
+      (block === 'call' && node.payload?.callKind === 'subworkflow'),
+    hasOwnEndWork:
+      hasCommonReturn ||
+      hasOwn(common, 'result') ||
+      hasOwn(common, 'assign') ||
+      hasOwn(common, 'signal') ||
+      hasOwn(common, 'print') ||
+      hasOwn(common, 'assert') ||
+      hasOwn(common, 'wait'),
     indexKey: node.indexKey,
     indexKeyLit: toRustStringLiteral(node.indexKey),
     printStepLit: printSteps ? toRustStringLiteral(node.indexKey) : null,
@@ -680,8 +693,11 @@ function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) 
   return view;
 }
 
-export function buildModView(flowEntries, flowNameToMod) {
+export function buildModView(flowEntries, flowNameToMod, opts = {}) {
   return {
+    rust: {
+      flowNeedsParallel: Boolean(opts.flowNeedsParallel),
+    },
     flows: flowEntries.map(({ flowNode, modIdent }) => ({
       modIdent,
       nameLit: toRustStringLiteral(flowNode.name),
@@ -736,6 +752,7 @@ export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
     codeKey: flowNode.codeKey,
     usesWrapValue,
     flowNeedsSignals: Boolean(codegenCtx.flowNeedsSignals),
+    flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
     modules,
     steps,
     params,

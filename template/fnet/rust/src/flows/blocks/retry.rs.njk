@@ -19,7 +19,11 @@
                 let _ = {{ step.retryBlock.onRetryExpr }};
 {%- endif %}
                 let __wait_ms = crate::core::flow_engine::compute_retry_delay_ms(__attempt, __base_delay, __max_delay, {{ step.retryBlock.backoffLit }});
+{%- if flow.flowNeedsParallel %}
+                ctx.sleep_ms_u64(__wait_ms).await;
+{%- else %}
                 if __wait_ms > 0 { tokio::time::sleep(std::time::Duration::from_millis(__wait_ms)).await; }
+{%- endif %}
             }
         }
     }

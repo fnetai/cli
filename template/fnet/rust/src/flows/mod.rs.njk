@@ -10,7 +10,13 @@ use crate::core::flow_engine::{FlowContext, FlowStepError};
 
 pub async fn run_main(input: Value, ctx: &FlowContext) -> Result<Option<Value>, FlowStepError> {
 {%- if mainMod %}
+{%- if rust.flowNeedsParallel %}
+    crate::core::flow_engine::drive_root(ctx, |root_ctx| async move {
+        {{ mainMod }}::run(input, &root_ctx).await
+    }).await
+{%- else %}
     {{ mainMod }}::run(input, ctx).await
+{%- endif %}
 {%- else %}
     Ok(None)
 {%- endif %}
@@ -19,7 +25,13 @@ pub async fn run_main(input: Value, ctx: &FlowContext) -> Result<Option<Value>, 
 pub async fn run_flow(name: &str, input: Value, ctx: &FlowContext) -> Result<Option<Value>, FlowStepError> {
     match name {
 {%- for f in flows %}
+{%- if rust.flowNeedsParallel %}
+        {{ f.nameLit }} => crate::core::flow_engine::drive_root(ctx, |root_ctx| async move {
+            {{ f.modIdent }}::run(input, &root_ctx).await
+        }).await,
+{%- else %}
         {{ f.nameLit }} => {{ f.modIdent }}::run(input, ctx).await,
+{%- endif %}
 {%- endfor %}
         other => Err(FlowStepError::new(format!("Unknown flow '{other}'"))),
     }

@@ -274,12 +274,16 @@ export function detectRustFlowRequirements(ir) {
   let needsShell = false;
   let needsHttp = false;
   let needsSignals = false;
+  let needsParallel = false;
   const srcCalls = [];
   const crateCalls = [];
 
   for (const [key, node] of Object.entries(ir.nodes || {})) {
     if (node.kind === 'wait' || node.kind === 'signal' || node.common?.wait || node.common?.signal) {
       needsSignals = true;
+    }
+    if (node.kind === 'parallel' && (node.children || []).length > 0) {
+      needsParallel = true;
     }
     if (node.kind === 'pipeline') {
       needsProcess = true;
@@ -317,7 +321,7 @@ export function detectRustFlowRequirements(ir) {
     }
   }
 
-  return { needsProcess, needsCallBin, needsShell, needsHttp, needsSignals, srcCalls, crateCalls };
+  return { needsProcess, needsCallBin, needsShell, needsHttp, needsSignals, needsParallel, srcCalls, crateCalls };
 }
 
 const STEP5B_SHELL_PROCESSORS = new Set([
@@ -936,7 +940,9 @@ export async function generateRustFlowsFromIR(ir, codegenCtx = {}) {
     flowFiles.push({ fileName: `${modIdent}.rs`, content });
   }
 
-  const modView = buildModView(flowEntries, flowNameToMod);
+  const modView = buildModView(flowEntries, flowNameToMod, {
+    flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
+  });
   const modRs = await renderPartialFile(
     MOD_TEMPLATE_PATH,
     njEnv,

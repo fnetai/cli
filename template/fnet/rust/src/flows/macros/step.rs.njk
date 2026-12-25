@@ -6,7 +6,11 @@
     crate::core::flow_engine::{{ step.printStepFn }}({{ step.printStepLit }});
 {%- endif %}
 {%- if step.sleepExpr %}
+{%- if step.flowNeedsParallel %}
+    ctx.sleep_ms_opt(({{ step.sleepExpr }}).as_ref()).await;
+{%- else %}
     crate::core::flow_engine::sleep_ms_opt(({{ step.sleepExpr }}).as_ref()).await;
+{%- endif %}
 {%- endif %}
 {%- endmacro %}
 {%- macro wait_register(step) %}
@@ -15,6 +19,10 @@
 {%- endif %}
 {%- endmacro %}
 {%- macro modifiers_after(step) %}
+{%- if step.flowNeedsParallel and step.isContainer and step.hasOwnEndWork %}
+    let __parks_start = ctx.park_count();
+    let mut __did_signal = false;
+{%- endif %}
 {%- for keyExpr in step.after.resultTargets %}
     flow.set_var(&({{ keyExpr }}), __step_result.clone())?;
 {%- endfor %}
@@ -22,6 +30,9 @@
     flow.set_var(&({{ a.keyExpr }}), {% if a.isResult %}__step_result.clone(){% else %}{{ a.valExpr }}{% endif %})?;
 {%- endfor %}
 {%- if step.after.signalNameLit %}
+{%- if step.flowNeedsParallel %}
+    __did_signal = true;
+{%- endif %}
     ctx.emit_signal({{ step.indexKeyLit }}, {{ step.after.signalNameLit }});
 {%- endif %}
 {%- if step.after.printExpr %}
@@ -31,7 +42,15 @@
     crate::core::flow_engine::assert_value_opt(({{ step.after.assertExpr }}).as_ref())?;
 {%- endif %}
 {%- if step.wait and (not step.wait.atEnd or step.after.returnExpr) %}
+{%- if step.flowNeedsParallel %}
+    __did_signal = false;
+{%- endif %}
     __wait.wait().await;
+{%- endif %}
+{%- if step.flowNeedsParallel and (not step.isContainer or step.hasOwnEndWork) %}
+    if ctx.is_scheduled() && (__did_signal || ctx.park_count() == __parks_start) {
+        ctx.yield_turn().await;
+    }
 {%- endif %}
 {%- if step.after.returnExpr %}
     return Ok(StepOutcome::Return({{ step.after.returnExpr }}));

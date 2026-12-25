@@ -14,6 +14,10 @@ pub struct FlowContext {
     pub signals: Arc<SignalHub>,
     pub flow_id: Option<u64>,
 {%- endif %}
+{%- if rust.flowNeedsParallel %}
+    pub scheduler: Option<Arc<SchedulerShared>>,
+    pub task_id: TaskId,
+{%- endif %}
 }
 
 impl Default for FlowContext {
@@ -29,6 +33,10 @@ impl Default for FlowContext {
 {%- if rust.flowNeedsSignals %}
             signals: Arc::new(SignalHub::new()),
             flow_id: None,
+{%- endif %}
+{%- if rust.flowNeedsParallel %}
+            scheduler: None,
+            task_id: 0,
 {%- endif %}
         }
     }
@@ -53,6 +61,10 @@ impl FlowContext {
             signals: Arc::new(SignalHub::new()),
             flow_id: None,
 {%- endif %}
+{%- if rust.flowNeedsParallel %}
+            scheduler: None,
+            task_id: 0,
+{%- endif %}
         }
     }
 {%- endif %}
@@ -75,8 +87,77 @@ impl FlowContext {
             signals: self.signals.clone(),
             flow_id: self.flow_id,
 {%- endif %}
+{%- if rust.flowNeedsParallel %}
+            scheduler: self.scheduler.clone(),
+            task_id: self.task_id,
+{%- endif %}
         })
     }
+{%- if rust.flowNeedsParallel %}
+
+    pub fn with_scheduler(&self, scheduler: Arc<SchedulerShared>, task_id: TaskId) -> Self {
+        Self {
+            depth: self.depth,
+{%- if rust.secretsEnabled %}
+            secrets: self.secrets.clone(),
+{%- endif %}
+{%- if rust.flowNeedsProcess %}
+            cancel: self.cancel.clone(),
+{%- endif %}
+{%- if rust.flowNeedsSignals %}
+            signals: self.signals.clone(),
+            flow_id: self.flow_id,
+{%- endif %}
+            scheduler: Some(scheduler),
+            task_id,
+        }
+    }
+
+    pub fn enter_unordered_scope(&self) -> Self {
+        Self {
+            depth: self.depth,
+{%- if rust.secretsEnabled %}
+            secrets: self.secrets.clone(),
+{%- endif %}
+{%- if rust.flowNeedsProcess %}
+            cancel: self.cancel.clone(),
+{%- endif %}
+{%- if rust.flowNeedsSignals %}
+            signals: self.signals.clone(),
+            flow_id: self.flow_id,
+{%- endif %}
+            scheduler: None,
+            task_id: 0,
+        }
+    }
+
+    pub fn is_scheduled(&self) -> bool {
+        self.scheduler.is_some()
+    }
+
+    pub fn park_count(&self) -> u64 {
+        self.scheduler.as_ref().map_or(0, |s| s.park_count(self.task_id))
+    }
+
+    pub async fn yield_turn(&self) {
+        if let Some(sched) = &self.scheduler {
+            yield_turn(sched, self.task_id).await;
+        }
+    }
+
+    pub async fn sleep_ms_u64(&self, ms: u64) {
+        if ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        } else if self.scheduler.is_some() {
+            sleep_zero().await;
+        }
+    }
+
+    pub async fn sleep_ms_opt(&self, val: Option<&Value>) {
+        let ms = value_to_u64_ms_opt(val, 0);
+        self.sleep_ms_u64(ms).await;
+    }
+{%- endif %}
 {%- if rust.flowNeedsSignals %}
 
     pub fn enter_flow_instance(&self) -> (Self, FlowInstanceGuard) {
@@ -91,13 +172,24 @@ impl FlowContext {
 {%- endif %}
             signals: self.signals.clone(),
             flow_id: Some(guard.id()),
+{%- if rust.flowNeedsParallel %}
+            scheduler: self.scheduler.clone(),
+            task_id: self.task_id,
+{%- endif %}
         };
         (next, guard)
     }
 
     pub fn register_wait(&self, step_key: &'static str, name: &'static str) -> WaitGuard {
-        self.signals
-            .register_wait(self.flow_id.unwrap_or(0), step_key, name)
+        self.signals.register_wait(
+            self.flow_id.unwrap_or(0),
+            step_key,
+            name,
+{%- if rust.flowNeedsParallel %}
+            self.scheduler.clone(),
+            self.task_id,
+{%- endif %}
+        )
     }
 
     pub fn emit_signal(&self, step_key: &'static str, name: &'static str) {
@@ -119,6 +211,10 @@ impl FlowContext {
             signals: Arc::new(SignalHub::new()),
             flow_id: None,
 {%- endif %}
+{%- if rust.flowNeedsParallel %}
+            scheduler: None,
+            task_id: 0,
+{%- endif %}
         }
     }
 {%- if rust.flowNeedsProcess %}
@@ -131,6 +227,10 @@ impl FlowContext {
 {%- if rust.flowNeedsSignals %}
             signals: Arc::new(SignalHub::new()),
             flow_id: None,
+{%- endif %}
+{%- if rust.flowNeedsParallel %}
+            scheduler: None,
+            task_id: 0,
 {%- endif %}
         }
     }
