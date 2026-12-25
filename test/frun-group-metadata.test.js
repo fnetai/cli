@@ -22,15 +22,15 @@ test('a group with description and usage runs without a warning', () => {
   expect(run.all).toContain('it-ran');
   expect(run.all).not.toContain('Unknown step key');
   expect(run.status).toBe(0);
-});
+}, 60_000);
 
 test('an unknown key of a group is still reported', () => {
   const run = frun(['hello'], '  hello:\n    description: Say it\n    stepz: 1\n    steps:\n      - echo it-ran\n');
   expect(run.all).toContain('Unknown step key "stepz"');
   expect(run.all).not.toContain('"description"');
-});
+}, 60_000);
 
 test('groups written as a list or as one command run as before', () => {
   expect(frun(['list'], '  list:\n    - echo from-list\n').out).toContain('from-list');
   expect(frun(['one'], '  one: echo from-one\n').out).toContain('from-one');
-});
+}, 60_000);

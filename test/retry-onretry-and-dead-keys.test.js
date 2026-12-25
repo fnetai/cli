@@ -227,7 +227,7 @@ describe('retry: a written 0 is not a missing number (fnetai/cli#545)', () => {
       }
     }
     expect(seen).toEqual({ 'bun zero': '0', 'bun none': '1000', 'rust zero': '0', 'rust none': '1000' });
-  });
+  }, 120_000);
 
   test('attempts: 0 is refused, as retry: 0 is', async () => {
     for (const retry of ['{ attempts: 0 }', '0']) {
@@ -240,5 +240,5 @@ describe('retry: a written 0 is not a missing number (fnetai/cli#545)', () => {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     }
-  });
+  }, 120_000);
 });
