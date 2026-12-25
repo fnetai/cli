@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createPartialEnv, renderPartialFile } from '../src/builder/common/render-template.js';
 import { validateCronExpression, validateTimezone } from '../src/builder/common/schedule-validate.js';
+import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 async function loadNodeCron() {
   try {
@@ -33,6 +34,7 @@ const ROOT = path.resolve(import.meta.dir, '..');
 const CLI_ENTRY = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
 const SCHED_TEMPLATE_DIR = path.join(ROOT, 'template', 'fnet', 'rust', 'src', 'flow_engine', 'schedule');
 const TMP_DIRS = [];
+const CARGO_TARGET = resolveTestCargoTargetDir('fnet-schedule-target-');
 
 function makeTmpDir(prefix) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -57,13 +59,17 @@ function buildProject(dir, args = ['build']) {
   return spawnSync('bun', [CLI_ENTRY, ...args], {
     cwd: dir,
     encoding: 'utf8',
-    env: { ...process.env, RUSTFLAGS: '-D warnings' },
+    env: { ...process.env, CARGO_TARGET_DIR: CARGO_TARGET.dir, RUSTFLAGS: '-D warnings' },
     timeout: 240_000,
   });
 }
 
 function workspaceBin(dir, name) {
   const binName = process.platform === 'win32' ? `${name}.exe` : name;
+  for (const prof of ['release', 'debug']) {
+    const shared = path.join(CARGO_TARGET.dir, prof, binName);
+    if (fs.existsSync(shared)) return shared;
+  }
   const p = path.join(dir, '.workspace', 'rust', 'target', 'release', binName);
   if (fs.existsSync(p)) return p;
   const dbg = path.join(dir, '.workspace', 'rust', 'target', 'debug', binName);
@@ -71,12 +77,14 @@ function workspaceBin(dir, name) {
   const ws = path.join(dir, '.workspace');
   for (const entry of fs.readdirSync(ws, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
+    const staged = path.join(ws, entry.name, '.bin', binName);
+    if (fs.existsSync(staged)) return staged;
     for (const prof of ['release', 'debug']) {
       const cand = path.join(ws, entry.name, 'target', prof, binName);
       if (fs.existsSync(cand)) return cand;
     }
   }
-  throw new Error(`Built binary '${binName}' not found under ${ws}`);
+  throw new Error(`Built binary '${binName}' not found in ${CARGO_TARGET.dir} or under ${ws}`);
 }
 
 async function waitForCondition(checkFn, timeoutMs, label) {
@@ -214,6 +222,7 @@ function generateFuzzCases(count = 2000) {
 }
 
 afterAll(() => {
+  CARGO_TARGET.cleanup();
   for (const d of TMP_DIRS) {
     try {
       fs.rmSync(d, { recursive: true, force: true });
