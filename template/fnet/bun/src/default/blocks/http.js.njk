@@ -6,19 +6,19 @@
 {% call block.definition(stepView, flowView) %}
   
   // HTTP configuration
-  let url = {{ context.transform.http.url | safe }};
-  let method = {{ context.transform.http.method | jsDoubleString | safe }};
-  let headers = {{ context.transform.http.headers | safe  }};
-  let timeout = {{ context.transform.http.timeout }};
-  {% if context.transform.http.body !== undefined %}
-  let body = {{ context.transform.http.body | safe }};
+  let url = {{ stepView.payload.url | safe }};
+  let method = {{ stepView.payload.method | jsDoubleString | safe }};
+  let headers = {{ stepView.payload.headers | safe  }};
+  let timeout = {{ stepView.payload.timeout }};
+  {% if stepView.payload.hasBody %}
+  let body = {{ stepView.payload.body | safe }};
   {% endif %}
-  {% if context.transform.http.params %}
-  let params = {{ context.transform.http.params | safe  }};
+  {% if stepView.payload.hasParams %}
+  let params = {{ stepView.payload.params | safe  }};
   {% endif %}
 
   // Create HTTP context for modules
-  const httpContext = { url, method, headers, timeout, params: {% if context.transform.http.params %}params{% else %}undefined{% endif %}, body: {% if context.transform.http.body !== undefined %}body{% else %}undefined{% endif %} };
+  const httpContext = { url, method, headers, timeout, params: {% if stepView.payload.hasParams %}params{% else %}undefined{% endif %}, body: {% if stepView.payload.hasBody %}body{% else %}undefined{% endif %} };
 
   // If any property is a module function (m::), call it with HTTP context
   if (typeof url === 'function') {
@@ -37,13 +37,13 @@
     timeout = await timeout(httpContext);
   }
 
-  {% if context.transform.http.params %}
+  {% if stepView.payload.hasParams %}
   if (typeof params === 'function') {
     params = await params(httpContext);
   }
   {% endif %}
 
-  {% if context.transform.http.body !== undefined %}
+  {% if stepView.payload.hasBody %}
   if (typeof body === 'function') {
     body = await body(httpContext);
   }
@@ -51,7 +51,7 @@
 
   // Build URL with query parameters if provided
   let finalUrl = url;
-  {% if context.transform.http.params %}
+  {% if stepView.payload.hasParams %}
   if (params && Object.keys(params).length > 0) {
     const queryString = new URLSearchParams(params).toString();
     finalUrl = url + (url.includes('?') ? '&' : '?') + queryString;
@@ -71,7 +71,7 @@
   };
 
   // Add body if present (and not GET/HEAD)
-  {% if context.transform.http.body !== undefined %}
+  {% if stepView.payload.hasBody %}
   if (body !== undefined && body !== null && method !== 'GET' && method !== 'HEAD') {
     // Auto JSON.stringify if body is object
     if (typeof body === 'object') {

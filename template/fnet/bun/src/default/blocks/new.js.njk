@@ -8,17 +8,17 @@
 {% call block.definition(stepView, flowView) %}
 
   {# Constructor instantiation with 'new' keyword #}
-  {% if context.lib.type==='atom' and context.lib.atom.protocol!=='use:' %}
+  {% if stepView.library.type === 'atom' and not stepView.library.isUseProtocol %}
     const LibClass=LIBRARY;
   {% else %}
     {# For use:e:: protocol, call value is the class name (e.g., use:e::Map → Map) #}
-    const LibClass={{context.transform.import | safe}};
+    const LibClass={{ stepView.payload.importExpr | safe }};
     if(!LibClass) throw new Error('[use] Couldnt find class.');
   {% endif %}
 
   {# Create instance with constructor args #}
-  {% if context.transform.new %}
-    const constructorArgs = {{ context.transform.new | safe }};
+  {% if stepView.payload.newTruthy %}
+    const constructorArgs = {{ stepView.payload.newExpr | safe }};
     const instance = Array.isArray(constructorArgs) ? new LibClass(...constructorArgs) : new LibClass(constructorArgs);
   {% else %}
     const instance = new LibClass();

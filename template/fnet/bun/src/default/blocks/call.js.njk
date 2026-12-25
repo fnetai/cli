@@ -7,43 +7,43 @@
 
 {% call block.definition(stepView, flowView) %}
 
-  {% if context.isBinCall %}
+  {% if stepView.payload.isBinCall %}
     const result = await callBin({
-      name: {{ context.binName | dump | safe }},
-      step: {{ (context.binStepLabel or name or indexKey) | dump | safe }},
-      hasArgs: {{ 'true' if context.binHasArgs else 'false' }},
-      {% if context.binHasArgs %}args: {{ context.transform.args | safe }},{% endif %}
-      {% if context.transform.timeout !== undefined %}timeout: {{ context.transform.timeout | safe }},{% endif %}
-      {% if context.transform.maxBytes !== undefined %}maxBytes: {{ context.transform.maxBytes | safe }},{% endif %}
-      {% if context.transform.env !== undefined %}env: {{ context.transform.env | safe }},{% endif %}
-      {% if context.transform.cwd !== undefined %}cwd: {{ context.transform.cwd | safe }},{% endif %}
+      name: {{ stepView.payload.binName | dump | safe }},
+      step: {{ stepView.payload.binStepLabel | dump | safe }},
+      hasArgs: {{ 'true' if stepView.payload.binHasArgs else 'false' }},
+      {% if stepView.payload.binHasArgs %}args: {{ stepView.payload.args | safe }},{% endif %}
+      {% if stepView.payload.hasTimeout %}timeout: {{ stepView.payload.timeout | safe }},{% endif %}
+      {% if stepView.payload.hasMaxBytes %}maxBytes: {{ stepView.payload.maxBytes | safe }},{% endif %}
+      {% if stepView.payload.hasEnv %}env: {{ stepView.payload.env | safe }},{% endif %}
+      {% if stepView.payload.hasCwd %}cwd: {{ stepView.payload.cwd | safe }},{% endif %}
       signal: engine?.signal,
     });
   {% else %}
   {# NEW: Check if 'new' keyword is present for constructor call #}
-  {% if context.transform.new !== undefined %}
+  {% if stepView.payload.hasNew %}
     {# Constructor instantiation with 'new' keyword #}
-    {% if context.lib.type==='atom' and context.lib.atom.protocol!=='use:' %}
+    {% if stepView.library.type === 'atom' and not stepView.library.isUseProtocol %}
       const LibClass=LIBRARY;
-    {% elseif context.lib.atom.protocol==='use:' %}
+    {% elseif stepView.library.type === 'atom' and stepView.library.isUseProtocol %}
       {# For use:e:: protocol, call value is the class name (e.g., use:e::Map → Map) #}
-      const LibClass={{context.transform.import | safe}};
+      const LibClass={{ stepView.payload.importExpr | safe }};
       if(!LibClass) throw new Error('[use] Couldnt find class.');
     {% else %}
       throw new Error('Cannot instantiate: unsupported lib type.');
     {% endif %}
 
     {# Create instance with constructor args #}
-    {% if context.transform.new %}
-      const constructorArgs = {{ context.transform.new | safe }};
+    {% if stepView.payload.newTruthy %}
+      const constructorArgs = {{ stepView.payload.newExpr | safe }};
       const instance = Array.isArray(constructorArgs) ? new LibClass(...constructorArgs) : new LibClass(constructorArgs);
     {% else %}
       const instance = new LibClass();
     {% endif %}
 
     {# If 'call' is specified, get the method from instance #}
-    {% if context.transform.call %}
-      const callLib = instance.{{context.transform.call}}.bind(instance);
+    {% if stepView.payload.callExpr %}
+      const callLib = instance.{{ stepView.payload.callExpr }}.bind(instance);
     {% else %}
       {# No method call, just return the instance #}
       const callLib = () => instance;
@@ -51,24 +51,24 @@
 
   {% else %}
     {# EXISTING: Normal function/method call (no 'new') #}
-    {% if context.lib.type==='atom'%}
-      {% if context.transform.libExp %}
-        const lib={{context.transform.libExp | safe}};
+    {% if stepView.library.type === 'atom' %}
+      {% if stepView.payload.hasLibExp %}
+        const lib={{ stepView.payload.libExp | safe }};
       {% else %}
         const lib=LIBRARY;
       {% endif %}
-    {% elseif context.lib.type==='subworkflow' %}
-      const lib={{context.lib.codeKey}};
+    {% elseif stepView.library.type === 'subworkflow' %}
+      const lib={{ stepView.library.codeKey }};
     {% else %}
-      const lib={{context.transform.call | safe}};
+      const lib={{ stepView.payload.callExpr | safe }};
       if(!lib) throw new Error('[use] Couldnt find lib.');
     {% endif %}
 
-    {% if context.lib.atom.doc.subtype==='workflow'%}
+    {% if stepView.library.isWorkflowSubtype %}
       const Workflow=lib;
       const workflow=new Workflow({app:engine.app,caller:c});
       const callLib = workflow.run.bind(workflow);
-    {% elseif context.lib.type==='subworkflow'%}
+    {% elseif stepView.library.type === 'subworkflow' %}
       const Workflow=lib;
       {# (screens: a flow that keeps its screens finds the ones it showed when this step ran
          before, so that their answers are there again after the person went back. resume:
@@ -91,7 +91,7 @@
       const workflow=new Workflow({engine,flow,caller:c});
       const callLib = workflow.run.bind(workflow);
       {% endif %}
-    {% elseif context.asks %}
+    {% elseif stepView.payload.asks %}
       {# A question: the engine asks it when the one who runs the flow answers its questions
          (a tool of an MCP server asks its client); else @fnet/prompt, in the terminal. #}
       const callLib = typeof engine?.ask === 'function' ? (question) => engine.ask(question) : lib;
@@ -101,20 +101,20 @@
   {% endif %}
 
   {# Execute the call #}
-  {% if context.transform.args %}
-    {% if context.lib.type==='subworkflow' %}
-      const callArgs ={ params: {{ context.transform.args | safe }} };
+  {% if stepView.payload.hasArgs %}
+    {% if stepView.library.type === 'subworkflow' %}
+      const callArgs ={ params: {{ stepView.payload.args | safe }} };
     {% else %}
-      const callArgs ={{ context.transform.args | safe }} ;
+      const callArgs ={{ stepView.payload.args | safe }} ;
     {% endif %}
 
-    {% if context.transform.new !== undefined %}
+    {% if stepView.payload.hasNew %}
       {# For constructor calls, use instance as context #}
       const result = Array.isArray(callArgs)?  await callLib.apply(instance,callArgs): await callLib(callArgs);
     {% else %}
       {# For regular calls, use _this as context #}
-      {% if context.transform.context !== undefined %}
-        const result = Array.isArray(callArgs)?  await callLib.apply({{context.transform.context | safe}},callArgs): await callLib.call({{context.transform.context | safe}},callArgs);
+      {% if stepView.payload.hasContext %}
+        const result = Array.isArray(callArgs)?  await callLib.apply({{ stepView.payload.contextExpr | safe }},callArgs): await callLib.call({{ stepView.payload.contextExpr | safe }},callArgs);
       {% else %}            
         const result = Array.isArray(callArgs)?  await callLib.apply(_this,callArgs): await callLib(callArgs);
       {% endif %}
@@ -122,11 +122,11 @@
     {% endif %}
 
   {% else %}
-    {% if context.transform.new !== undefined %}
+    {% if stepView.payload.hasNew %}
       const result = await callLib();
     {% else %}
-      {% if context.transform.context !== undefined %}
-        const result = await callLib.call({{context.transform.context | safe}});
+      {% if stepView.payload.hasContext %}
+        const result = await callLib.call({{ stepView.payload.contextExpr | safe }});
       {% else %}            
         const result = await callLib();
       {% endif %}
