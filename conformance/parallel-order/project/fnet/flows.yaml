@@ -234,7 +234,6 @@ q2_retry_multistep_yields:
     - init:
         assign:
           - done_a2: false
-          - b_count: 0
     - p:
         parallel:
           - a:
@@ -254,13 +253,13 @@ q2_retry_multistep_yields:
               steps:
                 - b_loop:
                     switch:
-                      - condition: "e::v::done_a2 || v::b_count >= 20000"
+                      - condition: v::done_a2
                         return: done
                       - default:
                           steps:
                             - b_tick:
                                 assign:
-                                  - b_count: "e::v::b_count + 1"
+                                  - _t: 1
                                 print: B
                             - b_again:
                                 next: b_loop
@@ -416,7 +415,6 @@ q3_wait_keeps_turn_request:
     - init:
         assign:
           - done_a3: false
-          - b_count: 0
     - p:
         parallel:
           - a:
@@ -430,13 +428,13 @@ q3_wait_keeps_turn_request:
               steps:
                 - b_loop:
                     switch:
-                      - condition: "e::v::done_a3 || v::b_count >= 20000"
+                      - condition: v::done_a3
                         return: done
                       - default:
                           steps:
                             - b_tick:
                                 assign:
-                                  - b_count: "e::v::b_count + 1"
+                                  - _t: 1
                                 print: B
                             - b_again:
                                 next: b_loop
@@ -448,7 +446,6 @@ q3_wait_keeps_turn_sleep:
     - init:
         assign:
           - done_a3: false
-          - b_count: 0
     - p:
         parallel:
           - a:
@@ -463,13 +460,13 @@ q3_wait_keeps_turn_sleep:
               steps:
                 - b_loop:
                     switch:
-                      - condition: "e::v::done_a3 || v::b_count >= 20000"
+                      - condition: v::done_a3
                         return: done
                       - default:
                           steps:
                             - b_tick:
                                 assign:
-                                  - b_count: "e::v::b_count + 1"
+                                  - _t: 1
                                 print: B
                             - b_again:
                                 next: b_loop

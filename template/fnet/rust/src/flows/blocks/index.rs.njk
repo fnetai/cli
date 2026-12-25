@@ -2,8 +2,11 @@
 {%- import "../macros/step.rs.njk" as stepMacros %}
     let error = flow.current_error();
 {%- if flow.flowNeedsParallel %}
-    let __parks_start = ctx.park_count();
-    let mut __did_signal = false;
+{%- if step.isContainer %}
+    ctx.begin_container().await;
+{%- else %}
+    ctx.begin_leaf().await;
+{%- endif %}
 {%- endif %}
 {{- stepMacros.modifiers_before(step) }}
 {{- stepMacros.wait_register(step) }}

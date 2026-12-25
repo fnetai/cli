@@ -1,7 +1,7 @@
 // WORKFLOW: {{ indexKey | jsComment | safe }}
 
 import Object from "../core/object.js";
-import { inheritBranch, finishRootFlow, nextWaitSeq, detachWaitAbort } from "../core/run-queue.js";
+import { {% if flowView.parallelEnabled %}inheritBranch, finishRootFlow, {% endif %}nextWaitSeq, detachWaitAbort } from "../core/run-queue.js";
 
 {% if context.next %}
   {% if not context.next.definition.dynamic %}

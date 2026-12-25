@@ -14,11 +14,11 @@ $meta:
     - Can a parallel branch have several steps?
   notes:
     - |
-      On Bun, parallel: runs its branches on one deterministic FIFO queue per
-      run (one leaf step per turn, written order at start; a waiting branch
-      leaves the queue and re-enters at the back). On Rust, branches have no
-      promised order yet (fnetai/cli#468). Here fast-task sleeps 100 ms and
-      slow-task sleeps 300 ms, so fast finishes first and both waits overlap.
+      On both Bun and Rust, parallel: runs its branches on one deterministic FIFO
+      queue per run (one leaf step per turn, written order at start; a waiting
+      branch leaves the queue and re-enters at the back). Here fast-task sleeps
+      100 ms and slow-task sleeps 300 ms, so fast finishes first and both waits
+      overlap.
     - |
       Add `unordered: true` next to `parallel:` to take branches out of the
       queue without ordering guarantees. On Bun a run is still one JS thread

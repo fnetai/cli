@@ -2,7 +2,7 @@
 
 struct WaitSlot {
     signalled: std::sync::atomic::AtomicBool,
-    notify: tokio::sync::Notify,
+    waker: Mutex<Option<std::task::Waker>>,
 }
 
 struct WaitEntry {
@@ -10,10 +10,6 @@ struct WaitEntry {
     step_key: &'static str,
     name: &'static str,
     slot: Arc<WaitSlot>,
-{%- if rust.flowNeedsParallel %}
-    scheduler: Option<Arc<SchedulerShared>>,
-    task_id: TaskId,
-{%- endif %}
 }
 
 struct FlowSignalNode {
@@ -112,14 +108,10 @@ impl SignalHub {
         flow_id: u64,
         step_key: &'static str,
         name: &'static str,
-{%- if rust.flowNeedsParallel %}
-        scheduler: Option<Arc<SchedulerShared>>,
-        task_id: TaskId,
-{%- endif %}
     ) -> WaitGuard {
         let slot = Arc::new(WaitSlot {
             signalled: std::sync::atomic::AtomicBool::new(false),
-            notify: tokio::sync::Notify::new(),
+            waker: Mutex::new(None),
         });
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let wait_id = guard.next_wait_id;
@@ -130,10 +122,6 @@ impl SignalHub {
                 step_key,
                 name,
                 slot: Arc::clone(&slot),
-{%- if rust.flowNeedsParallel %}
-                scheduler,
-                task_id,
-{%- endif %}
             });
         }
         WaitGuard {
@@ -211,16 +199,14 @@ impl SignalHub {
         // Q4: release matched waiters in strict global wait registration order across all flows.
         to_wake.sort_by_key(|e| e.id);
         for entry in to_wake {
-            entry.slot.signalled.store(true, std::sync::atomic::Ordering::Release);
-{%- if rust.flowNeedsParallel %}
-            if let Some(sched) = entry.scheduler {
-                sched.wake_task(entry.task_id);
-            } else {
-                entry.slot.notify.notify_one();
+            let waker = {
+                let mut w = entry.slot.waker.lock().unwrap_or_else(|e| e.into_inner());
+                entry.slot.signalled.store(true, std::sync::atomic::Ordering::Release);
+                w.take()
+            };
+            if let Some(w) = waker {
+                w.wake();
             }
-{%- else %}
-            entry.slot.notify.notify_one();
-{%- endif %}
         }
     }
 }
@@ -253,12 +239,18 @@ pub struct WaitGuard {
 
 impl WaitGuard {
     pub async fn wait(self) {
-        loop {
+        std::future::poll_fn(|cx| {
             if self.slot.signalled.load(std::sync::atomic::Ordering::Acquire) {
-                return;
+                return Poll::Ready(());
             }
-            self.slot.notify.notified().await;
-        }
+            let mut w = self.slot.waker.lock().unwrap_or_else(|e| e.into_inner());
+            if self.slot.signalled.load(std::sync::atomic::Ordering::Acquire) {
+                return Poll::Ready(());
+            }
+            *w = Some(cx.waker().clone());
+            Poll::Pending
+        })
+        .await;
     }
 }
 
