@@ -578,6 +578,7 @@ class RustFlowBuilder {
         secretsEnabled: Boolean(this.#atom.doc.features.rust.secretsEnabled),
         flowNeedsSignals: Boolean(this.#flowReqs?.needsSignals),
         flowNeedsParallel: Boolean(this.#flowReqs?.needsParallel),
+        flowNeedsProcess: Boolean(this.#flowReqs?.needsProcess),
         warn: false,
       });
       const flowsDir = path.join(this.#context.projectDir, 'src', 'flows');

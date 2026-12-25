@@ -8,6 +8,11 @@
     ctx.begin_leaf().await;
 {%- endif %}
 {%- endif %}
+{%- if flow.flowNeedsProcess %}
+    if ctx.cancel.is_cancelled() {
+        return Err(FlowStepError::new("The run was stopped.").with_code(serde_json::Value::String("RUN_STOPPED".to_string())));
+    }
+{%- endif %}
 {{- stepMacros.modifiers_before(step) }}
 {{- stepMacros.wait_register(step) }}
 {%- if step.block == 'simple' %}
