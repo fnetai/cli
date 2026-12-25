@@ -1752,7 +1752,7 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'src/helper.js': `export const helper = true;\n`,
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/index.js'] });
 
-  // --- silentGap fixture coverage (capabilities.json) ---
+  // --- keys a runtime does not take (capabilities.json) ---
   addSynth('bn-cli-a2a-ignored', 'fnode', {
     'fnode.yml': `name: bn-a2a-ign\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli:\n    enabled: true\n    a2a:\n      enabled: true\n`,
     'src/index.js': NODE_INDEX_JS,
@@ -1761,6 +1761,7 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     expectedExit: 0,
     mustExist: ['src/cli/index.js'],
     mustNotContain: { 'src/cli/index.js': "cliMode === 'a2a'" },
+    mustContainStderr: ['features.cli.a2a has no effect on a node project'],
   });
 
   addSynth('rn-host-ignored', 'fnode', {

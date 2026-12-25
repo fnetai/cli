@@ -149,6 +149,7 @@ examples were run with the Flownet CLI 1.73.0, in projects made with `fnode crea
 | --- | --- |
 | `create-your-first-flow.md` | `fnet create`, the `main` flow, `fnet cli` |
 | `write-a-flow-in-rust.md` | `fnet create --runtime rust`, verbatim Rust `e::`, `src:`/`crate:`/`bin:`/`pipeline:`/`shell:`, multi-tool MCP, what is refused, and differences vs Bun |
+| `what-does-a-rust-build-do-with-a-setting-it-does-not-support.md` | which `features:` stop a Rust build and which only warn (`app.extend`, `cli.node_options`, `symlinks`), the `t::rust::` line that turns one off, `cli.a2a` in a node project |
 | `call-a-function-from-a-flow.md` | `call`, `args`, `result`, `params` |
 | `call-a-published-node-from-a-flow.md` | `call: npm:<package>` |
 | `call-a-node-binary-from-a-flow.md` | `call: bin:<name>`: call a Rust or Bun node binary from a Bun flow (`timeout:`, `maxBytes:`, `env:`, `cwd:`, `BinaryNotCallable`, `BinaryCallError`, Windows notes) |

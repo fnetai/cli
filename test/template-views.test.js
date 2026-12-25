@@ -487,38 +487,14 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     }
   });
 
-  test('every silentGap capability row has a real baseline fixture', async () => {
-    const { CAPABILITIES } = await import('../src/builder/common/capabilities.js');
-    const SILENT_GAP_FIXTURES = {
-      'cli-mode-pipeline-lines': 'bn-cli-extend-fargs-tags',
-      'cli-mode-pipeline-full': 'bf-cli-extend-all',
-      'cli-mode-a2a': 'bn-cli-a2a-ignored',
-      'copy-target-transform': 'rn-copy-ignored',
-    };
-    const gapIds = CAPABILITIES
-      .filter((c) => typeof c.silentGap === 'string' && c.silentGap.trim().length > 0)
-      .map((c) => c.id)
-      .sort();
-    expect(Object.keys(SILENT_GAP_FIXTURES).sort()).toEqual(gapIds);
-
-    const baselineSrc = fs.readFileSync(path.join(CLI_ROOT, 'scripts', 'verify-templates-baseline.mjs'), 'utf8');
-    for (const [capId, fixtureId] of Object.entries(SILENT_GAP_FIXTURES)) {
-      expect(
-        baselineSrc.includes(`addSynth('${fixtureId}'`) || baselineSrc.includes(`addRef('${fixtureId}'`),
-        `silentGap ${capId} maps to missing fixture '${fixtureId}' in scripts/verify-templates-baseline.mjs`,
-      ).toBe(true);
-    }
-  });
-
-  test('every "no" has a rule or silentGap, and every rule is reachable by an evaluator (#1241)', async () => {
+  test('every "no" has a rule, and every rule is reachable by an evaluator (#1241)', async () => {
     const { CAPABILITIES } = await import('../src/builder/common/capabilities.js');
     for (const cap of CAPABILITIES) {
       for (const [rt, byKind] of Object.entries(cap.support || {})) {
         for (const [kind, status] of Object.entries(byKind)) {
           if (status === 'no') {
             const hasRule = Boolean(cap.whenUnsupported?.[rt]?.[kind]);
-            const hasGap = typeof cap.silentGap === 'string' && cap.silentGap.trim().length > 0;
-            expect(hasRule || hasGap, `${cap.id} ${rt}.${kind} is "no" without rule or silentGap`).toBe(true);
+            expect(hasRule, `${cap.id} ${rt}.${kind} is "no", and nothing tells the user`).toBe(true);
           }
         }
       }
