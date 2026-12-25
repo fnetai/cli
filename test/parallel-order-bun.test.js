@@ -19,7 +19,22 @@ const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
 const CORPUS_DIR = path.join(ROOT, 'conformance', 'parallel-order');
 const PROJECT_DIR = path.join(CORPUS_DIR, 'project');
 const EXPECTED_PATH = path.join(CORPUS_DIR, 'expected.yml');
-const LAST_QUEUE = Symbol.for('fnet.runQueue.last');
+
+function makeCountingAbort() {
+  const ac = new AbortController();
+  const counts = { added: 0, removed: 0 };
+  const origAdd = ac.signal.addEventListener.bind(ac.signal);
+  const origRemove = ac.signal.removeEventListener.bind(ac.signal);
+  ac.signal.addEventListener = (...args) => {
+    counts.added++;
+    return origAdd(...args);
+  };
+  ac.signal.removeEventListener = (...args) => {
+    counts.removed++;
+    return origRemove(...args);
+  };
+  return { ac, counts };
+}
 
 const spec = yaml.parse(fs.readFileSync(EXPECTED_PATH, 'utf8'));
 const als = new AsyncLocalStorage();
@@ -217,16 +232,12 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
         const expected = Array.from({ length: c.count }, (_, i) => `B${i}`);
         const repeat = c.repeat || 5;
         for (let i = 0; i < repeat; i++) {
-          const engine = new Engine();
+          const { ac, counts } = makeCountingAbort();
+          const engine = new Engine({ signal: ac.signal });
           const { trace } = await captureRun(() => engine.flow(c.flow).run(buildParams(c)));
           expect(trace, `${label} (run ${i + 1}/${repeat})`).toEqual(expected);
-          const q = engine[LAST_QUEUE];
-          if (q) {
-            expect(q.readyCount).toBe(0);
-            expect(q.parkedCount).toBe(0);
-            expect(q.active).toBeNull();
-            expect(q.hasAbortListener).toBe(false);
-          }
+          expect(counts.added, `${label} abort listener attached`).toBeGreaterThan(0);
+          expect(counts.removed, `${label} abort listener removed`).toBe(counts.added);
         }
       });
     } else if (c.kind === 'unordered_inner') {
@@ -264,7 +275,7 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
       });
     } else if (c.kind === 'abort') {
       test(label, async () => {
-        const ac = new AbortController();
+        const { ac, counts } = makeCountingAbort();
         const engine = new Engine({ signal: ac.signal });
         const trace = [];
         const started = Date.now();
@@ -281,11 +292,8 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
         expect(caught?.code).toBe('RUN_STOPPED');
         expect(trace).toEqual(c.expected_trace);
         expect(elapsed).toBeLessThan(c.max_ms);
-        const q = engine[LAST_QUEUE];
-        if (q) {
-          expect(q.parkedCount).toBe(0);
-          expect(q.hasAbortListener).toBe(false);
-        }
+        expect(counts.added, `${label} abort listener attached`).toBeGreaterThan(0);
+        expect(counts.removed, `${label} abort listener removed`).toBe(counts.added);
       });
     }
   }

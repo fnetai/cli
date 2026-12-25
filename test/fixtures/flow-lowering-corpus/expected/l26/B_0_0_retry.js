@@ -2,6 +2,8 @@
 
 import Message from "../../core/message.js";
 
+import sleep from "../../core/sleep.js";
+
 // RETRYABLE CHILD: /main/p/p_retryable
 import B_0_0_0_call from "./B_0_0_0_call.js";
 
@@ -109,7 +111,7 @@ export default function Block(context) {
 
               // Wait before retry
               await console.log(v.n);
-              await new Promise((resolve) => setTimeout(resolve, currentDelay));
+              await sleep(currentDelay, engine?.signal);
 
               // Calculate next delay based on backoff strategy
               if (backoff === "exponential") {

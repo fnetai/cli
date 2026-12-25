@@ -7,6 +7,7 @@
     }
     finally {
       this[CALLED_BY]?.[RUNNING]?.delete(this);
+      if (!this[CALLED_BY]) finishRootFlow(this);
     }
   }
 

@@ -6,11 +6,19 @@
 {% from "src/default/macros/block-modules.js.njk" import step_modules %}
 {% from "src/default/macros/block-assign.js.njk" import step_assign %}
 
-{% macro hold_for_signal(stepView) -%}
+{% macro hold_for_signal(stepView, flowView) -%}
 {% if stepView.wait.waitsAtEnd %}
 if(!wait.signalled) {
   flow.waitForNext(wait);
-  await new Promise(release => { wait.release=release; });
+  {% if flowView.parallelEnabled %}
+  if (_qBranch) {
+    await _qBranch.queue.parkForWait(_qBranch, wait);
+  } else
+  {% endif %}
+  await new Promise((release, stop) => {
+    wait.release=release;
+    if (engine?.signal) attachWaitAbort(wait, engine.signal, () => stop(makeStoppedError()));
+  });
 }
 {% endif %}
 {%- endmacro %}
@@ -41,8 +49,22 @@ if(!wait.signalled) {
       return new Promise((resolve,reject)=>{
 
         (async () => {
+          {% if flowView.parallelEnabled %}
+          const _qBranch = resolveBranch(_this, flow);
+          let _inRun = true;
+          let _pend = null;
+          const _rawResolve = resolve, _rawReject = reject;
+          resolve = (value) => { if (_inRun) { if (!_pend) _pend = [true, value]; } else _rawResolve(value); };
+          reject = (reason) => { if (_inRun) { if (!_pend) _pend = [false, reason]; } else _rawReject(reason); };
+          {% endif %}
           try{
+              {% if flowView.parallelEnabled %}
+              if (_qBranch) await _qBranch.queue.acquireTurn(_qBranch);
+              {% endif %}
               {% include "src/default/macros/block-run-header.js.njk" %}
+              {% if flowView.parallelEnabled %}
+              if (_qBranch) bindClosureBranch(c, _this, _qBranch);
+              {% endif %}
 
 
               {% include "src/default/macros/page.js.njk" %}
@@ -51,7 +73,7 @@ if(!wait.signalled) {
 
               {% if stepView.wait.waitsAtEnd %}
               {# The wait starts with the step, so a signal that comes while its steps run counts. #}
-              const wait={ key:{{ stepView.indexKey | jsSingleString | safe }}, forSignal:true, name: {{ stepView.wait.name | dump | safe }}, next: () => { wait.signalled=true; wait.release?.(); } };
+              const wait={ key:{{ stepView.indexKey | jsSingleString | safe }}, forSignal:true, name: {{ stepView.wait.name | dump | safe }},{% if flowView.parallelEnabled %} _branch: _qBranch,{% endif %} next: () => { wait.signalled=true; wait.release?.(); } };
               flow.waitForNext(wait);
 
               {# A way out that does not pass the end of this step (a return or a jump in its
@@ -105,6 +127,7 @@ if(!wait.signalled) {
                 key:{{ stepView.indexKey | jsSingleString | safe }},
                 forSignal: {{ 'true' if stepView.wait.name else 'false' }},
                 name: {{ (stepView.wait.name or 'next') | dump | safe }},
+                {% if flowView.parallelEnabled %}_branch: _qBranch,{% endif %}
                 next: async () => {
                   if (wait.signalled) return;
                   wait.signalled=true;
@@ -123,6 +146,16 @@ if(!wait.signalled) {
               {% endif %}
 
               {{ caller() }}
+
+              {% if flowView.parallelEnabled %}
+              {% if stepView.isContainer %}
+              {% if stepView.hasEndModifiers or stepView.after.hasReturn or stepView.wait.waits or (stepView.caps.hasResult and stepView.after.result.length) %}
+              if (_qBranch) await _qBranch.queue.acquireTurn(_qBranch);
+              {% endif %}
+              {% else %}
+              if (_qBranch?.turn?.parked) await _qBranch.queue.reenter(_qBranch);
+              {% endif %}
+              {% endif %}
 
               {% if stepView.caps.hasResult %}
                 {{ step_assign(stepView.after.result) }}
@@ -148,6 +181,19 @@ if(!wait.signalled) {
               {% if stepView.wait.waits %}
                 wait.done=true;
                 if (wait.signalled) await proceed();
+                {% if flowView.parallelEnabled %}
+                else if (_qBranch) {
+                  await _qBranch.queue.parkForWait(_qBranch, wait);
+                  await proceed();
+                }
+                {% endif %}
+                else if (engine?.signal) {
+                  attachWaitAbort(wait, engine.signal, () => {
+                    wait.left=true;
+                    flow.stopWaiting(wait);
+                    reject(makeStoppedError());
+                  });
+                }
               {% endif %}
 
               {# A step with modifiers of its own whose steps inside are done. ended is the block
@@ -155,7 +201,7 @@ if(!wait.signalled) {
                  path ended in a branch of this step, so it ends here. Otherwise the step goes on as
                  one without modifiers does. #}
               {% if stepView.handsOn %}
-                if (ended) {% if stepView.wait.waitsAtEnd %}{ {{ hold_for_signal(stepView) }}{% endif %}
+                if (ended) {% if stepView.wait.waitsAtEnd %}{ {{ hold_for_signal(stepView, flowView) }}{% endif %}
                   resolve({ ...ended{% if stepView.after.hasOutput %}, input: {{ stepView.after.output | safe }}{% endif %} });
                 {% if stepView.wait.waitsAtEnd %} } {% endif %}
                 else if (ended === null) resolve();
@@ -164,10 +210,10 @@ if(!wait.signalled) {
 
               {% if stepView.caps.goesOn and not stepView.wait.waits %}
                 {% if stepView.after.hasReturn %}
-                  {{ hold_for_signal(stepView) }}
+                  {{ hold_for_signal(stepView, flowView) }}
                   resolve({type:'return',value: await ({{ stepView.after.return | safe }})});
                 {% elseif stepView.nextBlock and not stepView.caps.endsWithChildren %}
-                  {{ hold_for_signal(stepView) }}
+                  {{ hold_for_signal(stepView, flowView) }}
                   {{ step_next(stepView) }}
                 {% else %}
                   resolve();
@@ -185,6 +231,26 @@ if(!wait.signalled) {
           catch(error){
             reject(error);
           }
+          {% if flowView.parallelEnabled %}
+          finally {
+            _inRun = false;
+            {% if not (stepView.isContainer and not stepView.hasEndModifiers and not stepView.after.hasReturn and not stepView.wait.waits) %}
+            const _t = _qBranch?.turn;
+            if (_t && !_t.done) {
+              if (_t.waited && !_qBranch.didSignal) {
+                _t.waited = false;
+              } else {
+                _qBranch.didSignal = false;
+                _qBranch.queue.releaseTurn(_t, _qBranch, true);
+              }
+            }
+            {% endif %}
+            if (_pend) {
+              if (_pend[0]) _rawResolve(_pend[1]);
+              else _rawReject(_pend[1]);
+            }
+          }
+          {% endif %}
         })();
       });
     }

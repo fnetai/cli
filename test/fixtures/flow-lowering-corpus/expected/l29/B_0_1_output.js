@@ -53,7 +53,7 @@ export default function Block(context) {
 
           engine?.step?.("/main/o");
 
-          await sleep(v.ms);
+          await sleep(v.ms, engine?.signal);
 
           resolve();
         } catch (error) {

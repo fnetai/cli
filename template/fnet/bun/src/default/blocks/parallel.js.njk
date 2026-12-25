@@ -1,6 +1,9 @@
 {% import "src/default/types/block.js.njk" as block %}
 
 {% call block.header(stepView, flowView) %}
+  {% if stepView.payload.children.length %}
+    import { runParallel, registerChildBranch } from "../../core/run-queue.js";
+  {% endif %}
   {% for child in stepView.payload.children %}
     {% if not child.dynamic %}
       // PARALLEL CHILD: {{ child.indexKey | jsComment | safe }}
@@ -11,66 +14,51 @@
 
 {% call block.definition(stepView, flowView) %}
   // PARALLEL EXECUTION
-  const promises = [];
-{%- if stepView.payload.children.length %}
-  const __detached = globalThis[Symbol.for('fnet.parallel.detached')];
-  const __track = (p) => {
-    if (__detached) {
-      let t;
-      t = p.then(() => { __detached.delete(t); }, () => { __detached.delete(t); });
-      __detached.add(t);
-    }
-    return p;
-  };
-{%- endif %}
-
-  {% for child in stepView.payload.children %}
-    {% if child.dynamic %}
-      // PARALLEL CHILD: {{ child.indexKey | jsComment | safe }}
-      const { default: {{ child.codeKey }} } = await import("./{{ child.codeKey }}.js");
-    {% endif %}
-
-    promises.push(__track((async () => {
-      const current = new {{ child.codeKey }}({ parent: _this, engine, flow, caller: c, error });
-
-      {% if flowView.printRunners %}
-        console.log(new Date().toLocaleString(), ' * ', _this.constructor.IndexKey, ' -> ', current.constructor.IndexKey);
-      {% endif %}
-
-      const nextBlock = Array.isArray(args)
-        ? await current.run.apply(current, args)
-        : await current.run(args);
-
-      {% if flowView.backEnabled %}
-      {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
-      if(current.constructor.ClosesWayBack===true && !nextBlock?.back) flow.closeWayBack();
-      {% endif %}
-
-      return nextBlock;
-    })()));
-  {% endfor %}
-
-  // Execute based on strategy
-
   let result;
 
   {% if not stepView.payload.children.length %}
     // No branch: every one of them has enabled: false. race would wait for ever and any would
     // fail, so the result is the empty list for every strategy.
     result = [];
-  {% elif stepView.payload.strategy == 'race' %}
-    // Promise.race - first to complete wins
-    result = [await Promise.race(promises)];
-  {% elif stepView.payload.strategy == 'any' %}
-    // Promise.any - first successful wins
-    result = [await Promise.any(promises)];
-  {% elif stepView.payload.strategy == 'allsettled' %}
-    // Promise.allSettled - all complete, collect results
-    const settled = await Promise.allSettled(promises);
-    result = settled.map(r => r.status === 'fulfilled' ? r.value : null);
   {% else %}
-    // Promise.all - all must succeed (default)
-    result = await Promise.all(promises);
+    const makeRunners = [];
+    {% for child in stepView.payload.children %}
+      makeRunners.push(async (_childOwner) => {
+        {% if child.dynamic %}
+          // PARALLEL CHILD: {{ child.indexKey | jsComment | safe }}
+          const { default: {{ child.codeKey }} } = await import("./{{ child.codeKey }}.js");
+        {% endif %}
+
+        const current = new {{ child.codeKey }}({ parent: _this, engine, flow, caller: c, error });
+        registerChildBranch(current, _childOwner);
+
+        {% if flowView.printRunners %}
+          console.log(new Date().toLocaleString(), ' * ', _this.constructor.IndexKey, ' -> ', current.constructor.IndexKey);
+        {% endif %}
+
+        const nextBlock = Array.isArray(args)
+          ? await current.run.apply(current, args)
+          : await current.run(args);
+
+        {% if flowView.backEnabled %}
+        {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
+        if(current.constructor.ClosesWayBack===true && !nextBlock?.back) flow.closeWayBack();
+        {% endif %}
+
+        return nextBlock;
+      });
+    {% endfor %}
+
+    // Execute based on strategy
+    result = await runParallel({
+      block: _this,
+      flow,
+      engine,
+      unordered: {{ 'true' if stepView.payload.unordered else 'false' }},
+      strategy: {{ stepView.payload.strategy | dump | safe }},
+      detached: globalThis[Symbol.for('fnet.parallel.detached')],
+      makeRunners,
+    });
   {% endif %}
 
 {% endcall %}

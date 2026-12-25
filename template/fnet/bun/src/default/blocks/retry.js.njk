@@ -1,6 +1,9 @@
 {% import "src/default/types/block.js.njk" as block %}
 
 {% call block.header(stepView, flowView) %}
+  {% if not stepView.hasSleep %}
+    import sleep from "../../core/sleep.js";
+  {% endif %}
   {% for child in stepView.ownChildren %}
     {% if not child.dynamic %}
       // RETRYABLE CHILD: {{ child.indexKey | jsComment | safe }}
@@ -56,7 +59,7 @@
 
       // Wait before retry
 {% if stepView.payload.hasOnRetry %}      await ({{ stepView.payload.onRetry | safe }});
-{% endif %}      await new Promise(resolve => setTimeout(resolve, currentDelay));
+{% endif %}      await sleep(currentDelay, engine?.signal{% if flowView.parallelEnabled %}, _qBranch{% endif %});
 
       // Calculate next delay based on backoff strategy
       if (backoff === 'exponential') {

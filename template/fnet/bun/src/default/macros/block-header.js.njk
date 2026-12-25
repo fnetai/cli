@@ -9,3 +9,11 @@ import sleep from "../../core/sleep.js";
 {% if stepView.after.hasAssert %}
 import assert from "../../core/assert.js";
 {% endif %}
+
+{% if flowView.parallelEnabled and (stepView.wait.waits or stepView.wait.waitsAtEnd) %}
+import { resolveBranch, bindClosureBranch, attachWaitAbort, makeStoppedError } from "../../core/run-queue.js";
+{% elif flowView.parallelEnabled %}
+import { resolveBranch, bindClosureBranch } from "../../core/run-queue.js";
+{% elif stepView.wait.waits or stepView.wait.waitsAtEnd %}
+import { attachWaitAbort, makeStoppedError } from "../../core/run-queue.js";
+{% endif %}

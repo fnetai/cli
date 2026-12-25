@@ -10,6 +10,7 @@
        step that waits for ever. #}
     this[WAITS]=new Set();
     this[RUNNING]=new Set();
+    inheritBranch(this, context);
 
     {% if flowView.backEnabled %}
     {# Called by a step that ran before: the screens this flow showed then (see calledScreens). #}

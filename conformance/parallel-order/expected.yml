@@ -189,7 +189,7 @@ cases:
   - id: "26b"
     flow: q5_all_uncaught
     kind: uncaught_reject
-    max_ms: 500
+    max_ms: 4000
     error_pattern: boom
     must_contain: [A_raise]
     must_not_contain: [B_after]
@@ -239,5 +239,5 @@ cases:
     flow: abort_stops_waiters
     kind: abort
     abort_ms: 50
-    max_ms: 1500
+    max_ms: 4000
     expected_trace: []

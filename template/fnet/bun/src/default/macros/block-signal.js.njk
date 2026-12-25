@@ -1,3 +1,4 @@
 {% if stepView.after.hasSignal %}
-  flow.continueForNext({key:{{ stepView.indexKey | jsSingleString | safe }}, name: {{ stepView.after.signal | dump | safe }}});
+  {% if flowView.parallelEnabled %}if (_qBranch) _qBranch.didSignal = true;
+  {% endif %}flow.continueForNext({key:{{ stepView.indexKey | jsSingleString | safe }}, name: {{ stepView.after.signal | dump | safe }}});
 {% endif %}
