@@ -4,7 +4,15 @@
 {%- endif %}
 {%- include "./constants.rs.njk" %}
 {%- include "./response.rs.njk" %}
+{%- from "../../../core/server/host-origin.rs.njk" import host_origin_guards %}
+{%- from "../../../core/server/http-headers.rs.njk" import header_accepts_media_type_fn, header_is_json_content_type_fn %}
+
+{{ host_origin_guards("parse_mcp_host_header", "parse_mcp_origin_header", "validate_mcp_host_and_origin", "McpBoxBody", "mcp_jsonrpc_error_response") }}
+
+{{ header_accepts_media_type_fn("header_accepts_media_type") }}
 {%- include "./guards.rs.njk" %}
+
+{{ header_is_json_content_type_fn("header_is_json_content_type") }}
 {%- include "./body.rs.njk" %}
 {%- include "./state.rs.njk" %}
 {%- if rust.mcpWsEndpointEnabled %}
