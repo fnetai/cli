@@ -146,6 +146,32 @@ function runPayloadAsync(binPath, cwd, payload) {
   });
 }
 
+function runBunPayloadAsync(built, payload) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [built.entry, '--stdout-format', 'json', '--json', JSON.stringify({ payload })], {
+      cwd: built.dir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: makeChildEnv(),
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error(`bun runner exited ${code} (expected 0):\nstdout=${stdout}\nstderr=${stderr}`));
+        return;
+      }
+      try {
+        resolve(JSON.parse(stdout));
+      } catch {
+        reject(new Error(`bun runner exited ${code} with invalid JSON\nstdout=${stdout}\nstderr=${stderr}`));
+      }
+    });
+  });
+}
+
 function normalizeDiffRecord(x) {
   const clean = JSON.parse(JSON.stringify(x));
   const m = clean.error?.message;
@@ -652,7 +678,7 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
       expect(rsRes.$.r500.status).toBe(500);
       expect(rsRes.$.r500.body).toBe('boom');
 
-      const bnRes = runPayload('bun', bunDyn, structuredClone(payload));
+      const bnRes = await runBunPayloadAsync(bunDyn, structuredClone(payload));
       expect(bnRes.$.g.status).toBe(rsRes.$.g.status);
       expect(bnRes.$.g.body).toEqual(rsRes.$.g.body);
       expect(bnRes.$.p.headers['x-hdr']).toBe('v1');
