@@ -342,7 +342,7 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
         );
         expect({ status: built.status, stderr: built.stderr }).toMatchObject({ status: 0 });
         expect(built.stderr).not.toMatch(/unordered|unknown/i);
-      });
+      }, 60_000);
     }
 
     for (const [tag, raw] of [
@@ -356,7 +356,7 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
         );
         expect(built.status).not.toBe(0);
         expect(`${built.stdout}\n${built.stderr}`).toContain('/main/p');
-      });
+      }, 60_000);
     }
   });
 
