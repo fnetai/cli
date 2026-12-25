@@ -27,6 +27,7 @@ async fn dispatch_shell_expr_object(
             Some(processed_val),
             Some(original_val),
             effective_ctx,
+            false,
         )
         .await;
     }
@@ -72,7 +73,9 @@ async fn dispatch_shell_expr_object(
                     .await
                 }
                 Value::Object(_) => {
-                    process_shell_commands(Arc::clone(&state), vec![processed_val], scope.clone()).await
+                    let mut child_scope = scope.clone();
+                    child_scope.filled = true;
+                    process_shell_commands(Arc::clone(&state), vec![processed_val], Some(vec![original_val]), child_scope).await
                 }
                 _ => Err(ShellRunErr::from(unsupported_shell_error(
                     &state.step_label,
@@ -108,7 +111,8 @@ async fn dispatch_shell_expr_object(
                 Value::Object(_) => {
                     let mut child_scope = scope.clone();
                     child_scope.retry = Some(rcfg);
-                    process_shell_commands(Arc::clone(&state), vec![processed_val], child_scope).await
+                    child_scope.filled = true;
+                    process_shell_commands(Arc::clone(&state), vec![processed_val], Some(vec![original_val]), child_scope).await
                 }
                 _ => Err(ShellRunErr::from(unsupported_shell_error(
                     &state.step_label,
@@ -139,8 +143,9 @@ async fn dispatch_shell_expr_object(
             let body_cmds = value_to_cmd_vec(&original_val);
             for item in items {
                 let mut child_scope = scope.clone();
+                child_scope.filled = false;
                 child_scope.loop_ctx.insert(item_name.clone(), item);
-                process_shell_commands(Arc::clone(&state), body_cmds.clone(), child_scope).await?;
+                process_shell_commands(Arc::clone(&state), body_cmds.clone(), None, child_scope).await?;
             }
             Ok(())
         }
@@ -169,6 +174,7 @@ async fn dispatch_shell_expr_object(
                                 ));
                             };
                             let ctx_name = js_trim(&rest[colon_idx + 2..]);
+                            let from_pipe = !matches!(pipe_state, PipeState::Unset);
                             let builtin_in: Option<Value> = match &pipe_state {
                                 PipeState::Unset => Some(Value::String(s.to_string())),
                                 PipeState::Value(v) => Some(v.clone()),
@@ -182,6 +188,7 @@ async fn dispatch_shell_expr_object(
                                 builtin_in.clone(),
                                 builtin_in,
                                 &step_ctx,
+                                from_pipe,
                             )
                             .await?;
                             pipe_state = match state.get_runtime(ctx_name) {

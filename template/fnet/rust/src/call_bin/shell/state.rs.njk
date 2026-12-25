@@ -147,6 +147,7 @@ struct ShellExecScope {
     retry: Option<ShellRetryConfig>,
     loop_ctx: Map<String, Value>,
     timeout_ms: Option<u64>,
+    filled: bool,
     ending: ShellEnding,
 }
 

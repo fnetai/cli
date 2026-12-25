@@ -284,8 +284,11 @@ fn process_shell_templates(
             Ok(Value::Array(out))
         }
         Value::Object(map) => {
-            let own_ctx = map.get("context").and_then(|v| v.as_object());
-            let merged_ctx = own_ctx.map(|oc| {
+            let own_ctx_filled = match map.get("context") {
+                Some(Value::Object(_)) => Some(process_shell_templates(map.get("context").unwrap(), context)?),
+                _ => None,
+            };
+            let merged_ctx = own_ctx_filled.as_ref().and_then(|v| v.as_object()).map(|oc| {
                 let mut m = context.as_object().cloned().unwrap_or_default();
                 for (k, v) in oc {
                     m.insert(k.clone(), v.clone());
@@ -295,11 +298,15 @@ fn process_shell_templates(
             let nested_ctx = merged_ctx.as_ref().unwrap_or(context);
             let mut out = Map::with_capacity(map.len());
             for (k, v) in map {
-                if k.starts_with("each::") {
-                    // Keep `each::` bodies raw at every depth so templates resolve per item.
+                if k.starts_with("each::") || k.starts_with("pipe::") {
+                    // Keep `each::` and `pipe::` bodies raw at every depth so templates resolve per step/item.
                     out.insert(k.clone(), v.clone());
                 } else if k == "context" {
-                    out.insert(k.clone(), process_shell_templates(v, context)?);
+                    let filled_v = match own_ctx_filled {
+                        Some(ref fv) => fv.clone(),
+                        None => process_shell_templates(v, context)?,
+                    };
+                    out.insert(k.clone(), filled_v);
                 } else {
                     out.insert(k.clone(), process_shell_templates(v, nested_ctx)?);
                 }

@@ -153,12 +153,18 @@ fn value_to_cmd_vec(v: &Value) -> Vec<Value> {
 fn process_shell_commands(
     state: Arc<ShellSharedState>,
     commands: Vec<Value>,
+    raw_commands: Option<Vec<Value>>,
     scope: ShellExecScope,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ShellRunErr>> + Send>> {
     Box::pin(async move {
         let scope_items: Option<Mutex<Vec<Value>>> = scope.capture_name.as_ref().map(|_| Mutex::new(Vec::new()));
 
-        for original_cmd in commands {
+        for (idx, entry_cmd) in commands.into_iter().enumerate() {
+            let original_cmd = raw_commands
+                .as_ref()
+                .and_then(|v| v.get(idx))
+                .cloned()
+                .unwrap_or_else(|| entry_cmd.clone());
             let effective_ctx = state.effective_context(&scope.loop_ctx);
             let step_res: Result<(), ShellRunErr> = async {
                 // Defer body template resolution for `each::` and `pipe::` so loop/step variables resolve per iteration.
@@ -183,7 +189,11 @@ fn process_shell_commands(
                     }
                 }
 
-                let cmd = process_shell_templates(&original_cmd, &effective_ctx)?;
+                let cmd = if scope.filled {
+                    entry_cmd
+                } else {
+                    process_shell_templates(&entry_cmd, &effective_ctx)?
+                };
                 match cmd {
                     Value::String(s) => {
                         let (inline_cap, inline_retry, actual) =
@@ -222,6 +232,7 @@ fn process_shell_commands(
                             dispatch_shell_keyword_object(
                                 Arc::clone(&state),
                                 obj,
+                                original_cmd.as_object(),
                                 &scope,
                                 &effective_ctx,
                                 scope_items.as_ref(),

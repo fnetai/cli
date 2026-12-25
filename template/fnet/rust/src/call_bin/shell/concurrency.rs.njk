@@ -7,18 +7,20 @@ fn is_fatal_shell_err(err: &ShellRunErr) -> bool {
 async fn handle_shell_parallel(
     state: Arc<ShellSharedState>,
     parallel_cmds: Vec<Value>,
+    raw_cmds: Option<Vec<Value>>,
     scope: ShellExecScope,
 ) -> Result<(), ShellRunErr> {
     let mut set: tokio::task::JoinSet<Result<(), ShellRunErr>> = tokio::task::JoinSet::new();
     let started = StepPrograms::default();
     let ending = scope.ending.also_in(&started);
-    for cmd in parallel_cmds {
+    for (i, cmd) in parallel_cmds.into_iter().enumerate() {
+        let raw_one = raw_cmds.as_ref().and_then(|v| v.get(i)).cloned().map(|x| vec![x]);
         let st = Arc::clone(&state);
         let mut child_scope = scope.clone();
         child_scope.capture_name = None;
         child_scope.mirror_capture_to_runtime = false;
         child_scope.ending = ending.clone();
-        set.spawn(async move { process_shell_commands(st, vec![cmd], child_scope).await });
+        set.spawn(async move { process_shell_commands(st, vec![cmd], raw_one, child_scope).await });
     }
     let stop_fast = scope.on_error == "stop";
     let mut first_err: Option<ShellRunErr> = None;
@@ -70,9 +72,11 @@ async fn handle_shell_parallel(
 fn handle_shell_fork(
     state: Arc<ShellSharedState>,
     fork_cmds: Vec<Value>,
+    raw_cmds: Option<Vec<Value>>,
     scope: ShellExecScope,
 ) {
-    for cmd in fork_cmds {
+    for (i, cmd) in fork_cmds.into_iter().enumerate() {
+        let raw_one = raw_cmds.as_ref().and_then(|v| v.get(i)).cloned().map(|x| vec![x]);
         let st = Arc::clone(&state);
         let mut child_scope = scope.clone();
         child_scope.capture_name = None;
@@ -80,7 +84,7 @@ fn handle_shell_fork(
         // Whoever waits for this block does not wait for its forks: they end with the step.
         child_scope.ending.waited_for = vec![Arc::clone(&state.forks)];
         let handle = tokio::spawn(async move {
-            let _ = process_shell_commands(st, vec![cmd], child_scope).await;
+            let _ = process_shell_commands(st, vec![cmd], raw_one, child_scope).await;
         });
         state.register_fork(handle);
     }

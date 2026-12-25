@@ -136,7 +136,9 @@ mod shell_proc {
         input: Option<Value>,
         original_input: Option<Value>,
         effective_ctx: &Value,
+        from_pipe: bool,
     ) -> Result<(), ShellRunErr> {
+        let _ = (&original_input, effective_ctx, from_pipe);
         let Some(colon_idx) = statement.find("::") else {
             return Err(ShellRunErr::shell(
                 format!(
@@ -151,10 +153,10 @@ mod shell_proc {
 
         let (prefix, label, res) = match processor {
 {%- if rust.shellNeedsJson %}
-            "json" => ops_json(operation, input.as_ref(), original_input.as_ref(), effective_ctx)?,
+            "json" => ops_json(operation, input.as_ref(), original_input.as_ref(), effective_ctx, from_pipe)?,
 {%- endif %}
 {%- if rust.shellNeedsTxt %}
-            "txt" => ops_txt(operation, input.as_ref(), original_input.as_ref(), effective_ctx)?,
+            "txt" => ops_txt(operation, input.as_ref(), original_input.as_ref(), effective_ctx, from_pipe)?,
 {%- endif %}
 {%- if rust.shellNeedsEncode %}
             "encode" => ops_encode(operation, input.as_ref())?,
@@ -215,6 +217,7 @@ mod shell_proc {
         _input: Option<Value>,
         _original_input: Option<Value>,
         _effective_ctx: &Value,
+        _from_pipe: bool,
     ) -> Result<(), ShellRunErr> {
         Err(ShellRunErr::from(unsupported_shell_error(
             &state.step_label,

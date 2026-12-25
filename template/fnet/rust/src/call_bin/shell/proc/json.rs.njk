@@ -40,22 +40,28 @@
         Ok(ShellProcOut::Value(parsed))
     }
 
-    fn op_json_stringify(raw_input: Option<&Value>, effective_ctx: &Value) -> Result<ShellProcOut, String> {
-        let Some(raw) = raw_input else {
-            return Ok(ShellProcOut::Undefined);
-        };
-        let resolved: Option<Value> = if let Some(raw_str) = raw.as_str() {
-            if let Some(path) = match_dollar_strict_path(raw_str) {
-                let Some(dollar) = effective_ctx.get("$") else {
-                    let first = path.split('.').next().unwrap_or(path);
-                    return Err(format!("Cannot read property '{first}' of undefined"));
-                };
-                walk_shell_path(dollar, path, false, false, true)?
+    fn op_json_stringify(
+        input: Option<&Value>,
+        raw_input: Option<&Value>,
+        effective_ctx: &Value,
+        from_pipe: bool,
+    ) -> Result<ShellProcOut, String> {
+        let resolved: Option<Value> = if !from_pipe {
+            if let Some(raw_str) = raw_input.and_then(|v| v.as_str()) {
+                if let Some(path) = match_dollar_strict_path(raw_str) {
+                    let Some(dollar) = effective_ctx.get("$") else {
+                        let first = path.split('.').next().unwrap_or(path);
+                        return Err(format!("Cannot read property '{first}' of undefined"));
+                    };
+                    walk_shell_path(dollar, path, false, false, true)?
+                } else {
+                    input.cloned()
+                }
             } else {
-                Some(process_shell_templates(raw, effective_ctx).map_err(|e| e.message)?)
+                input.cloned()
             }
         } else {
-            Some(process_shell_templates(raw, effective_ctx).map_err(|e| e.message)?)
+            input.cloned()
         };
 
         match resolved {
@@ -81,10 +87,11 @@
         input: Option<&Value>,
         original_input: Option<&Value>,
         effective_ctx: &Value,
+        from_pipe: bool,
     ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
         Ok(match operation {
             "parse" => ("JSON parse failed", "json::parse", op_json_parse(input)),
-            "stringify" => ("JSON stringify failed", "json::stringify", op_json_stringify(original_input, effective_ctx)),
+            "stringify" => ("JSON stringify failed", "json::stringify", op_json_stringify(input, original_input, effective_ctx, from_pipe)),
             "get" => ("JSON get failed", "json::get", op_json_get(input, effective_ctx)),
             other => {
                 return Err(ShellRunErr::shell(

@@ -89,6 +89,7 @@ pub async fn run_shell(
         retry: base_retry,
         loop_ctx: Map::new(),
         timeout_ms: None,
+        filled: false,
         ending: ShellEnding {
             grace,
             waited_for: vec![Arc::clone(&root_group.programs)],
@@ -100,10 +101,10 @@ pub async fn run_shell(
     let root_fut = async {
         if let Some(cmds_val) = config.get("commands") {
             let cmds = value_to_cmd_vec(cmds_val);
-            process_shell_commands(Arc::clone(&state), cmds, root_scope).await
+            process_shell_commands(Arc::clone(&state), cmds, None, root_scope).await
         } else if let Some(par_val) = config.get("parallel") {
             let par_cmds = value_to_cmd_vec(par_val);
-            handle_shell_parallel(Arc::clone(&state), par_cmds, root_scope).await
+            handle_shell_parallel(Arc::clone(&state), par_cmds, None, root_scope).await
         } else if let Some(fork_val) = config.get("fork") {
             // Top-level `fork:` mirrors @fnet/shell-flow: runs concurrently and awaits completion,
             // rethrowing errors only when `onError == "throw"`.
@@ -114,7 +115,7 @@ pub async fn run_shell(
                 let mut sc = root_scope.clone();
                 sc.capture_name = None;
                 sc.mirror_capture_to_runtime = false;
-                set.spawn(async move { process_shell_commands(st, vec![cmd], sc).await });
+                set.spawn(async move { process_shell_commands(st, vec![cmd], None, sc).await });
             }
             let mut throw_err: Option<ShellRunErr> = None;
             let mut fatal_err: Option<ShellRunErr> = None;

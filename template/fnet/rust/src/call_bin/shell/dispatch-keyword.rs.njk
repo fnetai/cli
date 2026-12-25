@@ -3,6 +3,7 @@
 async fn dispatch_shell_keyword_object(
     state: Arc<ShellSharedState>,
     obj: Map<String, Value>,
+    original_obj: Option<&Map<String, Value>>,
     scope: &ShellExecScope,
     effective_ctx: &Value,
     scope_items: Option<&Mutex<Vec<Value>>>,
@@ -36,7 +37,7 @@ async fn dispatch_shell_keyword_object(
                 ),
             ));
         }
-        return execute_shell_sleep(sleep_val, effective_ctx, &state.cancel).await;
+        return execute_shell_sleep(sleep_val, &state.cancel).await;
     }
     if let Some(echo_val) = obj.get("echo") {
         if key_count != 1 {
@@ -46,22 +47,25 @@ async fn dispatch_shell_keyword_object(
                 ),
             ));
         }
-        return execute_shell_echo(&state, echo_val, effective_ctx, scope).await;
+        return execute_shell_echo(&state, echo_val, scope).await;
     }
 
     if let Some(steps_val) = obj.get("steps") {
         let mut child_scope = child_scope_from_obj(scope, &obj)?;
+        child_scope.filled = true;
         let group = GroupScope::new();
         let grace = child_scope.ending.grace;
         child_scope.ending = child_scope.ending.in_group(&group);
         let use_script = obj.get("useScript").and_then(|v| v.as_bool()).unwrap_or(false);
         let steps_vec = value_to_cmd_vec(steps_val);
+        let raw_steps_vec = original_obj.and_then(|m| m.get("steps")).map(value_to_cmd_vec);
         let retry_cfg = child_scope.retry.clone();
         let st_outer = Arc::clone(&state);
         let fut = async move {
             let run_body = || {
                 let st = Arc::clone(&st_outer);
                 let sv = steps_vec.clone();
+                let rsv = raw_steps_vec.clone();
                 let sc = child_scope.clone();
                 async move {
                     if use_script {
@@ -77,7 +81,7 @@ async fn dispatch_shell_keyword_object(
                         )
                         .await
                     } else {
-                        process_shell_commands(st, sv, sc).await
+                        process_shell_commands(st, sv, rsv, sc).await
                     }
                 }
             };
@@ -92,18 +96,21 @@ async fn dispatch_shell_keyword_object(
 
     if let Some(par_val) = obj.get("parallel") {
         let mut child_scope = child_scope_from_obj(scope, &obj)?;
+        child_scope.filled = true;
         let group = GroupScope::new();
         let grace = child_scope.ending.grace;
         child_scope.ending = child_scope.ending.in_group(&group);
         let par_vec = value_to_cmd_vec(par_val);
+        let raw_par_vec = original_obj.and_then(|m| m.get("parallel")).map(value_to_cmd_vec);
         let retry_cfg = child_scope.retry.clone();
         let st_outer = Arc::clone(&state);
         let fut = async move {
             let run_body = || {
                 let st = Arc::clone(&st_outer);
                 let pv = par_vec.clone();
+                let rpv = raw_par_vec.clone();
                 let sc = child_scope.clone();
-                async move { handle_shell_parallel(st, pv, sc).await }
+                async move { handle_shell_parallel(st, pv, rpv, sc).await }
             };
             if let Some(ref rcfg) = retry_cfg {
                 with_shell_retry(rcfg, &st_outer.cancel, run_body).await
@@ -121,9 +128,11 @@ async fn dispatch_shell_keyword_object(
                 state.step_label
             );
         }
-        let child_scope = child_scope_from_obj(scope, &obj)?;
+        let mut child_scope = child_scope_from_obj(scope, &obj)?;
+        child_scope.filled = true;
         let fork_vec = value_to_cmd_vec(fork_val);
-        handle_shell_fork(Arc::clone(&state), fork_vec, child_scope);
+        let raw_fork_vec = original_obj.and_then(|m| m.get("fork")).map(value_to_cmd_vec);
+        handle_shell_fork(Arc::clone(&state), fork_vec, raw_fork_vec, child_scope);
         return Ok(());
     }
 
