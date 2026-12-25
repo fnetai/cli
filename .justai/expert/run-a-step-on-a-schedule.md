@@ -64,11 +64,18 @@ main:
   `@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`). The long form adds a time zone and a
   switch: `schedule: { cron: "0 9 * * *", timezone: Europe/Istanbul, enabled: true }`. Both
   `timezone` and `enabled` accept expressions (for example `timezone: v::tz`, `enabled: e::v::on`).
-  Empty `enabled:` (YAML `null`) means `true`, and `timezone: ""` (literal or at runtime) or
-  `timezone: null` uses the local system time zone. Non-boolean, non-string `enabled:` values
-  (such as `enabled: 0`) are refused at build time.
-  Literal `cron` and `timezone` values are checked at build time in both Bun and Rust; expression
-  values are checked at runtime and fail the step cleanly.
+  Empty `enabled:` (YAML `null`) and `enabled: ""` both mean `true` on both runtimes, and
+  `timezone: ""` (literal or at runtime) or `timezone: null` uses the local system time zone.
+  Non-boolean, non-string, non-null `enabled:` literals (such as `enabled: 0` or `enabled: 1`)
+  keep scheduling as enabled on Bun with a build warning advising `true` or `false`, and are
+  refused at build time on Rust.
+  When `enabled: false` is written literally, an invalid literal `cron` or `timezone` emits a
+  build warning on both runtimes instead of failing the build, and the step does nothing.
+  Out-of-bounds wrap-around ranges accepted by `node-cron` (such as `* * * * 8-1`) emit a build
+  warning on Bun and are refused at build time on Rust.
+  Literal `cron` and `timezone` values that `node-cron` itself refuses fail the build on both
+  runtimes when the step is enabled; expression values are checked at runtime and fail the step
+  cleanly.
 - **Day-of-month and weekday use AND.** `0 0 13 * 5` runs on Friday the 13th (not every Friday
   and every 13th). Wrap-around ranges (`fri-mon`, `22-2/2`), `L`, `L-1..L-30`, `1W..31W`, `LW`,
   `0#1..7#5`, `0L..7L`, `?`, month/weekday names, and `0`/`7` for Sunday are supported.

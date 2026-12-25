@@ -286,7 +286,7 @@ describe('schedule: shared build-time validation & Bun fixes (#460)', () => {
     }
   }, 60_000);
 
-  test('build accepts empty enabled: (YAML null -> true) and timezone: "" (local zone) in both Bun and Rust, and refuses enabled: 0', () => {
+  test('build accepts empty enabled: (YAML null -> true) and timezone: "" (local zone) in both Bun and Rust, and refuses enabled: 0 on Rust', () => {
     const compatFlows = `main:\n  steps:\n    - s:\n        schedule:\n          cron: "0 9 * * *"\n          timezone: ""\n          enabled:\n        assign: [{ x: 1 }]\n    - done:\n        return: ok\n`;
     for (const rt of ['bun', 'rust']) {
       const dir = writeProject(
@@ -309,6 +309,112 @@ describe('schedule: shared build-time validation & Bun fixes (#460)', () => {
     );
     const zr = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: zeroDir, encoding: 'utf8' });
     expect(zr.status).not.toBe(0);
+  }, 60_000);
+
+  test('backward-compatibility table: Bun keeps running flows that work on main (warns where needed), Rust enforces strict rules', async () => {
+    const cases = [
+      {
+        label: 'enabled-empty-string',
+        mainBun: 'scheduled',
+        scheduleYaml: `cron: "0 9 * * *"\n          enabled: ""`,
+        bun: { ok: true, warnRe: null, expectEnabledTrue: true },
+        rust: { ok: true, warnRe: null },
+      },
+      {
+        label: 'enabled-zero',
+        mainBun: 'scheduled',
+        scheduleYaml: `cron: "0 9 * * *"\n          enabled: 0`,
+        bun: { ok: true, warnRe: /Warning:.*true or false/i, expectEnabledTrue: true },
+        rust: { ok: false, warnRe: null },
+      },
+      {
+        label: 'enabled-one',
+        mainBun: 'scheduled',
+        scheduleYaml: `cron: "0 9 * * *"\n          enabled: 1`,
+        bun: { ok: true, warnRe: /Warning:.*true or false/i, expectEnabledTrue: true },
+        rust: { ok: false, warnRe: null },
+      },
+      {
+        label: 'disabled-bad-cron-reboot',
+        mainBun: 'goes on, exit 0',
+        scheduleYaml: `cron: "@reboot"\n          enabled: false`,
+        bun: { ok: true, warnRe: /Warning:.*disabled.*@reboot/i, runDisabledReturn: 'done' },
+        rust: { ok: true, warnRe: /Warning:.*disabled.*@reboot/i },
+      },
+      {
+        label: 'disabled-bad-timezone',
+        mainBun: 'goes on, exit 0',
+        scheduleYaml: `cron: "0 9 * * *"\n          timezone: "Mars/Base"\n          enabled: false`,
+        bun: { ok: true, warnRe: /Warning:.*disabled.*Mars\/Base/i, runDisabledReturn: 'done' },
+        rust: { ok: true, warnRe: /Warning:.*disabled.*Mars\/Base/i },
+      },
+      {
+        label: 'oob-wrap-8-1',
+        mainBun: 'scheduled',
+        scheduleYaml: `cron: "* * * * 8-1"`,
+        bun: { ok: true, warnRe: /Warning:.*out-of-bounds wrap-around/i },
+        rust: { ok: false, warnRe: null },
+      },
+      {
+        label: 'enabled-bad-cron-reboot',
+        mainBun: 'fails (node-cron refuses)',
+        scheduleYaml: `cron: "@reboot"`,
+        bun: { ok: false, warnRe: null },
+        rust: { ok: false, warnRe: null },
+      },
+      {
+        label: 'enabled-bad-cron-65-1',
+        mainBun: 'fails (node-cron refuses)',
+        scheduleYaml: `cron: "65-1 * * * *"`,
+        bun: { ok: false, warnRe: null },
+        rust: { ok: false, warnRe: null },
+      },
+      {
+        label: 'enabled-bad-timezone',
+        mainBun: 'fails (invalid timezone)',
+        scheduleYaml: `cron: "0 9 * * *"\n          timezone: "Mars/Base"`,
+        bun: { ok: false, warnRe: null },
+        rust: { ok: false, warnRe: null },
+      },
+    ];
+
+    for (const c of cases) {
+      const returnClause = c.bun.runDisabledReturn ? `\n        return: ${c.bun.runDisabledReturn}` : `\n        assign: [{ x: 1 }]`;
+      const flows = `main:\n  steps:\n    - s:\n        schedule:\n          ${c.scheduleYaml}${returnClause}\n`;
+
+      for (const rt of ['bun', 'rust']) {
+        const expected = c[rt];
+        const dir = writeProject(
+          `fnet-sched-bcompat-${rt}-${c.label}-`,
+          `name: sched-bc\nfeatures:\n  s::runtime.type: ${rt}\n  cli: false\n  app: false\n`,
+          flows
+        );
+        const r = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: dir, encoding: 'utf8' });
+        const diag = `${r.stdout || ''}\n${r.stderr || ''}`;
+        if (expected.ok) {
+          expect(r.status, `[${c.label} / ${rt} / main: ${c.mainBun}] expected build 0, got ${r.status}:\n${diag}`).toBe(0);
+          if (expected.warnRe) {
+            expect(diag, `[${c.label} / ${rt}] expected warning matching ${expected.warnRe}`).toMatch(expected.warnRe);
+          } else {
+            expect(diag, `[${c.label} / ${rt}] expected no Warning`).not.toMatch(/Warning:/);
+          }
+          if (rt === 'bun' && expected.expectEnabledTrue) {
+            const block = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'blocks', 'B_0_0_schedule.js'), 'utf8');
+            expect(block, `[${c.label} / bun] expected enabled = true`).toContain('const enabled = true;');
+          }
+          if (rt === 'bun' && expected.runDisabledReturn) {
+            const wsNm = path.join(dir, '.workspace', 'bun', 'node_modules');
+            fs.mkdirSync(wsNm, { recursive: true });
+            fs.symlinkSync(path.join(ROOT, 'node_modules', 'dot-prop'), path.join(wsNm, 'dot-prop'));
+            const { default: Engine } = await import(path.join(dir, '.workspace', 'bun', 'src', 'default', 'index.js'));
+            const res = await new Engine().run({});
+            expect(res, `[${c.label} / bun] disabled step with return:`).toBe(expected.runDisabledReturn);
+          }
+        } else {
+          expect(r.status, `[${c.label} / ${rt} / main: ${c.mainBun}] expected build failure`).not.toBe(0);
+        }
+      }
+    }
   }, 60_000);
 
   test('Bun dynamic timezone and dynamic enabled expressions work (including last step with no next:)', async () => {
@@ -586,7 +692,7 @@ fn main() {
       task.destroy();
 
       if (hitSpringForwardBug) {
-        // Known node-cron@4.6.2 bug: spring-forward 01:59:59 returns undefined.
+        // Unsatisfiable DOM-AND-DOW combinations where node-cron@4.6.2 throws within its search horizon.
         skippedSpringForwardBug++;
         continue;
       }

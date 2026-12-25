@@ -1,3 +1,6 @@
+import { warn as reportWarn } from './report.js';
+import { isExprIR } from '../flow-frontend/expr-ir.js';
+
 const NICKNAMES = Object.freeze({
   '@yearly': '0 0 1 1 *',
   '@annually': '0 0 1 1 *',
@@ -60,7 +63,7 @@ function expandAsterisks(expr, range) {
     .join(',');
 }
 
-function expandRanges(expr, bounds) {
+function expandRanges(expr, bounds, { allowNodeCronOobWrap = false } = {}) {
   return expr
     .split(',')
     .map((token) => {
@@ -71,13 +74,16 @@ function expandRanges(expr, bounds) {
       const last = Number.parseInt(match[2], 10);
       const step = match[3] ? Number.parseInt(match[3], 10) : 1;
       if (!(step >= 1)) return trimmed;
-      if (first < bounds.min || first > bounds.inputMax || last < bounds.min || last > bounds.inputMax) {
-        return trimmed;
-      }
       const nums = [];
       if (first <= last) {
+        if (first < bounds.min || last > bounds.inputMax) {
+          return trimmed;
+        }
         for (let i = first; i <= last; i += step) nums.push(i);
         return nums.join(',');
+      }
+      if (!allowNodeCronOobWrap && (first < bounds.min || first > bounds.inputMax || last < bounds.min || last > bounds.inputMax)) {
+        return trimmed;
       }
       const size = bounds.max - bounds.min + 1;
       const span = ((last - first) % size + size) % size;
@@ -115,7 +121,7 @@ function isValidPlainInt(token, min, max) {
  * @param {string} pattern
  * @returns {{ valid: boolean, error: string | null }}
  */
-export function validateCronExpression(pattern) {
+function validateCronInternal(pattern, allowNodeCronOobWrap) {
   if (typeof pattern !== 'string') {
     return { valid: false, error: 'pattern must be a string' };
   }
@@ -146,7 +152,7 @@ export function validateCronExpression(pattern) {
 
   const parsed = fields.map((expr, i) => {
     const bounds = FIELD_BOUNDS[i];
-    const expanded = expandRanges(expr, bounds);
+    const expanded = expandRanges(expr, bounds, { allowNodeCronOobWrap });
     return expanded.split(',').map((token) => token.trim());
   });
 
@@ -208,6 +214,88 @@ export function validateCronExpression(pattern) {
   }
 
   return { valid: true, error: null };
+}
+
+/**
+ * Validate a cron expression using the shared Flownet (`node-cron@4.6.2`-compatible) rules.
+ * Accepts 5-field, 6-field (seconds first), and `@yearly`..`@hourly` nicknames.
+ * Sets `oobWrap: true` when strict validation fails only due to an out-of-bounds wrap-around
+ * range that `node-cron@4.6.2` accepts (e.g. `* * * * 8-1`), so Bun can warn while Rust refuses.
+ *
+ * @param {string} pattern
+ * @returns {{ valid: boolean, oobWrap: boolean, error: string | null }}
+ */
+export function validateCronExpression(pattern) {
+  const strict = validateCronInternal(pattern, false);
+  if (strict.valid) {
+    return { valid: true, oobWrap: false, error: null };
+  }
+  const compat = validateCronInternal(pattern, true);
+  return {
+    valid: false,
+    oobWrap: Boolean(compat.valid),
+    error: strict.error,
+  };
+}
+
+/**
+ * Apply runtime-aware build-time validation rules for a `schedule:` step:
+ * - `enabled: ""` / `null` / `undefined` means `true` on both runtimes.
+ * - Non-boolean, non-string, non-null literal `enabled:` (e.g. `0`, `1`) warns and schedules on Bun,
+ *   and is refused on Rust.
+ * - Literal `enabled: false` warns (instead of failing) for invalid literal `cron` or `timezone` on both runtimes.
+ * - Out-of-bounds wrap-around cron accepted by `node-cron@4.6.2` warns on Bun and is refused on Rust.
+ * - Cron or timezone refused by `node-cron@4.6.2` fails the build on both runtimes when enabled.
+ *
+ * @returns {{ normalizedEnabled: any }}
+ */
+export function validateScheduleStep({ runtime, stepLabel, cron, timezone, enabled, warnFn = reportWarn }) {
+  let normalizedEnabled = enabled;
+  if (normalizedEnabled === undefined || normalizedEnabled === null || normalizedEnabled === '') {
+    normalizedEnabled = true;
+  } else if (
+    typeof normalizedEnabled !== 'boolean' &&
+    typeof normalizedEnabled !== 'string' &&
+    !isExprIR(normalizedEnabled)
+  ) {
+    if (runtime === 'bun') {
+      warnFn(
+        `Schedule step ${stepLabel} has non-boolean enabled value ${JSON.stringify(normalizedEnabled)}; ` +
+        `scheduling as enabled (write true or false explicitly).`
+      );
+      normalizedEnabled = true;
+    } else {
+      throw new Error(`Schedule step ${stepLabel} enabled must be a boolean or expression string`);
+    }
+  }
+
+  const literallyDisabled = normalizedEnabled === false;
+
+  if (typeof cron === 'string') {
+    const res = validateCronExpression(cron);
+    if (!res.valid) {
+      if (literallyDisabled) {
+        warnFn(`Schedule step ${stepLabel} is disabled (enabled: false) and has invalid cron expression '${cron}': ${res.error}`);
+      } else if (runtime === 'bun' && res.oobWrap) {
+        warnFn(`Schedule step ${stepLabel} has out-of-bounds wrap-around cron expression '${cron}' (accepted by node-cron, refused on Rust).`);
+      } else {
+        throw new Error(`Schedule step ${stepLabel} has invalid cron expression '${cron}': ${res.error}`);
+      }
+    }
+  }
+
+  if (typeof timezone === 'string') {
+    const res = validateTimezone(timezone);
+    if (!res.valid) {
+      if (literallyDisabled) {
+        warnFn(`Schedule step ${stepLabel} is disabled (enabled: false) and has invalid timezone '${timezone}': ${res.error}`);
+      } else {
+        throw new Error(`Schedule step ${stepLabel} has invalid timezone '${timezone}': ${res.error}`);
+      }
+    }
+  }
+
+  return { normalizedEnabled };
 }
 
 /**
