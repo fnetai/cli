@@ -1,0 +1,118 @@
+{# A2A detached task runner (working/step/artifact/terminal lifecycle); included by modes/a2a/index.rs.njk #}
+
+fn a2a_spawn_task(
+    store: std::sync::Arc<A2aTaskStore>,
+    task_id: String,
+    context_id: String,
+    user_message: Value,
+    target: A2aTarget,
+    initial_sub: Option<A2aSubscriber>,
+    verbose: bool,
+) -> std::sync::Arc<tokio::sync::Notify> {
+    let meta = match target.skill_id {
+        Some(id) => serde_json::json!({ "skill": id }),
+        None => serde_json::json!({ "agent": true }),
+    };
+    let submitted_task = serde_json::json!({
+        "id": task_id,
+        "contextId": context_id,
+        "status": a2a_status_value(A2A_STATE_SUBMITTED, None),
+        "history": [user_message],
+        "metadata": meta,
+    });
+    store.insert_new_task(task_id.clone(), submitted_task, initial_sub);
+
+    let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
+    let done = std::sync::Arc::new(tokio::sync::Notify::new());
+    store.register_running(
+        task_id.clone(),
+        context_id.clone(),
+        cancel.clone(),
+        std::sync::Arc::clone(&done),
+    );
+
+    let params = a2a_params_of(&user_message);
+    let flow_name = target.flow_name;
+    let store_for_task = std::sync::Arc::clone(&store);
+    let tid = task_id.clone();
+    let cid = context_id.clone();
+    let handle = tokio::spawn(async move {
+        if verbose {
+            let safe_params = a2a_redact_str(&params.to_string());
+            write_server_log_line(&format!("[A2A] {} {flow_name} {safe_params}", if target.skill_id.is_some() { "skill" } else { "agent" }));
+        }
+        store_for_task.publish_working(&tid, &cid, None);
+
+        let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ended_cb = std::sync::Arc::clone(&ended);
+        let cancel_cb = cancel.clone();
+        let store_cb = std::sync::Arc::clone(&store_for_task);
+        let tid_cb = tid.clone();
+        let cid_cb = cid.clone();
+        let on_step: std::sync::Arc<dyn Fn(&str) + Send + Sync> =
+            std::sync::Arc::new(move |step_path: &str| {
+                if ended_cb.load(std::sync::atomic::Ordering::Acquire) || cancel_cb.is_cancelled() {
+                    return;
+                }
+                if a2a_is_quiet_step(step_path) {
+                    return;
+                }
+                let shown = a2a_redact_str(step_path);
+                let msg = a2a_agent_message(
+                    &tid_cb,
+                    &cid_cb,
+                    vec![a2a_text_part(&shown)],
+                    Some(serde_json::json!({ "step": shown })),
+                );
+                store_cb.publish_working(&tid_cb, &cid_cb, Some(msg));
+            });
+
+        let cancel_run = cancel.clone();
+        let join_res = tokio::spawn(async move {
+            {{ rust.libIdent }}::call_flow_checked_with_cancel_and_step(
+                flow_name,
+                params,
+                cancel_run,
+                Some(on_step),
+            )
+            .await
+            .map_err(|call_err| a2a_extract_call_error(&call_err))
+        })
+        .await;
+
+        ended.store(true, std::sync::atomic::Ordering::Release);
+        if cancel.is_cancelled() {
+            return;
+        }
+
+        match join_res {
+            Ok(Ok(val_opt)) => {
+                let redacted = val_opt.map(a2a_redact_value);
+                let parts = a2a_parts_of(redacted);
+                store_for_task.publish_artifact(&tid, &cid, parts);
+                store_for_task.finish_task(&tid, &cid, A2A_STATE_COMPLETED, None);
+            }
+            Ok(Err((msg_text, meta))) => {
+                let err_msg = a2a_agent_message(
+                    &tid,
+                    &cid,
+                    vec![a2a_text_part(&format!("Error: {msg_text}"))],
+                    meta,
+                );
+                store_for_task.finish_task(&tid, &cid, A2A_STATE_FAILED, Some(err_msg));
+            }
+            Err(join_err) => {
+                let msg_text = a2a_redact_str(&join_err.to_string());
+                let err_msg = a2a_agent_message(
+                    &tid,
+                    &cid,
+                    vec![a2a_text_part(&format!("Error: {msg_text}"))],
+                    None,
+                );
+                store_for_task.finish_task(&tid, &cid, A2A_STATE_FAILED, Some(err_msg));
+            }
+        }
+    });
+    store.set_running_handle(&task_id, handle);
+    done
+}

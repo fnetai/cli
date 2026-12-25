@@ -17,7 +17,7 @@ fn print_help() {
 {%- endif %}
     println!("Options:");
     println!("  --cli-mode <mode>           Execution mode: default (default), {% for m in rust.availableModes %}{% if m != 'default' %}{% if loop.last %}or {{ m }}{% else %}{{ m }}, {% endif %}{% endif %}{% endfor %}");
-{%- if rust.httpEnabled and not rust.webhookEnabled and not rust.websocketEnabled and not rust.mcpEnabled %}
+{%- if rust.httpEnabled and not rust.webhookEnabled and not rust.websocketEnabled and not rust.mcpEnabled and not rust.a2aEnabled %}
     println!("  --cli-port <port>           HTTP server port (default: {{ rust.cliPort or 3000 }})");
     println!("  --cli-host <host>           HTTP server bind host (default: {{ rust.cliHost or 'all interfaces' }})");
 {%- elif rust.anyServerEnabled %}
@@ -35,6 +35,8 @@ fn print_help() {
 {%- if rust.mcpEnabled %}
     println!("  --mcp-transport <type>      MCP transport: stdio (default) or http");
     println!("  --cli-verbose               Log MCP HTTP requests");
+{%- elif rust.a2aEnabled %}
+    println!("  --cli-verbose               Log A2A requests");
 {%- endif %}
     println!("  --pipeline-mode <mode>      Pipeline input mode: lines (default) or full");
     println!("  --pipeline-format <format>  Pipeline format: json (default) or text");

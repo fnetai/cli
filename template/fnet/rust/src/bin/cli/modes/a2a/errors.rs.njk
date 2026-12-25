@@ -1,0 +1,57 @@
+{# A2A error-fact extraction and secret redaction helpers; included by modes/a2a/index.rs.njk #}
+
+fn a2a_redact_str(s: &str) -> String {
+{%- if rust.needsRedaction %}
+    {{ rust.libIdent }}::redact(s)
+{%- else %}
+    s.to_string()
+{%- endif %}
+}
+
+fn a2a_redact_value(val: Value) -> Value {
+{%- if rust.needsRedaction %}
+    match val {
+        Value::String(s) => Value::String({{ rust.libIdent }}::redact(&s)),
+        Value::Array(arr) => Value::Array(arr.into_iter().map(a2a_redact_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| ({{ rust.libIdent }}::redact(&k), a2a_redact_value(v)))
+                .collect(),
+        ),
+        other => other,
+    }
+{%- else %}
+    val
+{%- endif %}
+}
+
+fn a2a_extract_call_error(err: &CallError) -> (String, Option<Value>) {
+    match err {
+        CallError::InvalidInput(e) => (a2a_redact_str(&e.to_string()), None),
+        CallError::Core(inner) => {
+            if let Some(fe) = inner.downcast_ref::<{{ rust.libIdent }}::FlowError>() {
+                let msg = a2a_redact_str(&fe.message);
+                let mut facts = Map::new();
+                if let Some(ref name) = fe.name {
+                    if !name.is_empty() && name != "Error" {
+                        facts.insert("name".to_string(), Value::String(a2a_redact_str(name)));
+                    }
+                }
+                if let Some(ref code) = fe.code {
+                    facts.insert("code".to_string(), Value::String(a2a_redact_str(code)));
+                }
+                if let Some(status) = fe.status {
+                    facts.insert("status".to_string(), Value::from(status));
+                }
+                let meta = if facts.is_empty() {
+                    None
+                } else {
+                    Some(serde_json::json!({ "error": Value::Object(facts) }))
+                };
+                (msg, meta)
+            } else {
+                (a2a_redact_str(&inner.to_string()), None)
+            }
+        }
+    }
+}

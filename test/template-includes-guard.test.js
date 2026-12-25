@@ -46,6 +46,11 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/bun/src/cli/v2/modes/mcp/v2/register/completions.njk',
   'template/fnet/bun/src/cli/v2/modes/mcp/v2/register/subscriptions.njk',
   'template/fnet/bun/src/cli/v2/modes/mcp/v2/tools/compile-schema.njk',
+  'template/fnet/rust/src/bin/cli/modes/a2a/handler.rs.njk',
+  'template/fnet/rust/src/bin/cli/modes/a2a/response.rs.njk',
+  'template/fnet/rust/src/bin/cli/modes/a2a/routing.rs.njk',
+  'template/fnet/rust/src/bin/cli/modes/a2a/store.rs.njk',
+  'template/fnet/rust/src/bin/cli/modes/a2a/types.rs.njk',
   'template/fnet/rust/src/call_bin/call/resolve.rs.njk',
   'template/fnet/rust/src/call_bin/call/value-type.rs.njk',
   'template/fnet/rust/src/call_bin/process/end-tree.rs.njk',
@@ -120,7 +125,9 @@ const TAG_FREE_PARTIALS = [
   'template/fnode/rust/src/bin/cli/core/args/bool-flag.rs.njk',
   'template/fnode/rust/src/bin/cli/core/args/raw-opt.rs.njk',
   'template/fnode/rust/src/bin/cli/core/output.rs.njk',
+  'template/fnode/rust/src/bin/cli/core/server/json-depth.rs.njk',
   'template/fnode/rust/src/bin/cli/core/server/response.rs.njk',
+  'template/fnode/rust/src/bin/cli/core/server/sse.rs.njk',
   'template/fnode/rust/src/lib/secrets/redact.rs.njk',
   'template/fnode/rust/src/bin/cli/core/server/stderr.rs.njk',
   'template/fnode/rust/src/bin/cli/core/validate/formats.rs.njk',
@@ -650,6 +657,7 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/a2a/imports.njk': 'cliView.a2aEnabled',
       'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/a2a/index.njk': 'cliView.a2aEnabled',
       'template/fnode/bun/src/cli/v2/modes/mcp/v2/index.njk -> ./subscriptions.njk': 'mcpView.subscriptions',
+      'template/fnode/rust/src/bin/cli.rs.njk -> ./cli/modes/a2a/index.rs.njk': 'rust.a2aEnabled',
     };
     const commentRe = /\{#[\s\S]*?#\}/g;
     const directiveRe = /\{%-?\s*(?:include|import|from)\s+["']([^"']+)["']/g;

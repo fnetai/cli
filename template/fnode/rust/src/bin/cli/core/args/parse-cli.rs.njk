@@ -169,7 +169,14 @@ fn parse_cli_args() -> Result<CliOptions, String> {
     } else {
         String::from("stdio")
     };
-    let cli_verbose = if cli_mode == "mcp" && mcp_transport == "http" {
+    let cli_verbose = if cli_mode == "mcp" && mcp_transport == "http"{% if rust.a2aEnabled %} || cli_mode == "a2a"{% endif %} {
+        extract_bool_flag(&raw_flag_map, "cli-verbose", "cli_verbose")
+    } else {
+        false
+    };
+{%- elif rust.a2aEnabled %}
+
+    let cli_verbose = if cli_mode == "a2a" {
         extract_bool_flag(&raw_flag_map, "cli-verbose", "cli_verbose")
     } else {
         false
@@ -227,6 +234,8 @@ fn parse_cli_args() -> Result<CliOptions, String> {
 {%- endif %}
 {%- if rust.mcpEnabled %}
         mcp_transport,
+        cli_verbose,
+{%- elif rust.a2aEnabled %}
         cli_verbose,
 {%- endif %}
         input,

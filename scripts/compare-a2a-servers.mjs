@@ -24,6 +24,9 @@ function parseArgs(argv) {
     rpcPath: '/a2a',
     skill: undefined,
     askSkill: undefined,
+    slowSkill: undefined,
+    shellPidFileA: null,
+    shellPidFileB: null,
     unknownSkill: '__no_such_skill__',
     sdkDir: null,
     checkSdk: false,
@@ -40,6 +43,9 @@ function parseArgs(argv) {
     else if (arg === '--path') out.rpcPath = next();
     else if (arg === '--skill') out.skill = next();
     else if (arg === '--ask-skill') out.askSkill = next();
+    else if (arg === '--slow-skill') out.slowSkill = next();
+    else if (arg === '--shell-pid-a') out.shellPidFileA = next();
+    else if (arg === '--shell-pid-b') out.shellPidFileB = next();
     else if (arg === '--unknown-skill') out.unknownSkill = next();
     else if (arg === '--sdk-dir') { out.sdkDir = next(); out.checkSdk = true; }
     else if (arg === '--check-sdk') out.checkSdk = true;
@@ -314,6 +320,84 @@ async function runSequence(base, opts) {
   record('list_default', sortList(listDefaultRaw));
   record('list_hl0', sortList(await rpc('ListTasks', { historyLength: 0 })));
 
+  // 8b. Optional SSE disconnect completion check (known Bun issue #556: Bun stalls in WORKING).
+  if (opts.slowSkill) {
+    const ac = new AbortController();
+    const resS = await fetch(`${base}${opts.rpcPath}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'a2a-version': '1.0' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: ++seq,
+        method: 'SendStreamingMessage',
+        params: {
+          message: {
+            messageId: msgId('ssedisc'),
+            role: 'ROLE_USER',
+            metadata: { skill: opts.slowSkill },
+            parts: [{ data: { mode: 'slow', tag: 'disc' } }],
+          },
+        },
+      }),
+      signal: ac.signal,
+    });
+    const reader = resS.body.getReader();
+    const firstChunk = new TextDecoder().decode((await reader.read()).value || new Uint8Array());
+    const firstLine = firstChunk.split(/\r?\n/).find((l) => l.startsWith('data:'));
+    let sseTid = null;
+    if (firstLine) {
+      try { sseTid = JSON.parse(firstLine.slice(5).trim()).result?.task?.id || null; } catch {}
+    }
+    await reader.cancel();
+    ac.abort();
+    await new Promise((r) => setTimeout(r, 800));
+    const after = sseTid ? await rpc('GetTask', { id: sseTid }) : null;
+    record('sse_disconnect_completes', {
+      state: after?.body?.result?.status?.state ?? null,
+      hasArtifact: Array.isArray(after?.body?.result?.artifacts) && after.body.result.artifacts.length > 0,
+    });
+  }
+
+  // 8c. Optional CancelTask child-process cleanup check (known Bun issue #555: Bun leaves children alive).
+  const pidFile = opts.side === 'a' ? opts.shellPidFileA : opts.shellPidFileB;
+  if (pidFile) {
+    const fs = await import('node:fs');
+    const started = await rpc('SendMessage', {
+      message: {
+        messageId: msgId('shcancel'),
+        role: 'ROLE_USER',
+        ...(opts.skill ? { metadata: { skill: opts.skill } } : {}),
+        parts: [{ data: { mode: 'shell_cancel', pid_file: pidFile } }],
+      },
+      configuration: { returnImmediately: true },
+    });
+    const tid = started.body?.result?.task?.id;
+    for (let i = 0; i < 60 && !fs.existsSync(pidFile); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    const pids = fs.existsSync(pidFile)
+      ? fs.readFileSync(pidFile, 'utf8').trim().split(/\s+/).map(Number).filter(Number.isInteger)
+      : [];
+    const canceled = tid ? await rpc('CancelTask', { id: tid }) : null;
+    const isAlive = (pid) => {
+      try { process.kill(pid, 0); return true; } catch { return false; }
+    };
+    const deadline = Date.now() + 7000;
+    while (pids.length > 0 && Date.now() < deadline && pids.some(isAlive)) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const alivePids = pids.filter(isAlive);
+    for (const pid of alivePids) {
+      try { process.kill(pid, 'SIGKILL'); } catch {}
+    }
+    record('cancel_task_ends_children', {
+      state: canceled?.body?.result?.status?.state ?? null,
+      spawnedCount: pids.length > 0,
+      aliveAfterCancel: alivePids.length,
+    });
+  }
+
   // 9. Optional @a2a-js/sdk v1.0 client smoke check
   if (opts.checkSdk) {
     const fromPath = opts.sdkDir ? path.join(opts.sdkDir, 'package.json') : import.meta.url;
@@ -337,23 +421,47 @@ async function runSequence(base, opts) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const resA = await runSequence(opts.a, opts);
-  const resB = await runSequence(opts.b, opts);
+  const resA = await runSequence(opts.a, { ...opts, side: 'a' });
+  const resB = await runSequence(opts.b, { ...opts, side: 'b' });
+
+  // Named expected differences between Bun and Rust until Bun fixes the underlying issues.
+  // Each entry still runs and MUST differ as described — if Bun is fixed, it turns red here.
+  const EXPECTED_DIFFS = {
+    cancel_task_ends_children: {
+      issue: 'fnetai/cli#555',
+      check: (a, b) => a?.aliveAfterCancel > 0 && b?.aliveAfterCancel === 0,
+    },
+    sse_disconnect_completes: {
+      issue: 'fnetai/cli#556',
+      check: (a, b) => a?.state === 'TASK_STATE_WORKING' && b?.state === 'TASK_STATE_COMPLETED',
+    },
+  };
 
   let diffs = 0;
+  let expectedDiffs = 0;
   const max = Math.max(resA.length, resB.length);
   for (let i = 0; i < max; i++) {
     const a = resA[i];
     const b = resB[i];
-    const d = firstDiff(a, b, `$[${i}](${a?.name || b?.name || '?'})`);
+    const stepName = a?.name || b?.name || '?';
+    const d = firstDiff(a, b, `$[${i}](${stepName})`);
+    const exp = EXPECTED_DIFFS[stepName];
     if (d) {
+      if (exp && exp.check(a?.value, b?.value)) {
+        expectedDiffs++;
+        console.log(`EXPECTED_DIFF (${exp.issue}) at ${stepName}: A=${JSON.stringify(a?.value)} B=${JSON.stringify(b?.value)}`);
+      } else {
+        diffs++;
+        console.error(`DIFF at ${d.path}:`);
+        console.error('  A:', JSON.stringify(d.a));
+        console.error('  B:', JSON.stringify(d.b));
+      }
+    } else if (exp) {
       diffs++;
-      console.error(`DIFF at ${d.path}:`);
-      console.error('  A:', JSON.stringify(d.a));
-      console.error('  B:', JSON.stringify(d.b));
+      console.error(`STALE_EXPECTED_DIFF (${exp.issue}) at ${stepName}: A and B now match! Remove expected diff entry.`);
     }
   }
-  console.log(`A2A parity check (seed=${opts.seed}): ${resA.length} steps, ${diffs} diff(s)`);
+  console.log(`A2A parity check (seed=${opts.seed}): ${resA.length} steps, ${diffs} unexpected diff(s), ${expectedDiffs} expected diff(s)`);
   process.exit(diffs === 0 ? 0 : 1);
 }
 

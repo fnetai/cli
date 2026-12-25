@@ -484,7 +484,7 @@ class RustFlowBuilder {
   }
 
   #initNunjucks() {
-    this.#nodeNjEnv = createPartialEnv(this.#nodeTemplateDir);
+    this.#nodeNjEnv = createPartialEnv([this.#nodeTemplateDir, this.#flowTemplateDir]);
     this.#flowNjEnv = createPartialEnv(this.#flowTemplateDir);
     this.#apiContext.njEnv = this.#nodeNjEnv;
   }

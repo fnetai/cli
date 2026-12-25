@@ -1,0 +1,394 @@
+{# In-memory A2A task store, subscriber fan-out, and running-task registry; included by modes/a2a/index.rs.njk #}
+
+struct A2aSubscriber {
+    rpc_id: Value,
+    tx: tokio::sync::mpsc::UnboundedSender<hyper::body::Bytes>,
+}
+
+struct A2aRunningTask {
+    cancel: A2aCancelToken,
+    context_id: String,
+    done: std::sync::Arc<tokio::sync::Notify>,
+    handle: Option<tokio::task::JoinHandle<()>>,
+}
+
+struct A2aTaskEntry {
+    task: Value,
+    updated_seq: u64,
+    subscribers: Vec<A2aSubscriber>,
+}
+
+struct A2aStoreInner {
+    tasks: std::collections::HashMap<String, A2aTaskEntry>,
+    running: std::collections::HashMap<String, A2aRunningTask>,
+    next_seq: u64,
+}
+
+struct A2aTaskStore {
+    inner: std::sync::Mutex<A2aStoreInner>,
+}
+
+impl A2aTaskStore {
+    fn new() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(A2aStoreInner {
+                tasks: std::collections::HashMap::new(),
+                running: std::collections::HashMap::new(),
+                next_seq: 1,
+            }),
+        }
+    }
+
+    fn bump_seq(inner: &mut A2aStoreInner) -> u64 {
+        let s = inner.next_seq;
+        inner.next_seq += 1;
+        s
+    }
+
+    fn send_event(subs: &mut Vec<A2aSubscriber>, make_result: impl Fn() -> Value) {
+        if subs.is_empty() {
+            return;
+        }
+        let result = make_result();
+        subs.retain(|sub| {
+            let payload = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": sub.rpc_id,
+                "result": result,
+            })
+            .to_string();
+            let frame = format_sse_data(&payload);
+            sub.tx.send(hyper::body::Bytes::from(frame)).is_ok()
+        });
+    }
+
+    fn insert_new_task(
+        &self,
+        task_id: String,
+        task: Value,
+        initial_sub: Option<A2aSubscriber>,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let seq = Self::bump_seq(&mut inner);
+        let mut subscribers = Vec::new();
+        if let Some(sub) = initial_sub {
+            subscribers.push(sub);
+            Self::send_event(&mut subscribers, || serde_json::json!({ "task": task }));
+        }
+        inner.tasks.insert(
+            task_id,
+            A2aTaskEntry {
+                task,
+                updated_seq: seq,
+                subscribers,
+            },
+        );
+    }
+
+    fn register_running(
+        &self,
+        task_id: String,
+        context_id: String,
+        cancel: A2aCancelToken,
+        done: std::sync::Arc<tokio::sync::Notify>,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.running.insert(
+            task_id,
+            A2aRunningTask {
+                cancel,
+                context_id,
+                done,
+                handle: None,
+            },
+        );
+    }
+
+    fn set_running_handle(&self, task_id: &str, handle: tokio::task::JoinHandle<()>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(run) = inner.running.get_mut(task_id) {
+            run.handle = Some(handle);
+        }
+    }
+
+    fn is_running(&self, task_id: &str) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.running.contains_key(task_id)
+    }
+
+    fn task_state(&self, task_id: &str) -> Option<String> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner
+            .tasks
+            .get(task_id)
+            .and_then(|e| e.task.get("status"))
+            .and_then(|s| s.get("state"))
+            .and_then(Value::as_str)
+            .map(String::from)
+    }
+
+    fn get_task(&self, task_id: &str, history_length: Option<usize>) -> Option<Value> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner
+            .tasks
+            .get(task_id)
+            .map(|e| a2a_apply_history_length(&e.task, history_length))
+    }
+
+    fn list_tasks(&self, history_length: Option<usize>, include_artifacts: bool) -> Value {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entries: Vec<&A2aTaskEntry> = inner.tasks.values().collect();
+        entries.sort_by(|a, b| b.updated_seq.cmp(&a.updated_seq));
+        let total = entries.len();
+        let page_size = 50usize;
+        let tasks: Vec<Value> = entries
+            .into_iter()
+            .take(page_size)
+            .map(|e| {
+                let mut t = a2a_apply_history_length(&e.task, history_length);
+                if !include_artifacts {
+                    if let Some(obj) = t.as_object_mut() {
+                        obj.remove("artifacts");
+                    }
+                }
+                t
+            })
+            .collect();
+        serde_json::json!({
+            "tasks": tasks,
+            "nextPageToken": "",
+            "pageSize": page_size,
+            "totalSize": total,
+        })
+    }
+
+    fn publish_working(&self, task_id: &str, context_id: &str, message: Option<Value>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let seq = Self::bump_seq(&mut inner);
+        let Some(entry) = inner.tasks.get_mut(task_id) else { return };
+        let cur_state = entry
+            .task
+            .get("status")
+            .and_then(|s| s.get("state"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if a2a_is_terminal_state(cur_state) {
+            return;
+        }
+        let status = a2a_status_value(A2A_STATE_WORKING, message);
+        if let Some(obj) = entry.task.as_object_mut() {
+            obj.insert("status".to_string(), status.clone());
+        }
+        entry.updated_seq = seq;
+        Self::send_event(&mut entry.subscribers, || {
+            serde_json::json!({
+                "statusUpdate": {
+                    "taskId": task_id,
+                    "contextId": context_id,
+                    "status": status,
+                }
+            })
+        });
+    }
+
+    fn publish_artifact(&self, task_id: &str, context_id: &str, parts: Vec<Value>) {
+        if parts.is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let seq = Self::bump_seq(&mut inner);
+        let Some(entry) = inner.tasks.get_mut(task_id) else { return };
+        let cur_state = entry
+            .task
+            .get("status")
+            .and_then(|s| s.get("state"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if a2a_is_terminal_state(cur_state) {
+            return;
+        }
+        let artifact = serde_json::json!({
+            "artifactId": "result",
+            "name": "result",
+            "parts": parts,
+        });
+        if let Some(obj) = entry.task.as_object_mut() {
+            obj.insert("artifacts".to_string(), Value::Array(vec![artifact.clone()]));
+        }
+        entry.updated_seq = seq;
+        Self::send_event(&mut entry.subscribers, || {
+            serde_json::json!({
+                "artifactUpdate": {
+                    "taskId": task_id,
+                    "contextId": context_id,
+                    "artifact": artifact,
+                    "lastChunk": true,
+                }
+            })
+        });
+    }
+
+    fn finish_task(
+        &self,
+        task_id: &str,
+        context_id: &str,
+        state: &str,
+        message: Option<Value>,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let done_notify = inner.running.remove(task_id).map(|r| r.done);
+        let seq = Self::bump_seq(&mut inner);
+        if let Some(entry) = inner.tasks.get_mut(task_id) {
+            let cur_state = entry
+                .task
+                .get("status")
+                .and_then(|s| s.get("state"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !a2a_is_terminal_state(cur_state) {
+                let status = a2a_status_value(state, message.clone());
+                if let Some(obj) = entry.task.as_object_mut() {
+                    obj.insert("status".to_string(), status.clone());
+                    if let Some(msg) = message {
+                        let hist = obj
+                            .entry("history".to_string())
+                            .or_insert_with(|| Value::Array(Vec::new()));
+                        if let Some(arr) = hist.as_array_mut() {
+                            arr.push(msg);
+                        }
+                    }
+                }
+                entry.updated_seq = seq;
+                Self::send_event(&mut entry.subscribers, || {
+                    serde_json::json!({
+                        "statusUpdate": {
+                            "taskId": task_id,
+                            "contextId": context_id,
+                            "status": status,
+                        }
+                    })
+                });
+            }
+            entry.subscribers.clear();
+        }
+        drop(inner);
+        if let Some(n) = done_notify {
+            n.notify_waiters();
+        }
+    }
+
+    fn cancel_task(&self, task_id: &str) -> Result<Value, (i32, String)> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = inner.tasks.get(task_id) else {
+            return Err((-32001, format!("Task not found: {task_id}")));
+        };
+        let cur_state = entry
+            .task
+            .get("status")
+            .and_then(|s| s.get("state"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if a2a_is_terminal_state(&cur_state) {
+            return Err((-32002, format!("Task cannot be canceled: {task_id}")));
+        }
+        let run = inner.running.remove(task_id);
+        let context_id = run
+            .as_ref()
+            .map(|r| r.context_id.clone())
+            .or_else(|| {
+                inner
+                    .tasks
+                    .get(task_id)
+                    .and_then(|e| e.task.get("contextId"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .unwrap_or_default();
+        let seq = Self::bump_seq(&mut inner);
+        let status = a2a_status_value(A2A_STATE_CANCELED, None);
+        let snapshot = if let Some(entry) = inner.tasks.get_mut(task_id) {
+            if let Some(obj) = entry.task.as_object_mut() {
+                obj.insert("status".to_string(), status.clone());
+            }
+            entry.updated_seq = seq;
+            Self::send_event(&mut entry.subscribers, || {
+                serde_json::json!({
+                    "statusUpdate": {
+                        "taskId": task_id,
+                        "contextId": context_id,
+                        "status": status,
+                    }
+                })
+            });
+            entry.subscribers.clear();
+            entry.task.clone()
+        } else {
+            return Err((-32001, format!("Task not found: {task_id}")));
+        };
+        drop(inner);
+        if let Some(r) = run {
+            r.cancel.cancel();
+            r.done.notify_waiters();
+        }
+        Ok(snapshot)
+    }
+
+    fn subscribe(
+        &self,
+        task_id: &str,
+        rpc_id: Value,
+    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<hyper::body::Bytes>, (i32, String)> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = inner.tasks.get_mut(task_id) else {
+            return Err((-32001, format!("Task not found: {task_id}")));
+        };
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let snap = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": { "task": entry.task },
+        })
+        .to_string();
+        let _ = tx.send(hyper::body::Bytes::from(format_sse_data(&snap)));
+        let cur_state = entry
+            .task
+            .get("status")
+            .and_then(|s| s.get("state"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !a2a_is_terminal_state(cur_state) {
+            entry.subscribers.push(A2aSubscriber { rpc_id, tx });
+        }
+        Ok(rx)
+    }
+
+    fn cancel_all(&self) -> Vec<tokio::task::JoinHandle<()>> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let running: Vec<(String, A2aRunningTask)> = inner.running.drain().collect();
+        let mut handles = Vec::new();
+        for (tid, run) in running {
+            run.cancel.cancel();
+            run.done.notify_waiters();
+            if let Some(h) = run.handle {
+                handles.push(h);
+            }
+            if let Some(entry) = inner.tasks.get_mut(&tid) {
+                let cur_state = entry
+                    .task
+                    .get("status")
+                    .and_then(|s| s.get("state"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !a2a_is_terminal_state(cur_state) {
+                    let status = a2a_status_value(A2A_STATE_CANCELED, None);
+                    if let Some(obj) = entry.task.as_object_mut() {
+                        obj.insert("status".to_string(), status);
+                    }
+                }
+                entry.subscribers.clear();
+            }
+        }
+        handles
+    }
+}

@@ -1,0 +1,244 @@
+{# A2A v1.0 wire types, UUID v4, ISO-8601 UTC ms timestamp, params_of, and parts_of; included by modes/a2a/index.rs.njk #}
+
+const A2A_STATE_SUBMITTED: &str = "TASK_STATE_SUBMITTED";
+const A2A_STATE_WORKING: &str = "TASK_STATE_WORKING";
+const A2A_STATE_COMPLETED: &str = "TASK_STATE_COMPLETED";
+const A2A_STATE_FAILED: &str = "TASK_STATE_FAILED";
+const A2A_STATE_CANCELED: &str = "TASK_STATE_CANCELED";
+const A2A_STATE_REJECTED: &str = "TASK_STATE_REJECTED";
+
+fn a2a_is_terminal_state(state: &str) -> bool {
+    matches!(
+        state,
+        A2A_STATE_COMPLETED | A2A_STATE_FAILED | A2A_STATE_CANCELED | A2A_STATE_REJECTED
+    )
+}
+
+fn a2a_uuid_v4() -> String {
+    let mut bytes = [0u8; 16];
+    let filled = {
+        #[cfg(unix)]
+        {
+            use std::io::Read;
+            std::fs::File::open("/dev/urandom")
+                .and_then(|mut f| f.read_exact(&mut bytes))
+                .is_ok()
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    };
+    if !filled {
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let c = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let mut h1 = RandomState::new().build_hasher();
+        h1.write_u64(nanos);
+        h1.write_u64(c);
+        let mut h2 = RandomState::new().build_hasher();
+        h2.write_u64(c.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        h2.write_u64(nanos.rotate_left(17));
+        bytes[..8].copy_from_slice(&h1.finish().to_le_bytes());
+        bytes[8..].copy_from_slice(&h2.finish().to_le_bytes());
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3],
+        bytes[4], bytes[5],
+        bytes[6], bytes[7],
+        bytes[8], bytes[9],
+        bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    )
+}
+
+fn a2a_now_iso8601_ms() -> String {
+    let dur = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let total_secs = dur.as_secs() as i64;
+    let millis = dur.subsec_millis();
+    let days = total_secs.div_euclid(86_400);
+    let secs_of_day = total_secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3_600;
+    let min = (secs_of_day % 3_600) / 60;
+    let sec = secs_of_day % 60;
+    // Howard Hinnant's civil_from_days algorithm.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}.{millis:03}Z")
+}
+
+fn a2a_text_part(text: &str) -> Value {
+    serde_json::json!({ "text": text, "mediaType": "text/plain" })
+}
+
+fn a2a_data_part(data: Value) -> Value {
+    serde_json::json!({ "data": data, "mediaType": "application/json" })
+}
+
+fn a2a_parts_of(value: Option<Value>) -> Vec<Value> {
+    match value {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::String(s)) => vec![a2a_text_part(&s)],
+        Some(other) => vec![a2a_data_part(other)],
+    }
+}
+
+fn a2a_status_value(state: &str, message: Option<Value>) -> Value {
+    let mut m = Map::new();
+    m.insert("state".to_string(), Value::String(state.to_string()));
+    if let Some(msg) = message {
+        m.insert("message".to_string(), msg);
+    }
+    m.insert("timestamp".to_string(), Value::String(a2a_now_iso8601_ms()));
+    Value::Object(m)
+}
+
+fn a2a_agent_message(
+    task_id: &str,
+    context_id: &str,
+    parts: Vec<Value>,
+    metadata: Option<Value>,
+) -> Value {
+    let mut m = Map::new();
+    m.insert("messageId".to_string(), Value::String(a2a_uuid_v4()));
+    m.insert("contextId".to_string(), Value::String(context_id.to_string()));
+    m.insert("taskId".to_string(), Value::String(task_id.to_string()));
+    m.insert("role".to_string(), Value::String("ROLE_AGENT".to_string()));
+    m.insert("parts".to_string(), Value::Array(parts));
+    if let Some(meta) = metadata {
+        m.insert("metadata".to_string(), meta);
+    }
+    Value::Object(m)
+}
+
+fn a2a_normalize_user_message(raw: &Value, task_id: &str, context_id: &str) -> Value {
+    let mut m = raw.as_object().cloned().unwrap_or_default();
+    if !m.get("messageId").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+        m.insert("messageId".to_string(), Value::String(a2a_uuid_v4()));
+    }
+    m.insert("contextId".to_string(), Value::String(context_id.to_string()));
+    m.insert("taskId".to_string(), Value::String(task_id.to_string()));
+    if !m.contains_key("role") {
+        m.insert("role".to_string(), Value::String("ROLE_USER".to_string()));
+    }
+    Value::Object(m)
+}
+
+fn a2a_base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b0 = bytes[i] as u32;
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < bytes.len() { bytes[i + 2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if i + 1 < bytes.len() { TABLE[((n >> 6) & 0x3f) as usize] as char } else { '=' });
+        out.push(if i + 2 < bytes.len() { TABLE[(n & 0x3f) as usize] as char } else { '=' });
+        i += 3;
+    }
+    out
+}
+
+fn a2a_params_of(message: &Value) -> Value {
+    let mut params = Map::new();
+    let mut texts: Vec<String> = Vec::new();
+    let mut files: Vec<Value> = Vec::new();
+    let mut values: Vec<Value> = Vec::new();
+
+    if let Some(parts) = message.get("parts").and_then(Value::as_array) {
+        for part in parts {
+            let Some(pobj) = part.as_object() else { continue };
+            if let Some(t) = pobj.get("text").and_then(Value::as_str) {
+                texts.push(t.to_string());
+            } else if let Some(d) = pobj.get("data") {
+                if let Some(dobj) = d.as_object() {
+                    for (k, v) in dobj {
+                        params.insert(k.clone(), v.clone());
+                    }
+                } else {
+                    values.push(d.clone());
+                }
+            } else if let Some(u) = pobj.get("url").and_then(Value::as_str) {
+                let mut fobj = Map::new();
+                if let Some(name) = pobj.get("filename").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    fobj.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(mt) = pobj.get("mediaType").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    fobj.insert("mediaType".to_string(), Value::String(mt.to_string()));
+                }
+                fobj.insert("url".to_string(), Value::String(u.to_string()));
+                files.push(Value::Object(fobj));
+            } else if let Some(raw) = pobj.get("raw") {
+                let b64 = match raw {
+                    Value::String(s) => s.clone(),
+                    Value::Array(arr) => {
+                        let bytes: Vec<u8> = arr
+                            .iter()
+                            .filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                            .collect();
+                        a2a_base64_encode(&bytes)
+                    }
+                    _ => continue,
+                };
+                let mut fobj = Map::new();
+                if let Some(name) = pobj.get("filename").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    fobj.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(mt) = pobj.get("mediaType").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    fobj.insert("mediaType".to_string(), Value::String(mt.to_string()));
+                }
+                fobj.insert("bytes".to_string(), Value::String(b64));
+                files.push(Value::Object(fobj));
+            }
+        }
+    }
+
+    if !texts.is_empty() {
+        params.insert("text".to_string(), Value::String(texts.join("\n")));
+    }
+    if !files.is_empty() {
+        params.insert("files".to_string(), Value::Array(files));
+    }
+    if !values.is_empty() {
+        params.insert("data".to_string(), Value::Array(values));
+    }
+    Value::Object(params)
+}
+
+fn a2a_apply_history_length(task_val: &Value, history_length: Option<usize>) -> Value {
+    let Some(limit) = history_length else {
+        return task_val.clone();
+    };
+    let mut obj = task_val.as_object().cloned().unwrap_or_default();
+    if limit == 0 {
+        obj.remove("history");
+    } else if let Some(Value::Array(mut hist)) = obj.remove("history") {
+        if hist.len() > limit {
+            hist = hist.split_off(hist.len() - limit);
+        }
+        obj.insert("history".to_string(), Value::Array(hist));
+    }
+    Value::Object(obj)
+}

@@ -1,0 +1,18 @@
+{# A2A v1.0 mode orchestrator; included by cli.rs.njk when rust.a2aEnabled #}
+{%- if rust.serverHelpersSite == 'a2a' %}
+{%- include "../../core/server/helpers.rs.njk" %}
+{%- endif %}
+{%- include "../../core/server/json-depth.rs.njk" %}
+{%- include "../../core/server/sse.rs.njk" %}
+{%- include "./constants.rs.njk" %}
+{%- include "./response.rs.njk" %}
+{%- from "../../core/server/host-origin.rs.njk" import host_origin_guards %}
+
+{{ host_origin_guards("parse_a2a_host_header", "parse_a2a_origin_header", "validate_a2a_host_and_origin", "A2aBoxBody", "a2a_host_origin_error_response") }}
+{%- include "./types.rs.njk" %}
+{%- include "./store.rs.njk" %}
+{%- include "./routing.rs.njk" %}
+{%- include "./errors.rs.njk" %}
+{%- include "./runner.rs.njk" %}
+{%- include "./handler.rs.njk" %}
+{%- include "./run.rs.njk" %}
