@@ -18,7 +18,6 @@
   const backoff = {{ context.transform.retry.backoff | jsDoubleString | safe }};
   const maxDelay = {% if context.transform.retry.maxDelay %}{{ context.transform.retry.maxDelay | safe }}{% else %}null{% endif %};
 
-  {% if childs[0] %}
   // Create child block instance
   const retryableBlock = new {{childs[0].codeKey}}({
     parent: _this,
@@ -83,7 +82,6 @@
 
   // The child's return, or the step it goes on to
   return resolve(childResult);
-  {% endif %}
 
 {% endcall %}
 

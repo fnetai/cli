@@ -17,14 +17,7 @@
 
 {% call block.definition() %}
 
-  {% if context.lib.type==='atom'%}
-    const formLib=LIBRARY;
-  {% elseif context.lib.type==='subworkflow' %}
-    const formLib={{context.lib.codeKey}};
-  {% else %}
-    const formLib=undefined; 
-    throw new Error('Couldnt find form.');
-  {% endif %}
+  const formLib=LIBRARY;
 
   {% include "src/default/macros/block-run-form.js.njk" %}
 

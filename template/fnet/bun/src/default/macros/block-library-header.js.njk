@@ -41,46 +41,29 @@
     import { callBin } from "../call-bin.js";
   {% else %}
     // LIBRARY: {{context.lib.atom.name | jsComment | safe}}
-    {% if context.lib.atom.relativePath %}
-      {% if context.transform.from and context.transform.import %}
-        {# NEW: from + import pattern (e.g., from: npm:eventemitter3, import: EventEmitter) #}
-        {% if context.transform.import === 'default' %}
-          {{ defaultOf(context.lib.atom.relativePath) }}
-        {% else %}
-          import { {{ context.transform.import | safe }} as LIBRARY } from {{ context.lib.atom.relativePath | jsDoubleString | safe }};
-        {% endif %}
-      {% elseif context.transform.import %}
-        {# EXISTING: import pattern (e.g., import: npm:lodash, call: cloneDeep) #}
-        {% if context.transform.libExp %}
-          {{ defaultOf(context.lib.atom.relativePath) }}
-        {% elseif context.transform.new !== undefined %}
-          {# import: <package or file> with new: the class is what it gives by default; a call:
-             next to it is a method of the new object, not a name to import. (It was written as
-             an import of that method's name, or of no name at all, and could not run:
-             fnetai/cli#160.) #}
-          {{ defaultOf(context.lib.atom.relativePath) }}
-        {% else %}
-          import { {{ context.transform.call | safe  }} as LIBRARY } from {{ context.lib.atom.relativePath | jsDoubleString | safe }};
-        {% endif %}
-      {% else %}
-        {# EXISTING: default import #}
+    {% if context.transform.from and context.transform.import %}
+      {# NEW: from + import pattern (e.g., from: npm:eventemitter3, import: EventEmitter) #}
+      {% if context.transform.import === 'default' %}
         {{ defaultOf(context.lib.atom.relativePath) }}
+      {% else %}
+        import { {{ context.transform.import | safe }} as LIBRARY } from {{ context.lib.atom.relativePath | jsDoubleString | safe }};
+      {% endif %}
+    {% elseif context.transform.import %}
+      {# EXISTING: import pattern (e.g., import: npm:lodash, call: cloneDeep) #}
+      {% if context.transform.libExp %}
+        {{ defaultOf(context.lib.atom.relativePath) }}
+      {% elseif context.transform.new !== undefined %}
+        {# import: <package or file> with new: the class is what it gives by default; a call:
+           next to it is a method of the new object, not a name to import. (It was written as
+           an import of that method's name, or of no name at all, and could not run:
+           fnetai/cli#160.) #}
+        {{ defaultOf(context.lib.atom.relativePath) }}
+      {% else %}
+        import { {{ context.transform.call | safe  }} as LIBRARY } from {{ context.lib.atom.relativePath | jsDoubleString | safe }};
       {% endif %}
     {% else %}
-      {% if context.transform.from and context.transform.import %}
-        {# NEW: from + import pattern for non-relative paths #}
-        {% if context.transform.libExp %}
-          import { default as LIBRARY } from {{ ('../../libs/' + (context.lib.atom.id or context.lib.atom.name)) | jsDoubleString | safe }};
-        {% else %}
-          import { {{ context.transform.import | safe }} as LIBRARY } from {{ ('../../libs/' + (context.lib.atom.id or context.lib.atom.name)) | jsDoubleString | safe }};
-        {% endif %}
-      {% elseif context.transform.import %}
-        {# EXISTING: import pattern for non-relative paths #}
-        import { {{ context.transform.call | safe }} as LIBRARY } from {{ ('../../libs/' + (context.lib.atom.id or context.lib.atom.name)) | jsDoubleString | safe }};
-      {% else %}
-        {# EXISTING: default import for non-relative paths #}
-        import { default as LIBRARY } from {{ ('../../libs/' + (context.lib.atom.id or context.lib.atom.name)) | jsDoubleString | safe }};
-      {% endif %}
+      {# EXISTING: default import #}
+      {{ defaultOf(context.lib.atom.relativePath) }}
     {% endif %}
   {% endif %}
 {% elseif context.lib.type==='subworkflow' %}

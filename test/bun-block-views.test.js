@@ -36,7 +36,36 @@ const baseFlowView = {
   cjsCompat: false,
 };
 
+const makeChild = (key = 'c0') => ({
+  name: key,
+  indexKey: `/main/${key}`,
+  codeKey: `B_0_0_${key}`,
+  definition: {},
+  context: { transform: {} },
+});
+
 function makeNode(type, extra = {}) {
+  const defaultAtomLib = { type: 'atom', atom: { protocol: 'src:', name: 'src:x', relativePath: './x.js' } };
+  const defaultsByType = {
+    call: { context: { lib: defaultAtomLib, transform: {} } },
+    new: { context: { lib: defaultAtomLib, transform: { new: '[]' } } },
+    form: { context: { lib: defaultAtomLib, transform: {} } },
+    http: { context: { transform: { http: { url: '"http://x"', method: 'GET', headers: '{}', timeout: 30000 } } } },
+    pipeline: { context: { binaryName: 'cat', pipelineFormat: 'json', transform: {} } },
+    for: { context: { transform: { for: { as: 'item', in: '[]' } } } },
+    parallel: { context: { transform: { strategy: 'all' } } },
+    retry: {
+      node: { childs: [makeChild('body')] },
+      context: { transform: { retry: { attempts: 3, delay: 1000, backoff: 'exponential' } } },
+    },
+    schedule: {
+      node: { childs: [makeChild('task')] },
+      context: { transform: { schedule: { cron: '"* * * * *"', enabled: true } } },
+    },
+    raise: { context: { transform: { raise: '"boom"' } } },
+    tryexcept: { context: { try: makeChild('try'), except: makeChild('except'), transform: {} } },
+  };
+  const d = defaultsByType[type] || {};
   return {
     type,
     name: `s_${type}`,
@@ -45,21 +74,22 @@ function makeNode(type, extra = {}) {
     typeId: `T_${type}`,
     parent: { typeId: 'T_parent' },
     workflow: { name: 'main' },
-    childs: [],
+    childs: d.node?.childs || [],
     hasEndModifiers: false,
     endIsPassed: false,
     hasModules: false,
     definesAfterWait: false,
     context: {
       transform: {},
+      ...(d.context || {}),
       ...(extra.context || {}),
     },
     ...(extra.node || {}),
   };
 }
 
-describe('Bun flow block-views (#536 Step b)', () => {
-  test('STEP_CAPABILITIES covers all 21 kinds with closed 7-group flags', () => {
+describe('Bun flow block-views (#536)', () => {
+  test('STEP_CAPABILITIES covers all 21 kinds with closed 7-group flags and closesWayBack', () => {
     const kinds = Object.keys(STEP_CAPABILITIES).sort();
     expect(kinds).toEqual([
       'assign', 'call', 'for', 'form', 'http', 'modules', 'new', 'next',
@@ -72,6 +102,7 @@ describe('Bun flow block-views (#536 Step b)', () => {
       expect(STEP_CAPABILITIES[k].template).toBe('simple');
       expect(STEP_CAPABILITIES[k].goesOn).toBe(true);
       expect(STEP_CAPABILITIES[k].hasResult).toBe(false);
+      expect(STEP_CAPABILITIES[k].closesWayBack).toBe(true);
     }
 
     for (const k of ['call', 'http', 'new', 'parallel', 'pipeline']) {
@@ -88,6 +119,8 @@ describe('Bun flow block-views (#536 Step b)', () => {
     expect(STEP_CAPABILITIES.form.goesOn).toBe(false);
     expect(STEP_CAPABILITIES.form.waitForNext).toBe(true);
     expect(STEP_CAPABILITIES.form.answers).toBe(true);
+    expect(STEP_CAPABILITIES.form.closesWayBack).toBe(false);
+    expect(STEP_CAPABILITIES.schedule.closesWayBack).toBe(false);
     expect(STEP_CAPABILITIES.steps.endsWithChildren).toBe(true);
     expect(STEP_CAPABILITIES.raise.goesOn).toBe(false);
     expect(STEP_CAPABILITIES.receive.goesOn).toBe(false);
@@ -98,6 +131,8 @@ describe('Bun flow block-views (#536 Step b)', () => {
     for (const kind of Object.keys(STEP_CAPABILITIES)) {
       const view = buildStepView(makeNode(kind), { flowView: baseFlowView });
       assertNoUndefined(view);
+      expect(Object.hasOwn(view, 'hasPageTitle')).toBe(false);
+      expect(Object.hasOwn(view, 'backFalse')).toBe(false);
       const sealed = sealStrictViews({ stepView: view }, `${kind}.js.njk`);
       expect(() => sealed.stepView.nonExistentKey).toThrow(/Unknown key "nonExistentKey"/);
       if (kind === 'call' || kind === 'new' || kind === 'form') {
@@ -105,7 +140,21 @@ describe('Bun flow block-views (#536 Step b)', () => {
       } else {
         expect(Object.hasOwn(view, 'library')).toBe(false);
       }
+      if (kind === 'form') {
+        expect(view.payload.backFalse).toBe(false);
+      }
     }
+  });
+
+  test('need() throws on missing required fields instead of emitting null or defaults', () => {
+    expect(() => buildStepView(makeNode('http', { context: { transform: { http: {} } } }), { flowView: baseFlowView })).toThrow(/has no http\.url/);
+    expect(() => buildStepView(makeNode('for', { context: { transform: { for: { as: 'x' } } } }), { flowView: baseFlowView })).toThrow(/has no for\.in/);
+    expect(() => buildStepView(makeNode('parallel', { context: { transform: {} } }), { flowView: baseFlowView })).toThrow(/has no strategy/);
+    expect(() => buildStepView(makeNode('retry', { node: { childs: [] }, context: { transform: { retry: { attempts: 2, delay: 10, backoff: 'fixed' } } } }), { flowView: baseFlowView })).toThrow(/has no child/);
+    expect(() => buildStepView(makeNode('schedule', { node: { childs: [] }, context: { transform: { schedule: { cron: '"* * * * *"', enabled: true } } } }), { flowView: baseFlowView })).toThrow(/has no child/);
+    expect(() => buildStepView(makeNode('tryexcept', { context: { try: null, except: makeChild('e'), transform: {} } }), { flowView: baseFlowView })).toThrow(/has no try child/);
+    expect(() => buildStepView(makeNode('raise', { context: { transform: {} } }), { flowView: baseFlowView })).toThrow(/has no raise/);
+    expect(() => buildStepView(makeNode('pipeline', { context: { binaryName: undefined, pipelineFormat: 'json', transform: {} } }), { flowView: baseFlowView })).toThrow(/has no binaryName/);
   });
 
   test('hasNew and hasContext distinguish empty string from absent', () => {
@@ -114,7 +163,7 @@ describe('Bun flow block-views (#536 Step b)', () => {
     expect(absent.payload.hasContext).toBe(false);
 
     const empty = buildStepView(
-      makeNode('call', { context: { transform: { new: '', context: '""' } } }),
+      makeNode('call', { context: { lib: { type: 'atom', atom: { protocol: 'src:', name: 'src:x', relativePath: './x.js' } }, transform: { new: '', context: '""' } } }),
       { flowView: baseFlowView }
     );
     expect(empty.payload.hasNew).toBe(true);
@@ -122,7 +171,7 @@ describe('Bun flow block-views (#536 Step b)', () => {
     expect(empty.payload.hasContext).toBe(true);
   });
 
-  test('buildLibraryView computes importKind and defaultMode for #148/#157 and use:', () => {
+  test('buildLibraryView computes importKind/defaultMode, handles use:, and throws on unknown/missing libs', () => {
     const cjsFlow = { ...baseFlowView, cjsCompat: true };
 
     const readsPart = buildLibraryView(
@@ -149,13 +198,19 @@ describe('Bun flow block-views (#536 Step b)', () => {
     expect(unwrap.importKind).toBe('default');
     expect(unwrap.defaultMode).toBe('unwrap-default');
 
-    const useNode = makeNode('call', {
-      node: { target: { atom: { protocol: 'use:' } } },
-      context: { lib: { type: 'atom', atom: { protocol: 'use:', name: 'e::Date' } }, transform: {} },
+    // `call: use:e::Date` has ctx.lib undefined after lowering and target.atom.protocol === 'use:'
+    const useNoLib = makeNode('call', {
+      node: { target: { atom: { protocol: 'use:', name: 'e::Date' } } },
+      context: { lib: undefined, transform: {} },
     });
-    const useView = buildStepView(useNode, { flowView: baseFlowView });
+    const useView = buildStepView(useNoLib, { flowView: baseFlowView });
     expect(useView.library.importKind).toBe('use');
     expect(useView.payload.targetIsUseProtocol).toBe(true);
+
+    expect(() => buildLibraryView(makeNode('form', { context: { lib: undefined, transform: {} } }), baseFlowView)).toThrow(/no resolved library/);
+    expect(() => buildLibraryView(makeNode('call', { context: { lib: { type: 'bogus' }, transform: {} } }), baseFlowView)).toThrow(/unsupported library type/);
+    expect(() => buildLibraryView(makeNode('form', { context: { lib: { type: 'subworkflow', indexKey: '/sub', codeKey: 'B_1' }, transform: {} } }), baseFlowView)).toThrow(/cannot target subworkflow/);
+    expect(() => buildLibraryView(makeNode('call', { context: { lib: { type: 'atom', atom: { protocol: 'ac:', name: 'old' } }, transform: {} } }), baseFlowView)).toThrow(/no relativePath/);
   });
 
   test('wait decisions preserve Bun semantics including raise and form', () => {
@@ -170,14 +225,16 @@ describe('Bun flow block-views (#536 Step b)', () => {
     expect(stepsWait.wait.waitsAtEnd).toBe(true);
     expect(stepsWait.handsOn).toBe(true);
 
-    const formWait = buildStepView(makeNode('form'), { flowView: baseFlowView });
+    const formWait = buildStepView(makeNode('form', { context: { lib: { type: 'atom', atom: { protocol: 'src:', name: 'src:f', relativePath: './f.js' } }, transform: { back: false } } }), { flowView: { ...baseFlowView, backEnabled: true } });
     expect(formWait.wait.waits).toBe(true);
     expect(formWait.wait.waitsOnSteps).toBe(false);
     expect(formWait.caps.goesOn).toBe(false);
+    expect(formWait.closesWayBack).toBe(false);
+    expect(formWait.payload.backFalse).toBe(true);
 
     const raiseWait = buildStepView(
       makeNode('raise', {
-        context: { transform: { wait: 'sig' }, next: { indexKey: '/main/b', codeKey: 'B', definition: {} } },
+        context: { transform: { wait: 'sig', raise: '"boom"' }, next: { indexKey: '/main/b', codeKey: 'B', definition: {} } },
       }),
       { flowView: baseFlowView }
     );

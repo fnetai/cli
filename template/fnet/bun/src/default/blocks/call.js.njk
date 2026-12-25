@@ -63,12 +63,9 @@
       {% endif %}
     {% elseif context.lib.type==='subworkflow' %}
       const lib={{context.lib.codeKey}};
-    {% elseif target.atom.protocol==='use:' %}
+    {% else %}
       const lib={{context.transform.call | safe}};
       if(!lib) throw new Error('[use] Couldnt find lib.');
-    {% else %}
-      const lib=undefined;
-      throw new Error('Couldn file lib.');
     {% endif %}
 
     {% if context.lib.atom.doc.subtype==='workflow'%}

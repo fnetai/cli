@@ -16,7 +16,7 @@
   let headers = {{ context.transform.http.headers | safe  }};
   let timeout = {{ context.transform.http.timeout }};
   {% if context.transform.http.body !== undefined %}
-  let body = {% if context.transform.http.body is string %}{{ context.transform.http.body |safe }}{% else %}{{ context.transform.http.body | safe  }}{% endif %};
+  let body = {{ context.transform.http.body | safe }};
   {% endif %}
   {% if context.transform.http.params %}
   let params = {{ context.transform.http.params | safe  }};

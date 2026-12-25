@@ -269,16 +269,6 @@ export async function findNodeCallTarget({ refNode, curNode }) {
   return await findNodeCallTarget({ refNode, curNode: curNode.parent });
 }
 
-export async function findNodeFormTarget({ refNode, curNode }) {
-  if (!curNode) return;
-
-  const formName = refNode.definition.form;
-  const found = curNode.childs.find((w) => w.name === formName && w.type === 'subworkflow');
-
-  if (found) return found;
-  return await findNodeFormTarget({ refNode, curNode: curNode.parent });
-}
-
 export async function initNodeCalls({ root }) {
   const index = root.context.index;
 

@@ -509,9 +509,7 @@ class Builder {
         // Handled by self-contained src/default/call-bin.js written in createEngine.
       }
       else {
-        const atomLibPath = `${projectDir}/src/libs/${atomLib.id}.js`;
-        const content = atomLib.doc.contents?.find(w => w.format === 'esm') || atomLib.doc;
-        fs.writeFileSync(path.normalize(atomLibPath), content.content, 'utf8');
+        throw new Error(`Unsupported atom library protocol '${atomLib.protocol}' for '${atomLib.name}'.`);
       }
     }
   }

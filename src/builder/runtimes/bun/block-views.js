@@ -6,6 +6,10 @@
  * - Every step kind is declared in `STEP_CAPABILITIES` (7 groups across 21 kinds).
  * - Wait/handoff decisions, library import classification, and child partitions live here
  *   instead of `{% set %}` flags inside templates.
+ * - No defaults are duplicated here: block builders (`block/http`, `block/retry`,
+ *   `block/schedule`, `block/parallel`, `block/pipeline`) own all defaults.
+ * - Required fields use `need()` so missing values fail the build instead of becoming `null`
+ *   (and rendering empty JS via `{{ null | safe }}`).
  * - Optional expressions carry explicit `has*` booleans so templates never pass `null` to
  *   `| safe` or compare `null !== undefined`.
  * - Each kind gets only its own `payload` keys (`library` is shared by `call`, `new`, `form`).
@@ -14,6 +18,13 @@
  */
 
 const hasOwn = (obj, key) => obj !== null && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key);
+
+function need(obj, key, node, label = key) {
+  if (!hasOwn(obj, key) || obj[key] === undefined || obj[key] === null) {
+    throw new Error(`Step ${node.indexKey} (${node.type}) has no ${label}`);
+  }
+  return obj[key];
+}
 
 const SIMPLE_CAP = Object.freeze({
   hasResult: false,
@@ -24,6 +35,7 @@ const SIMPLE_CAP = Object.freeze({
   answers: false,
   endsWithChildren: false,
   ownChildrenOnly: false,
+  closesWayBack: true,
   template: 'simple',
 });
 
@@ -36,6 +48,7 @@ const ACTION_CAP = Object.freeze({
   answers: false,
   endsWithChildren: false,
   ownChildrenOnly: false,
+  closesWayBack: true,
 });
 
 const CONTAINER_CAP = Object.freeze({
@@ -47,12 +60,15 @@ const CONTAINER_CAP = Object.freeze({
   answers: false,
   endsWithChildren: false,
   ownChildrenOnly: true,
+  closesWayBack: true,
 });
 
 /**
  * Closed table of all 21 Bun flow step kinds (7 groups).
  * Note: `goesOn` replaces the legacy `resolve` flag to avoid clashing with the generated
  * `resolve()` function name in block output.
+ * `closesWayBack` is false only for `form` (screens manage their own back state) and
+ * `schedule` (completes when scheduled, not when the task runs).
  */
 export const STEP_CAPABILITIES = Object.freeze({
   // Group 1 — action blocks that produce a `result`
@@ -84,6 +100,7 @@ export const STEP_CAPABILITIES = Object.freeze({
     answers: false,
     endsWithChildren: true,
     ownChildrenOnly: false,
+    closesWayBack: true,
     template: 'steps',
   }),
 
@@ -97,6 +114,7 @@ export const STEP_CAPABILITIES = Object.freeze({
     answers: false,
     endsWithChildren: false,
     ownChildrenOnly: false,
+    closesWayBack: true,
     template: 'retry',
   }),
   schedule: Object.freeze({
@@ -108,6 +126,7 @@ export const STEP_CAPABILITIES = Object.freeze({
     answers: false,
     endsWithChildren: false,
     ownChildrenOnly: false,
+    closesWayBack: false,
     template: 'schedule',
   }),
 
@@ -121,6 +140,7 @@ export const STEP_CAPABILITIES = Object.freeze({
     answers: true,
     endsWithChildren: false,
     ownChildrenOnly: false,
+    closesWayBack: false,
     template: 'form',
   }),
 
@@ -134,6 +154,7 @@ export const STEP_CAPABILITIES = Object.freeze({
     answers: false,
     endsWithChildren: false,
     ownChildrenOnly: false,
+    closesWayBack: true,
     template: 'receive',
   }),
 
@@ -147,6 +168,7 @@ export const STEP_CAPABILITIES = Object.freeze({
     answers: false,
     endsWithChildren: false,
     ownChildrenOnly: false,
+    closesWayBack: true,
     template: 'raise',
   }),
 });
@@ -188,19 +210,40 @@ function buildModuleRef(child) {
  * Classifies how `block-library-header.js.njk` imports a library for `call`, `new`, or `form`.
  * Computes `importKind` and `defaultMode` once so inner macros never read `with context` flags
  * (protecting #148 `unwrap-default` and #157 `reads-part`).
+ * Throws on missing or unknown library types (except `call: use:...` where `node.target`
+ * holds the `use:` protocol and `ctx.lib` is intentionally absent after lowering).
  */
-export function buildLibraryView(node, flowView, { requireKnown = false } = {}) {
+export function buildLibraryView(node, flowView) {
   const ctx = node.context || {};
   const t = ctx.transform || {};
   const lib = ctx.lib;
+  const targetIsUse = node.type === 'call' && node.target?.atom?.protocol === 'use:';
+
   if (!lib) {
-    if (requireKnown) {
-      throw new Error(`Step ${node.indexKey} (${node.type}) has no resolved library.`);
+    if (targetIsUse) {
+      return {
+        type: 'atom',
+        importKind: 'use',
+        defaultMode: 'plain',
+        protocol: 'use:',
+        name: node.target.atom.name ?? null,
+        atomId: null,
+        relativePath: null,
+        importName: null,
+        libMember: null,
+        indexKey: null,
+        codeKey: null,
+        isWorkflowSubtype: false,
+        isUseProtocol: true,
+      };
     }
-    return null;
+    throw new Error(`Step ${node.indexKey} (${node.type}) has no resolved library.`);
   }
 
   if (lib.type === 'subworkflow') {
+    if (node.type === 'form') {
+      throw new Error(`Step ${node.indexKey} (form) cannot target subworkflow '${lib.indexKey}'.`);
+    }
     return {
       type: 'subworkflow',
       importKind: 'subworkflow',
@@ -241,7 +284,10 @@ export function buildLibraryView(node, flowView, { requireKnown = false } = {}) 
       importKind = 'use';
     } else if (protocol === 'bin:') {
       importKind = 'bin';
-    } else if (relativePath) {
+    } else {
+      if (!relativePath) {
+        throw new Error(`Step ${node.indexKey} (${node.type}) library '${atom.name}' has no relativePath.`);
+      }
       if (hasFrom && hasImport) {
         if (t.import === 'default') {
           importKind = 'default';
@@ -254,18 +300,10 @@ export function buildLibraryView(node, flowView, { requireKnown = false } = {}) 
           importKind = 'default';
         } else {
           importKind = 'named';
-          importName = t.call ?? null;
+          importName = need(t, 'call', node, 'call export name');
         }
       } else {
         importKind = 'default';
-      }
-    } else {
-      // Legacy non-relative atom path (ac:). Kept for Step (b) ZERO_DIFF; removed in Step (c).
-      importKind = 'legacy-libs';
-      if (hasFrom && hasImport && !hasLibExp) {
-        importName = t.import;
-      } else if (hasImport && !(hasFrom && hasImport)) {
-        importName = t.call ?? null;
       }
     }
 
@@ -286,24 +324,7 @@ export function buildLibraryView(node, flowView, { requireKnown = false } = {}) 
     };
   }
 
-  if (requireKnown) {
-    throw new Error(`Step ${node.indexKey} (${node.type}) has unsupported library type '${String(lib.type)}'.`);
-  }
-  return {
-    type: String(lib.type ?? ''),
-    importKind: 'unknown',
-    defaultMode: 'plain',
-    protocol: null,
-    name: lib.name ?? null,
-    atomId: null,
-    relativePath: null,
-    importName: null,
-    libMember: null,
-    indexKey: null,
-    codeKey: null,
-    isWorkflowSubtype: false,
-    isUseProtocol: false,
-  };
+  throw new Error(`Step ${node.indexKey} (${node.type}) has unsupported library type '${String(lib.type)}'.`);
 }
 
 function buildWaitView(t, node, caps) {
@@ -404,18 +425,19 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
         props: hasProps ? t.props : null,
         screen,
         transition,
+        backFalse: t.back === false,
       };
     }
 
     case 'http': {
-      const h = t.http || {};
+      const h = need(t, 'http', node);
       const hasBody = hasOwn(h, 'body') && h.body !== undefined;
       const hasParams = hasOwn(h, 'params') && Boolean(h.params);
       return {
-        url: h.url ?? null,
-        method: h.method ?? 'GET',
-        headers: h.headers ?? '{}',
-        timeout: h.timeout ?? 30000,
+        url: need(h, 'url', node, 'http.url'),
+        method: need(h, 'method', node, 'http.method'),
+        headers: need(h, 'headers', node, 'http.headers'),
+        timeout: need(h, 'timeout', node, 'http.timeout'),
         hasBody,
         body: hasBody ? h.body : null,
         hasParams,
@@ -424,6 +446,7 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
     }
 
     case 'pipeline': {
+      const dynamicError = ctx.pipelineDynamicError ?? null;
       const hasArgs = Boolean(ctx.pipelineHasArgs);
       const hasInput = Boolean(ctx.pipelineHasInput);
       const hasTimeout = hasOwn(t, 'timeout') && t.timeout !== undefined;
@@ -431,10 +454,10 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
       const hasEnv = hasOwn(t, 'env') && t.env !== undefined;
       const hasCwd = hasOwn(t, 'cwd') && t.cwd !== undefined;
       return {
-        dynamicError: ctx.pipelineDynamicError ?? null,
-        binaryName: ctx.binaryName ?? null,
+        dynamicError,
+        binaryName: dynamicError ? null : need(ctx, 'binaryName', node),
         stepLabel: ctx.pipelineStepLabel ?? node.name ?? node.indexKey,
-        format: ctx.pipelineFormat ?? 'json',
+        format: dynamicError ? null : need(ctx, 'pipelineFormat', node),
         stderr: ctx.pipelineStderr ?? null,
         hasArgs,
         args: hasArgs ? t.args : null,
@@ -452,42 +475,48 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
     }
 
     case 'for': {
-      const f = t.for || {};
+      const f = need(t, 'for', node);
       return {
-        as: f.as ?? null,
-        inExpr: f.in ?? null,
+        as: need(f, 'as', node, 'for.as'),
+        inExpr: need(f, 'in', node, 'for.in'),
       };
     }
 
     case 'parallel':
       return {
-        strategy: t.strategy ?? 'all',
+        strategy: need(t, 'strategy', node),
         children: childs.map(buildChildRef),
       };
 
     case 'retry': {
-      const r = t.retry || {};
+      const r = need(t, 'retry', node);
       const hasMaxDelay = hasOwn(r, 'maxDelay') && Boolean(r.maxDelay);
       const hasOnRetry = hasOwn(r, 'onRetry') && Boolean(r.onRetry);
+      if (!childs[0]) {
+        throw new Error(`Step ${node.indexKey} (retry) has no child`);
+      }
       return {
-        attempts: r.attempts ?? 3,
-        delay: r.delay ?? 1000,
-        backoff: r.backoff ?? 'exponential',
+        attempts: need(r, 'attempts', node, 'retry.attempts'),
+        delay: need(r, 'delay', node, 'retry.delay'),
+        backoff: need(r, 'backoff', node, 'retry.backoff'),
         hasMaxDelay,
-        maxDelay: hasMaxDelay ? r.maxDelay : null,
+        maxDelay: hasMaxDelay ? need(r, 'maxDelay', node, 'retry.maxDelay') : null,
         hasOnRetry,
         onRetry: hasOnRetry ? r.onRetry : null,
-        child: childs[0] ? buildChildRef(childs[0]) : null,
+        child: buildChildRef(childs[0]),
       };
     }
 
     case 'schedule': {
-      const s = t.schedule || {};
+      const s = need(t, 'schedule', node);
+      if (!childs[0]) {
+        throw new Error(`Step ${node.indexKey} (schedule) has no child`);
+      }
       return {
-        cron: s.cron ?? null,
+        cron: need(s, 'cron', node, 'schedule.cron'),
         timezone: s.timezone ?? null,
-        enabled: s.enabled ?? true,
-        child: childs[0] ? buildChildRef(childs[0]) : null,
+        enabled: need(s, 'enabled', node, 'schedule.enabled'),
+        child: buildChildRef(childs[0]),
       };
     }
 
@@ -513,14 +542,14 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
 
     case 'raise':
       return {
-        valueExpr: hasOwn(t, 'raise') ? t.raise : null,
+        valueExpr: need(t, 'raise', node),
         written: Boolean(t.raiseWritten),
       };
 
     case 'tryexcept':
       return {
-        tryChild: buildChildRef(ctx.try),
-        exceptChild: buildChildRef(ctx.except),
+        tryChild: buildChildRef(need(ctx, 'try', node, 'try child')),
+        exceptChild: buildChildRef(need(ctx, 'except', node, 'except child')),
       };
 
     case 'switch':
@@ -585,15 +614,12 @@ export function buildStepView(node, { flowView } = {}) {
     endIsPassed: Boolean(node.endIsPassed),
     hasModules: Boolean(node.hasModules),
     definesAfterWait: Boolean(node.definesAfterWait),
-    closesWayBack: Boolean(t.back === false && kind !== 'form' && kind !== 'schedule' && flowView?.backEnabled),
-    backFalse: t.back === false,
+    closesWayBack: Boolean(t.back === false && caps.closesWayBack && flowView?.backEnabled),
     debugger: Boolean(t.debugger),
     hasSleep,
     sleep: hasSleep ? t.sleep : null,
     hasPage,
     page: hasPage ? t.page : null,
-    // Matches `lower-ir.js:68` (page lowered to JS string); fixed separately in #546.
-    hasPageTitle: false,
     modules,
     ownChildren,
     wait,

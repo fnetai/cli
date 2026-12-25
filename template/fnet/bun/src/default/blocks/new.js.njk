@@ -11,27 +11,21 @@
 
 {% call block.definition() %}
 
-  {# NEW: Check if 'new' keyword is present for constructor call #}
-  {% if context.transform.new !== undefined %}
-    {# Constructor instantiation with 'new' keyword #}
-    {% if context.lib.type==='atom' and context.lib.atom.protocol!=='use:' %}
-      const LibClass=LIBRARY;
-    {% elseif context.lib.atom.protocol==='use:' %}
-      {# For use:e:: protocol, call value is the class name (e.g., use:e::Map → Map) #}
-      const LibClass={{context.transform.import | safe}};
-      if(!LibClass) throw new Error('[use] Couldnt find class.');
-    {% else %}
-      throw new Error('Cannot instantiate: unsupported lib type.');
-    {% endif %}
+  {# Constructor instantiation with 'new' keyword #}
+  {% if context.lib.type==='atom' and context.lib.atom.protocol!=='use:' %}
+    const LibClass=LIBRARY;
+  {% else %}
+    {# For use:e:: protocol, call value is the class name (e.g., use:e::Map → Map) #}
+    const LibClass={{context.transform.import | safe}};
+    if(!LibClass) throw new Error('[use] Couldnt find class.');
+  {% endif %}
 
-    {# Create instance with constructor args #}
-    {% if context.transform.new %}
-      const constructorArgs = {{ context.transform.new | safe }};
-      const instance = Array.isArray(constructorArgs) ? new LibClass(...constructorArgs) : new LibClass(constructorArgs);
-    {% else %}
-      const instance = new LibClass();
-    {% endif %}
-
+  {# Create instance with constructor args #}
+  {% if context.transform.new %}
+    const constructorArgs = {{ context.transform.new | safe }};
+    const instance = Array.isArray(constructorArgs) ? new LibClass(...constructorArgs) : new LibClass(constructorArgs);
+  {% else %}
+    const instance = new LibClass();
   {% endif %}
 
   const result = instance;
