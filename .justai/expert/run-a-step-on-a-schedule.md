@@ -64,6 +64,9 @@ main:
   `@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`). The long form adds a time zone and a
   switch: `schedule: { cron: "0 9 * * *", timezone: Europe/Istanbul, enabled: true }`. Both
   `timezone` and `enabled` accept expressions (for example `timezone: v::tz`, `enabled: e::v::on`).
+  Empty `enabled:` (YAML `null`) means `true`, and `timezone: ""` (literal or at runtime) or
+  `timezone: null` uses the local system time zone. Non-boolean, non-string `enabled:` values
+  (such as `enabled: 0`) are refused at build time.
   Literal `cron` and `timezone` values are checked at build time in both Bun and Rust; expression
   values are checked at runtime and fail the step cleanly.
 - **Day-of-month and weekday use AND.** `0 0 13 * 5` runs on Friday the 13th (not every Friday
@@ -73,13 +76,19 @@ main:
   `1.5`, `-1`, `H`, and 4- or 7-field patterns are refused.
 - **Both Bun and Rust runtimes are supported.** The Rust runtime parses the same cron rules and
   reuses `jiff` for IANA time zones (no extra time crate).
-- **DST transitions:** In Rust, a spring-forward nonexistent wall time (such as `30 2 * * *` in
-  `America/New_York` on `2026-03-08`) is skipped to the next matching day (`2026-03-09T06:30:00Z`).
-  A fall-back ambiguous wall time (such as `30 1 * * *` on `2026-11-01`) runs once on the first
-  occurrence (`2026-11-01T05:30:00Z`); starting between the two occurrences skips the second.
-- **Missed ticks:** After sleep or a long stall, ticks are not replayed in a burst. The runner
-  fires once immediately, writes one warning line to standard error reporting what was missed,
-  and resumes wall-clock alignment.
+- **DST transitions (both runtimes):** A spring-forward nonexistent wall time (such as `30 2 * * *`
+  in `America/New_York` on `2026-03-08`) is skipped in Rust to the next matching day
+  (`2026-03-09T06:30:00Z`). When the clock goes back in autumn, both `node-cron` and Rust do
+  nothing in the second of the two repeated hours — a fall-back wall time (such as `30 1 * * *`
+  on `2026-11-01`) runs once on the first occurrence (`2026-11-01T05:30:00Z`), and even
+  `* * * * *` jumps from `01:59` to `02:00` an hour later. If you need every minute across a
+  DST fallback, write `timezone: UTC`.
+- **Missed ticks and OS sleep:** After sleep or a long stall, ticks are not replayed in a burst.
+  The runner fires once immediately, writes one warning line to standard error reporting what was
+  missed, and resumes wall-clock alignment. Rust checks the wall clock at least once a minute
+  (`60s` max sleep chunk) so sleeping a laptop or changing the system clock wakes the schedule
+  promptly; Bun uses `node-cron`'s single timer of up to 24 hours, which pauses while the OS
+  sleeps.
 - **Overlap and errors:** Ticks run concurrently without a skip-if-running lock. A run that fails
   is written on standard error (`Scheduled task '<stepKey>' failed: ...`, secret-redacted when
   `secrets:` is enabled), and the next run comes.

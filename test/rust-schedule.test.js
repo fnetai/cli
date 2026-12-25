@@ -272,6 +272,31 @@ describe('schedule: shared build-time validation & Bun fixes (#460)', () => {
     }
   });
 
+  test('build accepts empty enabled: (YAML null -> true) and timezone: "" (local zone) in both Bun and Rust, and refuses enabled: 0', () => {
+    const compatFlows = `main:\n  steps:\n    - s:\n        schedule:\n          cron: "0 9 * * *"\n          timezone: ""\n          enabled:\n        assign: [{ x: 1 }]\n    - done:\n        return: ok\n`;
+    for (const rt of ['bun', 'rust']) {
+      const dir = writeProject(
+        `fnet-sched-compat-${rt}-`,
+        `name: sched-compat\nfeatures:\n  s::runtime.type: ${rt}\n`,
+        compatFlows
+      );
+      const r = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: dir, encoding: 'utf8' });
+      expect(r.status).toBe(0);
+      if (rt === 'bun') {
+        const block = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'blocks', 'B_0_0_schedule.js'), 'utf8');
+        expect(block).toContain('const timezone = null;');
+        expect(block).toContain('const enabled = true;');
+      }
+    }
+    const zeroDir = writeProject(
+      'fnet-sched-enabled-zero-',
+      `name: sched-zero\nfeatures:\n  s::runtime.type: rust\n`,
+      `main:\n  steps:\n    - s:\n        schedule:\n          cron: "0 9 * * *"\n          enabled: 0\n        assign: [{ x: 1 }]\n`
+    );
+    const zr = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: zeroDir, encoding: 'utf8' });
+    expect(zr.status).not.toBe(0);
+  });
+
   test('Bun dynamic timezone and dynamic enabled expressions work (including last step with no next:)', async () => {
     const dir = writeProject(
       'fnet-sched-bun-dyn-',
@@ -568,6 +593,105 @@ fn main() {
     expect(comparedInvalid).toBeGreaterThan(100);
     expect(skippedOobWrap).toBeGreaterThanOrEqual(0);
     expect(skippedSpringForwardBug).toBeGreaterThanOrEqual(0);
+  }, 240_000);
+
+  test('schedule_sleep_until_with wakes on injected clock jump (max 60s chunk) and empty timezone resolves to system zone', async () => {
+    const engineDir = path.join(ROOT, 'template', 'fnet', 'rust', 'src', 'flow_engine');
+    const njEnv = createPartialEnv(engineDir, { autoescape: false });
+    const cancelRs = await renderPartialFile(path.join(engineDir, 'cancel-token.rs.njk'), njEnv, {}, 'cancel-token.rs.njk');
+    const cronParseRs = await renderPartialFile(path.join(engineDir, 'schedule', 'cron-parse.rs.njk'), njEnv, {}, 'cron-parse.rs.njk');
+    const cronNextRs = await renderPartialFile(path.join(engineDir, 'schedule', 'cron-next.rs.njk'), njEnv, {}, 'cron-next.rs.njk');
+    const runnerRs = await renderPartialFile(path.join(engineDir, 'schedule', 'runner.rs.njk'), njEnv, {}, 'runner.rs.njk');
+
+    const crateDir = makeTmpDir('fnet-sched-sleep-');
+    fs.mkdirSync(path.join(crateDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(crateDir, 'Cargo.toml'),
+      `[package]\nname = "sched_sleep"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\njiff = "1"\ntokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }\n`,
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(crateDir, 'src', 'main.rs'),
+      `#![allow(dead_code)]
+use std::future::Future;
+use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+pub struct FlowStepError { pub message: String }
+impl FlowStepError {
+    fn new(s: impl Into<String>) -> Self { Self { message: s.into() } }
+    fn is_run_stopped(&self) -> bool { false }
+}
+struct CatchUnwindFuture<F>(F);
+impl<F: Future> Future for CatchUnwindFuture<F> {
+    type Output = Result<F::Output, Box<dyn std::any::Any + Send>>;
+    fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+        unsafe { self.map_unchecked_mut(|s| &mut s.0) }.poll(cx).map(Ok)
+    }
+}
+fn panic_payload_to_error(_: Box<dyn std::any::Any + Send>) -> FlowStepError { FlowStepError::new("panic") }
+fn register_detached(_: tokio::task::JoinHandle<()>) {}
+
+${cancelRs}
+${cronParseRs}
+${cronNextRs}
+${runnerRs}
+
+#[tokio::main]
+async fn main() {
+    assert_eq!(SCHEDULE_MAX_SLEEP_MS, 60_000);
+    assert!(resolve_schedule_timezone(None).is_ok());
+    assert!(resolve_schedule_timezone(Some("")).is_ok());
+    assert!(resolve_schedule_timezone(Some("Mars/Phobos")).is_err());
+
+    let t0 = "2026-06-01T22:00:00Z".parse::<jiff::Timestamp>().unwrap();
+    let target = "2026-06-02T09:00:00Z".parse::<jiff::Timestamp>().unwrap();
+    let after_sleep = "2026-06-02T09:05:00Z".parse::<jiff::Timestamp>().unwrap();
+    let calls = AtomicUsize::new(0);
+    let step_cancel = CancelToken::new();
+    let global_cancel = CancelToken::new();
+    let started = std::time::Instant::now();
+    let woke = schedule_sleep_until_with(
+        target,
+        &step_cancel,
+        &global_cancel,
+        || {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                t0
+            } else {
+                after_sleep
+            }
+        },
+        20,
+    ).await;
+    assert!(woke);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+
+    // Also verify cancel before any subscriber exists returns false immediately
+    let c2 = CancelToken::new();
+    c2.cancel();
+    assert!(c2.is_cancelled());
+    let stopped = schedule_sleep_until_with(target, &c2, &global_cancel, || t0, 60_000).await;
+    assert!(!stopped);
+}
+`,
+      'utf8'
+    );
+    const build = spawnSync('cargo', ['build', '--release'], {
+      cwd: crateDir,
+      encoding: 'utf8',
+      env: { ...process.env, RUSTFLAGS: '-D warnings' },
+      timeout: 180_000,
+    });
+    if (build.status !== 0) {
+      throw new Error(`sched_sleep build failed:\n${build.stderr}`);
+    }
+    const bin = path.join(crateDir, 'target', 'release', process.platform === 'win32' ? 'sched_sleep.exe' : 'sched_sleep');
+    const run = spawnSync(bin, [], { encoding: 'utf8', timeout: 10_000 });
+    if (run.status !== 0) {
+      throw new Error(`sched_sleep run failed (status=${run.status}, signal=${run.signal}):\nstdout=${run.stdout}\nstderr=${run.stderr}`);
+    }
   }, 240_000);
 });
 

@@ -104,7 +104,7 @@ function serializePayload(node) {
       return omitUndefined({
         cron: t.schedule?.cron,
         timezone: t.schedule?.timezone ?? null,
-        enabled: t.schedule?.enabled === undefined ? true : t.schedule.enabled,
+        enabled: t.schedule?.enabled === undefined || t.schedule?.enabled === null ? true : t.schedule.enabled,
       });
 
     case 'http':

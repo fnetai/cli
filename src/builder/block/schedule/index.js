@@ -28,13 +28,13 @@ async function init({ node, initNode }) {
       throw new Error(`Schedule step ${stepPath(node)} timezone must be a string or null`);
     }
     const rawEnabled = scheduleConfig.enabled;
-    if (rawEnabled !== undefined && typeof rawEnabled !== 'boolean' && typeof rawEnabled !== 'string') {
+    if (rawEnabled !== undefined && rawEnabled !== null && typeof rawEnabled !== 'boolean' && typeof rawEnabled !== 'string') {
       throw new Error(`Schedule step ${stepPath(node)} enabled must be a boolean or expression string`);
     }
     scheduleSettings = {
       cron: scheduleConfig.cron,
-      timezone: rawTz ?? null,
-      enabled: rawEnabled === undefined ? true : rawEnabled
+      timezone: rawTz === '' ? null : (rawTz ?? null),
+      enabled: rawEnabled === undefined || rawEnabled === null ? true : rawEnabled
     };
   } else {
     throw new Error(`Schedule step ${stepPath(node)} requires a cron expression string or object`);

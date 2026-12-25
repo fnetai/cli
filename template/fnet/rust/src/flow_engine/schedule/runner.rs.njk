@@ -1,12 +1,12 @@
 {# Tag-free static async schedule runner and global shutdown registry (gated on rust.flowNeedsSchedule). #}
 
-const SCHEDULE_MAX_SLEEP_MS: u64 = 86_400_000;
+const SCHEDULE_MAX_SLEEP_MS: u64 = 60_000;
 
 pub fn resolve_schedule_timezone(tz: Option<&str>) -> Result<jiff::tz::TimeZone, FlowStepError> {
     match tz {
-        None => Ok(jiff::tz::TimeZone::system()),
+        None | Some("") => Ok(jiff::tz::TimeZone::system()),
         Some(name) => {
-            if name.is_empty() || name.trim() != name {
+            if name.trim() != name {
                 return Err(FlowStepError::new(format!("Invalid timezone: {name}")));
             }
             jiff::tz::TimeZone::get(name).map_err(|_| FlowStepError::new(format!("Invalid timezone: {name}")))
@@ -31,22 +31,24 @@ fn schedule_now_ts() -> jiff::Timestamp {
     jiff::Timestamp::from_millisecond(ms).unwrap_or(jiff::Timestamp::UNIX_EPOCH)
 }
 
-async fn schedule_sleep_until(
+pub async fn schedule_sleep_until_with(
     target: jiff::Timestamp,
     step_cancel: &CancelToken,
     global_cancel: &CancelToken,
+    now_fn: impl Fn() -> jiff::Timestamp,
+    max_sleep_ms: u64,
 ) -> bool {
     loop {
         if step_cancel.is_cancelled() || global_cancel.is_cancelled() {
             return false;
         }
-        let now_ms = schedule_now_ts().as_millisecond();
+        let now_ms = now_fn().as_millisecond();
         let target_ms = target.as_millisecond();
         if now_ms >= target_ms {
             return true;
         }
         let remaining = (target_ms - now_ms) as u64;
-        let wait_ms = remaining.min(SCHEDULE_MAX_SLEEP_MS);
+        let wait_ms = remaining.min(max_sleep_ms);
         tokio::select! {
             biased;
             _ = step_cancel.cancelled() => return false,
@@ -54,6 +56,21 @@ async fn schedule_sleep_until(
             _ = tokio::time::sleep(std::time::Duration::from_millis(wait_ms)) => {}
         }
     }
+}
+
+async fn schedule_sleep_until(
+    target: jiff::Timestamp,
+    step_cancel: &CancelToken,
+    global_cancel: &CancelToken,
+) -> bool {
+    schedule_sleep_until_with(
+        target,
+        step_cancel,
+        global_cancel,
+        schedule_now_ts,
+        SCHEDULE_MAX_SLEEP_MS,
+    )
+    .await
 }
 
 pub fn spawn_schedule<F, Fut, K>(
