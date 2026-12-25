@@ -376,6 +376,41 @@ describe('schedule: shared build-time validation & Bun fixes (#460)', () => {
         bun: { ok: false, warnRe: null },
         rust: { ok: false, warnRe: null },
       },
+      {
+        label: 'timezone-false',
+        mainBun: 'local zone',
+        scheduleYaml: `cron: "0 9 * * *"\n          timezone: false`,
+        bun: { ok: true, warnRe: /Warning:.*non-string timezone false/i, expectTimezoneNull: true },
+        rust: { ok: false, warnRe: null },
+      },
+      {
+        label: 'timezone-zero',
+        mainBun: 'local zone',
+        scheduleYaml: `cron: "0 9 * * *"\n          timezone: 0`,
+        bun: { ok: true, warnRe: /Warning:.*non-string timezone 0/i, expectTimezoneNull: true },
+        rust: { ok: false, warnRe: null },
+      },
+      {
+        label: 'disabled-timezone-five',
+        mainBun: 'goes on, exit 0',
+        scheduleYaml: `cron: "0 9 * * *"\n          timezone: 5\n          enabled: false`,
+        bun: { ok: true, warnRe: /Warning:.*disabled.*non-string timezone 5/i, runDisabledReturn: 'done' },
+        rust: { ok: true, warnRe: /Warning:.*disabled.*non-string timezone 5/i },
+      },
+      {
+        label: 'timezone-fixed-offset',
+        mainBun: 'works with Intl',
+        scheduleYaml: `cron: "0 9 * * *"\n          timezone: "+03:00"`,
+        bun: { ok: true, warnRe: null },
+        rust: { ok: false, warnRe: null, errRe: /IANA/ },
+      },
+      {
+        label: 'disabled-timezone-fixed-offset',
+        mainBun: 'goes on, exit 0',
+        scheduleYaml: `cron: "0 9 * * *"\n          timezone: "+03:00"\n          enabled: false`,
+        bun: { ok: true, warnRe: null, runDisabledReturn: 'done' },
+        rust: { ok: true, warnRe: /Warning:.*disabled.*IANA/ },
+      },
     ];
 
     for (const c of cases) {
@@ -402,6 +437,10 @@ describe('schedule: shared build-time validation & Bun fixes (#460)', () => {
             const block = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'blocks', 'B_0_0_schedule.js'), 'utf8');
             expect(block, `[${c.label} / bun] expected enabled = true`).toContain('const enabled = true;');
           }
+          if (rt === 'bun' && expected.expectTimezoneNull) {
+            const block = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'blocks', 'B_0_0_schedule.js'), 'utf8');
+            expect(block, `[${c.label} / bun] expected timezone = null`).toContain('const timezone = null;');
+          }
           if (rt === 'bun' && expected.runDisabledReturn) {
             const wsNm = path.join(dir, '.workspace', 'bun', 'node_modules');
             fs.mkdirSync(wsNm, { recursive: true });
@@ -412,9 +451,50 @@ describe('schedule: shared build-time validation & Bun fixes (#460)', () => {
           }
         } else {
           expect(r.status, `[${c.label} / ${rt} / main: ${c.mainBun}] expected build failure`).not.toBe(0);
+          if (expected.errRe) {
+            expect(diag, `[${c.label} / ${rt}] expected error matching ${expected.errRe}`).toMatch(expected.errRe);
+          }
         }
       }
     }
+  }, 60_000);
+
+  test('Bun literal timezone works with real node-cron (fixes double-quoted zone bug from main/1.73.0)', async () => {
+    const cacheDir = path.join(os.homedir(), '.bun', 'install', 'cache');
+    const matches = fs.existsSync(cacheDir)
+      ? fs.readdirSync(cacheDir).filter((n) => n.startsWith('node-cron@')).sort().reverse()
+      : [];
+    if (matches.length === 0) return;
+
+    const dir = writeProject(
+      'fnet-sched-bun-real-tz-',
+      `name: sched-bun-real-tz\nfeatures:\n  s::runtime.type: bun\n  cli: false\n  app: false\n`,
+      `main:
+  steps:
+    - s:
+        schedule:
+          cron: "0 9 * * *"
+          timezone: Europe/Istanbul
+        assign:
+          - ran: true
+`
+    );
+    const b = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: dir, encoding: 'utf8' });
+    expect(b.status).toBe(0);
+    const blockFile = path.join(dir, '.workspace', 'bun', 'src', 'default', 'blocks', 'B_0_0_schedule.js');
+    const code = fs.readFileSync(blockFile, 'utf8');
+    expect(code).toContain('const timezone = "Europe/Istanbul";');
+
+    const wsNm = path.join(dir, '.workspace', 'bun', 'node_modules');
+    fs.mkdirSync(wsNm, { recursive: true });
+    fs.symlinkSync(path.join(ROOT, 'node_modules', 'dot-prop'), path.join(wsNm, 'dot-prop'));
+    fs.symlinkSync(path.join(cacheDir, matches[0]), path.join(wsNm, 'node-cron'));
+
+    const { default: Engine } = await import(path.join(dir, '.workspace', 'bun', 'src', 'default', 'index.js'));
+    const ctrl = new AbortController();
+    const res = await new Engine({ signal: ctrl.signal }).run({});
+    expect(res).toBeUndefined();
+    ctrl.abort();
   }, 60_000);
 
   test('Bun dynamic timezone and dynamic enabled expressions work (including last step with no next:)', async () => {

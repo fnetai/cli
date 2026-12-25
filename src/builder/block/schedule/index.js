@@ -23,9 +23,6 @@ async function init({ node, initNode }) {
   } else if (typeof scheduleConfig === 'object' && scheduleConfig !== null) {
     // Full object: schedule: { cron: "...", timezone: "...", enabled: true }
     const rawTz = scheduleConfig.timezone;
-    if (rawTz !== undefined && rawTz !== null && typeof rawTz !== 'string') {
-      throw new Error(`Schedule step ${stepPath(node)} timezone must be a string or null`);
-    }
     const rawEnabled = scheduleConfig.enabled;
     scheduleSettings = {
       cron: scheduleConfig.cron,

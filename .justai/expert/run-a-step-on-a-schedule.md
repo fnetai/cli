@@ -69,8 +69,13 @@ main:
   Non-boolean, non-string, non-null `enabled:` literals (such as `enabled: 0` or `enabled: 1`)
   keep scheduling as enabled on Bun with a build warning advising `true` or `false`, and are
   refused at build time on Rust.
-  When `enabled: false` is written literally, an invalid literal `cron` or `timezone` emits a
-  build warning on both runtimes instead of failing the build, and the step does nothing.
+  Falsy non-string `timezone:` literals (such as `timezone: false` or `timezone: 0`) use the
+  local system time zone on Bun with a build warning, and are refused at build time on Rust.
+  Fixed-offset time zones (such as `timezone: "+03:00"`) work on Bun but are refused at build
+  time on Rust (use an IANA zone name such as `Europe/Istanbul` or `Etc/GMT-3`).
+  When `enabled: false` is written literally, an invalid literal `cron` or `timezone` (including
+  non-string `timezone:` literals such as `5`) emits a build warning on both runtimes instead of
+  failing the build, and the step does nothing.
   Out-of-bounds wrap-around ranges accepted by `node-cron` (such as `* * * * 8-1`) emit a build
   warning on Bun and are refused at build time on Rust.
   Literal `cron` and `timezone` values that `node-cron` itself refuses fail the build on both

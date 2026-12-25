@@ -243,11 +243,16 @@ export function validateCronExpression(pattern) {
  * - `enabled: ""` / `null` / `undefined` means `true` on both runtimes.
  * - Non-boolean, non-string, non-null literal `enabled:` (e.g. `0`, `1`) warns and schedules on Bun,
  *   and is refused on Rust.
+ * - `timezone: ""` / `null` / `undefined` uses the local system timezone on both runtimes.
+ * - Non-string, non-null literal `timezone:` warns and uses local zone if `enabled: false` (both runtimes);
+ *   when enabled, falsy literals (`false`, `0`) warn and use local zone on Bun while Rust refuses all
+ *   non-string literals.
  * - Literal `enabled: false` warns (instead of failing) for invalid literal `cron` or `timezone` on both runtimes.
  * - Out-of-bounds wrap-around cron accepted by `node-cron@4.6.2` warns on Bun and is refused on Rust.
+ * - Fixed-offset timezones (e.g. `"+03:00"`) work on Bun but are refused on Rust (use an IANA zone name).
  * - Cron or timezone refused by `node-cron@4.6.2` fails the build on both runtimes when enabled.
  *
- * @returns {{ normalizedEnabled: any }}
+ * @returns {{ normalizedEnabled: any, normalizedTimezone: any }}
  */
 export function validateScheduleStep({ runtime, stepLabel, cron, timezone, enabled, warnFn = reportWarn }) {
   let normalizedEnabled = enabled;
@@ -284,18 +289,51 @@ export function validateScheduleStep({ runtime, stepLabel, cron, timezone, enabl
     }
   }
 
-  if (typeof timezone === 'string') {
-    const res = validateTimezone(timezone);
-    if (!res.valid) {
+  let normalizedTimezone = timezone;
+  if (normalizedTimezone === undefined || normalizedTimezone === null || normalizedTimezone === '') {
+    normalizedTimezone = null;
+  } else if (typeof normalizedTimezone !== 'string' && !isExprIR(normalizedTimezone)) {
+    if (literallyDisabled) {
+      warnFn(`Schedule step ${stepLabel} is disabled (enabled: false) and has non-string timezone ${JSON.stringify(normalizedTimezone)}.`);
+      normalizedTimezone = null;
+    } else if (runtime === 'bun' && !normalizedTimezone) {
+      warnFn(
+        `Schedule step ${stepLabel} has non-string timezone ${JSON.stringify(normalizedTimezone)}; ` +
+        `using the local system timezone (write an IANA zone name or omit timezone).`
+      );
+      normalizedTimezone = null;
+    } else {
+      throw new Error(`Schedule step ${stepLabel} timezone must be a string or null`);
+    }
+  } else if (typeof normalizedTimezone === 'string') {
+    if (runtime === 'rust' && isFixedOffsetTimezone(normalizedTimezone)) {
+      const msg =
+        `Schedule step ${stepLabel} timezone '${normalizedTimezone}' is a fixed offset; ` +
+        `Rust flows require an IANA timezone name (such as 'Europe/Istanbul' or 'Etc/GMT-3').`;
       if (literallyDisabled) {
-        warnFn(`Schedule step ${stepLabel} is disabled (enabled: false) and has invalid timezone '${timezone}': ${res.error}`);
+        warnFn(`Schedule step ${stepLabel} is disabled (enabled: false): ${msg}`);
       } else {
-        throw new Error(`Schedule step ${stepLabel} has invalid timezone '${timezone}': ${res.error}`);
+        throw new Error(msg);
+      }
+    } else {
+      const res = validateTimezone(normalizedTimezone);
+      if (!res.valid) {
+        if (literallyDisabled) {
+          warnFn(`Schedule step ${stepLabel} is disabled (enabled: false) and has invalid timezone '${normalizedTimezone}': ${res.error}`);
+        } else {
+          throw new Error(`Schedule step ${stepLabel} has invalid timezone '${normalizedTimezone}': ${res.error}`);
+        }
       }
     }
   }
 
-  return { normalizedEnabled };
+  return { normalizedEnabled, normalizedTimezone };
+}
+
+const FIXED_OFFSET_TZ_REGEX = /^[+-]\d{2}(?::?\d{2})?$/;
+
+export function isFixedOffsetTimezone(tz) {
+  return typeof tz === 'string' && FIXED_OFFSET_TZ_REGEX.test(tz);
 }
 
 /**

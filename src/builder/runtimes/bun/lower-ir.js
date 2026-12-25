@@ -204,7 +204,7 @@ function lowerNodeToBun(node) {
 
     case 'schedule':
       if (t.schedule) {
-        const { normalizedEnabled } = validateScheduleStep({
+        const { normalizedEnabled, normalizedTimezone } = validateScheduleStep({
           runtime: 'bun',
           stepLabel: stepPath(node),
           cron: t.schedule.cron,
@@ -212,10 +212,11 @@ function lowerNodeToBun(node) {
           enabled: t.schedule.enabled,
         });
         t.schedule.enabled = normalizedEnabled;
+        t.schedule.timezone = normalizedTimezone;
         if (t.schedule.cron && typeof node.definition?.schedule?.cron === 'string') {
           t.schedule.cron = emitJsExpr(t.schedule.cron);
         }
-        if (t.schedule.timezone && typeof node.definition?.schedule?.timezone === 'string') {
+        if (typeof t.schedule.timezone === 'string' || isExprIR(t.schedule.timezone)) {
           t.schedule.timezone = emitJsExpr(t.schedule.timezone);
         }
         if (typeof t.schedule.enabled === 'string' || isExprIR(t.schedule.enabled)) {
