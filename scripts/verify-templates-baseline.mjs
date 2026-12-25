@@ -1349,6 +1349,16 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  tool: true\n  steps:\n    - q:\n        prompt:\n          type: select\n          name: size\n          message: "Size?"\n          choices: [small, large]\n        result: ans\n    - r:\n        return: v::ans\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  addSynth('rf-mcp-prompt-single', 'fnet', {
+    'fnet.yml': `name: rf-mcp-prompt-single\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - q:\n        prompt:\n          type: input\n          name: x\n          message: "X?"\n        result: ans\n    - r:\n        return: v::ans\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-mcp-prompt-single-res', 'fnet', {
+    'fnet.yml': `name: rf-mcp-prompt-single-res\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      tool:\n        output:\n          type: object\n          properties:\n            x: { type: string }\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - q:\n        prompt:\n          type: input\n          name: x\n          message: "X?"\n        result: ans\n    - r:\n        return: v::ans\ninfo:\n  resource:\n    uri: demo://info\n    description: Static info\n  steps:\n    - r:\n        return: "static-info"\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('rf-mcp-prompt-sub-sec', 'fnet', {
     'fnet.yml': `name: rf-mcp-prompt-sub-sec\nsecrets:\n  mp_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n`,
     'fnet/flows.yaml': `main:\n  tool:\n    description: Asking tool that changes resource\n  changes:\n    - "item://status"\n  steps:\n    - q:\n        prompt:\n          type: input\n          name: val\n          message: "Val?"\n        result: ans\n    - r:\n        return: v::ans\nstatus:\n  resource:\n    uri: item://status\n    description: Status resource\n    updates: true\n  steps:\n    - r:\n        return: "ok"\n`,

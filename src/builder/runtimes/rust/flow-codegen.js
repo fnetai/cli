@@ -268,17 +268,31 @@ export const SUPPORTED_PROMPT_TYPES = new Set([
   'confirm', 'toggle', 'select', 'multiselect', 'list',
 ]);
 
-export function findMcpPromptFlowUsingPromptStep(ir, mcpPrompts) {
-  if (!ir || !Array.isArray(mcpPrompts) || mcpPrompts.length === 0) return null;
+export function findUnsupportedMcpPromptStep(ir, { mcpPrompts = [], mcpResources = [] } = {}) {
+  const entries = [];
+  if (Array.isArray(mcpPrompts)) {
+    for (const p of mcpPrompts) {
+      if (p?.flow) {
+        entries.push({ triggerKey: 'prompt-template', method: 'prompts/get', entryName: p.name, flow: p.flow });
+      }
+    }
+  }
+  if (Array.isArray(mcpResources)) {
+    for (const r of mcpResources) {
+      if (r?.flow) {
+        entries.push({ triggerKey: 'resource', method: 'resources/read', entryName: r.uri || r.name, flow: r.flow });
+      }
+    }
+  }
+  if (!ir || entries.length === 0) return null;
   const nodes = ir.nodes || {};
   const flowByName = new Map();
   for (const fk of ir.flows || []) {
     const flowNode = nodes[fk];
     if (flowNode?.name) flowByName.set(flowNode.name, fk);
   }
-  for (const prompt of mcpPrompts) {
-    if (!prompt?.flow) continue;
-    const startKey = flowByName.get(prompt.flow);
+  for (const entry of entries) {
+    const startKey = flowByName.get(entry.flow);
     if (!startKey) continue;
     const queue = [startKey];
     const visitedFlows = new Set();
@@ -299,10 +313,16 @@ export function findMcpPromptFlowUsingPromptStep(ir, mcpPrompts) {
         if (node.kind === 'call') {
           const p = node.payload || {};
           if (isPromptStepCall(p)) {
-            return { promptName: prompt.name, flowName: prompt.flow, stepKey: node.indexKey || nk };
+            return {
+              triggerKey: entry.triggerKey,
+              method: entry.method,
+              entryName: entry.entryName,
+              flowName: entry.flow,
+              stepKey: node.indexKey || nk,
+            };
           }
           if (p.callKind === 'subworkflow') {
-            const targetKey = flowByName.get(p.target || p.call);
+            const targetKey = flowByName.get(p.lib?.name || p.target || p.call);
             if (targetKey) queue.push(targetKey);
           }
         }

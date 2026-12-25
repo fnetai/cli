@@ -56,9 +56,12 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     base.mcpCompletions &&
     ((base.mcpCompletions.resources?.length || 0) > 0 || (base.mcpCompletions.prompts?.length || 0) > 0)
   );
+  const flowNeedsPromptStep = Boolean(base.flowNeedsPromptStep);
+  const flowNeedsPromptSecret = Boolean(base.flowNeedsPromptSecret);
+  const mcpNeedsElicitation = Boolean(base.mcpEnabled && flowNeedsPromptStep);
   const mcpNeedsValidation = Boolean(
     base.mcpEnabled &&
-    (base.mcpToolHasInputSchema || base.mcpToolOutputSchemaJson || base.mcpFlowTools)
+    (base.mcpToolHasInputSchema || base.mcpToolOutputSchemaJson || base.mcpFlowTools || mcpNeedsElicitation)
   );
   const needsSchemaValidator = Boolean(base.validateInput || mcpNeedsValidation);
   const mcpHasProjectResources = resources.length > 0;
@@ -111,9 +114,6 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   const shellNeedsRegress = Boolean(base.flowNeedsShell && base.flowNeedsShellRegress);
   const shellNeedsPrompt = Boolean(base.flowNeedsShell && base.flowNeedsShellPrompt);
   const shellNeedsPause = Boolean(base.flowNeedsShell && base.flowNeedsShellPause);
-  const flowNeedsPromptStep = Boolean(base.flowNeedsPromptStep);
-  const flowNeedsPromptSecret = Boolean(base.flowNeedsPromptSecret);
-  const mcpNeedsElicitation = Boolean(base.mcpEnabled && mcpHasFlowTools && flowNeedsPromptStep);
   const flowNeedsPromptReplay = Boolean(flowNeedsPromptStep && (base.a2aEnabled || mcpNeedsElicitation));
   // Matches init-dependencies.js: webhook and mcpNeedsElicitation pin sha2@0.10, so call: bin: aliases sha2@0.11 as sha2_callbin.
   const callBinSha2Crate = (base.webhookEnabled || mcpNeedsElicitation) ? 'sha2_callbin' : 'sha2';

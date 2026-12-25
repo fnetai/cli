@@ -22,8 +22,21 @@ fn mcp_join_err_to_call_error(join_err: tokio::task::JoinError) -> (String, Opti
     (mcp_redact_str(&msg), None)
 }
 
-async fn mcp_run_flow_replay_once<C>(
+struct McpElicitTarget<'a> {
+    name: &'a str,
+{%- if rust.mcpFlowTools %}
     flow_name: &'static str,
+{%- endif %}
+    output_validator: Option<&'a jsonschema::Validator>,
+{%- if rust.mcpHasToolChanges %}
+    changes: &'a [McpToolChangeSpec],
+{%- endif %}
+}
+
+async fn mcp_run_flow_replay_once<C>(
+{%- if rust.mcpFlowTools %}
+    flow_name: &'static str,
+{%- endif %}
     input: Value,
     known: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply>,
     cancel_fut: C,
@@ -45,7 +58,11 @@ where
         {{ rust.libIdent }}::core::flow_engine::A2A_ASKER
             .scope(
                 asker_for_run,
+{%- if rust.mcpFlowTools %}
                 {{ rust.libIdent }}::call_flow_checked_with_cancel(flow_name, input, cancel_for_task),
+{%- else %}
+                {{ rust.libIdent }}::call_checked_with_cancel(input, cancel_for_task),
+{%- endif %}
             )
             .await
             .map_err(|err| extract_mcp_call_error(&err))
@@ -77,7 +94,7 @@ where
 
 async fn finish_mcp_tool_result(
     server: &FlownetMcpServer,
-    entry: &McpFlowToolEntry,
+    target: &McpElicitTarget<'_>,
 {%- if rust.mcpHasToolChanges %}
     changes_args: &Value,
 {%- endif %}
@@ -89,17 +106,21 @@ async fn finish_mcp_tool_result(
     match core_result {
         Ok(val) => {
 {%- if rust.mcpHasToolChanges %}
-            if !entry.changes.is_empty() {
-                announce_mcp_tool_changes(&server.subscriptions, entry.changes, changes_args).await;
+            if !target.changes.is_empty() {
+                announce_mcp_tool_changes(&server.subscriptions, target.changes, changes_args).await;
             }
 {%- endif %}
             let serialized = js_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
-            if let Some(ref output_validator) = entry.output_validator {
+            if let Some(output_validator) = target.output_validator {
                 if !val.is_object() {
                     let res = rmcp::model::CallToolResult::error(vec![
                         rmcp::model::ContentBlock::text(format!(
+{%- if rust.mcpFlowTools %}
                             "Error: the flow of {} returned {serialized}, and its output is an object",
-                            entry.name
+{%- else %}
+                            "Error: {} returned {serialized}, and its output is an object",
+{%- endif %}
+                            target.name
                         )),
                     ]);
                     return Ok(rmcp::model::CallToolResponse::from(res));
@@ -114,7 +135,7 @@ async fn finish_mcp_tool_result(
                     let res = rmcp::model::CallToolResult::error(vec![
                         rmcp::model::ContentBlock::text(format!(
                             "Output validation error: Invalid structured content for tool {}: {}",
-                            entry.name,
+                            target.name,
                             out_errors.join(", ")
                         )),
                     ]);
@@ -150,7 +171,7 @@ async fn finish_mcp_tool_result(
 
 async fn run_mcp_eliciting_tool(
     server: &FlownetMcpServer,
-    entry: &McpFlowToolEntry,
+    target: &McpElicitTarget<'_>,
     input: Value,
     request_state: Option<String>,
     input_responses: Option<rmcp::model::InputResponses>,
@@ -164,7 +185,7 @@ async fn run_mcp_eliciting_tool(
     if is_2026 {
         let mut known: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> = Vec::new();
         if let Some(ref token) = request_state {
-            let state = server.state_codec.open(entry.name, &input, token)?;
+            let state = server.state_codec.open(target.name, &input, token)?;
             for ans in state.answers {
                 let cancelled = ans.action != "accept";
                 known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
@@ -192,7 +213,7 @@ async fn run_mcp_eliciting_tool(
             }
         }
 
-        return match mcp_run_flow_replay_once(entry.flow_name, input.clone(), known, context.ct.cancelled()).await {
+        return match mcp_run_flow_replay_once({% if rust.mcpFlowTools %}target.flow_name, {% endif %}input.clone(), known, context.ct.cancelled()).await {
             McpReplayRunOutcome::Cancelled => Err(rmcp::ErrorData::new(
                 rmcp::model::ErrorCode(-32800),
                 "Request cancelled",
@@ -201,7 +222,7 @@ async fn run_mcp_eliciting_tool(
             McpReplayRunOutcome::Finished(core_result) => {
                 finish_mcp_tool_result(
                     server,
-                    entry,
+                    target,
 {%- if rust.mcpHasToolChanges %}
                     &changes_args,
 {%- endif %}
@@ -232,7 +253,7 @@ async fn run_mcp_eliciting_tool(
                     answers: stored_answers,
                     asking: msg_redacted,
                 };
-                let sealed = server.state_codec.seal(entry.name, &input, &payload)?;
+                let sealed = server.state_codec.seal(target.name, &input, &payload)?;
                 let elicit_req = rmcp::model::ElicitRequest::new(
                     rmcp::model::ElicitRequestParams::FormElicitationParams {
                         meta: None,
@@ -252,7 +273,7 @@ async fn run_mcp_eliciting_tool(
     // 2025-era direct elicitation/create loop (rmcp rejects InputRequiredResult on < 2026-07-28).
     let mut known: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> = Vec::new();
     loop {
-        match mcp_run_flow_replay_once(entry.flow_name, input.clone(), known.clone(), context.ct.cancelled()).await {
+        match mcp_run_flow_replay_once({% if rust.mcpFlowTools %}target.flow_name, {% endif %}input.clone(), known.clone(), context.ct.cancelled()).await {
             McpReplayRunOutcome::Cancelled => {
                 return Err(rmcp::ErrorData::new(
                     rmcp::model::ErrorCode(-32800),
@@ -263,7 +284,7 @@ async fn run_mcp_eliciting_tool(
             McpReplayRunOutcome::Finished(core_result) => {
                 return finish_mcp_tool_result(
                     server,
-                    entry,
+                    target,
 {%- if rust.mcpHasToolChanges %}
                     &changes_args,
 {%- endif %}

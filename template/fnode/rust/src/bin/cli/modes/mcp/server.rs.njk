@@ -11,6 +11,12 @@ struct FlownetMcpServer {
 {%- if rust.mcpSubscriptions %}
     subscriptions: std::sync::Arc<McpSubscriptionHub>,
 {%- endif %}
+{%- if rust.mcpNeedsElicitation %}
+    state_codec: McpRequestStateCodec,
+    cancel_reasons: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<rmcp::model::RequestId, Option<String>>>,
+    >,
+{%- endif %}
 }
 
 impl FlownetMcpServer {
@@ -56,6 +62,12 @@ impl FlownetMcpServer {
 {%- endif %}
 {%- if rust.mcpSubscriptions %}
             subscriptions: std::sync::Arc::new(McpSubscriptionHub::new()),
+{%- endif %}
+{%- if rust.mcpNeedsElicitation %}
+            state_codec: McpRequestStateCodec::new(),
+            cancel_reasons: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
 {%- endif %}
         })
     }
@@ -111,6 +123,21 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             }
 {%- endif %}
 
+{%- if rust.mcpNeedsElicitation %}
+            let target = McpElicitTarget {
+                name: MCP_TOOL_NAME,
+                output_validator: {% if rust.mcpToolOutputSchemaJson %}Some(&self.output_validator){% else %}None{% endif %},
+            };
+            return run_mcp_eliciting_tool(
+                self,
+                &target,
+                input,
+                request.request_state,
+                request.input_responses,
+                context,
+            )
+            .await;
+{%- else %}
 {% if rust.isAsync %}{%- if rust.flowNeedsCancel %}            let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
             let cancel_for_task = cancel.clone();
             let mut handle = tokio::spawn(async move {
@@ -260,6 +287,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                     Ok(rmcp::model::CallToolResponse::from(res))
                 }
             }
+{%- endif %}
         }
     }
 {%- include "./server-extensions.rs.njk" %}

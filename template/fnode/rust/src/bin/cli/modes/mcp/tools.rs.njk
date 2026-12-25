@@ -177,9 +177,17 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             let changes_args = input.clone();
 {%- endif %}
 {%- if rust.mcpNeedsElicitation %}
+            let target = McpElicitTarget {
+                name: entry.name,
+                flow_name: entry.flow_name,
+                output_validator: entry.output_validator.as_ref(),
+{%- if rust.mcpHasToolChanges %}
+                changes: entry.changes,
+{%- endif %}
+            };
             return run_mcp_eliciting_tool(
                 self,
-                entry,
+                &target,
                 input,
                 request.request_state,
                 request.input_responses,
@@ -187,24 +195,6 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             )
             .await;
         }
-    }
-
-    fn on_cancelled(
-        &self,
-        notification: rmcp::model::CancelledNotificationParam,
-        _context: rmcp::service::NotificationContext<rmcp::RoleServer>,
-    ) -> impl std::future::Future<Output = ()> + Send + '_ {
-        if let Some(req_id) = notification.request_id {
-            let mut map = self
-                .cancel_reasons
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if map.len() > 1024 {
-                map.clear();
-            }
-            map.insert(req_id, notification.reason);
-        }
-        std::future::ready(())
     }
 {%- else %}
 {%- if rust.flowNeedsCancel %}

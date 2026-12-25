@@ -244,18 +244,11 @@ afterAll(() => {
 }, 180_000);
 
 describe('Rust MCP prompt: elicitation parity & edge cases (#460)', () => {
-  test('refuses Rust prompt-template flow with prompt: step at build time', () => {
-    const dir = makeTempDir('fnet-mcp-elicit-refuse-');
-    fs.writeFileSync(
-      path.join(dir, 'fnet.yml'),
-      `name: mcp-prompt-refuse
-features:
-  s::runtime.type: rust
-  cli:
-    mcp:
-      enabled: true
-flows:
-  main:
+  test('refuses Rust prompt-template: and resource: flows with prompt: step at build time', () => {
+    const cases = [
+      {
+        name: 'prompt-template-direct',
+        flows: `  main:
     steps:
       - r: { return: "ok" }
   tmpl:
@@ -267,17 +260,113 @@ flows:
             name: x
             message: "Hello?"
           result: x
+      - done: { return: "v::x" }`,
+        expected: [
+          "MCP prompt-template: 'tmpl' (flow 'tmpl') uses a 'prompt:' step",
+          'prompts/get',
+        ],
+      },
+      {
+        name: 'resource-direct',
+        flows: `  main:
+    steps:
+      - r: { return: "ok" }
+  res:
+    resource:
+      uri: demo://ask
+      description: Resource with question.
+    steps:
+      - ask:
+          prompt:
+            type: input
+            name: x
+            message: "Hello?"
+          result: x
+      - done: { return: "v::x" }`,
+        expected: [
+          "MCP resource: 'demo://ask' (flow 'res') uses a 'prompt:' step",
+          'resources/read',
+        ],
+      },
+      {
+        name: 'resource-transitive',
+        flows: `  main:
+    steps:
+      - r: { return: "ok" }
+  ask_helper:
+    steps:
+      - ask:
+          prompt:
+            type: input
+            name: x
+            message: "Via helper?"
+          result: x
       - done: { return: "v::x" }
+  res:
+    resource:
+      uri: demo://via
+      description: Resource calling helper with question.
+    steps:
+      - sub:
+          call: ask_helper
+          result: ans
+      - done: { return: "v::ans" }`,
+        expected: [
+          "MCP resource: 'demo://via' (flow 'res') uses a 'prompt:' step",
+          'resources/read',
+        ],
+      },
+      {
+        name: 'dual-tool-and-resource',
+        flows: `  main:
+    steps:
+      - r: { return: "ok" }
+  both:
+    tool: Dual tool and resource.
+    resource:
+      uri: demo://both
+      description: Dual tool and resource.
+    steps:
+      - ask:
+          prompt:
+            type: input
+            name: x
+            message: "Both?"
+          result: x
+      - done: { return: "v::x" }`,
+        expected: [
+          "MCP resource: 'demo://both' (flow 'both') uses a 'prompt:' step",
+          'resources/read',
+        ],
+      },
+    ];
+
+    for (const c of cases) {
+      const dir = makeTempDir(`fnet-mcp-elicit-refuse-${c.name}-`);
+      fs.writeFileSync(
+        path.join(dir, 'fnet.yml'),
+        `name: mcp-refuse-${c.name}
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+flows:
+${c.flows}
 `,
-      'utf8'
-    );
-    const res = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'file'], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: makeEnv(),
-    });
-    expect(res.status).not.toBe(0);
-    expect(res.stderr).toContain("MCP prompt template 'tmpl' (flow 'tmpl') uses a 'prompt:' step");
+        'utf8'
+      );
+      const res = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'file'], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: makeEnv(),
+        timeout: 60_000,
+      });
+      expect(res.status, c.name).not.toBe(0);
+      for (const snippet of c.expected) {
+        expect(res.stderr, `${c.name}: missing ${snippet}`).toContain(snippet);
+      }
+    }
   }, 60_000);
 
   if (HAS_CARGO) {
@@ -920,6 +1009,247 @@ ${idleLine}flows:
           body: JSON.stringify({ jsonrpc: '2.0', id: 70, method: 'ping' }),
         });
         expect(afterIdle.status).toBe(404);
+      } finally {
+        await bunSrv.stop();
+        await rustSrv.stop();
+      }
+    }, 300_000);
+
+    test('single project tool (including alongside resource:) elicits on 2025-11-25 and 2026-07-28 (accept & decline)', async () => {
+      const env = makeEnv({ CARGO_TARGET_DIR: SHARED_TARGET_DIR });
+
+      // 1. Pure single-tool project (no tool:, no input:/output: schema, no resource:) compiles cleanly with -Dwarnings
+      const pureDir = makeTempDir('fnet-mcp-elicit-pure-single-');
+      fs.writeFileSync(
+        path.join(pureDir, 'fnet.yml'),
+        `name: mcp-elicit-pure-single
+features:
+  s::runtime.type: rust
+  cli:
+    mcp:
+      enabled: true
+flows:
+  main:
+    steps:
+      - q:
+          prompt:
+            type: input
+            name: x
+            message: "X?"
+          result: out
+      - r: { return: "v::out" }
+`,
+        'utf8'
+      );
+      const pureGen = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'file'], {
+        cwd: pureDir,
+        encoding: 'utf8',
+        env,
+        timeout: 60_000,
+      });
+      if (pureGen.status !== 0) {
+        throw new Error(`fnet build --mode file failed (pure-single):\n${pureGen.stdout}\n${pureGen.stderr}`);
+      }
+      const pureCheck = spawnSync('cargo', ['check', '--bin', 'mcp-elicit-pure-single'], {
+        cwd: path.join(pureDir, '.workspace', 'rust'),
+        encoding: 'utf8',
+        env: { ...env, RUSTFLAGS: '-Dwarnings' },
+        timeout: 240_000,
+      });
+      if (pureCheck.status !== 0) {
+        throw new Error(`cargo check failed (pure-single):\n${pureCheck.stdout}\n${pureCheck.stderr}`);
+      }
+
+      // 2. Twin Bun + Rust single-tool projects WITH a resource: flow (no tool: trigger)
+      const buildSingleWithRes = (runtime, name) => {
+        const dir = makeTempDir(`fnet-mcp-elicit-single-${runtime}-${name}-`);
+        const isRust = runtime === 'rust';
+        const rustProfile = isRust ? '  profile: debug\n' : '';
+        fs.writeFileSync(
+          path.join(dir, 'fnet.yml'),
+          `name: ${name}
+features:
+  s::runtime.type: ${runtime}
+${rustProfile}  cli:
+    mcp:
+      enabled: true
+flows:
+  main:
+    steps:
+      - q:
+          prompt:
+            type: input
+            name: x
+            message: "X?"
+          result: out
+      - r: { return: "v::out" }
+  info:
+    resource:
+      uri: demo://info
+      description: Static info resource.
+    steps:
+      - r: { return: "static-info" }
+`,
+          'utf8'
+        );
+        const gen = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'file'], {
+          cwd: dir,
+          encoding: 'utf8',
+          env,
+          timeout: 60_000,
+        });
+        if (gen.status !== 0) {
+          throw new Error(`fnet build --mode file failed (${runtime}/${name}):\n${gen.stdout}\n${gen.stderr}`);
+        }
+        if (isRust) {
+          const cargo = spawnSync('cargo', ['build', '--bin', name], {
+            cwd: path.join(dir, '.workspace', 'rust'),
+            encoding: 'utf8',
+            env: { ...env, RUSTFLAGS: '-Dwarnings' },
+            timeout: 240_000,
+          });
+          if (cargo.status !== 0) {
+            throw new Error(`cargo build failed (${name}):\n${cargo.stdout}\n${cargo.stderr}`);
+          }
+          const ext = IS_WIN ? '.exe' : '';
+          return { dir, cmd: path.join(SHARED_TARGET_DIR, 'debug', `${name}${ext}`), prefixArgs: [] };
+        }
+        return { dir, cmd: process.execPath, prefixArgs: [path.join(dir, '.workspace', 'bun', 'src', 'cli', 'index.js')] };
+      };
+
+      const toolName = 'mcp-elicit-single-res';
+      const bunSingle = buildSingleWithRes('bun', toolName);
+      const rustSingle = buildSingleWithRes('rust', toolName);
+
+      // 2025-11-25 stdio: single tool card matches, accept & decline match, resource reads cleanly
+      const bStdio = createStdioClient(bunSingle.cmd, [...bunSingle.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], { cwd: bunSingle.dir, env });
+      const rStdio = createStdioClient(rustSingle.cmd, [...rustSingle.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], { cwd: rustSingle.dir, env });
+      try {
+        for (const c of [bStdio, rStdio]) {
+          c.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: { form: {} } }, clientInfo: { name: 't', version: '1.0' } } });
+          await c.recv();
+          c.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        }
+        bStdio.send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+        rStdio.send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+        const bTools = (await bStdio.recv()).result.tools;
+        const rTools = (await rStdio.recv()).result.tools;
+        expect(rTools.map((t) => ({ name: t.name, inputSchema: t.inputSchema }))).toEqual(
+          bTools.map((t) => ({ name: t.name, inputSchema: t.inputSchema }))
+        );
+        expect(rTools).toHaveLength(1);
+        expect(rTools[0].name).toBe(toolName);
+
+        // accept
+        bStdio.send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: toolName, arguments: {} } });
+        rStdio.send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: toolName, arguments: {} } });
+        const bq1 = await bStdio.recv();
+        const rq1 = await rStdio.recv();
+        expect(normalizeResult(rq1.params)).toEqual(normalizeResult(bq1.params));
+        bStdio.send({ jsonrpc: '2.0', id: bq1.id, result: { action: 'accept', content: { x: 'hello' } } });
+        rStdio.send({ jsonrpc: '2.0', id: rq1.id, result: { action: 'accept', content: { x: 'hello' } } });
+        expect(normalizeResult(await rStdio.recv())).toEqual(normalizeResult(await bStdio.recv()));
+
+        // decline
+        bStdio.send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: toolName, arguments: {} } });
+        rStdio.send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: toolName, arguments: {} } });
+        const bq2 = await bStdio.recv();
+        const rq2 = await rStdio.recv();
+        bStdio.send({ jsonrpc: '2.0', id: bq2.id, result: { action: 'decline' } });
+        rStdio.send({ jsonrpc: '2.0', id: rq2.id, result: { action: 'decline' } });
+        const bDec = await bStdio.recv();
+        const rDec = await rStdio.recv();
+        expect(normalizeResult(rDec)).toEqual(normalizeResult(bDec));
+        expect(rDec.result?.isError).toBe(true);
+        expect(rDec.result?._meta?.['ai.flownet/error']?.code).toBe('PROMPT_CANCELLED');
+
+        // resource read works alongside single eliciting tool
+        bStdio.send({ jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'demo://info' } });
+        rStdio.send({ jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'demo://info' } });
+        const bRes = await bStdio.recv();
+        const rRes = await rStdio.recv();
+        expect(rRes.result?.contents?.[0]?.text).toBe('static-info');
+        expect(rRes.result?.contents?.[0]?.text).toBe(bRes.result?.contents?.[0]?.text);
+      } finally {
+        await bStdio.close();
+        await rStdio.close();
+      }
+
+      // HTTP: 2025-11-25 (accept & decline) + 2026-07-28 (accept & decline)
+      const bunSrv = await startHttpServer(bunSingle.cmd, [...bunSingle.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: bunSingle.dir, env });
+      const rustSrv = await startHttpServer(rustSingle.cmd, [...rustSingle.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: rustSingle.dir, env });
+      try {
+        // 2025-11-25 HTTP
+        const bSid = await openSession2025(bunSrv.url, '2025-11-25');
+        const rSid = await openSession2025(rustSrv.url, '2025-11-25');
+        for (const [id, reply, expectedCode] of [
+          [10, { action: 'accept', content: { x: 'http-25' } }, null],
+          [11, { action: 'decline' }, 'PROMPT_CANCELLED'],
+        ]) {
+          const bCall = await fetch(bunSrv.url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': bSid },
+            body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: toolName, arguments: {} } }),
+          });
+          const rCall = await fetch(rustSrv.url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': rSid },
+            body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: toolName, arguments: {} } }),
+          });
+          const bSse = buildSseReader(bCall);
+          const rSse = buildSseReader(rCall);
+          const bEv = await bSse.readNextEvent(5000);
+          let rEv = await rSse.readNextEvent(5000);
+          for (let tries = 0; tries < 5 && rEv?.data?.method !== 'elicitation/create'; tries++) {
+            rEv = await rSse.readNextEvent(5000);
+          }
+          expect(rEv?.data?.method).toBe('elicitation/create');
+          await fetch(bunSrv.url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': bSid },
+            body: JSON.stringify({ jsonrpc: '2.0', id: bEv.data.id, result: reply }),
+          });
+          await fetch(rustSrv.url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': rSid },
+            body: JSON.stringify({ jsonrpc: '2.0', id: rEv.data.id, result: reply }),
+          });
+          const bDone = await bSse.readNextEvent(5000);
+          const rDone = await rSse.readNextEvent(5000);
+          expect(normalizeResult(rDone.data)).toEqual(normalizeResult(bDone.data));
+          if (expectedCode) {
+            expect(rDone.data.result?.isError).toBe(true);
+            expect(rDone.data.result?._meta?.['ai.flownet/error']?.code).toBe(expectedCode);
+          } else {
+            expect(JSON.parse(rDone.data.result.content[0].text)).toEqual({ x: 'http-25' });
+          }
+          await bSse.cancel();
+          await rSse.cancel();
+        }
+        await fetch(bunSrv.url, { method: 'DELETE', headers: { 'mcp-session-id': bSid } });
+        await fetch(rustSrv.url, { method: 'DELETE', headers: { 'mcp-session-id': rSid } });
+
+        // 2026-07-28 HTTP
+        const bPost = buildPost2026(bunSrv.url);
+        const rPost = buildPost2026(rustSrv.url);
+        const meta = META_2026();
+        for (const [id, reply, expectedCode] of [
+          [20, { action: 'accept', content: { x: 'world' } }, null],
+          [21, { action: 'decline' }, 'PROMPT_CANCELLED'],
+        ]) {
+          const bStart = await bPost({ jsonrpc: '2.0', id, method: 'tools/call', params: { _meta: meta, name: toolName, arguments: {} } });
+          const rStart = await rPost({ jsonrpc: '2.0', id, method: 'tools/call', params: { _meta: meta, name: toolName, arguments: {} } });
+          expect(normalizeResult(rStart.json)).toEqual(normalizeResult(bStart.json));
+          const bEnd = await bPost({ jsonrpc: '2.0', id, method: 'tools/call', params: { _meta: meta, name: toolName, arguments: {}, requestState: bStart.json.result.requestState, inputResponses: { q0: reply } } });
+          const rEnd = await rPost({ jsonrpc: '2.0', id, method: 'tools/call', params: { _meta: meta, name: toolName, arguments: {}, requestState: rStart.json.result.requestState, inputResponses: { q0: reply } } });
+          expect(normalizeResult(rEnd.json)).toEqual(normalizeResult(bEnd.json));
+          if (expectedCode) {
+            expect(rEnd.json.result?.isError).toBe(true);
+            expect(rEnd.json.result?._meta?.['ai.flownet/error']?.code).toBe(expectedCode);
+          } else {
+            expect(JSON.parse(rEnd.json.result.content[0].text)).toEqual({ x: 'world' });
+          }
+        }
       } finally {
         await bunSrv.stop();
         await rustSrv.stop();
