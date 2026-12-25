@@ -1,0 +1,177 @@
+{# Native Rust Step 5b shell: built-in processors (per-family and per-crate gated). #}
+
+{%- if rust.shellNeedsProcs %}
+mod shell_proc {
+    use super::*;
+
+    enum ShellProcOut {
+        Value(Value),
+        Undefined,
+    }
+
+    fn js_opt_to_string(v: Option<&Value>) -> String {
+        match v {
+            None => "undefined".to_string(),
+            Some(val) => js_value_to_string(val),
+        }
+    }
+
+    fn is_js_falsy(v: Option<&Value>) -> bool {
+        match v {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(b)) => !*b,
+            Some(Value::String(s)) => s.is_empty(),
+            Some(Value::Number(n)) => n.as_f64().is_none_or(|f| f == 0.0 || f.is_nan()),
+            Some(Value::Array(_)) | Some(Value::Object(_)) => false,
+        }
+    }
+
+    fn match_dollar_simple_path<'a>(raw: &'a str) -> Option<&'a str> {
+        let inner = raw.strip_prefix("\x7b\x7b")?.strip_suffix("\x7d\x7d")?;
+        let inner = js_trim(inner);
+        if inner.is_empty()
+            || inner.contains('}')
+            || inner.contains('|')
+            || inner.contains('?')
+            || inner.contains('!')
+        {
+            return None;
+        }
+        inner.strip_prefix("$.")
+    }
+
+    fn match_dollar_strict_path<'a>(raw: &'a str) -> Option<&'a str> {
+        let inner = raw.strip_prefix("\x7b\x7b$.")?.strip_suffix("\x7d\x7d")?;
+        if inner.is_empty() || inner.contains('}') {
+            return None;
+        }
+        Some(inner)
+    }
+{%- if rust.shellNeedsJson %}
+{%- include "./json.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsTxt %}
+{%- include "./txt.rs.njk" %}
+{%- if rust.shellNeedsRegress %}
+{%- include "./regex.rs.njk" %}
+{%- else %}
+
+    fn shell_regex_replace(
+        _input: &str,
+        _search: &str,
+        _replace: &str,
+        _flags: &str,
+    ) -> Result<String, String> {
+        Err("regex engine not compiled into this binary".to_string())
+    }
+{%- endif %}
+{%- endif %}
+
+    pub(super) async fn dispatch_builtin(
+        state: &Arc<ShellSharedState>,
+        processor: &str,
+        statement: &str,
+        input: Option<Value>,
+        original_input: Option<Value>,
+        effective_ctx: &Value,
+    ) -> Result<(), ShellRunErr> {
+        let Some(colon_idx) = statement.find("::") else {
+            return Err(ShellRunErr::shell(
+                format!(
+                    "Invalid {processor} expression format. Expected: {processor}::<operation>::<contextName>"
+                ),
+                format!("{processor}::{statement}"),
+                1,
+            ));
+        };
+        let operation = js_trim(&statement[..colon_idx]);
+        let context_name = js_trim(&statement[colon_idx + 2..]);
+
+        let dispatched: Result<(&str, &str, ShellProcOut), (&str, &str, String)> = match (processor, operation) {
+{%- if rust.shellNeedsJson %}
+            ("json", "parse") => op_json_parse(input.as_ref())
+                .map(|o| ("JSON parse failed", "json::parse", o))
+                .map_err(|e| ("JSON parse failed", "json::parse", e)),
+            ("json", "stringify") => op_json_stringify(original_input.as_ref(), effective_ctx)
+                .map(|o| ("JSON stringify failed", "json::stringify", o))
+                .map_err(|e| ("JSON stringify failed", "json::stringify", e)),
+            ("json", "get") => op_json_get(input.as_ref(), effective_ctx)
+                .map(|o| ("JSON get failed", "json::get", o))
+                .map_err(|e| ("JSON get failed", "json::get", e)),
+            ("json", other) => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown json operation: {other}. Supported: parse, stringify, get"),
+                    format!("json::{other}"),
+                    1,
+                ));
+            }
+{%- endif %}
+{%- if rust.shellNeedsTxt %}
+            ("txt", "upper") | ("txt", "uppercase") => op_txt_upper(input.as_ref())
+                .map(|o| ("Text uppercase failed", "txt::uppercase", o))
+                .map_err(|e| ("Text uppercase failed", "txt::uppercase", e)),
+            ("txt", "lower") | ("txt", "lowercase") => op_txt_lower(input.as_ref())
+                .map(|o| ("Text lowercase failed", "txt::lowercase", o))
+                .map_err(|e| ("Text lowercase failed", "txt::lowercase", e)),
+            ("txt", "trim") => op_txt_trim(input.as_ref())
+                .map(|o| ("Text trim failed", "txt::trim", o))
+                .map_err(|e| ("Text trim failed", "txt::trim", e)),
+            ("txt", "replace") => op_txt_replace(input.as_ref())
+                .map(|o| ("Text replace failed", "txt::replace", o))
+                .map_err(|e| ("Text replace failed", "txt::replace", e)),
+            ("txt", "split") => op_txt_split(input.as_ref())
+                .map(|o| ("Text split failed", "txt::split", o))
+                .map_err(|e| ("Text split failed", "txt::split", e)),
+            ("txt", "join") => op_txt_join(original_input.as_ref(), effective_ctx)
+                .map(|o| ("Text join failed", "txt::join", o))
+                .map_err(|e| ("Text join failed", "txt::join", e)),
+            ("txt", other) => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown txt operation: {other}. Supported: upper, lower, trim, replace, split, join"),
+                    format!("txt::{other}"),
+                    1,
+                ));
+            }
+{%- endif %}
+            (other, _) => {
+                return Err(ShellRunErr::from(unsupported_shell_error(
+                    &state.step_label,
+                    &format!("{other}::"),
+                )));
+            }
+        };
+
+        match dispatched {
+            Ok((_, _, ShellProcOut::Value(val))) => {
+                state.insert_runtime(context_name.to_string(), val);
+                Ok(())
+            }
+            Ok((_, _, ShellProcOut::Undefined)) => {
+                state.remove_runtime(context_name);
+                Ok(())
+            }
+            Err((prefix, label, msg)) => {
+                Err(ShellRunErr::shell(format!("{prefix}: {msg}"), label, 1))
+            }
+        }
+    }
+}
+{%- else %}
+mod shell_proc {
+    use super::*;
+
+    pub(super) async fn dispatch_builtin(
+        state: &Arc<ShellSharedState>,
+        processor: &str,
+        _statement: &str,
+        _input: Option<Value>,
+        _original_input: Option<Value>,
+        _effective_ctx: &Value,
+    ) -> Result<(), ShellRunErr> {
+        Err(ShellRunErr::from(unsupported_shell_error(
+            &state.step_label,
+            &format!("{processor}::"),
+        )))
+    }
+}
+{%- endif %}

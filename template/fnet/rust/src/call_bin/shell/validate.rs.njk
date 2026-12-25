@@ -4,8 +4,10 @@
 // 3. Native Rust `shell:` / `npm:@fnet/shell-flow` runner (Step 5a)
 // ============================================================================
 
+const IMPLEMENTED_SHELL_PROCESSORS: &[&str] = &["json", "txt"];
+
 const STEP5B_SHELL_PROCESSORS: &[&str] = &[
-    "json", "txt", "file", "http", "encode", "decode", "hash", "time", "assert", "env", "prompt",
+    "file", "http", "encode", "decode", "hash", "time", "assert", "env", "prompt",
 ];
 
 const STEP5B_SHELL_KEYS: &[&str] = &["filemap", "pause"];

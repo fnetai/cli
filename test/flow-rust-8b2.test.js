@@ -224,8 +224,6 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
 
   test('shell: refuses unsupported Step 5b @fnet/shell-flow forms at build time with actionable messages', () => {
     const refusedCases = [
-      ['json::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - json::parse::out: "{}"\n`, 'json::'],
-      ['txt::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - txt::uppercase::out: "hi"\n`, 'txt::'],
       ['file::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - file::read::out: "a.txt"\n`, 'file::'],
       ['http::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - http::get::out: "https://example.com"\n`, 'http::'],
       ['encode::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - encode::base64::out: "hi"\n`, 'encode::'],
@@ -237,7 +235,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
       ['prompt::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - prompt::confirm::ok: "Continue?"\n`, 'prompt::'],
       ['filemap:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - filemap:\n                target: out\n`, 'filemap:'],
       ['pause:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - pause: true\n`, 'pause:'],
-      ['pipe:: with Step 5b builtin', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - pipe::res:\n                - "printf hi"\n                - "txt::uppercase::u"\n`, 'txt::'],
+      ['pipe:: with Step 5b builtin', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - pipe::res:\n                - "printf hi"\n                - "file::read::f"\n`, 'file::'],
       ['empty object entry', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - {}\n`, 'command'],
     ];
 

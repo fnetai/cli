@@ -1,80 +1,163 @@
-{# Hand-written zero-crate double-brace template interpolation and path lookup matching @fnet/shell-flow. #}
+{# Hand-written zero-crate double-brace template interpolation, JS whitespace trim, and unified path lookup matching @fnet/shell-flow. #}
 
-/// Normalizes bracket segments like `items[0].stdout` or `map['key']` into dot segments
-/// and resolves them against a JSON context value. Returns `None` only when a key/index
-/// is absent (distinct from `Some(&Value::Null)`).
-fn lookup_shell_path(context: &Value, raw_path: &str) -> Option<Value> {
-    let trimmed = raw_path.trim();
-    if trimmed.is_empty() {
-        return None;
+/// ECMA-262 WhiteSpace + LineTerminator (includes U+FEFF, excludes U+0085).
+fn is_js_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0009}'..='\u{000D}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+    )
+}
+
+fn js_trim(s: &str) -> &str {
+    s.trim_matches(is_js_whitespace)
+}
+
+fn js_trim_end(s: &str) -> &str {
+    s.trim_end_matches(is_js_whitespace)
+}
+
+/// Unified JSON path walker supporting object keys, array/string numeric indices, and `.length`
+/// on arrays and UTF-16 strings. When `strict_nullish` is true, traversing past `null` or missing
+/// intermediates returns `Err("Cannot read property '<part>' of null|undefined")`; missing leaves
+/// always return `Ok(None)`.
+fn walk_shell_path(
+    root: &Value,
+    raw_path: &str,
+    normalize_brackets: bool,
+    strip_bracket_quotes: bool,
+    strict_nullish: bool,
+) -> Result<Option<Value>, String> {
+    let trimmed = if normalize_brackets { js_trim(raw_path) } else { raw_path };
+    if normalize_brackets && trimmed.is_empty() {
+        return Ok(None);
     }
 
-    // Rewrite `[...]` segments matching `/\[(['"]?\w+['"]?)\]/g` -> `.$1`.
-    let mut normalized = String::with_capacity(trimmed.len());
-    let bytes = trimmed.as_bytes();
-    let mut idx = 0usize;
-    while idx < bytes.len() {
-        if bytes[idx] == b'[' {
-            if let Some(rel_close) = trimmed[idx + 1..].find(']') {
-                let inside = &trimmed[idx + 1..idx + 1 + rel_close];
-                let stripped = inside
-                    .strip_prefix('\'')
-                    .and_then(|s| s.strip_suffix('\''))
-                    .or_else(|| inside.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
-                    .unwrap_or(inside);
-                if !stripped.is_empty()
-                    && stripped
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                {
-                    normalized.push('.');
-                    normalized.push_str(inside);
-                    idx = idx + 1 + rel_close + 1;
-                    continue;
+    let normalized: std::borrow::Cow<'_, str> = if normalize_brackets {
+        let mut buf = String::with_capacity(trimmed.len());
+        let bytes = trimmed.as_bytes();
+        let mut idx = 0usize;
+        while idx < bytes.len() {
+            if bytes[idx] == b'[' {
+                if let Some(rel_close) = trimmed[idx + 1..].find(']') {
+                    let inside = &trimmed[idx + 1..idx + 1 + rel_close];
+                    let stripped = inside
+                        .strip_prefix('\'')
+                        .and_then(|s| s.strip_suffix('\''))
+                        .or_else(|| inside.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+                        .unwrap_or(inside);
+                    if !stripped.is_empty()
+                        && stripped
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    {
+                        buf.push('.');
+                        buf.push_str(if strip_bracket_quotes { stripped } else { inside });
+                        idx = idx + 1 + rel_close + 1;
+                        continue;
+                    }
                 }
             }
+            let ch = match trimmed[idx..].chars().next() {
+                Some(c) => c,
+                None => break,
+            };
+            buf.push(ch);
+            idx += ch.len_utf8();
         }
-        let ch = trimmed[idx..].chars().next()?;
-        normalized.push(ch);
-        idx += ch.len_utf8();
-    }
+        std::borrow::Cow::Owned(buf)
+    } else {
+        std::borrow::Cow::Borrowed(trimmed)
+    };
 
-    let mut cur = context;
+    let mut cur: Option<&Value> = Some(root);
+    let mut owned_leaf: Option<Value> = None;
+    let mut missing_kind = "undefined";
     let mut keys = normalized.split('.').peekable();
+
     while let Some(key) = keys.next() {
-        match cur {
+        let is_last = keys.peek().is_none();
+        let Some(val) = cur else {
+            return if strict_nullish {
+                Err(format!("Cannot read property '{key}' of {missing_kind}"))
+            } else {
+                Ok(None)
+            };
+        };
+        match val {
+            Value::Null => {
+                return if strict_nullish {
+                    Err(format!("Cannot read property '{key}' of null"))
+                } else {
+                    Ok(None)
+                };
+            }
             Value::Array(arr) => {
-                if key == "length" && keys.peek().is_none() {
-                    return Some(Value::Number(serde_json::Number::from(arr.len())));
+                if key == "length" && is_last {
+                    owned_leaf = Some(Value::Number(serde_json::Number::from(arr.len())));
+                    cur = None;
+                    break;
                 }
                 if !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()) {
-                    let i: usize = key.parse().ok()?;
-                    cur = arr.get(i)?;
+                    cur = key.parse::<usize>().ok().and_then(|i| arr.get(i));
                 } else {
-                    return None;
+                    cur = None;
                 }
+                missing_kind = "undefined";
             }
             Value::String(s) => {
-                if key == "length" && keys.peek().is_none() {
-                    return Some(Value::Number(serde_json::Number::from(s.encode_utf16().count())));
+                if key == "length" && is_last {
+                    owned_leaf = Some(Value::Number(serde_json::Number::from(s.encode_utf16().count())));
+                    cur = None;
+                    break;
                 }
-                if !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()) && keys.peek().is_none() {
-                    let i: usize = key.parse().ok()?;
-                    let unit = s.encode_utf16().nth(i)?;
+                if !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()) && is_last {
+                    let i: usize = match key.parse() {
+                        Ok(n) => n,
+                        Err(_) => return Ok(None),
+                    };
+                    let Some(unit) = s.encode_utf16().nth(i) else {
+                        return Ok(None);
+                    };
                     let ch = char::from_u32(unit as u32)
                         .map(|c| c.to_string())
                         .unwrap_or_else(|| "\u{FFFD}".to_string());
-                    return Some(Value::String(ch));
+                    owned_leaf = Some(Value::String(ch));
+                    cur = None;
+                    break;
                 }
-                return None;
+                cur = None;
+                missing_kind = "undefined";
             }
             Value::Object(map) => {
-                cur = map.get(key)?;
+                cur = map.get(key);
+                missing_kind = "undefined";
             }
-            _ => return None,
+            _ => {
+                cur = None;
+                missing_kind = "undefined";
+            }
         }
     }
-    Some(cur.clone())
+
+    if let Some(v) = owned_leaf {
+        Ok(Some(v))
+    } else {
+        Ok(cur.cloned())
+    }
+}
+
+fn lookup_shell_path(context: &Value, raw_path: &str) -> Option<Value> {
+    walk_shell_path(context, raw_path, true, false, false).ok().flatten()
 }
 
 /// Parses the body inside double-brace delimiters matching @fnet/shell-flow:

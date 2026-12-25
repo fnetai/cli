@@ -494,6 +494,11 @@ This is the single reference for `shell:` in Rust flows (linked from `write-a-fl
 
 #### Differences from Bun
 
+- `txt::replace` without `u`/`v` treats a character outside the Basic Multilingual Plane (e.g. an emoji) as a single match for `.` or `[^a]` rather than two UTF-16 code units.
+- `json::parse` follows `serde_json` limits: lone UTF-16 surrogates, overflowing numbers such as `1e400`, and nesting deeper than 128 are rejected.
+- JS prototype properties (`constructor`, `__proto__`, methods such as `String.prototype.trim`) are not reachable via `json::get` or `json::stringify`.
+- `json::stringify` preserves written object key order (including integer keys) via `serde_json` `preserve_order`, matching the repo-wide rule for Rust nodes and flows.
+
 - The built-in operations (`json::`, `txt::`, `file::`, `http::`, `encode::`, `decode::`, `hash::`, `time::`, `assert::`, `env::`, `prompt::`, `filemap:`, `pause:`) are refused at build time on Rust.
 
 ## Updating Rust dependencies

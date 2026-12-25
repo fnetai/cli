@@ -94,6 +94,10 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
 
   // Matches init-dependencies.js: webhook pins sha2@0.10, so call: bin: aliases sha2@0.11 as sha2_callbin.
   const callBinSha2Crate = base.webhookEnabled ? 'sha2_callbin' : 'sha2';
+  const shellNeedsJson = Boolean(base.flowNeedsShell && base.flowNeedsShellJson);
+  const shellNeedsTxt = Boolean(base.flowNeedsShell && base.flowNeedsShellTxt);
+  const shellNeedsRegress = Boolean(base.flowNeedsShell && base.flowNeedsShellRegress);
+  const shellNeedsProcs = Boolean(shellNeedsJson || shellNeedsTxt);
 
   return {
     anyServerEnabled,
@@ -122,6 +126,10 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     serverHelpersSite,
     needsInvokeServerCore,
     callBinSha2Crate,
+    shellNeedsJson,
+    shellNeedsTxt,
+    shellNeedsRegress,
+    shellNeedsProcs,
   };
 }
 

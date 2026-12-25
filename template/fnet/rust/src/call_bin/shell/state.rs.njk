@@ -228,6 +228,16 @@ impl ShellSharedState {
         guard.insert(name, value);
     }
 
+    fn get_runtime(&self, name: &str) -> Option<Value> {
+        let guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get(name).cloned()
+    }
+
+    fn remove_runtime(&self, name: &str) {
+        let mut guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
+        guard.remove(name);
+    }
+
     fn insert_capture_and_runtime(&self, name: String, value: Value) {
         self.insert_capture(name.clone(), value.clone());
         self.insert_runtime(name, value);

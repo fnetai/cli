@@ -272,6 +272,9 @@ export function detectRustFlowRequirements(ir) {
   let needsProcess = false;
   let needsCallBin = false;
   let needsShell = false;
+  let needsShellJson = false;
+  let needsShellTxt = false;
+  let needsShellRegress = false;
   let needsHttp = false;
   let needsSignals = false;
   let needsParallel = false;
@@ -303,6 +306,18 @@ export function detectRustFlowRequirements(ir) {
       if (isShellFlowCall(p)) {
         needsProcess = true;
         needsShell = true;
+        const found = collectShellOps(p.args);
+        if (found.all) {
+          needsShellJson = true;
+          needsShellTxt = true;
+          needsShellRegress = true;
+        } else {
+          for (const op of found.ops) {
+            if (op.startsWith('json::')) needsShellJson = true;
+            if (op.startsWith('txt::')) needsShellTxt = true;
+            if (op === 'txt::replace' || op === 'txt::*') needsShellRegress = true;
+          }
+        }
         continue;
       }
       if (p.callKind === 'atom') {
@@ -321,11 +336,122 @@ export function detectRustFlowRequirements(ir) {
     }
   }
 
-  return { needsProcess, needsCallBin, needsShell, needsHttp, needsSignals, needsParallel, srcCalls, crateCalls };
+  return {
+    needsProcess,
+    needsCallBin,
+    needsShell,
+    needsShellJson,
+    needsShellTxt,
+    needsShellRegress,
+    needsHttp,
+    needsSignals,
+    needsParallel,
+    srcCalls,
+    crateCalls,
+  };
 }
 
+function collectShellOpsFromString(s, state) {
+  if (typeof s !== 'string') return;
+  const colonIdx = s.indexOf('::');
+  if (colonIdx !== -1 && s.slice(0, colonIdx).includes('{{')) {
+    state.all = true;
+    return;
+  }
+  const m = /^([a-z][a-z0-9_-]*)::([^\s][\s\S]*)$/.exec(s);
+  if (!m) return;
+  const proc = m[1];
+  const rest = m[2];
+  if (proc === 'capture' || proc === 'retry') {
+    const sep = rest.indexOf('::');
+    if (sep !== -1) {
+      collectShellOpsFromString(rest.slice(sep + 2).trim(), state);
+    }
+    return;
+  }
+  if (rest.startsWith('{{')) {
+    state.ops.add(`${proc}::*`);
+    return;
+  }
+  const op = rest.split('::')[0].trim();
+  if (op.includes('{{')) {
+    state.ops.add(`${proc}::*`);
+  } else {
+    state.ops.add(`${proc}::${op}`);
+  }
+}
+
+function collectShellOpsFromEntry(entry, state) {
+  if (state.all || entry === undefined || entry === null) return;
+  if (isExprIR(entry) && entry.$expr !== 'object') {
+    state.all = true;
+    return;
+  }
+  if (typeof entry === 'string') {
+    collectShellOpsFromString(entry, state);
+    return;
+  }
+  if (Array.isArray(entry)) {
+    for (const item of entry) collectShellOpsFromEntry(item, state);
+    return;
+  }
+  const entries = shellEntriesOf(entry);
+  if (!entries) return;
+  for (const [k, v] of entries) {
+    if (k.includes('::')) {
+      collectShellOpsFromString(k, state);
+      const m = /^([a-z][a-z0-9_-]*)::([^\s][\s\S]*)$/.exec(k);
+      if (m) {
+        const proc = m[1];
+        if (proc === 'capture' || proc === 'retry' || proc === 'each' || proc === 'pipe') {
+          collectShellOpsFromEntry(v, state);
+        }
+      }
+      continue;
+    }
+    if (k === 'command') {
+      if (isExprIR(v) && v.$expr !== 'object') {
+        state.all = true;
+      } else if (typeof v === 'string') {
+        collectShellOpsFromString(v, state);
+      }
+    } else if (k === 'steps' || k === 'parallel' || k === 'fork') {
+      collectShellOpsFromEntry(v, state);
+    }
+  }
+}
+
+function collectShellOps(args) {
+  const state = { all: false, ops: new Set() };
+  if (args === undefined || args === null) return state;
+  if (isExprIR(args) && args.$expr !== 'object') {
+    state.all = true;
+    return state;
+  }
+  if (typeof args === 'string') {
+    collectShellOpsFromString(args, state);
+    return state;
+  }
+  if (Array.isArray(args)) {
+    for (const item of args) collectShellOpsFromEntry(item, state);
+    return state;
+  }
+  const entries = shellEntriesOf(args);
+  if (!entries) return state;
+  for (const [k, v] of entries) {
+    if (k === 'commands' || k === 'parallel' || k === 'fork') {
+      collectShellOpsFromEntry(v, state);
+    }
+  }
+  return state;
+}
+
+const IMPLEMENTED_SHELL_PROCESSORS = new Set([
+  'json', 'txt',
+]);
+
 const STEP5B_SHELL_PROCESSORS = new Set([
-  'json', 'txt', 'file', 'http', 'encode', 'decode',
+  'file', 'http', 'encode', 'decode',
   'hash', 'time', 'assert', 'env', 'prompt',
 ]);
 
@@ -546,6 +672,17 @@ function validateShellCommandEntry(stepKey, entry, warn = true) {
       }
       const proc = m[1];
       const stmt = m[2];
+      if (IMPLEMENTED_SHELL_PROCESSORS.has(proc)) {
+        if (!containsTemplateBraces(stmt)) {
+          const sep = stmt.indexOf('::');
+          if (sep === -1 || !stmt.slice(0, sep).trim() || !stmt.slice(sep + 2).trim()) {
+            throw new Error(
+              `Step ${stepKey}: shell: invalid ${proc} expression '${exprKey}'. Expected '${proc}::<operation>::<contextName>'.`
+            );
+          }
+        }
+        return;
+      }
       if (STEP5B_SHELL_PROCESSORS.has(proc)) {
         throw shellUnsupportedError(stepKey, `${proc}::`);
       }

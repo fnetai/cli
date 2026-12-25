@@ -1,0 +1,96 @@
+{# Built-in txt:: shell processors (upper, lower, trim, replace, split, join). #}
+
+    fn op_txt_upper(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        Ok(ShellProcOut::Value(Value::String(js_opt_to_string(input).to_uppercase())))
+    }
+
+    fn op_txt_lower(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        Ok(ShellProcOut::Value(Value::String(js_opt_to_string(input).to_lowercase())))
+    }
+
+    fn op_txt_trim(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        Ok(ShellProcOut::Value(Value::String(js_trim(&js_opt_to_string(input)).to_string())))
+    }
+
+    fn op_txt_replace(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Replace requires: input, search, replace".to_string());
+        };
+        let input_val = cfg.get("input");
+        let search_val = cfg.get("search");
+        let replace_val = cfg.get("replace");
+        if is_js_falsy(input_val) || search_val.is_none() || replace_val.is_none() {
+            return Err("Replace requires: input, search, replace".to_string());
+        }
+        let input_str = js_value_to_string(input_val.unwrap());
+        let search_str = js_value_to_string(search_val.unwrap());
+        let replace_str = js_value_to_string(replace_val.unwrap());
+        let flags_str = cfg
+            .get("flags")
+            .map(js_value_to_string)
+            .unwrap_or_else(|| "g".to_string());
+        let out = shell_regex_replace(&input_str, &search_str, &replace_str, &flags_str)?;
+        Ok(ShellProcOut::Value(Value::String(out)))
+    }
+
+    fn op_txt_split(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Split requires: input".to_string());
+        };
+        let input_val = cfg.get("input");
+        if is_js_falsy(input_val) {
+            return Err("Split requires: input".to_string());
+        }
+        let input_str = js_value_to_string(input_val.unwrap());
+        let delimiter = cfg
+            .get("delimiter")
+            .map(js_value_to_string)
+            .unwrap_or_else(|| ",".to_string());
+        let items: Vec<Value> = if delimiter.is_empty() {
+            input_str.chars().map(|c| Value::String(c.to_string())).collect()
+        } else {
+            input_str.split(&delimiter).map(|s| Value::String(s.to_string())).collect()
+        };
+        Ok(ShellProcOut::Value(Value::Array(items)))
+    }
+
+    fn op_txt_join(raw_input: Option<&Value>, effective_ctx: &Value) -> Result<ShellProcOut, String> {
+        let Some(cfg) = raw_input.and_then(|v| v.as_object()) else {
+            return Err("Join requires: input (array)".to_string());
+        };
+        let input_val: Option<Value> = match cfg.get("input") {
+            None => None,
+            Some(Value::String(s)) => {
+                if let Some(raw_path) = match_dollar_simple_path(s) {
+                    effective_ctx
+                        .get("$")
+                        .and_then(|d| walk_shell_path(d, raw_path, true, true, false).ok().flatten())
+                } else {
+                    Some(process_shell_templates(&Value::String(s.clone()), effective_ctx).map_err(|e| e.message)?)
+                }
+            }
+            Some(other) => Some(process_shell_templates(other, effective_ctx).map_err(|e| e.message)?),
+        };
+        let delimiter = match cfg.get("delimiter") {
+            Some(d) => {
+                let processed = process_shell_templates(d, effective_ctx).map_err(|e| e.message)?;
+                js_value_to_string(&processed)
+            }
+            None => ",".to_string(),
+        };
+        let Some(Value::Array(arr)) = input_val else {
+            return Err("Join requires: input (array)".to_string());
+        };
+        let joined = arr
+            .iter()
+            .map(|el| {
+                if el.is_null() {
+                    String::new()
+                } else {
+                    js_value_to_string(el)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(&delimiter);
+        Ok(ShellProcOut::Value(Value::String(joined)))
+    }

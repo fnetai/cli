@@ -413,6 +413,15 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsShell) {
       this.#atom.doc.features.rust.flowNeedsShell = true;
     }
+    if (this.#flowReqs.needsShellJson) {
+      this.#atom.doc.features.rust.flowNeedsShellJson = true;
+    }
+    if (this.#flowReqs.needsShellTxt) {
+      this.#atom.doc.features.rust.flowNeedsShellTxt = true;
+    }
+    if (this.#flowReqs.needsShellRegress) {
+      this.#atom.doc.features.rust.flowNeedsShellRegress = true;
+    }
     if (this.#flowReqs.needsHttp) {
       this.#atom.doc.features.rust.flowNeedsHttp = true;
       const cliVersion = process.env.FNET_CLI_VERSION || '0.0.0';

@@ -1,0 +1,77 @@
+{# Built-in json:: shell processors (parse, stringify, get). #}
+
+    fn coerce_large_ints_to_f64(val: &mut Value) {
+        const MAX_SAFE: i64 = 9_007_199_254_740_991;
+        match val {
+            Value::Number(n) => {
+                if let Some(u) = n.as_u64() {
+                    if u > MAX_SAFE as u64 {
+                        if let Some(f) = serde_json::Number::from_f64(u as f64) {
+                            *n = f;
+                        }
+                    }
+                } else if let Some(i) = n.as_i64() {
+                    if !(-MAX_SAFE..=MAX_SAFE).contains(&i) {
+                        if let Some(f) = serde_json::Number::from_f64(i as f64) {
+                            *n = f;
+                        }
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    coerce_large_ints_to_f64(item);
+                }
+            }
+            Value::Object(map) => {
+                for v in map.values_mut() {
+                    coerce_large_ints_to_f64(v);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn op_json_parse(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let text = js_opt_to_string(input);
+        let trimmed = js_trim(&text);
+        let mut parsed: Value = serde_json::from_str(trimmed).map_err(|e| e.to_string())?;
+        coerce_large_ints_to_f64(&mut parsed);
+        Ok(ShellProcOut::Value(parsed))
+    }
+
+    fn op_json_stringify(raw_input: Option<&Value>, effective_ctx: &Value) -> Result<ShellProcOut, String> {
+        let Some(raw) = raw_input else {
+            return Ok(ShellProcOut::Undefined);
+        };
+        let resolved: Option<Value> = if let Some(raw_str) = raw.as_str() {
+            if let Some(path) = match_dollar_strict_path(raw_str) {
+                let Some(dollar) = effective_ctx.get("$") else {
+                    let first = path.split('.').next().unwrap_or(path);
+                    return Err(format!("Cannot read property '{first}' of undefined"));
+                };
+                walk_shell_path(dollar, path, false, false, true)?
+            } else {
+                Some(process_shell_templates(raw, effective_ctx).map_err(|e| e.message)?)
+            }
+        } else {
+            Some(process_shell_templates(raw, effective_ctx).map_err(|e| e.message)?)
+        };
+
+        match resolved {
+            Some(val) => crate::js_json::to_string_pretty(&val)
+                .map(|s| ShellProcOut::Value(Value::String(s)))
+                .map_err(|e| e.to_string()),
+            None => Ok(ShellProcOut::Undefined),
+        }
+    }
+
+    fn op_json_get(input: Option<&Value>, effective_ctx: &Value) -> Result<ShellProcOut, String> {
+        let Some(Value::String(path)) = input else {
+            return Err("Path must be a string".to_string());
+        };
+        match walk_shell_path(effective_ctx, path, false, false, true)? {
+            Some(val) => Ok(ShellProcOut::Value(val)),
+            None => Ok(ShellProcOut::Undefined),
+        }
+    }

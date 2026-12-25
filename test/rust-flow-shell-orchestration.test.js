@@ -286,8 +286,8 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
     const rsBuilt = buildRustFlow('sh5a-dyn-refuse', dynFlows);
 
     const badPayloads = [
-      [{ 'json::parse::out': '{}' }, 'json::'],
-      [{ 'pipe::res': ['txt::uppercase::u'] }, 'txt::'],
+      [{ 'file::read::out': 'a.txt' }, 'file::'],
+      [{ 'pipe::res': ['env::get::e'] }, 'env::'],
       [{ filemap: { target: 'out' } }, 'filemap:'],
       [{ pause: true }, 'pause:'],
     ];
@@ -304,10 +304,10 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
     // Also verify InputError propagates out of parallel: with onError: continue and top-level fork:
     const parBad = runFlow('rust', rsBuilt, [
       '--json',
-      JSON.stringify({ payload: [{ parallel: [{ 'json::parse::out': '{}' }], onError: 'continue' }] }),
+      JSON.stringify({ payload: [{ parallel: [{ 'file::read::out': 'a.txt' }], onError: 'continue' }] }),
     ]);
     expect(parBad.status).not.toBe(0);
-    expect(`${parBad.stderr}\n${parBad.stdout}`).toContain('json::');
+    expect(`${parBad.stderr}\n${parBad.stdout}`).toContain('file::');
 
     const forkBad = runFlow('rust', rsBuilt, [
       '--json',
