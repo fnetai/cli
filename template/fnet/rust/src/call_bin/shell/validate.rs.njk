@@ -5,12 +5,12 @@
 // ============================================================================
 
 const IMPLEMENTED_SHELL_PROCESSORS: &[&str] = &[
-    "json", "txt", "encode", "decode", "hash", "time", "assert", "env", "file", "http",
+    "json", "txt", "encode", "decode", "hash", "time", "assert", "env", "file", "http",{% if rust.shellNeedsPrompt %} "prompt",{% endif %}
 ];
 
-const STEP5B_SHELL_PROCESSORS: &[&str] = &["prompt"];
+const STEP5B_SHELL_PROCESSORS: &[&str] = &[{% if not rust.shellNeedsPrompt %}"prompt"{% endif %}];
 
-const STEP5B_SHELL_KEYS: &[&str] = &["filemap", "pause"];
+const STEP5B_SHELL_KEYS: &[&str] = &["filemap"{% if not rust.shellNeedsPause %}, "pause"{% endif %}];
 
 const ALLOWED_SHELL_TOP_KEYS: &[&str] = &[
     "commands",
@@ -35,7 +35,8 @@ const ALLOWED_SHELL_CMD_KEYS: &[&str] = &[
     "useScript",
     "sleep",
     "echo",
-    "exit",
+    "exit",{% if rust.shellNeedsPause %}
+    "pause",{% endif %}
     "when",
     "retry",
     "env",

@@ -32,7 +32,7 @@ impl ShellRunErr {
     }
 
     fn is_cancelled(&self) -> bool {
-        matches!(&self.err.code, Some(Value::String(s)) if s == "CANCELLED")
+        matches!(&self.err.code, Some(Value::String(s)) if s == "CANCELLED" || s == "RUN_STOPPED")
     }
 
     fn code_i32(&self) -> Option<i32> {

@@ -1,0 +1,148 @@
+{# Tag-free shared single-byte stdin line reader for prompt::, pause:, and prompt:. #}
+
+#[cfg(unix)]
+async fn read_fd0_line_unix(cancel: Option<&CancelToken>) -> Result<Option<String>, FlowStepError> {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut pfd = libc::pollfd {
+        fd: 0,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+
+    loop {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            return Err(
+                FlowStepError::new("The run was stopped.")
+                    .with_code(Value::String("RUN_STOPPED".to_string())),
+            );
+        }
+
+        let rc = unsafe { libc::poll(&mut pfd, 1, 15) };
+        if rc < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(FlowStepError::new(format!("Failed to read input: {err}")));
+        }
+        if rc == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            continue;
+        }
+
+        let mut b: u8 = 0;
+        let n = unsafe { libc::read(0, (&mut b as *mut u8).cast::<libc::c_void>(), 1) };
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(FlowStepError::new(format!("Failed to read input: {err}")));
+        }
+        if n == 0 {
+            if bytes.is_empty() {
+                return Ok(None);
+            }
+            if bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
+            return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+        }
+        if b == b'\n' {
+            if bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
+            return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+        }
+        bytes.push(b);
+    }
+}
+
+#[cfg(windows)]
+fn win_stdin_rx() -> &'static tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Result<Option<String>, String>>> {
+    static WIN_RX: OnceLock<
+        tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Result<Option<String>, String>>>,
+    > = OnceLock::new();
+    WIN_RX.get_or_init(|| {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        // Plain OS thread (never `spawn_blocking`): a cancelled read on an open pipe must not
+        // hold the Tokio runtime open at shutdown.
+        let _ = std::thread::Builder::new()
+            .name("fnet-stdin-reader".to_string())
+            .spawn(move || {
+                use std::io::Read;
+                let mut stdin = std::io::stdin();
+                let mut bytes: Vec<u8> = Vec::new();
+                let mut b = [0u8; 1];
+                loop {
+                    match stdin.read(&mut b) {
+                        Ok(0) => {
+                            if bytes.is_empty() {
+                                let _ = tx.send(Ok(None));
+                            } else {
+                                if bytes.last() == Some(&b'\r') {
+                                    bytes.pop();
+                                }
+                                let _ = tx.send(Ok(Some(String::from_utf8_lossy(&bytes).into_owned())));
+                                bytes.clear();
+                                let _ = tx.send(Ok(None));
+                            }
+                            break;
+                        }
+                        Ok(_) => {
+                            if b[0] == b'\n' {
+                                if bytes.last() == Some(&b'\r') {
+                                    bytes.pop();
+                                }
+                                let line = String::from_utf8_lossy(&bytes).into_owned();
+                                bytes.clear();
+                                if tx.send(Ok(Some(line))).is_err() {
+                                    break;
+                                }
+                            } else {
+                                bytes.push(b[0]);
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Err(format!("Failed to read input: {e}")));
+                            break;
+                        }
+                    }
+                }
+            });
+        tokio::sync::Mutex::new(rx)
+    })
+}
+
+async fn read_non_tty_line(cancel: Option<&CancelToken>) -> Result<Option<String>, FlowStepError> {
+    #[cfg(unix)]
+    {
+        read_fd0_line_unix(cancel).await
+    }
+    #[cfg(windows)]
+    {
+        let mut rx = win_stdin_rx().lock().await;
+        let received = match cancel {
+            Some(tok) => tokio::select! {
+                biased;
+                _ = tok.cancelled() => {
+                    return Err(
+                        FlowStepError::new("The run was stopped.")
+                            .with_code(Value::String("RUN_STOPPED".to_string())),
+                    );
+                }
+                res = rx.recv() => res,
+            },
+            None => rx.recv().await,
+        };
+        match received {
+            Some(Ok(val)) => Ok(val),
+            Some(Err(msg)) => Err(FlowStepError::new(msg)),
+            None => Ok(None),
+        }
+    }
+}
+
+async fn read_cooked_tty_line(cancel: Option<&CancelToken>) -> Result<Option<String>, FlowStepError> {
+    read_non_tty_line(cancel).await
+}

@@ -68,7 +68,7 @@ async fn run_flow_main() {
 
 async fn run_async_node_main() {
 {%- endif %}
-{%- if rust.secretsEnabled %}
+{%- if rust.secretsEnabled or rust.flowNeedsCrossterm %}
     install_redacting_panic_hook();
 {%- endif %}
     let{% if rust.validateInput %} mut{% endif %} opts = match parse_cli_args() {
@@ -78,6 +78,11 @@ async fn run_async_node_main() {
             std::process::exit(1);
         }
     };
+{%- if rust.flowNeedsPrompt %}
+    if opts.cli_mode != "default" {
+        {{ rust.libIdent }}::core::flow_engine::set_prompts_disabled(true);
+    }
+{%- endif %}
 
     match opts.cli_mode.as_str() {
 {% if rust.validateInput %}        "default" => {

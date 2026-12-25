@@ -106,6 +106,10 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   const shellNeedsFile = Boolean(base.flowNeedsShell && base.flowNeedsShellFile);
   const shellNeedsHttp = Boolean(base.flowNeedsShell && base.flowNeedsShellHttp);
   const shellNeedsRegress = Boolean(base.flowNeedsShell && base.flowNeedsShellRegress);
+  const shellNeedsPrompt = Boolean(base.flowNeedsShell && base.flowNeedsShellPrompt);
+  const shellNeedsPause = Boolean(base.flowNeedsShell && base.flowNeedsShellPause);
+  const flowNeedsPrompt = Boolean(shellNeedsPrompt || shellNeedsPause);
+  const flowNeedsCrossterm = Boolean(shellNeedsPrompt);
   const shellNeedsProcs = Boolean(
     shellNeedsJson || shellNeedsTxt || shellNeedsEncode || shellNeedsHash ||
     shellNeedsTime || shellNeedsAssert || shellNeedsEnv || shellNeedsFile || shellNeedsHttp
@@ -156,6 +160,10 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     shellNeedsFile,
     shellNeedsHttp,
     shellNeedsRegress,
+    shellNeedsPrompt,
+    shellNeedsPause,
+    flowNeedsPrompt,
+    flowNeedsCrossterm,
     shellNeedsProcs,
   };
 }

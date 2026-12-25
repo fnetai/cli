@@ -1,0 +1,13 @@
+{# Shared interactive prompt runtime orchestrator (included when rust.flowNeedsPrompt is true). #}
+{%- include "./errors.rs.njk" %}
+{%- include "./reader.rs.njk" %}
+{%- if rust.flowNeedsCrossterm %}
+{%- include "./line-edit.rs.njk" %}
+{%- include "./raw-mode.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsPrompt %}
+{%- include "./shell-prompt.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsPause %}
+{%- include "./shell-pause.rs.njk" %}
+{%- endif %}
