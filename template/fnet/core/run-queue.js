@@ -402,6 +402,11 @@ class RunQueue {
   sleep(delay, branch) {
     if (this.aborted) return Promise.reject(makeStoppedError());
 
+    if (!(Number(delay) > 0)) {
+      branch.didSignal = false;
+      return branch.ticket ? this.acquireTurn(branch) : this.reenter(branch);
+    }
+
     let extraPark = false;
     if (branch.turn && !branch.turn.done && !branch.turn.parked) {
       this.parkNow(branch.turn);

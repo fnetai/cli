@@ -2,7 +2,7 @@
 {%- import "../macros/step.rs.njk" as stepMacros %}
 {%- if step.parallelBlock.count == 0 %}
     let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(Vec::new()));
-{%- elif flow.flowNeedsParallel and not step.parallelBlock.unordered %}
+{%- elif not step.parallelBlock.unordered %}
     let __sched = ctx.scheduler.clone();
     let (__join, __join_fut) = crate::core::flow_engine::create_parallel_join(
 {%- if step.parallelBlock.strategy == 'race' %}
@@ -24,7 +24,13 @@
         let __bin = input.clone();
         let __bargs = args.clone();
         let __j = std::sync::Arc::clone(&__join);
+{%- if flow.flowNeedsSignals %}
+        let __sig_lease = __bctx.acquire_signal_lease();
+{%- endif %}
         __sched.submit_branch(__tid, Box::pin(async move {
+{%- if flow.flowNeedsSignals %}
+            let _sig_lease = __sig_lease;
+{%- endif %}
             let __res = match crate::core::flow_engine::CatchUnwindFuture(dispatch({{ br.keyLit }}, &mut __bflow, &__bctx, __bin, __bargs)).await {
                 Ok(__r) => __r.map(crate::core::flow_engine::branch_outcome_to_value),
                 Err(__payload) => Err(crate::core::flow_engine::panic_payload_to_error(__payload)),
@@ -44,14 +50,16 @@
         let __bctx = ctx.clone();
         let __bin = input.clone();
         let __bargs = args.clone();
+{%- if flow.flowNeedsSignals %}
+        let __sig_lease = __bctx.acquire_signal_lease();
+{%- endif %}
         let __branch_handle = tokio::spawn(async move {
-{%- if flow.flowNeedsParallel %}
+{%- if flow.flowNeedsSignals %}
+            let _sig_lease = __sig_lease;
+{%- endif %}
             crate::core::flow_engine::drive_root(&__bctx, |__rctx| async move {
                 dispatch({{ br.keyLit }}, &mut __bflow, &__rctx, __bin, __bargs).await.map(crate::core::flow_engine::branch_outcome_to_value)
             }).await
-{%- else %}
-            dispatch({{ br.keyLit }}, &mut __bflow, &__bctx, __bin, __bargs).await.map(crate::core::flow_engine::branch_outcome_to_value)
-{%- endif %}
         });
         let __monitor = tokio::spawn(async move {
             match __branch_handle.await {

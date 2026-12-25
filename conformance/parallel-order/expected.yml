@@ -43,6 +43,12 @@ cases:
     repeat: 20
     expected_trace: [A1, B1, A2, B2, A_end, B3]
 
+  - id: "6b"
+    flow: q2_for_end_modifier
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A2, B2, A_for_end, B3, A3, B4]
+
   - id: "7"
     flow: q2_transparent_try_except
     kind: exact
@@ -74,11 +80,24 @@ cases:
     repeat: 5
     uses_run_id: true
 
+  - id: "9c"
+    flow: q3_retry_delay_zero_five_steps
+    kind: exact
+    repeat: 20
+    uses_run_id: true
+    expected_trace: [A_try1, B1, A_try2, B2, B3, B4, B5]
+
   - id: "10"
     flow: q2_transparent_subflow
     kind: exact
     repeat: 20
     expected_trace: [A1, B1, A2, B2, A3, B3]
+
+  - id: "10b"
+    flow: q2_subflow_end_modifier
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A2, B2, A_call_end, B3, A3, B4]
 
   - id: "11"
     flow: q2_container_end_modifier
@@ -105,6 +124,12 @@ cases:
     kind: exact
     repeat: 20
     expected_trace: [A_pre, B1, B2, A_post]
+
+  - id: "13b"
+    flow: q3_sleep_zero_five_steps
+    kind: exact
+    repeat: 20
+    expected_trace: [A_pre, B1, B2, A_post, B3, B4, B5]
 
   - id: "14"
     flow: q3_empty_parallel
@@ -198,6 +223,12 @@ cases:
     repeat: 20
     expected_trace: [L1, W1, L2, P1, L3, P2, L4]
     expected_result: [win]
+
+  - id: "24c"
+    flow: q5_race_leftover_wait_signal
+    kind: exact_drained
+    repeat: 20
+    expected_trace: [P47, P88, P111, P49, P94, P51, P116, P121]
 
   - id: "25"
     flow: q5_any_early_settle

@@ -153,6 +153,20 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
           expect(counts.removed, `${label} abort listeners leaked (run ${i + 1}/${repeat})`).toBe(counts.added);
         }
       });
+    } else if (c.kind === 'exact_drained') {
+      test(label, async () => {
+        const repeat = c.repeat || 20;
+        for (let i = 0; i < repeat; i++) {
+          const { ac, counts } = makeCountingAbort();
+          const engine = new Engine({ signal: ac.signal });
+          const { trace } = await captureRun(async () => {
+            await engine.flow(c.flow).run(buildParams(c));
+            await new Promise((r) => setTimeout(r, 25));
+          });
+          expect(trace, `${label} (run ${i + 1}/${repeat})`).toEqual(c.expected_trace);
+          expect(counts.removed, `${label} abort listeners leaked (run ${i + 1}/${repeat})`).toBe(counts.added);
+        }
+      });
     } else if (c.kind === 'result_and_trace') {
       test(label, async () => {
         const repeat = c.repeat || 20;

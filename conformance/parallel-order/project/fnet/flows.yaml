@@ -144,6 +144,29 @@ q2_transparent_for_items:
                 - b2: { assign: [ { _t: 1 } ], print: B2 }
                 - b3: { assign: [ { _t: 1 } ], print: B3 }
 
+# 6b. Q2 for: own end modifier takes 1 turn after inside steps
+q2_for_end_modifier:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - loop:
+                    for:
+                      as: item
+                      in: [A1, A2]
+                      steps:
+                        - body: { assign: [ { _t: 1 } ], print: for::item }
+                    assign: [ { _t: 1 } ]
+                    print: A_for_end
+                - a3: { assign: [ { _t: 1 } ], print: A3 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+                - b4: { assign: [ { _t: 1 } ], print: B4 }
+
 # 7. Q2 transparent try/except; raise is a single turn (with print: on raise:)
 q2_transparent_try_except:
   steps:
@@ -208,7 +231,7 @@ q2_transparent_switch:
                 - b1: { assign: [ { _t: 1 } ], print: B1 }
                 - b2: { assign: [ { _t: 1 } ], print: B2 }
 
-# 9. Q2 transparent retry: + Q3 delay: 0 (B has 1 step so timer cannot race B2)
+# 9. Q2 transparent retry: + Q3 delay: 0
 q2_transparent_retry:
   params:
     - run_id
@@ -225,6 +248,28 @@ q2_transparent_retry:
           - b:
               steps:
                 - b1: { assign: [ { _t: 1 } ], print: B1 }
+
+# 9c. Q3 retry delay: 0 re-enters FIFO deterministically beside a 5-step branch
+q3_retry_delay_zero_five_steps:
+  params:
+    - run_id
+  steps:
+    - p:
+        parallel:
+          - a:
+              retry:
+                attempts: 2
+                delay: 0
+              call: fail-once
+              args:
+                run_id: v::run_id
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+                - b4: { assign: [ { _t: 1 } ], print: B4 }
+                - b5: { assign: [ { _t: 1 } ], print: B5 }
 
 # 9b. Q2 retry: delay only marks the retry step waited, not the first step inside
 q2_retry_multistep_yields:
@@ -285,6 +330,25 @@ q2_transparent_subflow:
                 - b1: { assign: [ { _t: 1 } ], print: B1 }
                 - b2: { assign: [ { _t: 1 } ], print: B2 }
                 - b3: { assign: [ { _t: 1 } ], print: B3 }
+
+# 10b. Q2 subflow call own end modifier takes 1 turn after subflow returns
+q2_subflow_end_modifier:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - call_sub:
+                    call: sub_two_steps
+                    assign: [ { _t: 1 } ]
+                    print: A_call_end
+                - a3: { assign: [ { _t: 1 } ], print: A3 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+                - b4: { assign: [ { _t: 1 } ], print: B4 }
 
 # 11. Q2 container end modifier is 1 turn after inside steps
 q2_container_end_modifier:
@@ -358,6 +422,26 @@ q3_sleep_zero:
               steps:
                 - b1: { assign: [ { _t: 1 } ], print: B1 }
                 - b2: { assign: [ { _t: 1 } ], print: B2 }
+
+# 13b. Q3 sleep: 0 re-enters FIFO deterministically beside a 5-step branch
+q3_sleep_zero_five_steps:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a_pre: { assign: [ { _t: 1 } ], print: A_pre }
+                - a_post:
+                    sleep: 0
+                    assign: [ { _t: 1 } ]
+                    print: A_post
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+                - b4: { assign: [ { _t: 1 } ], print: B4 }
+                - b5: { assign: [ { _t: 1 } ], print: B5 }
 
 # 14. Q3 empty parallel does not wait
 q3_empty_parallel:
@@ -738,6 +822,32 @@ q5_race_parent_interleaves_loser:
         print: P2
     - done:
         return: v::res
+
+# 24c. Q5 leftover branches after early settle keep the flow's signal node alive
+q5_race_leftover_wait_signal:
+  steps:
+    - p:
+        strategy: race
+        parallel:
+          - a:
+              steps:
+                - grp:
+                    signal: g
+                    steps:
+                      - inner:
+                          steps:
+                            - p47: { assign: [ { _t: 1 } ], print: P47 }
+                            - p49: { assign: [ { _t: 1 } ], print: P49 }
+                      - p51: { assign: [ { _t: 1 } ], signal: g, print: P51 }
+          - b:
+              steps:
+                - p88: { assign: [ { _t: 1 } ], print: P88 }
+                - p94: { assign: [ { _t: 1 } ], print: P94 }
+          - c:
+              steps:
+                - p111: { assign: [ { _t: 1 } ], wait: g, print: P111 }
+                - p116: { assign: [ { _t: 1 } ], wait: g, print: P116 }
+                - p121: { assign: [ { _t: 1 } ], print: P121 }
 
 # 25. Q5 any early settle keeps remaining branches in same queue
 q5_any_early_settle:

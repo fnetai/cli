@@ -6,10 +6,12 @@
  * 7 required Rust scheduler/e2e tests.
  */
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import yaml from 'yaml';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
@@ -321,6 +323,46 @@ async fn main() {
                 }
             }
         }
+        "run_drained" => {
+            let flow = &args[2];
+            let params = args.get(3).map(|s| build_params(s)).unwrap_or_else(|| json!({}));
+            let res = flows::run_flow(flow, params, &FlowContext::new()).await;
+            parallel_order::core::flow_engine::drain_detached().await;
+            match res {
+                Ok(v) => {
+                    println!("__FNET_RESULT__:{}", serde_json::to_string(&v.unwrap_or(Value::Null)).unwrap());
+                }
+                Err(e) => {
+                    println!("__FNET_ERROR__:{}", e.message);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "batch" => {
+            let prefix = &args[2];
+            let count: usize = args[3].parse().unwrap();
+            let ms: u64 = args[4].parse().unwrap();
+            for i in 0..count {
+                let name = format!("{prefix}{i}");
+                println!("@@{name}");
+                let status = match tokio::time::timeout(
+                    Duration::from_millis(ms),
+                    flows::run_flow(&name, json!({}), &FlowContext::new()),
+                )
+                .await
+                {
+                    Err(_) => "HANG".to_string(),
+                    Ok(Ok(_)) => "OK".to_string(),
+                    Ok(Err(e)) => format!("ERR {}", e.message),
+                };
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(ms),
+                    parallel_order::core::flow_engine::drain_detached(),
+                )
+                .await;
+                println!("@={status}");
+            }
+        }
         "hang" => {
             let flow = &args[2];
             let ms: u64 = args[3].parse().unwrap();
@@ -393,7 +435,113 @@ async fn main() {
 
 const spec = yaml.parse(fs.readFileSync(EXPECTED_PATH, 'utf8'));
 
+function generateDifferentialFlows(seed, count) {
+  let s = seed >>> 0;
+  const rnd = () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+
+  let id = 0;
+  let depth = 0;
+  const leaf = () => ({ assign: [{ _t: 1 }], print: `P${++id}` });
+  const list = (n) => Array.from({ length: n }, () => ({ [`s${++id}`]: leaf() }));
+  const brs = (k) =>
+    Array.from({ length: ri(1, 3) }, () => ({
+      [`b${++id}`]: rnd() < 0.5 ? leaf() : { steps: mix(k) },
+    }));
+
+  const kinds = {
+    steps: () => ({ steps: mix('steps') }),
+    stepsEnd: () => ({ steps: mix('stepsEnd'), ...leaf() }),
+    stepsSignal: () => ({ steps: mix('stepsSignal'), signal: 'zz' }),
+    par: () => ({ parallel: brs('par') }),
+    parEnd: () => ({ parallel: brs('parEnd'), ...leaf() }),
+    race: () => ({ parallel: brs('race'), strategy: 'race' }),
+    any: () => ({ parallel: brs('any'), strategy: 'any' }),
+    settled: () => ({ parallel: brs('settled'), strategy: 'all-settled' }),
+    for1: () => ({ for: { as: `i${++id}`, in: [1, 2, 3].slice(0, ri(1, 3)), steps: mix('for1') } }),
+    for0: () => ({ for: { as: `i${++id}`, in: [], steps: list(1) } }),
+    forEnd: () => ({ for: { as: `i${++id}`, in: [1, 2], steps: mix('forEnd') }, ...leaf() }),
+    forSignal: () => ({ for: { as: `i${++id}`, in: [1, 2], steps: mix('forSignal') }, signal: 'zz' }),
+    sw: () => ({ switch: [{ condition: false, steps: list(1) }, { condition: true, steps: mix('sw') }] }),
+    swNone: () => ({ switch: [{ condition: false, steps: list(1) }] }),
+    swEnd: () => ({ switch: [{ condition: true, steps: mix('swEnd') }], ...leaf() }),
+    tryOk: () => ({ try: { steps: mix('tryOk') }, except: { steps: list(1) } }),
+    tryBad: () => ({ try: { steps: [...list(ri(0, 2)), { [`r${++id}`]: { raise: 'boom' } }] }, except: { steps: mix('tryBad') } }),
+    tryEnd: () => ({ try: { steps: list(1) }, except: { steps: list(1) }, ...leaf() }),
+    retry: () => ({
+      try: {
+        steps: [
+          {
+            [`y${++id}`]: {
+              retry: { attempts: 2, delay: 0 },
+              steps: [...list(ri(1, 2)), { [`z${++id}`]: { raise: 'again' } }],
+            },
+          },
+        ],
+      },
+      except: { steps: list(1) },
+    }),
+    retryEnd: () => ({ retry: { attempts: 2, delay: 0 }, steps: list(ri(1, 2)), ...leaf() }),
+    call: () => ({ call: pick(['diff_sub0', 'diff_sub1']) }),
+    callEnd: () => ({ call: pick(['diff_sub0', 'diff_sub1']), ...leaf() }),
+    callAssign: () => ({ call: 'diff_sub1', assign: [{ q: 1 }] }),
+    callRet: () => ({ call: 'diff_sub1', return: 'x' }),
+    sleep0: () => ({ sleep: 0, ...leaf() }),
+    sleepSteps: () => ({ sleep: 0, steps: mix('sleepSteps') }),
+    waitSig: () => pick([() => ({ wait: 'g', ...leaf() }), () => ({ signal: 'g', ...leaf() })])(),
+    ret: () => ({ return: 'x', print: `R${++id}` }),
+    raise: () => ({ raise: 'top' }),
+  };
+
+  function mix(k) {
+    const n = ri(1, 3);
+    return Array.from({ length: n }, () => {
+      const deep = depth < 2 && rnd() < 0.45;
+      depth++;
+      const body = deep ? kinds[k]() : leaf();
+      depth--;
+      return { [`s${++id}`]: body };
+    });
+  }
+
+  const keys = Object.keys(kinds);
+  const flows = {
+    diff_sub0: { steps: [{ u: { assign: [{ _t: 1 }], print: 'U1' } }, { v: { assign: [{ _t: 1 }], print: 'U2' } }] },
+    diff_sub1: { steps: [{ u: { assign: [{ _t: 1 }], print: 'V1' } }] },
+  };
+  for (let i = 0; i < count; i++) {
+    id = 0;
+    const k = keys[i % keys.length];
+    const a = [...list(ri(0, 1)), { [`k${++id}`]: kinds[k]() }, ...list(ri(1, 2))];
+    const b = i % 2 ? list(ri(3, 6)) : [...list(ri(0, 2)), { [`k${++id}`]: kinds[k]() }, ...list(ri(1, 3))];
+    flows[`diff_${i}`] = {
+      steps: [
+        {
+          pp: {
+            parallel: [{ ba: { steps: a } }, { bb: { steps: b } }, ...(i % 4 === 3 ? [{ bc: { steps: list(3) } }] : [])],
+          },
+        },
+        ...list(2),
+      ],
+    };
+  }
+  return flows;
+}
+
+const DIFF_SEED = Number(process.env.DIFF_SEED || '468');
+const DIFF_COUNT = Number(process.env.DIFF_COUNT || '40');
+const DIFF_FLOWS = generateDifferentialFlows(DIFF_SEED, DIFF_COUNT);
+
 let tmpDir;
+let tmpBunDir;
+let BunEngine;
 let runnerBin;
 let httpServer;
 let httpBaseUrl;
@@ -488,6 +636,9 @@ describe('#468 deterministic parallel ordering (Rust conformance)', () => {
       recursive: true,
       filter: (s) => !s.endsWith('.js'),
     });
+    const baseFlows = yaml.parse(fs.readFileSync(path.join(tmpDir, 'fnet', 'flows.yaml'), 'utf8'));
+    const combinedFlows = { ...baseFlows, ...DIFF_FLOWS };
+    fs.writeFileSync(path.join(tmpDir, 'fnet', 'flows.yaml'), yaml.stringify(combinedFlows), 'utf8');
     fs.writeFileSync(
       path.join(tmpDir, 'fnet.yml'),
       `name: parallel-order\nfeatures:\n  app: false\n  cli: false\n  print_steps: false\n  runtime:\n    type: rust\n    profile: debug\n`,
@@ -520,6 +671,27 @@ describe('#468 deterministic parallel ordering (Rust conformance)', () => {
     }
     assertZeroWarnings(cargo.stdout, 'parallel_order_runner');
     runnerBin = path.join(SHARED_CARGO_TARGET, 'debug', `parallel_order_runner${EXE_EXT}`);
+
+    // Build Bun twin of the same differential project for the Bun-vs-Rust comparison test.
+    tmpBunDir = makeTempDir('fnet-468-bun-diff-');
+    fs.cpSync(PROJECT_DIR, tmpBunDir, {
+      recursive: true,
+      filter: (s) => !s.endsWith('.rs'),
+    });
+    fs.writeFileSync(path.join(tmpBunDir, 'fnet', 'flows.yaml'), yaml.stringify(combinedFlows), 'utf8');
+    const bunBuild = spawnSync(process.execPath, [FNET_CLI, 'build'], {
+      cwd: tmpBunDir,
+      encoding: 'utf8',
+      env: makeChildEnv(),
+      timeout: 120_000,
+    });
+    if (bunBuild.status !== 0) {
+      throw new Error(`bun fnet build failed (${bunBuild.status}):\n${bunBuild.stdout}\n${bunBuild.stderr}`);
+    }
+    const mod = await import(
+      pathToFileURL(path.join(tmpBunDir, '.workspace', 'bun', 'dist', 'default', 'esm', 'index.js')).href
+    );
+    BunEngine = mod.default;
   }, 240_000);
 
   afterAll(async () => {
@@ -540,6 +712,16 @@ describe('#468 deterministic parallel ordering (Rust conformance)', () => {
         const repeat = c.repeat || 20;
         for (let i = 0; i < repeat; i++) {
           const res = await runRunnerAsync(['run', c.flow, JSON.stringify(buildParams(c))]);
+          expect(res.status, `${label} exit (run ${i + 1}/${repeat}): ${res.stderr}`).toBe(0);
+          const { trace } = parseLines(res.stdout);
+          expect(trace, `${label} (run ${i + 1}/${repeat})`).toEqual(c.expected_trace);
+        }
+      }, 60_000);
+    } else if (c.kind === 'exact_drained') {
+      test.if(HAS_CARGO)(label, async () => {
+        const repeat = c.repeat || 20;
+        for (let i = 0; i < repeat; i++) {
+          const res = await runRunnerAsync(['run_drained', c.flow, JSON.stringify(buildParams(c))]);
           expect(res.status, `${label} exit (run ${i + 1}/${repeat}): ${res.stderr}`).toBe(0);
           const { trace } = parseLines(res.stdout);
           expect(trace, `${label} (run ${i + 1}/${repeat})`).toEqual(c.expected_trace);
@@ -661,6 +843,76 @@ describe('#468 deterministic parallel ordering (Rust conformance)', () => {
     const res = await runRunnerAsync(['unit_scheduler'], 60_000);
     expect({ status: res.status, stderr: res.stderr, stdout: res.stdout }).toMatchObject({ status: 0 });
   }, 60_000);
+
+  test.if(HAS_CARGO)(`differential: Bun vs Rust match on ${DIFF_COUNT} seeded flows (seed=${DIFF_SEED})`, async () => {
+    const rustRes = await runRunnerAsync(['batch', 'diff_', String(DIFF_COUNT), '250'], 120_000);
+    expect({ status: rustRes.status, stderr: rustRes.stderr }).toMatchObject({ status: 0 });
+    const rustEntries = rustRes.stdout
+      .split(/^@@/m)
+      .slice(1)
+      .map((chunk) => {
+        const lines = chunk.trim().split(/\r?\n/);
+        const name = lines[0];
+        const status = (lines.find((l) => l.startsWith('@=')) || '@=ERR missing').slice(2);
+        const trace = lines.slice(1).filter((l) => !l.startsWith('@='));
+        return { name, status, trace };
+      });
+    expect(rustEntries).toHaveLength(DIFF_COUNT);
+
+    const als = new AsyncLocalStorage();
+    const origLog = console.log;
+    const mismatches = [];
+    console.log = (...args) => {
+      const sink = als.getStore();
+      if (sink) {
+        sink.push(args.map(String).join(' '));
+        return;
+      }
+      origLog(...args);
+    };
+    try {
+      for (let i = 0; i < DIFF_COUNT; i++) {
+        const name = `diff_${i}`;
+        const bunTrace = [];
+        const ac = new AbortController();
+        let bunStatus = 'OK';
+        let timedOut = false;
+        let timer;
+        await als.run(bunTrace, async () => {
+          await Promise.race([
+            new BunEngine({ signal: ac.signal })
+              .flow(name)
+              .run({})
+              .catch((e) => {
+                if (!timedOut) bunStatus = `ERR ${e.message}`;
+              }),
+            new Promise((resolve) => {
+              timer = setTimeout(() => {
+                timedOut = true;
+                bunStatus = 'HANG';
+                resolve();
+              }, 250);
+            }),
+          ]);
+          clearTimeout(timer);
+          await new Promise((r) => setTimeout(r, 25));
+          ac.abort();
+          await new Promise((r) => setTimeout(r, 3));
+        });
+        const rust = rustEntries[i];
+        const bunLine = `${bunStatus} ${bunTrace.join(' ')}`.trim();
+        const rustLine = `${rust.status} ${rust.trace.join(' ')}`.trim();
+        if (bunLine !== rustLine) {
+          mismatches.push(
+            `MISMATCH ${name} (seed=${DIFF_SEED}):\n  FLOW: ${JSON.stringify(DIFF_FLOWS[name])}\n  BUN : ${bunLine}\n  RUST: ${rustLine}`
+          );
+        }
+      }
+    } finally {
+      console.log = origLog;
+    }
+    expect(mismatches.join('\n\n')).toBe('');
+  }, 120_000);
 
   describe('unordered: build-time validation (Rust)', () => {
     for (const val of ['true', 'false']) {

@@ -639,6 +639,17 @@ export function buildStepView(node, { flowView } = {}) {
       ['steps', 'for', 'switch', 'tryexcept', 'retry'].includes(kind) ||
       (kind === 'call' && library?.type === 'subworkflow'),
     hasEndModifiers: Boolean(node.hasEndModifiers),
+    hasOwnEndWork: Boolean(
+      hasReturn ||
+      (caps.hasResult && resultEntries.length > 0) ||
+      hasOutput ||
+      (caps.assigns && assignEntries.length > 0) ||
+      (caps.signals && hasSignal) ||
+      hasPrint ||
+      hasAssert ||
+      wait.waits ||
+      wait.waitsAtEnd
+    ),
     endIsPassed: Boolean(node.endIsPassed),
     hasModules: Boolean(node.hasModules),
     definesAfterWait: Boolean(node.definesAfterWait),

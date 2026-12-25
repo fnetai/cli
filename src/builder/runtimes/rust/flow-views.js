@@ -644,14 +644,7 @@ function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) 
     isContainer:
       ['steps', 'for', 'switch', 'tryexcept', 'retry'].includes(block) ||
       (block === 'call' && node.payload?.callKind === 'subworkflow'),
-    hasOwnEndWork:
-      hasCommonReturn ||
-      hasOwn(common, 'result') ||
-      hasOwn(common, 'assign') ||
-      hasOwn(common, 'signal') ||
-      hasOwn(common, 'print') ||
-      hasOwn(common, 'assert') ||
-      hasOwn(common, 'wait'),
+    hasOwnEndWork: false,
     indexKey: node.indexKey,
     indexKeyLit: toRustStringLiteral(node.indexKey),
     printStepLit: printSteps ? toRustStringLiteral(node.indexKey) : null,
@@ -689,6 +682,17 @@ function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) 
     view,
     populateTail,
   });
+
+  view.hasOwnEndWork = Boolean(
+    hasCommonReturn ||
+    (view.after?.resultTargets?.length > 0) ||
+    hasOwn(common, 'output') ||
+    (view.after?.assigns?.length > 0) ||
+    view.after?.signalNameLit ||
+    view.after?.printExpr ||
+    view.after?.assertExpr ||
+    view.wait
+  );
 
   return view;
 }

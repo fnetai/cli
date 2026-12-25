@@ -166,6 +166,10 @@ impl FlowContext {
         (next, guard)
     }
 
+    pub fn acquire_signal_lease(&self) -> Option<FlowSignalLease> {
+        self.flow_id.map(|fid| self.signals.acquire_lease(fid))
+    }
+
     pub fn register_wait(&self, step_key: &'static str, name: &'static str) -> WaitGuard {
         self.signals.register_wait(self.flow_id.unwrap_or(0), step_key, name)
     }

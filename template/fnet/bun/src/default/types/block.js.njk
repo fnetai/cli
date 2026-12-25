@@ -180,7 +180,7 @@ if(!wait.signalled) {
 
               {% if flowView.parallelEnabled %}
               {% if stepView.isContainer %}
-              {% if stepView.hasEndModifiers or stepView.after.hasReturn or stepView.wait.waits or (stepView.caps.hasResult and stepView.after.result.length) %}
+              {% if stepView.hasOwnEndWork %}
               if (_qBranch) await _qBranch.queue.acquireTurn(_qBranch);
               {% endif %}
               {% elseif stepView.kind !== 'parallel' %}
@@ -268,7 +268,7 @@ if(!wait.signalled) {
           {% if flowView.parallelEnabled %}
           finally {
             _inRun = false;
-            {% if not (stepView.isContainer and not stepView.hasEndModifiers and not stepView.after.hasReturn and not stepView.wait.waits) %}
+            {% if not (stepView.isContainer and not stepView.hasOwnEndWork) %}
             const _t = _qBranch?.turn;
             if (_t && !_t.done && !_t.parked) {
               if (_stepWaited && !_qBranch.didSignal) {

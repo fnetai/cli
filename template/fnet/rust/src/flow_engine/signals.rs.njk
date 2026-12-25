@@ -17,6 +17,7 @@ struct FlowSignalNode {
     children: Vec<u64>,
     waits: Vec<WaitEntry>,
     exited: bool,
+    refs: usize,
 }
 
 struct SignalHubInner {
@@ -53,6 +54,7 @@ impl SignalHub {
                 children: Vec::new(),
                 waits: Vec::new(),
                 exited: false,
+                refs: 0,
             },
         );
         if let Some(pid) = parent {
@@ -71,7 +73,7 @@ impl SignalHub {
     fn prune_if_empty(inner: &mut SignalHubInner, mut flow_id: u64) {
         loop {
             let can_remove = inner.nodes.get(&flow_id).is_some_and(|n| {
-                n.exited && n.waits.is_empty() && n.children.is_empty()
+                n.exited && n.refs == 0 && n.waits.is_empty() && n.children.is_empty()
             });
             if !can_remove {
                 break;
@@ -99,6 +101,25 @@ impl SignalHub {
             if let Some(pnode) = guard.nodes.get_mut(&pid) {
                 pnode.children.retain(|&cid| cid != flow_id);
             }
+        }
+        Self::prune_if_empty(&mut guard, flow_id);
+    }
+
+    pub fn acquire_lease(self: &Arc<Self>, flow_id: u64) -> FlowSignalLease {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(node) = guard.nodes.get_mut(&flow_id) {
+            node.refs += 1;
+        }
+        FlowSignalLease {
+            hub: Arc::clone(self),
+            flow_id,
+        }
+    }
+
+    fn release_lease(&self, flow_id: u64) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(node) = guard.nodes.get_mut(&flow_id) {
+            node.refs = node.refs.saturating_sub(1);
         }
         Self::prune_if_empty(&mut guard, flow_id);
     }
@@ -226,6 +247,19 @@ impl FlowInstanceGuard {
 impl Drop for FlowInstanceGuard {
     fn drop(&mut self) {
         self.hub.exit_flow(self.flow_id);
+    }
+}
+
+/// RAII lease keeping a flow's signal node alive while a spawned branch of that flow still runs
+/// (e.g. after an early settle in `race`/`any`/`all` error), without re-exposing it to callers.
+pub struct FlowSignalLease {
+    hub: Arc<SignalHub>,
+    flow_id: u64,
+}
+
+impl Drop for FlowSignalLease {
+    fn drop(&mut self) {
+        self.hub.release_lease(self.flow_id);
     }
 }
 

@@ -87,6 +87,56 @@ describe('RunQueue unit tests (#468)', () => {
     expect(q.hasAbortListener).toBe(false);
   });
 
+  test('park and wake via sleep(0) re-enters FIFO behind siblings without a real timer', async () => {
+    const origSetTimeout = globalThis.setTimeout;
+    let timerCalls = 0;
+    globalThis.setTimeout = (...args) => {
+      timerCalls++;
+      return origSetTimeout(...args);
+    };
+    try {
+      const ac = new AbortController();
+      const q = new RunQueue({}, ac.signal);
+      const log = [];
+      const a = q.createBranch();
+      const b = q.createBranch();
+
+      const runA = (async () => {
+        try {
+          const t = await q.acquireTurn(a);
+          log.push('A1');
+          await q.sleep(0, a);
+          log.push('A2');
+          q.releaseTurn(a.turn || t, a, false);
+        } finally {
+          q.finishBranch(a);
+        }
+      })();
+
+      const runB = (async () => {
+        try {
+          for (const tag of ['B1', 'B2']) {
+            const t = await q.acquireTurn(b);
+            log.push(tag);
+            q.releaseTurn(t, b, true);
+          }
+        } finally {
+          q.finishBranch(b);
+        }
+      })();
+
+      await Promise.all([runA, runB]);
+      expect(log).toEqual(['A1', 'B1', 'A2', 'B2']);
+      expect(timerCalls).toBe(0);
+      expect(q.readyCount).toBe(0);
+      expect(q.parkedCount).toBe(0);
+      expect(q.active).toBeNull();
+      expect(q.hasAbortListener).toBe(false);
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+    }
+  });
+
   test('finishing a branch while its turn is parked decrements parkedCount to 0', async () => {
     const ac = new AbortController();
     const q = new RunQueue({}, ac.signal);
