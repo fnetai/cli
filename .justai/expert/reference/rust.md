@@ -532,6 +532,16 @@ All 10 non-interactive families are supported natively and gated per family/per 
 - A leading space in a piped `multiselect` line (e.g. `" cyan "`) is trimmed in Rust, whereas Bun treats the leading space as a raw key press.
 - In raw mode on a terminal, `Ctrl+Z` is ignored (matching Enquirer).
 
+### A2A agent flows (`skill:`, `agent:`, `--cli-mode a2a`)
+
+- **Switching it on:** attach `skill:` and/or `agent:` triggers to flows (or set `features.cli.a2a: true` on a flow project; `cli.a2a: false` disables it; `cli.a2a: true` on a node project is refused at build time). Serve with `fnet cli --cli-mode a2a --cli-port 8791 [--cli-host 127.0.0.1]`. Supports AgentCard (`/.well-known/agent-card.json`), JSON-RPC v1.0 task lifecycle (`SendMessage`, `SendStreamingMessage`, `SubscribeToTask`, `GetTask`, `ListTasks`, `CancelTask`), `input-required` `prompt:` replay, step status updates, and loopback `Host`/`Origin` `403` guards.
+- **Crates added (strictly gated on `a2aEnabled`):** `tokio` (`rt-multi-thread`, `macros`, `net`, `io-util`, `time`, `sync`, `signal`), `socket2 0.6`, `hyper 1` (`http1`, `server`), `hyper-util 0.1` (`tokio`), and `http-body-util 0.1` — no external A2A SDK crate.
+- **Known differences from Bun:**
+  - A declared secret in an answer is shown as `[secret <name>]` in the task's metadata on Rust (Bun shows the raw value).
+  - If two answers arrive for the same waiting task at the same moment, Rust refuses the second with `-32004` (on Bun, the second is taken as the answer to the next question).
+  - Numeric and JSON edge cases: `0x10` is accepted as a number only on Bun; a `null` part returns `-32602`; `1E400`, lone surrogates, and a UTF-8 BOM return `-32700`.
+  - `contextId` is written into the reply in the task history.
+
 ## Updating Rust dependencies
 
 Run `fnode build --update` (or `fnet build --update`) to run `cargo update` in `.workspace/<name>/` before building. Cargo's own update lines are printed directly; if the registry cannot be reached, the build fails and `Cargo.lock` is left untouched.

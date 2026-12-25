@@ -53,7 +53,7 @@ fnet cli --cli-mode a2a --cli-port 8791
   `quote`; the JSON-RPC endpoint at `/a2a` (A2A 1.0).
 - A message with a data part `{ items: [latte, tea] }` runs the flow with those params; the task
   is completed, its artifact `{ items: [latte, tea], total: 6 }`.
-- The project file needs nothing; it needs the bun runtime.
+- The project file needs nothing; works on both the Bun and Rust runtimes (see `reference/rust.md` for Rust details).
 - A flow can say `tool:` too: then it is also a tool of the MCP server of the project.
 
 Everything else: `reference/a2a.md`. Reference: `fnet-reference/fnet/a2a/01.yml`, played with

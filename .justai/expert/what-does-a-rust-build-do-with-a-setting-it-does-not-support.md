@@ -8,7 +8,7 @@ tags:
 
 summary: |
   A Rust build never skips a `features:` setting without a word. It stops when the setting asks
-  for something the program would then lack (`app`, `host`, `copy`, `form`, `cli.extend`, `cli.a2a`), and it warns
+  for something the program would then lack (`app`, `host`, `copy`, `form`, `cli.extend`, and `cli.a2a` on node projects), and it warns
   and goes on when the program is complete without it (`symlinks`, `app.extend`, `cli.node_options`).
 
 queries:
@@ -40,7 +40,7 @@ The build always says so. What it does next depends on what the program would lo
 
 | The setting | The Rust build | Why |
 | --- | --- | --- |
-| `app: true`, `host: true`, `form: true`, `copy:`, `back: true`, `cli.extend: true`, `cli.a2a: true`, `cli.fargs`, `play: true` | stops | you asked for a part that would be missing |
+| `app: true`, `host: true`, `form: true`, `copy:`, `back: true`, `cli.extend: true`, `cli.a2a: true` (node projects only), `cli.fargs`, `play: true` | stops | you asked for a part that would be missing |
 | `symlinks: true`, `app.extend: true`, `cli.node_options`, `cli.node.options`, `cli.mcp.sdk`, `print_runners` | warns and goes on | the setting tunes something Rust does not have; the program is complete without it |
 | settings of the removed Node.js runtime (`iife`, `rollup`, ...) | warns and goes on | they do nothing on Bun either |
 
@@ -58,8 +58,8 @@ t::rust::s::features.app: false     # the Rust build does not
 
 ## The other direction
 
-`cli.a2a: true` in a **node** project warns on Bun: an A2A agent is built from the `skill:` and
-`agent:` of a flow, and a node project has none.
+`cli.a2a: true` in a **node** project warns on Bun and stops on Rust: an A2A agent is built from the `skill:` and
+`agent:` of a flow, and a node project has none. (In a **flow** project, `cli.a2a: true` is supported on both Bun and Rust.)
 
 ## Where the rules live
 

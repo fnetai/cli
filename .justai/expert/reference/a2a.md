@@ -10,7 +10,8 @@ tags:
 summary: |
   The reference for the A2A agent of a Flownet project (Agent2Agent, v1.0). Every flow that
   says `skill:` is a skill of the agent; the command line program serves the agent card and
-  the JSON-RPC endpoint (`fnet cli --cli-mode a2a`), on Bun.serve with the official SDK. A
+  the JSON-RPC endpoint (`fnet cli --cli-mode a2a`), on `Bun.serve` with `@a2a-js/sdk` on Bun
+  and a native `hyper` / `tokio` server on Rust. A
   message is the params of the flow, what the flow returns is the artifact of the task, a
   `prompt:` step asks the agent that sent the task (input-required), each step the flow
   starts is the status of its task (working, at that step), and a flow that says `agent:`
@@ -66,7 +67,6 @@ queries:
   # Symptoms
   - "The agent has several skills; say which one in the metadata of the message"
   - "The agent has no skill"
-  - "is a skill of an A2A agent, which needs the bun runtime"
   - "Unknown CLI mode: a2a"
   - "VersionNotSupportedError"
   - "How do I cancel a task of a Flownet agent?"
@@ -84,8 +84,10 @@ Flownet project can be both: its flows that say `tool:` are the tools of its MCP
 ## Switching it on
 
 A flow that says `skill:` (or `agent:`, the front desk) switches the A2A mode of the command
-line program on; `cli.a2a: false` keeps it off. It runs on the bun runtime. A node project has no
-skills, so `cli.a2a: true` there does nothing, and the build warns. The build adds `@a2a-js/sdk` to the workspace.
+line program on; `cli.a2a: false` keeps it off. It works on both the Bun runtime (adds
+`@a2a-js/sdk` to the workspace) and the Rust runtime (native `hyper` / `tokio` / `socket2`
+server, no external A2A SDK; see `reference/rust.md`). A node project has no skills: on Bun
+`cli.a2a: true` does nothing and warns, and on Rust it stops the build.
 
 ```bash
 fnet cli --cli-mode a2a --cli-port 8791 [--cli-host 127.0.0.1]
@@ -302,7 +304,7 @@ task once for each status it publishes. Reference: `a2a/05.yml`.
 
 ## The server and its guards
 
-`Bun.serve`, no web framework. On a loopback address (`127.0.0.1`, `localhost`, `::1`) the
+`Bun.serve` on Bun (no web framework) and `hyper` on Rust. On a loopback address (`127.0.0.1`, `localhost`, `::1`) the
 agent answers only local hosts and pages; a request with another `Host` or `Origin` header
 gets `403`, against DNS rebinding. `cli.a2a.hosts` and `cli.a2a.origins` name more (the host a
 reverse proxy keeps). On every address (`0.0.0.0`, the default) every host is served unless
@@ -354,9 +356,10 @@ another flow calls has a plain start event too.
 - **JSON-RPC only**, protocol 1.0: the HTTP+JSON and gRPC bindings and the v0.3 clients are not
   served.
 - **Tasks in memory.** A restart forgets them; no push notifications, no authentication
-  schemes. The SDK keeps the events of a task that waits at a question open until it is
+  schemes. On Bun, the SDK keeps the events of a task that waits at a question open until it is
   answered (also when it is cancelled there): a few objects for each such task.
-- **The bun runtime only**, and flow projects only (a node is not a skill).
+- **Flow projects only** (a node is not a skill); supported on both Bun and Rust (see
+  `reference/rust.md` for Rust differences).
 
 ## Related
 

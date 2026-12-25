@@ -2,9 +2,11 @@ import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { validateRustFlowIR } from '../src/builder/runtimes/rust/flow-codegen.js';
+import { supports } from '../src/builder/common/capabilities.js';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
-const DOC_PATH = path.join(REPO_ROOT, '.justai', 'expert', 'write-a-flow-in-rust.md');
+const EXPERT_DIR = path.join(REPO_ROOT, '.justai', 'expert');
+const DOC_PATH = path.join(EXPERT_DIR, 'write-a-flow-in-rust.md');
 
 function extractBackticks(line) {
   const body = line.includes(':**') ? line.slice(line.indexOf(':**') + 3) : line;
@@ -124,6 +126,22 @@ describe('write-a-flow-in-rust.md matches Rust builder refusals', () => {
     for (const fam of supportedFamilies) {
       expect(rustCell).toContain(`\`${fam}\``);
       expect(refusedClause).not.toContain(`\`${fam}\``);
+    }
+  });
+
+  test('feature docs do not claim Bun-only once capabilities.json marks Rust flow yes', () => {
+    const bunOnlyRe = /\b(?:needs|requires) the bun runtime\b|\bbun runtime only\b|\bit runs on the bun runtime\b/i;
+    const docGroups = [
+      ['cli-mode-a2a', ['reference/a2a.md', 'publish-a-flow-as-an-a2a-agent.md']],
+      ['ir-schedule', ['run-a-step-on-a-schedule.md']],
+      ['ir-receive', ['ask-a-person-at-a-step-of-a-run.md']],
+    ];
+    for (const [capId, relPaths] of docGroups) {
+      if (supports(capId, 'rust', 'flow') !== 'yes') continue;
+      for (const rel of relPaths) {
+        const text = fs.readFileSync(path.join(EXPERT_DIR, rel), 'utf8');
+        expect(text, `${rel} still claims Bun-only while ${capId} is 'yes' on rust flow`).not.toMatch(bunOnlyRe);
+      }
     }
   });
 });
