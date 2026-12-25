@@ -1,0 +1,186 @@
+{# macOS inherited-pipe mark book and per-command spawn helper (fnetai/end-tree#7). #}
+
+#[cfg(target_os = "macos")]
+mod mac_pipes {
+    use super::*;
+
+    const FNET_RUN_FDS_ENV: &str = "FNET_RUN_FDS";
+    const FNET_RUN_FDS_SEP: &str = ",";
+    const FNET_RUN_FD_KV: char = '=';
+
+    struct PipeEntry {
+        handle: u64,
+        wfd: i32,
+        marks: HashSet<String>,
+    }
+
+    fn book() -> &'static Mutex<Vec<PipeEntry>> {
+        static BOOK: OnceLock<Mutex<Vec<PipeEntry>>> = OnceLock::new();
+        BOOK.get_or_init(|| Mutex::new(Vec::new()))
+    }
+
+    /// Close write ends of tracked pipes once the kernel reports no reader remains.
+    pub fn prune_pipes() {
+        let mut entries = book().lock().unwrap_or_else(|e| e.into_inner());
+        entries.retain(|entry| {
+            if kernel::pipe_has_reader(entry.wfd) {
+                true
+            } else {
+                kernel::close_fd(entry.wfd);
+                false
+            }
+        });
+    }
+
+    /// Collect all live pipe handles whose marks include `mark`.
+    pub fn handles_for(mark: &str) -> HashSet<u64> {
+        if mark.is_empty() {
+            return HashSet::new();
+        }
+        let entries = book().lock().unwrap_or_else(|e| e.into_inner());
+        entries
+            .iter()
+            .filter(|entry| entry.marks.contains(mark))
+            .map(|entry| entry.handle)
+            .collect()
+    }
+
+    /// Parse and verify inherited `FNET_RUN_FDS` entries against this process's own open pipes.
+    fn verified_inherited_fds() -> Vec<(i32, u64)> {
+        let Ok(raw) = std::env::var(FNET_RUN_FDS_ENV) else {
+            return Vec::new();
+        };
+        if raw.is_empty() {
+            return Vec::new();
+        }
+        let own_handles: HashSet<u64> = book()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|entry| entry.handle)
+            .collect();
+        let me = std::process::id();
+        let mut seen_fds = HashSet::new();
+        let mut seen_handles = HashSet::new();
+        let mut out = Vec::new();
+        for part in raw.split(FNET_RUN_FDS_SEP) {
+            let Some((fd_str, hex)) = part.split_once(FNET_RUN_FD_KV) else {
+                continue;
+            };
+            if fd_str.is_empty() || !fd_str.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            if hex.is_empty()
+                || hex.len() > 16
+                || !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                continue;
+            }
+            let Ok(fd) = fd_str.parse::<i32>() else {
+                continue;
+            };
+            if !(3..=65535).contains(&fd) || seen_fds.contains(&fd) {
+                continue;
+            }
+            let Ok(handle) = u64::from_str_radix(hex, 16) else {
+                continue;
+            };
+            if format!("{handle:x}") != hex
+                || own_handles.contains(&handle)
+                || seen_handles.contains(&handle)
+            {
+                continue;
+            }
+            if kernel::pipe_handle(me, fd) != Some(handle) {
+                continue;
+            }
+            seen_fds.insert(fd);
+            seen_handles.insert(handle);
+            out.push((fd, handle));
+        }
+        out
+    }
+
+    fn allocate_target_fd(inherited: &[(i32, u64)]) -> i32 {
+        let mut fd = 3i32;
+        while inherited.iter().any(|(used, _)| *used == fd) {
+            fd += 1;
+        }
+        fd
+    }
+
+    /// Spawns one command with a fresh macOS inherited-pipe mark alongside verified outer pipes.
+    /// Closes the parent's read end immediately after `spawn()`, and closes the write end too if
+    /// spawning fails or produces no PID.
+    pub fn spawn_with_pipe(
+        cmd: &mut Command,
+        step_marks: &[&str],
+    ) -> std::io::Result<tokio::process::Child> {
+        prune_pipes();
+        let inherited = verified_inherited_fds();
+        let unit_pipe = kernel::create_unit_pipe();
+        let target_fd = allocate_target_fd(&inherited);
+
+        let mut pairs: Vec<String> = inherited
+            .iter()
+            .map(|(fd, handle)| format!("{fd}{FNET_RUN_FD_KV}{handle:x}"))
+            .collect();
+        if let Some((_, _, handle)) = unit_pipe {
+            pairs.push(format!("{target_fd}{FNET_RUN_FD_KV}{handle:x}"));
+        }
+        if pairs.is_empty() {
+            cmd.env_remove(FNET_RUN_FDS_ENV);
+        } else {
+            cmd.env(FNET_RUN_FDS_ENV, pairs.join(FNET_RUN_FDS_SEP));
+        }
+
+        let inherited_fds: Vec<i32> = inherited.iter().map(|(fd, _)| *fd).collect();
+        let rfd_to_dup = unit_pipe.map(|(rfd, _, _)| rfd).unwrap_or(-1);
+        if !inherited_fds.is_empty() || rfd_to_dup >= 0 {
+            unsafe {
+                cmd.pre_exec(move || {
+                    for &fd in &inherited_fds {
+                        let _ = kernel::clear_cloexec(fd);
+                    }
+                    if rfd_to_dup >= 0 {
+                        let rc = if rfd_to_dup == target_fd {
+                            kernel::clear_cloexec(target_fd)
+                        } else {
+                            kernel::dup2_fd(rfd_to_dup, target_fd)
+                        };
+                        if rc == -1 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                    }
+                    Ok(())
+                });
+            }
+        }
+
+        let res = cmd.spawn();
+        if let Some((rfd, _, _)) = unit_pipe {
+            kernel::close_fd(rfd);
+        }
+        if let Some((_, wfd, handle)) = unit_pipe {
+            if res.as_ref().is_ok_and(|child| child.id().is_some()) {
+                let mut marks = HashSet::new();
+                marks.insert(program().id.clone());
+                for m in step_marks {
+                    if !m.is_empty() {
+                        marks.insert((*m).to_string());
+                    }
+                }
+                book()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(PipeEntry { handle, wfd, marks });
+            } else {
+                kernel::close_fd(wfd);
+            }
+        }
+        res
+    }
+}
+
+#[cfg(target_os = "macos")]
+use mac_pipes::{handles_for, prune_pipes, spawn_with_pipe};

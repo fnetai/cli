@@ -221,12 +221,16 @@ where
         }
         let roots: Vec<Root> = programs.iter().map(|one| one.root.clone()).collect();
         let tree = Tree::new(roots, group.mark.clone(), groups, starts);
+        #[cfg(target_os = "macos")]
+        let tree = tree.with_handles(handles_for(&group.mark));
         end_tree(tree, grace, None, false, || {
             for one in &programs {
                 one.say_blind();
             }
         })
         .await;
+        #[cfg(target_os = "macos")]
+        prune_pipes();
     }
     #[cfg(windows)]
     {

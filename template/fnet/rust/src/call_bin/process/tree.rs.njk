@@ -49,6 +49,9 @@ struct Tree {
     members: HashMap<u32, u64>,
     /// Who was the parent when it was first seen: the system forgets that when the parent ends.
     above: HashMap<u32, u32>,
+    /// macOS unit pipe handles inherited by commands in this tree.
+    #[cfg(target_os = "macos")]
+    handles: HashSet<u64>,
 }
 
 #[cfg(unix)]
@@ -57,7 +60,26 @@ impl Tree {
     fn new(roots: Vec<Root>, mark: String, all_groups: HashSet<u32>, mut starts: HashSet<u64>) -> Self {
         starts.extend(roots.iter().filter_map(|root| root.started));
         let groups = roots.iter().filter(|root| root.group).map(|root| root.pid).collect();
-        Self { roots, mark, whole: false, groups, all_groups, kept: starts.clone(), starts, gone: HashSet::new(), members: HashMap::new(), above: HashMap::new() }
+        Self {
+            roots,
+            mark,
+            whole: false,
+            groups,
+            all_groups,
+            kept: starts.clone(),
+            starts,
+            gone: HashSet::new(),
+            members: HashMap::new(),
+            above: HashMap::new(),
+            #[cfg(target_os = "macos")]
+            handles: HashSet::new(),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn with_handles(mut self, handles: HashSet<u64>) -> Self {
+        self.handles = handles;
+        self
     }
 
     fn take(&mut self, pid: u32, one: Process) {
@@ -107,6 +129,19 @@ impl Tree {
                     && first.is_some_and(|first| one.started > first)
                     && kernel::hides(*pid);
                 if started_by_us || lost {
+                    self.take(*pid, *one);
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if !self.handles.is_empty() {
+            let all_living: HashSet<u64> = table.values().map(|one| one.started).collect();
+            for (pid, one, near) in &others {
+                if !*near || one.parent != 1 || self.members.contains_key(pid) {
+                    continue;
+                }
+                let lost = one.origin.is_some_and(|origin| origin == 1 || !all_living.contains(&origin));
+                if lost && kernel::hides(*pid) && kernel::has_any_pipe_handle(*pid, &self.handles) {
                     self.take(*pid, *one);
                 }
             }
