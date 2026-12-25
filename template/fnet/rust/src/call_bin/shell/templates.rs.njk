@@ -298,8 +298,8 @@ fn process_shell_templates(
             let nested_ctx = merged_ctx.as_ref().unwrap_or(context);
             let mut out = Map::with_capacity(map.len());
             for (k, v) in map {
-                if k.starts_with("each::") || k.starts_with("pipe::") {
-                    // Keep `each::` and `pipe::` bodies raw at every depth so templates resolve per step/item.
+                if k.starts_with("each::") {
+                    // Keep `each::` bodies raw at every depth so templates resolve per item.
                     out.insert(k.clone(), v.clone());
                 } else if k == "context" {
                     let filled_v = match own_ctx_filled {

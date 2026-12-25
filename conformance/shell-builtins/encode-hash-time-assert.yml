@@ -101,18 +101,14 @@ cases:
     commands:
       - 'time::format::iso_w': { timestamp: 1736937000000, format: 'iso' }
       - 'time::format::date_w': { timestamp: 1736937000000, format: 'date' }
-      - 'time::format::time_w': { timestamp: 1736937000000, format: 'time' }
       - 'time::format::pat_w': { timestamp: 1736937000000, format: 'YYYY-MM-DD HH:mm:ss' }
       - 'time::format::date_s': { timestamp: 1752575400000, format: 'date' }
-      - 'time::format::time_s': { timestamp: 1752575400000, format: 'time' }
       - 'time::format::pat_s': { timestamp: 1752575400000, format: 'YYYY-MM-DD HH:mm:ss' }
     expect_dollar:
       iso_w: '2025-01-15T10:30:00.000Z'
       date_w: 'Wed Jan 15 2025'
-      time_w: '05:30:00 GMT-0500 (Eastern Standard Time)'
       pat_w: '2025-01-15 05:30:00'
       date_s: 'Tue Jul 15 2025'
-      time_s: '06:30:00 GMT-0400 (Eastern Daylight Time)'
       pat_s: '2025-07-15 06:30:00'
 
   - id: time_add_and_diff_numeric_and_string

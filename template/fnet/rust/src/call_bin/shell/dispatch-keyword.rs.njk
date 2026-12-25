@@ -5,7 +5,7 @@ async fn dispatch_shell_keyword_object(
     obj: Map<String, Value>,
     original_obj: Option<&Map<String, Value>>,
     scope: &ShellExecScope,
-    effective_ctx: &Value,
+    _effective_ctx: &Value,
     scope_items: Option<&Mutex<Vec<Value>>>,
 ) -> Result<(), ShellRunErr> {
     validate_shell_cmd_keys(&state.step_label, &obj)?;

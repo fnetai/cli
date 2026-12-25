@@ -34,33 +34,6 @@
         }
     }
 
-    fn js_tz_long_name(zdt: &jiff::ZonedDateTime) -> String {
-        let off = zdt.offset().seconds();
-        if let Some(iana) = zdt.time_zone().iana_name() {
-            match (iana, off) {
-                ("UTC" | "Etc/UTC" | "GMT", _) => return "Coordinated Universal Time".to_string(),
-                ("America/New_York", -18000) => return "Eastern Standard Time".to_string(),
-                ("America/New_York", -14400) => return "Eastern Daylight Time".to_string(),
-                ("America/Chicago", -21600) => return "Central Standard Time".to_string(),
-                ("America/Chicago", -18000) => return "Central Daylight Time".to_string(),
-                ("America/Denver", -25200) => return "Mountain Standard Time".to_string(),
-                ("America/Denver", -21600) => return "Mountain Daylight Time".to_string(),
-                ("America/Los_Angeles", -28800) => return "Pacific Standard Time".to_string(),
-                ("America/Los_Angeles", -25200) => return "Pacific Daylight Time".to_string(),
-                ("Europe/London", 0) => return "Greenwich Mean Time".to_string(),
-                ("Europe/London", 3600) => return "British Summer Time".to_string(),
-                ("Europe/Berlin" | "Europe/Paris" | "Europe/Amsterdam", 3600) => {
-                    return "Central European Standard Time".to_string();
-                }
-                ("Europe/Berlin" | "Europe/Paris" | "Europe/Amsterdam", 7200) => {
-                    return "Central European Summer Time".to_string();
-                }
-                _ => return iana.to_string(),
-            }
-        }
-        "UTC".to_string()
-    }
-
     fn parse_date_only_utc_ms(s: &str) -> Option<i64> {
         let bytes = s.as_bytes();
         let all_digits = |b: &[u8]| !b.is_empty() && b.iter().all(|c| c.is_ascii_digit());
@@ -267,6 +240,7 @@
                 };
                 (map.get("timestamp"), fmt)
             }
+            Some(Value::Array(_)) => (None, "iso".to_string()),
             other => (other, "iso".to_string()),
         };
 
@@ -319,7 +293,7 @@
                     local.hour(),
                     local.minute(),
                     local.second(),
-                    js_tz_long_name(&local)
+                    local.time_zone().iana_name().unwrap_or("UTC")
                 )
             } else {
                 format_str

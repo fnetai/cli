@@ -203,7 +203,7 @@ struct ShellSharedState {
     step_label: String,
     cancel: Option<crate::core::flow_engine::CancelToken>,
     base_context: Map<String, Value>,
-    runtime_ctx: Mutex<Map<String, Value>>,
+    runtime_ctx: Mutex<Vec<(String, Option<Value>)>>,
     capture_root: Mutex<Map<String, Value>>,
     errors: Mutex<Vec<Value>>,
     fork_handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -224,7 +224,7 @@ impl ShellSharedState {
             step_label,
             cancel,
             base_context,
-            runtime_ctx: Mutex::new(Map::new()),
+            runtime_ctx: Mutex::new(Vec::new()),
             capture_root: Mutex::new(Map::new()),
             errors: Mutex::new(Vec::new()),
             fork_handles: Mutex::new(Vec::new()),
@@ -319,9 +319,12 @@ impl ShellSharedState {
 
     fn effective_context(&self, loop_ctx: &Map<String, Value>) -> Value {
         let mut ctx = self.base_context.clone();
-        let rt_snapshot = {
+        let rt_snapshot: Map<String, Value> = {
             let guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
-            guard.clone()
+            guard
+                .iter()
+                .filter_map(|(k, v)| v.as_ref().map(|val| (k.clone(), val.clone())))
+                .collect()
         };
         ctx.insert("$".to_string(), Value::Object(rt_snapshot));
         for (k, v) in loop_ctx {
@@ -337,17 +340,28 @@ impl ShellSharedState {
 
     fn insert_runtime(&self, name: String, value: Value) {
         let mut guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
-        guard.insert(name, value);
+        if let Some((_, slot)) = guard.iter_mut().find(|(k, _)| k == &name) {
+            *slot = Some(value);
+        } else {
+            guard.push((name, Some(value)));
+        }
     }
 
     fn get_runtime(&self, name: &str) -> Option<Value> {
         let guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
-        guard.get(name).cloned()
+        guard
+            .iter()
+            .find(|(k, _)| k == name)
+            .and_then(|(_, v)| v.clone())
     }
 
     fn remove_runtime(&self, name: &str) {
         let mut guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
-        guard.shift_remove(name);
+        if let Some((_, slot)) = guard.iter_mut().find(|(k, _)| k == name) {
+            *slot = None;
+        } else {
+            guard.push((name.to_string(), None));
+        }
     }
 
     fn insert_capture_and_runtime(&self, name: String, value: Value) {
@@ -378,9 +392,12 @@ impl ShellSharedState {
         if !errs.is_empty() {
             capture_map.insert("errors".to_string(), Value::Array(errs));
         }
-        let runtime_map = {
+        let runtime_map: Map<String, Value> = {
             let mut guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::take(&mut *guard)
+                .into_iter()
+                .filter_map(|(k, v)| v.map(|val| (k, val)))
+                .collect()
         };
         let mut result_map = Map::new();
         result_map.insert(

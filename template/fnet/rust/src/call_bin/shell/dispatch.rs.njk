@@ -167,11 +167,11 @@ fn process_shell_commands(
                 .unwrap_or_else(|| entry_cmd.clone());
             let effective_ctx = state.effective_context(&scope.loop_ctx);
             let step_res: Result<(), ShellRunErr> = async {
-                // Defer body template resolution for `each::` and `pipe::` so loop/step variables resolve per iteration.
+                // Defer body template resolution for `each::` so loop variables resolve per iteration.
                 if let Some(raw_obj) = original_cmd.as_object() {
                     if let Some(expr_k) = raw_obj.keys().find(|k| k.contains("::")) {
                         if let Some((proc_name, _)) = parse_shell_expr_head(expr_k) {
-                            if proc_name == "each" || proc_name == "pipe" {
+                            if proc_name == "each" {
                                 let orig_val = raw_obj.get(expr_k).cloned().unwrap_or(Value::Null);
                                 return dispatch_shell_expr_object(
                                     Arc::clone(&state),

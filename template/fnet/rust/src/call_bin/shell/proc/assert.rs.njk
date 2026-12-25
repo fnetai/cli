@@ -99,7 +99,8 @@
     fn op_assert_exists(input: Option<&Value>) -> Result<ShellProcOut, AssertErr> {
         let raw = js_opt_to_string(input);
         let file_path = js_trim(&raw).to_string();
-        let passed = Path::new(&file_path).exists();
+        let target = if file_path.is_empty() { Path::new(".") } else { Path::new(&file_path) };
+        let passed = target.exists();
         let rec = serde_json::json!({ "passed": passed, "path": file_path });
         assert_outcome(passed, rec, format!("File does not exist: \"{file_path}\""))
     }

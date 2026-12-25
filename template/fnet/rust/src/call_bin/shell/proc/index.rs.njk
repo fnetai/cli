@@ -138,7 +138,7 @@ mod shell_proc {
         effective_ctx: &Value,
         from_pipe: bool,
     ) -> Result<(), ShellRunErr> {
-        let _ = (&original_input, effective_ctx, from_pipe);
+        let _ = (scope, &original_input, effective_ctx, from_pipe);
         let Some(colon_idx) = statement.find("::") else {
             return Err(ShellRunErr::shell(
                 format!(

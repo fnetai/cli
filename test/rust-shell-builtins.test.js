@@ -166,20 +166,12 @@ function runMergedShellFlow(payload, { expectFail = false, cwd, env = {} } = {})
   return JSON.parse(res.stdout);
 }
 
-function canonicalize(v) {
-  if (Array.isArray(v)) return v.map(canonicalize);
-  if (v && typeof v === 'object') {
-    return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonicalize(v[k])]));
-  }
-  return v;
-}
-
 function normalizeDiffRecord(x) {
   const clean = JSON.parse(JSON.stringify(x));
   const m = clean.error?.message;
   return JSON.stringify({
     code: clean.exitCode,
-    $: canonicalize(clean.$ ?? {}),
+    $: clean.$ ?? {},
     err: m
       ? (/^JSON parse failed|Invalid regular exp|Invalid flags/.test(m)
           ? m.split(':').slice(0, m.includes('regular') || m.includes('flags') ? 2 : 1).join(':')
@@ -786,5 +778,182 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
       }
     }
     expect(diffs).toEqual([]);
+  }, 120_000);
+
+  test('review regressions: file::copy same-file/symlink, non-string paths, time:: edge cases, env:: order/sharing, assert::, http:: BOM/é/codes, build-time unknown op, nested filled', async () => {
+    // 15. Build-time unknown op refusal (e.g. hash::sha1)
+    const badOpDir = makeTempDir('fnet-sh5b-badop-');
+    fs.mkdirSync(path.join(badOpDir, 'fnet'), { recursive: true });
+    fs.writeFileSync(path.join(badOpDir, 'fnet.yml'), `name: sh5b-badop\nfeatures:\n  runtime:\n    type: rust\n`, 'utf8');
+    fs.writeFileSync(
+      path.join(badOpDir, 'fnet', 'flows.yaml'),
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - hash::sha1::h: "x"\n`,
+      'utf8'
+    );
+    const badOpGen = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'file'], {
+      cwd: badOpDir,
+      encoding: 'utf8',
+      env: makeChildEnv({ CARGO_TARGET_DIR: SHARED_CARGO_TARGET }),
+      timeout: 60_000,
+    });
+    expect(badOpGen.status).not.toBe(0);
+    expect(`${badOpGen.stdout}\n${badOpGen.stderr}`).toContain("unknown hash operation 'sha1'");
+
+    // 1 & 3 & 13. file::copy same file / symlink / non-string paths / Node error codes
+    const fdir = makeTempDir('fnet-sh5b-freg-');
+    fs.writeFileSync(path.join(fdir, 'a.txt'), 'keep-me', 'utf8');
+    fs.writeFileSync(path.join(fdir, '5'), 'five', 'utf8');
+    fs.mkdirSync(path.join(fdir, 'sub'));
+    if (!IS_WIN) {
+      fs.symlinkSync(path.join(fdir, 'a.txt'), path.join(fdir, 'a-link.txt'));
+    }
+    const fRes = runPayload('rust', rustDyn, {
+      onError: 'continue',
+      commands: [
+        { 'file::copy::same1': { from: 'a.txt', to: 'a.txt' } },
+        { 'file::copy::same2': { from: 'a.txt', to: './sub/../a.txt' } },
+        ...(!IS_WIN ? [{ 'file::copy::same_sym': { from: 'a.txt', to: 'a-link.txt' } }] : []),
+        { 'file::read::after': 'a.txt' },
+        { 'file::delete::bad_num': 5 },
+        { 'file::read::bad_arr': ['a.txt'] },
+        { 'file::read::five_ok': '5' },
+        { 'file::read::missing': 'nope.txt' },
+      ],
+    }, { cwd: fdir });
+    expect(fRes.$.after).toBe('keep-me');
+    expect(fRes.$.five_ok).toBe('five');
+    expect(fRes.errors.some((e) => e.command === 'file::delete' && e.message.includes('must be of type string'))).toBe(true);
+    expect(fRes.errors.some((e) => e.command === 'file::read' && e.message.includes('must be of type string'))).toBe(true);
+    expect(fRes.errors.some((e) => e.command === 'file::read' && e.message.includes('ENOENT:') && e.message.includes('nope.txt'))).toBe(true);
+
+    // 2, 7, 10, 11, 12, 16. time:: parse/format/add edges + IANA zone name
+    const tRes = runPayload('rust', rustDyn, {
+      onError: 'continue',
+      env: { TZ: 'America/New_York' },
+      commands: [
+        { 'time::parse::bad_m13': '2026-13' },
+        { 'time::parse::bad_m00': '2026-00' },
+        { 'time::parse::bad_t10': '2026-12-25T10' },
+        { 'time::parse::bad_s60': '2026-12-25T10:00:60' },
+        { 'time::parse::t24': '2026-12-25T24:00:00Z' },
+        { 'time::parse::num': 2026 },
+        { 'time::format::unpad_y': { timestamp: -62000000000000, format: 'YYYY' } },
+        { 'time::format::tz_win': { timestamp: 1736937000000, format: 'time' } },
+        { 'time::format::bad_fmt_null': { timestamp: 1735000000000, format: null } },
+        { 'time::format::bad_fmt_num': { timestamp: 1735000000000, format: 5 } },
+        { 'time::add::hex': { timestamp: '0x10', amount: '0b11' } },
+        { 'time::add::oct': { timestamp: '0o7', amount: 1 } },
+        { 'time::add::inf_bad': { timestamp: 'inf', amount: 1 } },
+      ],
+    }, { env: { TZ: 'America/New_York' } });
+    expect(tRes.$.bad_m13).toBeUndefined();
+    expect(tRes.$.bad_m00).toBeUndefined();
+    expect(tRes.$.bad_t10).toBeUndefined();
+    expect(tRes.$.bad_s60).toBeUndefined();
+    expect(tRes.$.t24).toBe(Date.parse('2026-12-26T00:00:00Z'));
+    expect(tRes.$.num).toBe(2026);
+    expect(tRes.$.unpad_y).toBe('5');
+    expect(tRes.$.tz_win).toBe('05:30:00 GMT-0500 (America/New_York)');
+    expect(tRes.$.bad_fmt_null).toBeUndefined();
+    expect(tRes.$.bad_fmt_num).toBeUndefined();
+    expect(tRes.$.hex).toBe(19);
+    expect(tRes.$.oct).toBe(8);
+    expect(tRes.$.inf_bad).toBeUndefined();
+
+    // 4 & 5. env::list insertion order + nested block without env: shares parent step_env Arc
+    const eRes = runPayload('rust', rustDyn, {
+      commands: [
+        { 'env::set::a': ['FZZ', '1'] },
+        { 'env::set::b': ['FZA', '2'] },
+        { 'env::set::c': ['FZM', '3'] },
+        { 'env::list::order': 'FZ*' },
+        {
+          env: { SHARED_B: '1' },
+          steps: [
+            { steps: [{ 'env::delete::del_b': 'SHARED_B' }] },
+            { 'env::exists::still_there': 'SHARED_B' },
+          ],
+        },
+      ],
+    });
+    expect(Object.keys(eRes.$.order)).toEqual(['FZZ', 'FZA', 'FZM']);
+    expect(eRes.$.still_there).toBe(false);
+
+    // 6, 8, 9. assert:: scalar-only contains, failed prefix for bad pair, JS number formatting, typeof null
+    const aRes = runPayload('rust', rustDyn, {
+      onError: 'continue',
+      commands: [
+        { 'assert::contains::obj_needle': [[{ a: 1 }], { a: 1 }] },
+        { 'assert::contains::arr_needle': [[[1]], [1]] },
+        { 'assert::contains::num_ok': [[1, 2], 1] },
+        { 'assert::equal::bad_null': null },
+        { 'assert::gt::big_fail': [1e21, 1e22] },
+        { 'assert::exists::empty': '' },
+      ],
+    }, { cwd: fdir });
+    expect(aRes.$.obj_needle.passed).toBe(false);
+    expect(aRes.$.arr_needle.passed).toBe(false);
+    expect(aRes.$.num_ok.passed).toBe(true);
+    expect(aRes.$.empty.passed).toBe(true);
+    expect(aRes.errors.some((e) => e.message.includes('Assertion failed (equal): Expected [actual, expected] array. Got: object'))).toBe(true);
+    expect(aRes.errors.some((e) => e.message.includes('1e+21'))).toBe(true);
+
+    // 13 & 14. http:: BOM stripping, ISO-8859-1 header, empty URL, ECONNREFUSED without URL
+    const srv = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname === '/bom') return new Response(new Uint8Array([0xef, 0xbb, 0xbf, 0x61]));
+        if (u.pathname === '/hdr') return new Response(req.headers.get('x-u') || '');
+        return new Response('ok');
+      },
+    });
+    try {
+      const baseUrl = `http://127.0.0.1:${srv.port}`;
+      const hRes = await runPayloadAsync(rustDyn.binPath, rustDyn.dir, {
+        onError: 'continue',
+        commands: [
+          { 'http::get::bom': `${baseUrl}/bom` },
+          { 'http::get::hdr': { url: `${baseUrl}/hdr`, headers: { 'X-U': 'é' } } },
+          { 'http::get::empty': '' },
+          { 'http::get::refused': 'http://127.0.0.1:1/secret?k=v' },
+          { 'http::get::bad_hdr': { url: `${baseUrl}/ok`, headers: { 'X-NL': 'a\nb' } } },
+        ],
+      });
+      expect(hRes.$.bom.body).toBe('a');
+      expect(hRes.$.hdr.status).toBe(200);
+      expect(hRes.errors.some((e) => e.message.includes('GET requires: url'))).toBe(true);
+      expect(hRes.errors.some((e) => e.message.includes('ECONNREFUSED') && !e.message.includes('secret'))).toBe(true);
+      expect(hRes.errors.some((e) => e.message.includes('Invalid header value for "X-NL"') && !e.message.includes('a\nb'))).toBe(true);
+    } finally {
+      srv.stop(true);
+    }
+
+    // Nested no-double-templating + pipe:: strict {{x!}} before first step + json::stringify inside steps:
+    const tFile = path.join(fdir, 'tpl.txt');
+    const neverFile = path.join(fdir, 'never.txt');
+    fs.writeFileSync(tFile, '{{k}}', 'utf8');
+    const nRes = runPayload('rust', rustDyn, {
+      context: { k: 'SECRET', lst: [1] },
+      onError: 'continue',
+      commands: [
+        { 'file::read::q': tFile },
+        { 'json::parse::obj': '{"a":1}' },
+        { steps: [{ 'txt::trim::s1': '{{$.q}}' }, { steps: [{ 'txt::trim::s2': '{{$.q}}' }] }, { 'json::stringify::os': '{{$.obj}}' }] },
+        { parallel: [{ 'txt::trim::par': '{{$.q}}' }] },
+        { 'retry::2': { 'txt::trim::rt': '{{$.q}}' } },
+        { 'each::i::lst': [{ steps: [{ 'txt::trim::es': '{{$.q}}' }] }] },
+        { 'pipe::pp': [`cat ${JSON.stringify(tFile)}`, 'txt::trim::tmp_p'] },
+        { 'pipe::strict_fail': [`touch ${JSON.stringify(neverFile)}`, 'echo {{missing!}}'] },
+      ],
+    });
+    expect(nRes.$.s1).toBe('{{k}}');
+    expect(nRes.$.s2).toBe('{{k}}');
+    expect(nRes.$.os).toBe('{\n  "a": 1\n}');
+    expect(nRes.$.par).toBe('{{k}}');
+    expect(nRes.$.rt).toBe('{{k}}');
+    expect(nRes.$.es).toBe('{{k}}');
+    expect(nRes.$.pp).toBe('{{k}}');
+    expect(fs.existsSync(neverFile)).toBe(false);
   }, 120_000);
 });

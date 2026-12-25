@@ -156,11 +156,11 @@ async fn dispatch_shell_expr_object(
                 Undefined,
             }
             let pipe_name = js_trim(stmt).to_string();
-            let pipe_steps = value_to_cmd_vec(&original_val);
+            let pipe_steps = value_to_cmd_vec(&processed_val);
             let mut pipe_state = PipeState::Unset;
             for step in pipe_steps {
                 let step_ctx = state.effective_context(&scope.loop_ctx);
-                let processed_step = process_shell_templates(&step, &step_ctx)?;
+                let processed_step = step;
                 if let Some(s) = processed_step.as_str() {
                     if let Some((p, rest)) = parse_shell_expr_head(s) {
                         if IMPLEMENTED_SHELL_PROCESSORS.contains(&p) {
