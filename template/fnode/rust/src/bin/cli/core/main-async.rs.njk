@@ -221,6 +221,11 @@ async fn run_async_node_main() {
             }
         },
 {%- endif %}
+{%- if rust.a2aEnabled %}
+        "a2a" => {
+            run_a2a_server(opts.cli_host.as_deref(), opts.cli_port, opts.cli_verbose).await;
+        }
+{%- endif %}
         other => {
             eprintln!("Unknown CLI mode: {other}");
             eprintln!("Available modes: {{ rust.availableModes | join(', ') }}");

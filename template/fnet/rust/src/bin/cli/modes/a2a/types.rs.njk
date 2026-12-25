@@ -1,0 +1,366 @@
+{# A2A v1.0 wire types, CSPRNG UUID v4, ISO-8601 parsing/formatting, base64, message normalization, and params_of; included by modes/a2a/index.rs.njk #}
+
+const A2A_STATE_SUBMITTED: &str = "TASK_STATE_SUBMITTED";
+const A2A_STATE_WORKING: &str = "TASK_STATE_WORKING";
+const A2A_STATE_COMPLETED: &str = "TASK_STATE_COMPLETED";
+const A2A_STATE_FAILED: &str = "TASK_STATE_FAILED";
+const A2A_STATE_CANCELED: &str = "TASK_STATE_CANCELED";
+const A2A_STATE_INPUT_REQUIRED: &str = "TASK_STATE_INPUT_REQUIRED";
+const A2A_STATE_REJECTED: &str = "TASK_STATE_REJECTED";
+const A2A_STATE_AUTH_REQUIRED: &str = "TASK_STATE_AUTH_REQUIRED";
+
+fn a2a_is_terminal_state(state: &str) -> bool {
+    matches!(
+        state,
+        A2A_STATE_COMPLETED | A2A_STATE_FAILED | A2A_STATE_CANCELED | A2A_STATE_REJECTED
+    )
+}
+
+fn a2a_state_num(state: &str) -> i32 {
+    match state {
+        A2A_STATE_SUBMITTED => 1,
+        A2A_STATE_WORKING => 2,
+        A2A_STATE_COMPLETED => 3,
+        A2A_STATE_FAILED => 4,
+        A2A_STATE_CANCELED => 5,
+        A2A_STATE_INPUT_REQUIRED => 6,
+        A2A_STATE_REJECTED => 7,
+        A2A_STATE_AUTH_REQUIRED => 8,
+        _ => 0,
+    }
+}
+
+fn a2a_is_valid_state_name(state: &str) -> bool {
+    matches!(
+        state,
+        A2A_STATE_SUBMITTED
+            | A2A_STATE_WORKING
+            | A2A_STATE_COMPLETED
+            | A2A_STATE_FAILED
+            | A2A_STATE_CANCELED
+            | A2A_STATE_INPUT_REQUIRED
+            | A2A_STATE_REJECTED
+            | A2A_STATE_AUTH_REQUIRED
+    )
+}
+
+fn a2a_fill_os_random(bytes: &mut [u8]) {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(bytes))
+            .expect("OS CSPRNG (/dev/urandom) failed for A2A task id");
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                h_algorithm: *mut std::ffi::c_void,
+                pb_buffer: *mut u8,
+                cb_buffer: u32,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        assert!(status == 0, "OS CSPRNG (BCryptGenRandom) failed: {status}");
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        panic!("No OS CSPRNG available for A2A task id generation");
+    }
+}
+
+fn a2a_uuid_v4() -> String {
+    let mut bytes = [0u8; 16];
+    a2a_fill_os_random(&mut bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3],
+        bytes[4], bytes[5],
+        bytes[6], bytes[7],
+        bytes[8], bytes[9],
+        bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    )
+}
+
+fn a2a_now_iso8601_ms_pair() -> (String, i64) {
+    let dur = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let total_secs = dur.as_secs() as i64;
+    let millis = dur.subsec_millis();
+    let ts_ms = total_secs.saturating_mul(1_000).saturating_add(millis as i64);
+    let days = total_secs.div_euclid(86_400);
+    let secs_of_day = total_secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3_600;
+    let min = (secs_of_day % 3_600) / 60;
+    let sec = secs_of_day % 60;
+    // Howard Hinnant's civil_from_days algorithm.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    (format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}.{millis:03}Z"), ts_ms)
+}
+
+fn a2a_days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as u64;
+    let doy = (153 * mp + 2) / 5 + d as u64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+fn a2a_is_leap_year(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn a2a_parse_iso8601_ms(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    if bytes.len() < 20 {
+        return None;
+    }
+    if bytes[4] != b'-' || bytes[7] != b'-' || (bytes[10] != b'T' && bytes[10] != b't') {
+        return None;
+    }
+    if bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let parse_u = |slice: &str| -> Option<u32> {
+        if slice.is_empty() || !slice.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        slice.parse::<u32>().ok()
+    };
+    let year = parse_u(&s[0..4])? as i64;
+    let month = parse_u(&s[5..7])?;
+    let day = parse_u(&s[8..10])?;
+    let hour = parse_u(&s[11..13])?;
+    let min = parse_u(&s[14..16])?;
+    let sec = parse_u(&s[17..19])?;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if a2a_is_leap_year(year) { 29 } else { 28 },
+        _ => return None,
+    };
+    if day < 1 || day > max_day || hour > 23 || min > 59 || sec > 59 {
+        return None;
+    }
+    let mut idx = 19usize;
+    let mut ms: i64 = 0;
+    if idx < bytes.len() && bytes[idx] == b'.' {
+        idx += 1;
+        let frac_start = idx;
+        while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+            idx += 1;
+        }
+        if idx == frac_start {
+            return None;
+        }
+        let frac = &s[frac_start..idx];
+        let mut mul = 100i64;
+        for b in frac.bytes().take(3) {
+            ms += (b - b'0') as i64 * mul;
+            mul /= 10;
+        }
+    }
+    let rest = &s[idx..];
+    let offset_secs: i64 = if rest == "Z" || rest == "z" {
+        0
+    } else if rest.len() == 6 && (rest.starts_with('+') || rest.starts_with('-')) && rest.as_bytes()[3] == b':' {
+        let sign = if rest.starts_with('-') { -1i64 } else { 1i64 };
+        let oh = parse_u(&rest[1..3])? as i64;
+        let om = parse_u(&rest[4..6])? as i64;
+        if oh > 23 || om > 59 {
+            return None;
+        }
+        sign * (oh * 3600 + om * 60)
+    } else {
+        return None;
+    };
+    let days = a2a_days_from_civil(year, month, day);
+    let secs = days * 86_400 + hour as i64 * 3_600 + min as i64 * 60 + sec as i64 - offset_secs;
+    Some(secs.saturating_mul(1_000).saturating_add(ms))
+}
+
+fn a2a_text_part(text: &str) -> Value {
+    serde_json::json!({ "text": text, "mediaType": "text/plain" })
+}
+
+fn a2a_data_part(data: Value) -> Value {
+    serde_json::json!({ "data": data, "mediaType": "application/json" })
+}
+
+fn a2a_schema_part(schema: Value) -> Value {
+    serde_json::json!({ "data": schema, "mediaType": "application/schema+json" })
+}
+
+fn a2a_reply_of(normalized_message: &Value) -> (Map<String, Value>, Option<String>) {
+    let mut content = Map::new();
+    let mut texts: Vec<String> = Vec::new();
+    if let Some(parts) = normalized_message.get("parts").and_then(Value::as_array) {
+        for part in parts {
+            let Some(pobj) = part.as_object() else { continue };
+            if let Some(t) = pobj.get("text").and_then(Value::as_str) {
+                texts.push(t.to_string());
+            } else if let Some(Value::Object(dobj)) = pobj.get("data") {
+                for (k, v) in dobj {
+                    content.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+    let text = if texts.is_empty() {
+        None
+    } else {
+        Some(texts.join("\n"))
+    };
+    (content, text)
+}
+
+fn a2a_answers_json(answers: &[(String, Value)]) -> Value {
+    Value::Array(
+        answers
+            .iter()
+            .map(|(q, a)| serde_json::json!({ "question": q, "answer": a }))
+            .collect(),
+    )
+}
+
+fn a2a_parts_of(value: Option<Value>) -> Vec<Value> {
+    match value {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::String(s)) => vec![a2a_text_part(&s)],
+        Some(other) => vec![a2a_data_part(other)],
+    }
+}
+
+fn a2a_status_value(state: &str, message: Option<Value>) -> (Value, String, i64) {
+    let (ts_str, ts_ms) = a2a_now_iso8601_ms_pair();
+    let mut m = Map::new();
+    m.insert("state".to_string(), Value::String(state.to_string()));
+    if let Some(msg) = message {
+        m.insert("message".to_string(), msg);
+    }
+    m.insert("timestamp".to_string(), Value::String(ts_str.clone()));
+    (Value::Object(m), ts_str, ts_ms)
+}
+
+fn a2a_agent_message(
+    task_id: &str,
+    context_id: &str,
+    parts: Vec<Value>,
+    metadata: Option<Value>,
+) -> Value {
+    let mut m = Map::new();
+    m.insert("messageId".to_string(), Value::String(a2a_uuid_v4()));
+    m.insert("contextId".to_string(), Value::String(context_id.to_string()));
+    m.insert("taskId".to_string(), Value::String(task_id.to_string()));
+    m.insert("role".to_string(), Value::String("ROLE_AGENT".to_string()));
+    m.insert("parts".to_string(), Value::Array(parts));
+    if let Some(meta) = metadata {
+        m.insert("metadata".to_string(), meta);
+    }
+    Value::Object(m)
+}
+
+fn a2a_base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b0 = bytes[i] as u32;
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < bytes.len() { bytes[i + 2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if i + 1 < bytes.len() { TABLE[((n >> 6) & 0x3f) as usize] as char } else { '=' });
+        out.push(if i + 2 < bytes.len() { TABLE[(n & 0x3f) as usize] as char } else { '=' });
+        i += 3;
+    }
+    out
+}
+
+fn a2a_b64_val(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' | b'-' => Some(62),
+        b'/' | b'_' => Some(63),
+        _ => None,
+    }
+}
+
+fn a2a_base64_decode_strict(s: &str) -> Option<Vec<u8>> {
+    let cleaned: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if cleaned.is_empty() || cleaned.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    for chunk in cleaned.chunks_exact(4) {
+        let a = a2a_b64_val(chunk[0])?;
+        let b = a2a_b64_val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = a2a_b64_val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = a2a_b64_val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        } else if chunk[3] != b'=' {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+fn a2a_base64_decode_lenient(s: &str) -> Vec<u8> {
+    let mut vals: Vec<u8> = Vec::with_capacity(s.len());
+    for b in s.bytes() {
+        if b == b'=' {
+            break;
+        }
+        if let Some(v) = a2a_b64_val(b) {
+            vals.push(v);
+        }
+    }
+    let mut out = Vec::with_capacity((vals.len() * 3) / 4);
+    let mut i = 0usize;
+    while i + 1 < vals.len() {
+        out.push((vals[i] << 2) | (vals[i + 1] >> 4));
+        if i + 2 < vals.len() {
+            out.push((vals[i + 1] << 4) | (vals[i + 2] >> 2));
+            if i + 3 < vals.len() {
+                out.push((vals[i + 2] << 6) | vals[i + 3]);
+            }
+        }
+        i += 4;
+    }
+    out
+}

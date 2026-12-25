@@ -1,0 +1,45 @@
+{# Iterative JSON nesting depth guard (max 128 levels); included by modes that validate incoming JSON depth. #}
+
+fn check_json_depth(src: &str, max_depth: usize) -> Option<&'static str> {
+    let bytes = src.as_bytes();
+    let mut depth: usize = 0;
+    let mut in_string = false;
+    let mut i: usize = 0;
+    let n = bytes.len();
+    while i < n {
+        let ch = bytes[i];
+        if in_string {
+            if ch == b'\\' {
+                i += 2;
+                continue;
+            }
+            if ch == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == b'"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        if ch == b'{' || ch == b'[' {
+            depth += 1;
+            if depth > max_depth {
+                return Some("Input JSON exceeds maximum nesting depth of 128");
+            }
+            i += 1;
+            continue;
+        }
+        if ch == b'}' || ch == b']' {
+            if depth > 0 {
+                depth -= 1;
+            }
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}

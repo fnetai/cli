@@ -1319,6 +1319,31 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  params:\n    - qs\n  steps:\n    - ask_pw:\n        prompt:\n          type: password\n          name: pw\n          message: "Password?"\n        result: pw_ans\n    - ask_dyn:\n        call: npm:@fnet/prompt\n        args: v::qs\n        result: dyn_ans\n    - d:\n        return: v::dyn_ans\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  addSynth('rf-a2a-plain', 'fnet', {
+    'fnet.yml': `name: rf-a2a-plain\ndescription: Plain A2A flow\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  skill:\n    name: Echo\n    description: Echoes input\n  params:\n    - text: ""\n  steps:\n    - r:\n        return: v::text\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-a2a-secrets-full', 'fnet', {
+    'fnet.yml': `name: rf-a2a-sec\nsecrets:\n  a2a_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    a2a:\n      enabled: true\n      url: https://agent.example/a2a\n      provider:\n        organization: Acme\n        url: https://acme.example\n      hosts: [agent.example]\n      origins: [https://ui.example]\n`,
+    'fnet/flows.yaml': `main:\n  agent:\n    description: Front desk\n    steps: false\n  steps:\n    - w:\n        wait: go\n        signal: go\n    - p:\n        parallel:\n          - a:\n              assign: [{ pa: 1 }]\n          - b:\n              assign: [{ pb: 2 }]\n    - route:\n        call: echo\n        result: res\n        return: v::res\necho:\n  skill:\n    name: Echo\n    steps: false\n  steps:\n    - s:\n        shell:\n          commands:\n            - echo ok\n        return: "done"\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-a2a-secrets-min', 'fnet', {
+    'fnet.yml': `name: rf-a2a-smin\nsecrets:\n  a2a_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    a2a:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  skill: Minimal secret skill\n  steps:\n    - r:\n        return: "ok"\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-a2a-prompt', 'fnet', {
+    'fnet.yml': `name: rf-a2a-prompt\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    a2a:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  skill:\n    name: Ask\n  params:\n    - qs: []\n  steps:\n    - q:\n        prompt:\n          type: select\n          name: size\n          message: "Size?"\n          choices: [small, large]\n        result: ans\n    - qd:\n        call: npm:@fnet/prompt\n        args: v::qs\n        result: dans\n    - r:\n        return: v::ans\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-a2a-mcp-combo', 'fnet', {
+    'fnet.yml': `name: rf-a2a-mcp\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      ws: true\n`,
+    'fnet/flows.yaml': `main:\n  tool: true\n  skill: true\n  steps:\n    - w:\n        wait: go\n        signal: go\n    - r:\n        return: "both"\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('rf-shell-prompt-secrets', 'fnet', {
     'fnet.yml': `name: rf-sps\nsecrets:\n  sp_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - prompt::text::who: "Name?"\n        result: out\n    - d:\n        return: v::out\n`,
@@ -1496,21 +1521,6 @@ prompt_plain:
     'src/index.js': NODE_INDEX_JS,
     'assets/a.txt': 'hi\n',
   }, { expectedExit: 0, expectedRuntime: 'bun', mustExist: ['package.json'] });
-
-  addSynth('rust-refuse-cli-a2a', 'fnet', {
-    'fnet.yml': `name: r-a2a\nfeatures:\n  s::runtime.type: rust\n  cli:\n    a2a: true\n`,
-    'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\n`,
-  }, { expectedExit: 'nonzero' });
-
-  addSynth('rust-refuse-skill', 'fnet', {
-    'fnet.yml': `name: r-skill\nfeatures:\n  s::runtime.type: rust\n`,
-    'fnet/flows.yaml': `main:\n  skill: Demo skill\n  steps:\n    - d:\n        return: ok\n`,
-  }, { expectedExit: 'nonzero' });
-
-  addSynth('rust-refuse-agent', 'fnet', {
-    'fnet.yml': `name: r-agent\nfeatures:\n  s::runtime.type: rust\n`,
-    'fnet/flows.yaml': `main:\n  agent:\n    description: Demo desk\n  steps:\n    - d:\n        return: ok\n`,
-  }, { expectedExit: 'nonzero' });
 
   addSynth('rust-refuse-form', 'fnet', {
     'fnet.yml': `name: r-form\nfeatures:\n  s::runtime.type: rust\n`,

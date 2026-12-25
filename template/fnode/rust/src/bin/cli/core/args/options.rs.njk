@@ -21,6 +21,8 @@ struct CliOptions {
 {%- if rust.mcpEnabled %}
     mcp_transport: String,
     cli_verbose: bool,
+{%- elif rust.a2aEnabled %}
+    cli_verbose: bool,
 {%- endif %}
     input: Value,
 {%- if rust.isFlow %}

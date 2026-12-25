@@ -1,0 +1,604 @@
+{# In-memory A2A task store, subscriber fan-out, watch completion channel, input-required state, and running-task registry; included by modes/a2a/index.rs.njk #}
+
+struct A2aSubscriber {
+    rpc_id: Value,
+    tx: tokio::sync::mpsc::UnboundedSender<hyper::body::Bytes>,
+    close_on_input_required: bool,
+}
+
+struct A2aRunningTask {
+    cancel: A2aCancelToken,
+    context_id: String,
+    done_tx: tokio::sync::watch::Sender<bool>,
+    handle: Option<tokio::task::JoinHandle<()>>,
+}
+
+struct A2aTaskEntry {
+    id: String,
+    context_id: String,
+    state: String,
+    status_ts_str: String,
+    status_ts_ms: i64,
+    task: Value,
+    started_message: Value,
+    target_flow_name: &'static str,
+    target_skill_id: Option<&'static str>,
+    stored_answers: Vec<(String, Value)>,
+    asking: Option<String>,
+    subscribers: Vec<A2aSubscriber>,
+}
+
+struct A2aResumeInfo {
+    context_id: String,
+    started_message: Value,
+    target: A2aTarget,
+    previous_answers: Vec<(String, Value)>,
+    prev_asking: Option<String>,
+}
+
+struct A2aListQuery {
+    context_id: Option<String>,
+    status_filter: Option<String>,
+    page_size: usize,
+    page_cursor: Option<(i64, String)>,
+    status_timestamp_after_ms: Option<i64>,
+    history_length: Option<usize>,
+    include_artifacts: bool,
+}
+
+struct A2aStoreInner {
+    tasks: std::collections::HashMap<String, A2aTaskEntry>,
+    running: std::collections::HashMap<String, A2aRunningTask>,
+}
+
+struct A2aTaskStore {
+    inner: std::sync::Mutex<A2aStoreInner>,
+}
+
+impl A2aTaskStore {
+    fn new() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(A2aStoreInner {
+                tasks: std::collections::HashMap::new(),
+                running: std::collections::HashMap::new(),
+            }),
+        }
+    }
+
+    fn send_event(subs: &mut Vec<A2aSubscriber>, make_result: impl Fn() -> Value) {
+        if subs.is_empty() {
+            return;
+        }
+        let result = make_result();
+        subs.retain(|sub| {
+            let payload = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": sub.rpc_id,
+                "result": result,
+            })
+            .to_string();
+            let frame = format_sse_data(&payload);
+            sub.tx.send(hyper::body::Bytes::from(frame)).is_ok()
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_new_task(
+        &self,
+        task_id: String,
+        context_id: String,
+        state: &str,
+        status_ts_str: String,
+        status_ts_ms: i64,
+        task: Value,
+        started_message: Value,
+        target_flow_name: &'static str,
+        target_skill_id: Option<&'static str>,
+        initial_sub: Option<A2aSubscriber>,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut subscribers = Vec::new();
+        if let Some(sub) = initial_sub {
+            subscribers.push(sub);
+            Self::send_event(&mut subscribers, || serde_json::json!({ "task": task }));
+        }
+        inner.tasks.insert(
+            task_id.clone(),
+            A2aTaskEntry {
+                id: task_id,
+                context_id,
+                state: state.to_string(),
+                status_ts_str,
+                status_ts_ms,
+                task,
+                started_message,
+                target_flow_name,
+                target_skill_id,
+                stored_answers: Vec::new(),
+                asking: None,
+                subscribers,
+            },
+        );
+    }
+
+    fn register_running(
+        &self,
+        task_id: String,
+        context_id: String,
+        cancel: A2aCancelToken,
+        done_tx: tokio::sync::watch::Sender<bool>,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.running.insert(
+            task_id,
+            A2aRunningTask {
+                cancel,
+                context_id,
+                done_tx,
+                handle: None,
+            },
+        );
+    }
+
+    fn set_running_handle(&self, task_id: &str, handle: tokio::task::JoinHandle<()>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(run) = inner.running.get_mut(task_id) {
+            run.handle = Some(handle);
+        }
+    }
+
+    fn begin_resume_task(
+        &self,
+        task_id: &str,
+        raw_reply_msg: Value,
+        initial_sub: Option<A2aSubscriber>,
+    ) -> Result<(A2aResumeInfo, Value), A2aErrorKind> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = inner.tasks.get(task_id) else {
+            return Err(A2aErrorKind::TaskNotFound(task_id.to_string()));
+        };
+        if let Some(msg_cid) = raw_reply_msg.get("contextId").and_then(Value::as_str) {
+            if msg_cid != entry.context_id {
+                return Err(A2aErrorKind::InvalidParams(format!(
+                    "contextId mismatch: message contextId '{msg_cid}' does not match task '{task_id}' contextId '{}'",
+                    entry.context_id
+                )));
+            }
+        }
+        if inner.running.contains_key(task_id) {
+            return Err(A2aErrorKind::UnsupportedOperation(format!(
+                "The task {task_id} is working: its flow takes a message only when it asks for one (input-required)."
+            )));
+        }
+        if a2a_is_terminal_state(&entry.state) {
+            return Err(A2aErrorKind::UnsupportedOperation(format!(
+                "Task {task_id} is in a terminal state ({}) and cannot be modified.",
+                a2a_state_num(&entry.state)
+            )));
+        }
+        if entry.state != A2A_STATE_INPUT_REQUIRED {
+            return Err(A2aErrorKind::UnsupportedOperation(format!(
+                "The task {task_id} is not waiting for input."
+            )));
+        }
+        let context_id = entry.context_id.clone();
+        let reply_msg = a2a_attach_ids(raw_reply_msg, task_id, &context_id);
+        let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_WORKING, None);
+        let entry = inner.tasks.get_mut(task_id).unwrap();
+        entry.state = A2A_STATE_WORKING.to_string();
+        entry.status_ts_str = ts_str;
+        entry.status_ts_ms = ts_ms;
+        let prev_answers = entry.stored_answers.clone();
+        let prev_asking = entry.asking.take();
+        if let Some(obj) = entry.task.as_object_mut() {
+            obj.insert("status".to_string(), status.clone());
+            let hist = obj
+                .entry("history".to_string())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(arr) = hist.as_array_mut() {
+                arr.push(reply_msg.clone());
+            }
+        }
+        if let Some(sub) = initial_sub {
+            let snap = entry.task.clone();
+            entry.subscribers.push(sub);
+            Self::send_event(&mut entry.subscribers, || serde_json::json!({ "task": snap }));
+        }
+        let info = A2aResumeInfo {
+            context_id,
+            started_message: entry.started_message.clone(),
+            target: A2aTarget {
+                flow_name: entry.target_flow_name,
+                skill_id: entry.target_skill_id,
+            },
+            previous_answers: prev_answers,
+            prev_asking,
+        };
+        Ok((info, reply_msg))
+    }
+
+    fn get_task(&self, task_id: &str, history_length: Option<usize>) -> Option<Value> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner
+            .tasks
+            .get(task_id)
+            .map(|e| a2a_apply_history_length(&e.task, history_length))
+    }
+
+    fn list_tasks(&self, q: &A2aListQuery) -> Value {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut filtered: Vec<&A2aTaskEntry> = inner
+            .tasks
+            .values()
+            .filter(|e| {
+                if let Some(ref cid) = q.context_id {
+                    if &e.context_id != cid {
+                        return false;
+                    }
+                }
+                if let Some(ref st) = q.status_filter {
+                    if &e.state != st {
+                        return false;
+                    }
+                }
+                if let Some(after_ms) = q.status_timestamp_after_ms {
+                    if e.status_ts_ms <= after_ms {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+        filtered.sort_by(|a, b| {
+            b.status_ts_ms
+                .cmp(&a.status_ts_ms)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        let total_size = filtered.len();
+
+        let after_cursor: Vec<&A2aTaskEntry> = if let Some((cur_ms, ref cur_id)) = q.page_cursor {
+            filtered
+                .into_iter()
+                .filter(|e| (e.status_ts_ms, e.id.as_str()) < (cur_ms, cur_id.as_str()))
+                .collect()
+        } else {
+            filtered
+        };
+
+        let has_more = after_cursor.len() > q.page_size;
+        let page_entries: Vec<&A2aTaskEntry> = after_cursor.into_iter().take(q.page_size).collect();
+        let next_page_token = if has_more {
+            page_entries
+                .last()
+                .map(|last| a2a_base64_encode(format!("{}|{}", last.status_ts_str, last.id).as_bytes()))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let tasks: Vec<Value> = page_entries
+            .into_iter()
+            .map(|e| {
+                let mut t = a2a_apply_history_length(&e.task, q.history_length);
+                if !q.include_artifacts {
+                    if let Some(obj) = t.as_object_mut() {
+                        obj.remove("artifacts");
+                    }
+                }
+                t
+            })
+            .collect();
+        serde_json::json!({
+            "tasks": tasks,
+            "nextPageToken": next_page_token,
+            "pageSize": q.page_size,
+            "totalSize": total_size,
+        })
+    }
+
+    fn publish_working(&self, task_id: &str, context_id: &str, message: Option<Value>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = inner.tasks.get_mut(task_id) else { return };
+        if a2a_is_terminal_state(&entry.state) {
+            return;
+        }
+        let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_WORKING, message);
+        entry.state = A2A_STATE_WORKING.to_string();
+        entry.status_ts_str = ts_str;
+        entry.status_ts_ms = ts_ms;
+        if let Some(obj) = entry.task.as_object_mut() {
+            obj.insert("status".to_string(), status.clone());
+        }
+        Self::send_event(&mut entry.subscribers, || {
+            serde_json::json!({
+                "statusUpdate": {
+                    "taskId": task_id,
+                    "contextId": context_id,
+                    "status": status,
+                }
+            })
+        });
+    }
+
+    fn publish_artifact(&self, task_id: &str, context_id: &str, parts: Vec<Value>) {
+        if parts.is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = inner.tasks.get_mut(task_id) else { return };
+        if a2a_is_terminal_state(&entry.state) {
+            return;
+        }
+        let artifact = serde_json::json!({
+            "artifactId": "result",
+            "name": "result",
+            "parts": parts,
+        });
+        if let Some(obj) = entry.task.as_object_mut() {
+            let list = obj
+                .entry("artifacts".to_string())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(arr) = list.as_array_mut() {
+                arr.push(artifact.clone());
+            }
+        }
+        Self::send_event(&mut entry.subscribers, || {
+            serde_json::json!({
+                "artifactUpdate": {
+                    "taskId": task_id,
+                    "contextId": context_id,
+                    "artifact": artifact,
+                    "lastChunk": true,
+                }
+            })
+        });
+    }
+
+    fn publish_input_required(
+        &self,
+        task_id: &str,
+        context_id: &str,
+        shown: &str,
+        schema: Value,
+        asking: String,
+        answers: Vec<(String, Value)>,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let done_tx = inner.running.remove(task_id).map(|r| r.done_tx);
+        if let Some(entry) = inner.tasks.get_mut(task_id) {
+            if !a2a_is_terminal_state(&entry.state) {
+                let agent_msg = a2a_agent_message(
+                    task_id,
+                    context_id,
+                    vec![a2a_text_part(shown), a2a_schema_part(schema)],
+                    None,
+                );
+                let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_INPUT_REQUIRED, Some(agent_msg.clone()));
+                entry.state = A2A_STATE_INPUT_REQUIRED.to_string();
+                entry.status_ts_str = ts_str;
+                entry.status_ts_ms = ts_ms;
+                entry.asking = Some(asking.clone());
+                entry.stored_answers = answers.clone();
+                let redacted_asking = a2a_redact_str(&asking);
+                let answers_json = a2a_answers_json(
+                    &answers
+                        .iter()
+                        .map(|(q, a)| (a2a_redact_str(q), a2a_redact_value(a.clone())))
+                        .collect::<Vec<_>>(),
+                );
+                let meta_patch = serde_json::json!({
+                    "answers": answers_json,
+                    "asking": redacted_asking,
+                });
+                if let Some(obj) = entry.task.as_object_mut() {
+                    obj.insert("status".to_string(), status.clone());
+                    let hist = obj
+                        .entry("history".to_string())
+                        .or_insert_with(|| Value::Array(Vec::new()));
+                    if let Some(arr) = hist.as_array_mut() {
+                        arr.push(agent_msg);
+                    }
+                    let meta = obj
+                        .entry("metadata".to_string())
+                        .or_insert_with(|| Value::Object(Map::new()));
+                    if let Some(mobj) = meta.as_object_mut() {
+                        mobj.insert("answers".to_string(), answers_json.clone());
+                        mobj.insert("asking".to_string(), Value::String(redacted_asking));
+                    }
+                }
+                Self::send_event(&mut entry.subscribers, || {
+                    serde_json::json!({
+                        "statusUpdate": {
+                            "taskId": task_id,
+                            "contextId": context_id,
+                            "status": status,
+                            "metadata": meta_patch,
+                        }
+                    })
+                });
+                entry.subscribers.retain(|s| !s.close_on_input_required);
+            }
+        }
+        drop(inner);
+        if let Some(tx) = done_tx {
+            tx.send_replace(true);
+        }
+    }
+
+    fn finish_task(
+        &self,
+        task_id: &str,
+        context_id: &str,
+        state: &str,
+        message: Option<Value>,
+        answers: Option<Vec<(String, Value)>>,
+        close_subs: bool,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let done_tx = inner.running.remove(task_id).map(|r| r.done_tx);
+        if let Some(entry) = inner.tasks.get_mut(task_id) {
+            if !a2a_is_terminal_state(&entry.state) {
+                let (status, ts_str, ts_ms) = a2a_status_value(state, message.clone());
+                entry.state = state.to_string();
+                entry.status_ts_str = ts_str;
+                entry.status_ts_ms = ts_ms;
+                entry.asking = None;
+                let answers_meta = answers
+                    .filter(|a| !a.is_empty())
+                    .map(|a| {
+                        entry.stored_answers = a.clone();
+                        let redacted: Vec<(String, Value)> = a
+                            .iter()
+                            .map(|(q, v)| (a2a_redact_str(q), a2a_redact_value(v.clone())))
+                            .collect();
+                        serde_json::json!({ "answers": a2a_answers_json(&redacted) })
+                    });
+                if let Some(obj) = entry.task.as_object_mut() {
+                    obj.insert("status".to_string(), status.clone());
+                    if let Some(msg) = message {
+                        let hist = obj
+                            .entry("history".to_string())
+                            .or_insert_with(|| Value::Array(Vec::new()));
+                        if let Some(arr) = hist.as_array_mut() {
+                            arr.push(msg);
+                        }
+                    }
+                    if let Some(Value::Object(ref am)) = answers_meta {
+                        let meta = obj
+                            .entry("metadata".to_string())
+                            .or_insert_with(|| Value::Object(Map::new()));
+                        if let Some(mobj) = meta.as_object_mut() {
+                            mobj.remove("asking");
+                            if let Some(av) = am.get("answers") {
+                                mobj.insert("answers".to_string(), av.clone());
+                            }
+                        }
+                    }
+                }
+                Self::send_event(&mut entry.subscribers, || {
+                    let mut su = Map::new();
+                    su.insert("taskId".to_string(), Value::String(task_id.to_string()));
+                    su.insert("contextId".to_string(), Value::String(context_id.to_string()));
+                    su.insert("status".to_string(), status.clone());
+                    if let Some(ref am) = answers_meta {
+                        su.insert("metadata".to_string(), am.clone());
+                    }
+                    serde_json::json!({ "statusUpdate": Value::Object(su) })
+                });
+            }
+            if close_subs {
+                entry.subscribers.clear();
+            }
+        }
+        drop(inner);
+        if let Some(tx) = done_tx {
+            tx.send_replace(true);
+        }
+    }
+
+    fn cancel_task(&self, task_id: &str) -> Result<Value, A2aErrorKind> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = inner.tasks.get(task_id) else {
+            return Err(A2aErrorKind::TaskNotFound(task_id.to_string()));
+        };
+        if entry.state == A2A_STATE_CANCELED {
+            return Ok(entry.task.clone());
+        }
+        if a2a_is_terminal_state(&entry.state) {
+            return Err(A2aErrorKind::TaskNotCancelable(task_id.to_string()));
+        }
+        let run = inner.running.remove(task_id);
+        let context_id = run
+            .as_ref()
+            .map(|r| r.context_id.clone())
+            .or_else(|| inner.tasks.get(task_id).map(|e| e.context_id.clone()))
+            .unwrap_or_default();
+        let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_CANCELED, None);
+        let snapshot = if let Some(entry) = inner.tasks.get_mut(task_id) {
+            entry.state = A2A_STATE_CANCELED.to_string();
+            entry.status_ts_str = ts_str;
+            entry.status_ts_ms = ts_ms;
+            entry.asking = None;
+            if let Some(obj) = entry.task.as_object_mut() {
+                obj.insert("status".to_string(), status.clone());
+            }
+            Self::send_event(&mut entry.subscribers, || {
+                serde_json::json!({
+                    "statusUpdate": {
+                        "taskId": task_id,
+                        "contextId": context_id,
+                        "status": status,
+                    }
+                })
+            });
+            entry.subscribers.clear();
+            entry.task.clone()
+        } else {
+            return Err(A2aErrorKind::TaskNotFound(task_id.to_string()));
+        };
+        drop(inner);
+        if let Some(r) = run {
+            r.cancel.cancel();
+            r.done_tx.send_replace(true);
+        }
+        Ok(snapshot)
+    }
+
+    fn subscribe(
+        &self,
+        task_id: &str,
+        rpc_id: Value,
+    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<hyper::body::Bytes>, A2aErrorKind> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = inner.tasks.get_mut(task_id) else {
+            return Err(A2aErrorKind::TaskNotFound(task_id.to_string()));
+        };
+        if a2a_is_terminal_state(&entry.state) {
+            return Err(A2aErrorKind::UnsupportedOperation(format!(
+                "Task {task_id} is in a terminal state ({}) and cannot be subscribed to.",
+                a2a_state_num(&entry.state)
+            )));
+        }
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let snap = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": { "task": entry.task },
+        })
+        .to_string();
+        let _ = tx.send(hyper::body::Bytes::from(format_sse_data(&snap)));
+        entry.subscribers.push(A2aSubscriber {
+            rpc_id,
+            tx,
+            close_on_input_required: false,
+        });
+        Ok(rx)
+    }
+
+    fn cancel_all(&self) -> Vec<tokio::task::JoinHandle<()>> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let running: Vec<(String, A2aRunningTask)> = inner.running.drain().collect();
+        let mut handles = Vec::new();
+        for (tid, run) in running {
+            run.cancel.cancel();
+            run.done_tx.send_replace(true);
+            if let Some(h) = run.handle {
+                handles.push(h);
+            }
+            if let Some(entry) = inner.tasks.get_mut(&tid) {
+                if !a2a_is_terminal_state(&entry.state) {
+                    let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_CANCELED, None);
+                    entry.state = A2A_STATE_CANCELED.to_string();
+                    entry.status_ts_str = ts_str;
+                    entry.status_ts_ms = ts_ms;
+                    entry.asking = None;
+                    if let Some(obj) = entry.task.as_object_mut() {
+                        obj.insert("status".to_string(), status);
+                    }
+                }
+                entry.subscribers.clear();
+            }
+        }
+        handles
+    }
+}

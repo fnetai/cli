@@ -23,7 +23,7 @@ const DESCRIPTION: &str = {{ rust.description | dump | safe }};
 {%- include "./cli/core/server/stderr.rs.njk" %}
 {%- endif %}
 {%- include "./cli/modes/call/index.rs.njk" %}
-{%- if rust.httpServerEnabled or rust.mcpEnabled %}
+{%- if rust.httpServerEnabled or rust.mcpEnabled or rust.a2aEnabled %}
 {%- include "./cli/core/net/strict-http1.rs.njk" %}
 {%- endif %}
 {%- if rust.httpServerEnabled %}
@@ -43,6 +43,9 @@ const DESCRIPTION: &str = {{ rust.description | dump | safe }};
 {%- endif %}
 {%- if rust.mcpEnabled %}
 {%- include "./cli/modes/mcp/index.rs.njk" %}
+{%- endif %}
+{%- if rust.a2aEnabled %}
+{%- include "./cli/modes/a2a/index.rs.njk" %}
 {%- endif %}
 
 {%- if rust.needsPanicHook %}

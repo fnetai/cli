@@ -142,6 +142,7 @@ main:
 - **External processes (`pipeline:`, `shell:`, and `call: npm:@fnet/shell-flow`):** `pipeline:` runs executables directly without injecting extra flags; `shell:` (and direct `call: npm:@fnet/shell-flow`) implements native `@fnet/shell-flow` core orchestration. For time limits, `fork:` cleanup, `env:` merge, templates, captures, and differences from Bun, see `reference/rust.md` (*`shell:` in a Rust flow*). Both preserve `/dev/tty` by default (`isolate: true` opts into a new process group) and clean up descendant trees on timeout or parent `SIGINT`/`SIGTERM`.
 - **Secrets (`secrets:`):** declare secret names in `fnet.yml`, read them via `ctx.secret("my_secret")?` in `e::` or `&crate::Context` in `src:` modules, with automatic error and panic redaction across all 8 CLI modes.
 - **Multi-tool, resource & prompt-template MCP flows (`tool:`, `resource:`, `prompt-template:`, `changes:`):** attach `tool:`, `resource:`, or `prompt-template:` metadata to any flow to expose MCP tools, static & RFC 6570 URI-template resources (`list:`, `complete:`, `updates: { every, watch }`), MCP prompt templates (argument validation & coercion, all 5 content block types, and static/flow-backed `complete:`), `changes:` resource-update / `list_changed` notifications, and 2025 `resources/subscribe` + `2026-07-28` `subscriptions/listen` from one binary alongside `cli.mcp.resources: true` (0 additional Cargo crates on `rmcp =3.15.0`).
+- **A2A v1.0 agent flows (`skill:`, `agent:`, `--cli-mode a2a`):** attach `skill:` and/or `agent:` triggers to flows and enable `features.cli.a2a: true` to serve A2A v1.0 AgentCard, JSON-RPC task lifecycle, pagination/filtering, cancellation, and `input-required` prompt replay natively on Rust. See `reference/rust.md`.
 
 ## 5. What is refused at build time
 
@@ -149,7 +150,7 @@ Flownet enforces strict runtime isolation and fails fast at `fnet build` with ac
 
 - **JavaScript / Node imports:** `npm:` packages and `node:` built-ins are refused. Use Cargo `dependencies:`, local `src/<name>.rs` modules, or `call: bin:<name>`.
 - **Browser / JS-only steps:** `form:`, `new:`, and `f::` are refused (use Bun for browser UI / form flows).
-- **Not yet supported in Rust flows:** `receive:` (Atom durable wait) and flow-level `skill:` / `agent:` (A2A).
+- **Not yet supported in Rust flows:** `receive:` (Atom durable wait).
 - **Built-in `shell:` operations not supported on Rust:** `filemap:`.
 - **Ambiguous or invalid Rust call signatures:** `from:` without `import:` (use `import:` + `call:` instead), borrowed `&str` parameters (use `String` or `serde_json::Value`), generic functions, `#[cfg(test)]`-only functions, and name collisions between flows and `src/*.rs` modules. (A callee returning a type that does not implement `serde::Serialize` fails during Cargo compilation with a `rustc` `E0277` error rather than a pre-Cargo refusal.)
 

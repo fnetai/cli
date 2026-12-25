@@ -386,6 +386,29 @@ class RustFlowBuilder {
     this.#atom.coreRelativePath = 'flow_core.rs';
     this.#atom.coreFilePath = null;
 
+    // Mirror Bun's initA2aRuntime: enable features.cli.a2a when any flow declares skill: or agent:.
+    const a2aSkills = this.#atom.doc.features.a2a_skills || [];
+    const a2aDesk = this.#atom.doc.features.a2a_agent;
+    if (a2aSkills.length > 0 || a2aDesk) {
+      const cliCfg = this.#atom.doc.features.cli;
+      const a2aCfg = cliCfg?.a2a;
+      if (a2aCfg !== false && a2aCfg?.enabled !== false) {
+        if (cliCfg === false || cliCfg?.enabled === false) {
+          const named = [...a2aSkills, ...(a2aDesk && !a2aSkills.some((s) => s.flow === a2aDesk.flow) ? [a2aDesk] : [])];
+          const who = named.length === a2aSkills.length
+            ? `${a2aSkills.map((s) => `'${s.flow}'`).join(', ')} ${a2aSkills.length > 1 ? 'are skills' : 'is a skill'} of an A2A agent`
+            : `${named.map((o) => `'${o.flow}'`).join(', ')} ${named.length > 1 ? 'are flows' : 'is a flow'} of an A2A agent (skill:, agent:)`;
+          console.warn(`Warning: ${who}, and the project has no command line program (features: cli is off), which is the agent; nothing serves ${named.length > 1 ? 'them' : 'it'}.`);
+        } else {
+          this.#atom.doc.features.cli = (cliCfg && typeof cliCfg === 'object') ? cliCfg : { enabled: true };
+          this.#atom.doc.features.cli.a2a = {
+            ...(a2aCfg && typeof a2aCfg === 'object' ? a2aCfg : {}),
+            enabled: true,
+          };
+        }
+      }
+    }
+
     await initFeaturesRust(this.#apiContext);
     for (const flow of this.#frontend.root?.childs || []) {
       if (flow?.definition?.features?.back === true) {
@@ -461,7 +484,7 @@ class RustFlowBuilder {
   }
 
   #initNunjucks() {
-    this.#nodeNjEnv = createPartialEnv(this.#nodeTemplateDir);
+    this.#nodeNjEnv = createPartialEnv([this.#nodeTemplateDir, this.#flowTemplateDir]);
     this.#flowNjEnv = createPartialEnv(this.#flowTemplateDir);
     this.#apiContext.njEnv = this.#nodeNjEnv;
   }
@@ -594,6 +617,7 @@ class RustFlowBuilder {
         flowNeedsSignals: Boolean(this.#flowReqs?.needsSignals),
         flowNeedsParallel: Boolean(this.#flowReqs?.needsParallel),
         flowNeedsProcess: Boolean(this.#flowReqs?.needsProcess),
+        a2aEnabled: Boolean(this.#atom.doc.features.rust.a2aEnabled),
         warn: false,
       });
       const flowsDir = path.join(this.#context.projectDir, 'src', 'flows');

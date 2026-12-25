@@ -1,0 +1,127 @@
+{# A2A v1.0 HTTP server startup, accept loop, and graceful SIGTERM/SIGINT shutdown; included by modes/a2a/index.rs.njk #}
+
+async fn a2a_wait_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = sigterm.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+async fn run_a2a_server(host: Option<&str>, port: u16, verbose: bool) {
+    let raw_display_host = host.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("0.0.0.0");
+    let is_loopback = matches!(
+        raw_display_host,
+        "127.0.0.1" | "localhost" | "::1" | "[::1]"
+    );
+    let every_address = matches!(raw_display_host, "0.0.0.0" | "::" | "[::]");
+
+    let allowed_hosts: Option<Vec<String>> = if is_loopback {
+        let mut list = vec![
+            String::from("localhost"),
+            String::from("127.0.0.1"),
+            String::from("[::1]"),
+        ];
+        if let Some(named) = A2A_NAMED_HOSTS {
+            list.extend(named.iter().map(|h| (*h).to_ascii_lowercase()));
+        }
+        Some(list)
+    } else {
+        A2A_NAMED_HOSTS.map(|named| named.iter().map(|h| (*h).to_ascii_lowercase()).collect())
+    };
+    let (allowed_origins_exact, allowed_origin_hosts): (Option<Vec<String>>, Option<Vec<String>>) =
+        if let Some(named) = A2A_NAMED_ORIGINS {
+            (Some(named.iter().map(|o| (*o).to_string()).collect()), None)
+        } else if is_loopback {
+            (
+                None,
+                Some(vec![
+                    String::from("localhost"),
+                    String::from("127.0.0.1"),
+                    String::from("[::1]"),
+                ]),
+            )
+        } else {
+            (None, None)
+        };
+
+    let listener = match bind_http_listener(host, port).await {
+        Ok(l) => l,
+        Err(e) => {
+            let bind_label = host.unwrap_or("*");
+            write_server_stderr_line(&format!("Error: Failed to bind A2A server on {bind_label}:{port}: {e}"));
+            std::process::exit(1);
+        }
+    };
+    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    let url_host = if every_address {
+        String::from("localhost")
+    } else if raw_display_host.contains(':') && !raw_display_host.starts_with('[') {
+        format!("[{raw_display_host}]")
+    } else {
+        raw_display_host.to_string()
+    };
+    let bind_url = format!("http://{url_host}:{bound_port}{A2A_PATH}");
+
+    let state = std::sync::Arc::new(A2aServerState {
+        store: std::sync::Arc::new(A2aTaskStore::new()),
+        allowed_hosts,
+        allowed_origins_exact,
+        allowed_origin_hosts,
+        bind_url,
+        every_address,
+        verbose,
+    });
+
+    write_server_log_line("A2A agent started");
+    write_server_log_line(&format!("Agent card: http://{raw_display_host}:{bound_port}/.well-known/agent-card.json"));
+    write_server_log_line(&format!("A2A endpoint (JSON-RPC): http://{raw_display_host}:{bound_port}{A2A_PATH}"));
+    if host.is_none() || raw_display_host.is_empty() {
+        write_server_stderr_line("listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict");
+    }
+
+    let shutdown = a2a_wait_shutdown_signal();
+    tokio::pin!(shutdown);
+
+    loop {
+        tokio::select! {
+            _ = &mut shutdown => {
+                break;
+            }
+            accepted = listener.accept() => {
+                let Ok((stream, _peer)) = accepted else {
+                    continue;
+                };
+                let conn_state = std::sync::Arc::clone(&state);
+                tokio::spawn(async move {
+                    let io = hyper_util::rt::TokioIo::new(StrictHttp1Stream::new(stream));
+                    let service = hyper::service::service_fn(move |req| {
+                        a2a_handle_request(req, std::sync::Arc::clone(&conn_state))
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(io, service)
+                        .await;
+                });
+            }
+        }
+    }
+
+    let handles = state.store.cancel_all();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(6), async move {
+        for h in handles {
+            let _ = h.await;
+        }
+    })
+    .await;
+{%- if rust.flowNeedsProcess %}
+    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
+}

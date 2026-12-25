@@ -21,16 +21,18 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     base.httpEnabled ||
     base.webhookEnabled ||
     base.websocketEnabled ||
-    base.mcpEnabled
+    base.mcpEnabled ||
+    base.a2aEnabled
   );
 
-  // Exact Rust `--cli-mode` help/error order: default, [http], pipeline, [webhook], [websocket], [mcp], call
+  // Exact Rust `--cli-mode` help/error order: default, [http], pipeline, [webhook], [websocket], [mcp], [a2a], call
   const availableModes = ['default'];
   if (base.httpEnabled) availableModes.push('http');
   availableModes.push('pipeline');
   if (base.webhookEnabled) availableModes.push('webhook');
   if (base.websocketEnabled) availableModes.push('websocket');
   if (base.mcpEnabled) availableModes.push('mcp');
+  if (base.a2aEnabled) availableModes.push('a2a');
   availableModes.push('call');
 
   // Pure mode names that accept `--cli-port` / `--cli-host`
@@ -40,6 +42,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   if (base.webhookEnabled) serverModes.push('webhook');
   if (base.websocketEnabled) serverModes.push('websocket');
   if (base.mcpEnabled) serverModes.push('mcp');
+  if (base.a2aEnabled) serverModes.push('a2a');
 
   const mcpHasFlowTools = Array.isArray(base.mcpFlowTools) && base.mcpFlowTools.length > 0;
   const mcpHasFlowResources = Array.isArray(base.mcpFlowResources) && base.mcpFlowResources.length > 0;
@@ -85,7 +88,9 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
       ? 'websocket'
       : base.mcpEnabled
         ? 'mcp'
-        : null;
+        : base.a2aEnabled
+          ? 'a2a'
+          : null;
   const needsInvokeServerCore = Boolean(
     base.httpServerEnabled ||
     base.websocketEnabled ||
@@ -119,7 +124,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     shellNeedsTime || shellNeedsAssert || shellNeedsEnv || shellNeedsFile || shellNeedsHttp
   );
   const flowNeedsSha2 = Boolean(base.flowNeedsCallBin || shellNeedsSha256);
-  const flowNeedsCancel = Boolean(base.flowNeedsProcess || base.flowNeedsSchedule || flowNeedsPromptStep);
+  const flowNeedsCancel = Boolean(base.flowNeedsProcess || base.flowNeedsSchedule || flowNeedsPromptStep || base.a2aEnabled);
   const flowNeedsJiff = Boolean(shellNeedsTime || base.flowNeedsSchedule);
 
   return {

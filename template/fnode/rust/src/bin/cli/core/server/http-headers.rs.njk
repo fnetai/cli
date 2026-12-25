@@ -1,0 +1,39 @@
+{# Shared HTTP Accept/Content-Type header helper macros; imported by cli/modes/mcp/transport-http/index.rs.njk (and upcoming cli/modes/a2a/). #}
+{%- macro header_accepts_media_type_fn(fn_name) -%}
+fn {{ fn_name }}(headers: &hyper::HeaderMap, target: &str) -> bool {
+    for val in headers.get_all(hyper::header::ACCEPT) {
+        if let Ok(s) = val.to_str() {
+            for part in s.split(',') {
+                let mut segs = part.split(';');
+                let essence = segs.next().unwrap_or("").trim();
+                if essence.eq_ignore_ascii_case(target) {
+                    let zero_q = segs.any(|p| {
+                        p.split_once('=').is_some_and(|(k, v)| {
+                            k.trim().eq_ignore_ascii_case("q")
+                                && v.trim().parse::<f64>().ok() == Some(0.0)
+                        })
+                    });
+                    if !zero_q {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+{%- endmacro -%}
+{%- macro header_is_json_content_type_fn(fn_name) -%}
+fn {{ fn_name }}(headers: &hyper::HeaderMap) -> bool {
+    headers
+        .get(hyper::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| {
+            s.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("application/json")
+        })
+}
+{%- endmacro -%}

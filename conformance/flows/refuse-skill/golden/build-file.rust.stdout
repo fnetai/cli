@@ -1,5 +1,0 @@
-{
-  "ok": false,
-  "status": 1,
-  "stderr": "Building workflow failed! Flow 'order' uses 'skill:' (A2A skill), which is not supported in the Rust flow runtime yet.\n"
-}

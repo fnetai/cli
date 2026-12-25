@@ -34,14 +34,14 @@ function makeFlowIR(flowTriggers = {}, stepCommon = {}) {
 }
 
 describe('Rust flow build-time refusals for unsupported triggers & keys (#460 Step 0)', () => {
-  test('refuses flow-level skill: and agent:', () => {
+  test('accepts flow-level skill: and agent:', () => {
     expect(() =>
       validateRustFlowIR(makeFlowIR({ skill: { flow: 'main', id: 'order' } }))
-    ).toThrow(/Flow 'main' uses 'skill:' \(A2A skill\), which is not supported in the Rust flow runtime yet\./);
+    ).not.toThrow();
 
     expect(() =>
       validateRustFlowIR(makeFlowIR({ agentDesk: { flow: 'main' } }))
-    ).toThrow(/Flow 'main' uses 'agent:' \(A2A front desk\), which is not supported in the Rust flow runtime yet\./);
+    ).not.toThrow();
   });
 
   test('accepts flow-level tool:, resource:, prompt-template:, and tool changes:', () => {
@@ -70,7 +70,7 @@ describe('Rust flow build-time refusals for unsupported triggers & keys (#460 St
     ).toThrow(/Step \/main\/s1 uses 'page:', which requires a browser UI and is not supported in the Rust runtime\./);
   });
 
-  test('initFeaturesRust refuses cli.a2a: true and cli.a2a: { enabled: true }, accepts false', async () => {
+  test('initFeaturesRust accepts cli.a2a: true, { enabled: true }, and false on flows', async () => {
     const makeCtx = (a2a) => ({
       atom: {
         id: 'demo',
@@ -87,12 +87,8 @@ describe('Rust flow build-time refusals for unsupported triggers & keys (#460 St
       setProgress: () => {},
     });
 
-    await expect(initFeaturesRust(makeCtx(true))).rejects.toThrow(
-      /Feature 'cli\.a2a' \(A2A agent mode\) is not supported in the Rust runtime yet\./
-    );
-    await expect(initFeaturesRust(makeCtx({ enabled: true }))).rejects.toThrow(
-      /Feature 'cli\.a2a' \(A2A agent mode\) is not supported in the Rust runtime yet\./
-    );
+    await expect(initFeaturesRust(makeCtx(true))).resolves.toBeUndefined();
+    await expect(initFeaturesRust(makeCtx({ enabled: true }))).resolves.toBeUndefined();
     await expect(initFeaturesRust(makeCtx(false))).resolves.toBeUndefined();
     await expect(initFeaturesRust(makeCtx({ enabled: false }))).resolves.toBeUndefined();
   });

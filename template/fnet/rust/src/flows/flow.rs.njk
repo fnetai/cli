@@ -80,6 +80,11 @@ fn {{ step.fnIdent }}<'a>(flow: &'a FlowState, ctx: &'a FlowContext, raw_args: V
 {% for step in flow.steps -%}
 // STEP: {{ step.indexKey | rustComment }}
 async fn {{ step.fnIdent }}(flow: &mut FlowState, ctx: &FlowContext, input: Value, args: Value) -> Result<StepOutcome, FlowStepError> {
+{%- if flow.a2aEnabled %}
+    if let Some(ref __on_step) = ctx.on_step {
+        __on_step({{ step.indexKeyLit }});
+    }
+{%- endif %}
 {%- include "./blocks/index.rs.njk" %}
 }
 

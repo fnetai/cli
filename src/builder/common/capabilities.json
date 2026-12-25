@@ -339,7 +339,7 @@
         },
         "rust": {
           "node": "no",
-          "flow": "no"
+          "flow": "yes"
         }
       },
       "configPath": "cli.a2a",
@@ -349,8 +349,7 @@
           "node": "warn"
         },
         "rust": {
-          "node": "refuse",
-          "flow": "refuse"
+          "node": "refuse"
         }
       },
       "message": {
@@ -1065,16 +1064,8 @@
         },
         "rust": {
           "node": "n/a",
-          "flow": "no"
+          "flow": "yes"
         }
-      },
-      "whenUnsupported": {
-        "rust": {
-          "flow": "refuse"
-        }
-      },
-      "message": {
-        "rust": "Flow '{name}' uses 'skill:' (A2A skill), which is not supported in the Rust flow runtime yet."
       }
     },
     {
@@ -1089,16 +1080,8 @@
         },
         "rust": {
           "node": "n/a",
-          "flow": "no"
+          "flow": "yes"
         }
-      },
-      "whenUnsupported": {
-        "rust": {
-          "flow": "refuse"
-        }
-      },
-      "message": {
-        "rust": "Flow '{name}' uses 'agent:' (A2A front desk), which is not supported in the Rust flow runtime yet."
       }
     },
     {

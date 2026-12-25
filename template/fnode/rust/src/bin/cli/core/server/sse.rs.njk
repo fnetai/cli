@@ -1,0 +1,11 @@
+{# Shared Server-Sent Events (SSE) framing helpers; included by streaming server modes. #}
+
+const SSE_KEEP_ALIVE: &[u8] = b": keep-alive\n\n";
+
+fn format_sse_data(json: &str) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(json.len() + 8);
+    buf.extend_from_slice(b"data: ");
+    buf.extend_from_slice(json.as_bytes());
+    buf.extend_from_slice(b"\n\n");
+    buf
+}

@@ -1,0 +1,48 @@
+{# A2A v1.0 agent card metadata, skills, desk, and host/origin allow-lists; included by modes/a2a/index.rs.njk #}
+
+struct A2aSkillDef {
+    id: &'static str,
+    flow_name: &'static str,
+    card_json: &'static str,
+}
+
+const A2A_PATH: &str = {{ rust.a2aPathLiteral | safe }};
+const A2A_NAME: &str = {{ rust.a2aNameLiteral | safe }};
+const A2A_DESCRIPTION: &str = {{ rust.a2aDescriptionLiteral | safe }};
+const A2A_VERSION: &str = {{ rust.a2aVersionLiteral | safe }};
+{%- if rust.a2aNamedUrlLiteral %}
+const A2A_NAMED_URL: Option<&str> = Some({{ rust.a2aNamedUrlLiteral | safe }});
+{%- else %}
+const A2A_NAMED_URL: Option<&str> = None;
+{%- endif %}
+{%- if rust.a2aProviderJsonLiteral %}
+const A2A_PROVIDER_JSON: Option<&str> = Some({{ rust.a2aProviderJsonLiteral | safe }});
+{%- else %}
+const A2A_PROVIDER_JSON: Option<&str> = None;
+{%- endif %}
+{%- if rust.a2aHostLiterals is defined %}
+const A2A_NAMED_HOSTS: Option<&[&str]> = Some(&[{% for h in rust.a2aHostLiterals %}{{ h | safe }}, {% endfor %}]);
+{%- else %}
+const A2A_NAMED_HOSTS: Option<&[&str]> = None;
+{%- endif %}
+{%- if rust.a2aOriginLiterals is defined %}
+const A2A_NAMED_ORIGINS: Option<&[&str]> = Some(&[{% for o in rust.a2aOriginLiterals %}{{ o | safe }}, {% endfor %}]);
+{%- else %}
+const A2A_NAMED_ORIGINS: Option<&[&str]> = None;
+{%- endif %}
+const A2A_SKILLS: &[A2aSkillDef] = &[
+{%- for s in rust.a2aSkills %}
+    A2aSkillDef {
+        id: {{ s.idLiteral | safe }},
+        flow_name: {{ s.flowNameLiteral | safe }},
+        card_json: {{ s.cardJsonLiteral | safe }},
+    },
+{%- endfor %}
+];
+{%- if rust.a2aDesk %}
+const A2A_DESK_FLOW: Option<&str> = Some({{ rust.a2aDesk.flowNameLiteral | safe }});
+{%- else %}
+const A2A_DESK_FLOW: Option<&str> = None;
+{%- endif %}
+const A2A_QUIET_FLOWS: &[&str] = &[{% for q in rust.a2aQuietFlowLiterals %}{{ q | safe }}, {% endfor %}];
+type A2aCancelToken = {{ rust.libIdent }}::core::flow_engine::CancelToken;

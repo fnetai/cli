@@ -83,6 +83,21 @@ pub async fn call_flow_with_cancel(
 }
 {%- endif %}
 {%- endif %}
+{%- if rust.a2aEnabled %}
+
+pub async fn call_flow_with_cancel_and_step(
+    flow_name: &str,
+    input: serde_json::Value,
+    ctx: &crate::Context,
+    cancel: flow_engine::CancelToken,
+    on_step: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
+) -> Result<Option<serde_json::Value>, crate::FlowError> {
+    let flow_ctx = flow_engine::FlowContext::with_secrets_and_cancel_and_step(ctx, cancel, on_step);
+    flows::run_flow(flow_name, input, &flow_ctx)
+        .await
+        .map_err(|e| e.into_crate_error())
+}
+{%- endif %}
 {% else %}
 pub async fn default_opt(
     input: serde_json::Value,
@@ -137,5 +152,19 @@ pub async fn call_flow_with_cancel(
         .unwrap_or(serde_json::Value::Null))
 }
 {%- endif %}
+{%- endif %}
+{%- if rust.a2aEnabled %}
+
+pub async fn call_flow_with_cancel_and_step(
+    flow_name: &str,
+    input: serde_json::Value,
+    cancel: flow_engine::CancelToken,
+    on_step: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
+) -> Result<Option<serde_json::Value>, crate::FlowError> {
+    let flow_ctx = flow_engine::FlowContext::with_cancel_and_step(cancel, on_step);
+    flows::run_flow(flow_name, input, &flow_ctx)
+        .await
+        .map_err(|e| e.into_crate_error())
+}
 {%- endif %}
 {% endif %}

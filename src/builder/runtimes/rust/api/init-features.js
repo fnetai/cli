@@ -158,7 +158,8 @@ export default async function initFeaturesRust(apiContext) {
   }
 
   const mcpEnabled = features.cli?.mcp?.enabled === true;
-  const { anyServerEnabled } = rustViewFlags({ httpServerEnabled, websocketEnabled, mcpEnabled });
+  const a2aEnabled = atom.type === 'workflow' && features.cli?.a2a?.enabled === true;
+  const { anyServerEnabled } = rustViewFlags({ httpServerEnabled, websocketEnabled, mcpEnabled, a2aEnabled });
   if (anyServerEnabled) {
     // Normalize cli.port / cli.host / cli.serves using Bun's exact algorithm on
     // explicit cli.bin or atom.doc.name so switching runtimes reads the same env vars.
@@ -378,6 +379,39 @@ export default async function initFeaturesRust(apiContext) {
         ...(mcpOrigins ? { mcpOriginLiterals: mcpOrigins.map(toRustStringLiteral) } : {}),
         ...(mcpHttpEndpointEnabled ? { mcpHttpEndpointEnabled: true, mcpHttpInputPathLiteral: toRustStringLiteral(`${mcpPath}/input`) } : {}),
         ...(mcpWsEndpointEnabled ? { mcpWsEndpointEnabled: true, mcpWsPathLiteral: toRustStringLiteral(`${mcpPath}/ws`) } : {}),
+      };
+    })() : {}),
+    ...(a2aEnabled ? (() => {
+      const a2aCfg = (features.cli.a2a && typeof features.cli.a2a === 'object') ? features.cli.a2a : {};
+      const rawA2aPath = String(a2aCfg.path || 'a2a').replace(/^\/+/, '');
+      const a2aPath = rawA2aPath ? `/${rawA2aPath}` : '/a2a';
+      const a2aName = String(a2aCfg.name || atom.doc.title || atom.doc.name || crateName);
+      const a2aDescription = String(a2aCfg.description || features.a2a_agent?.description || atom.doc.description || '');
+      const a2aVersion = String(atom.doc.version || '0.0.1');
+      const a2aHosts = Array.isArray(a2aCfg.hosts) ? a2aCfg.hosts.map(String) : null;
+      const a2aOrigins = Array.isArray(a2aCfg.origins) ? a2aCfg.origins.map(String) : null;
+      const a2aSkills = (features.a2a_skills || []).map((s) => ({
+        idLiteral: toRustStringLiteral(s.id),
+        flowNameLiteral: toRustStringLiteral(s.flow),
+        cardJsonLiteral: toRustStringLiteral(JSON.stringify({ ...s.card, securityRequirements: [] })),
+      }));
+      const a2aDesk = features.a2a_agent
+        ? { flowNameLiteral: toRustStringLiteral(features.a2a_agent.flow) }
+        : null;
+      const a2aQuietFlowLiterals = (features.a2a_quiet_flows || []).map(toRustStringLiteral);
+      return {
+        a2aEnabled: true,
+        a2aPathLiteral: toRustStringLiteral(a2aPath),
+        a2aNameLiteral: toRustStringLiteral(a2aName),
+        a2aDescriptionLiteral: toRustStringLiteral(a2aDescription),
+        a2aVersionLiteral: toRustStringLiteral(a2aVersion),
+        ...(a2aCfg.url ? { a2aNamedUrlLiteral: toRustStringLiteral(String(a2aCfg.url)) } : {}),
+        ...(a2aCfg.provider ? { a2aProviderJsonLiteral: toRustStringLiteral(JSON.stringify(a2aCfg.provider)) } : {}),
+        ...(a2aHosts ? { a2aHostLiterals: a2aHosts.map(toRustStringLiteral) } : {}),
+        ...(a2aOrigins ? { a2aOriginLiterals: a2aOrigins.map(toRustStringLiteral) } : {}),
+        a2aSkills,
+        ...(a2aDesk ? { a2aDesk } : {}),
+        a2aQuietFlowLiterals,
       };
     })() : {}),
     ...(anyServerEnabled && features.cli.serves ? { cliServes: features.cli.serves } : {}),

@@ -1,0 +1,121 @@
+{# Shared HTTP Host and Origin security guard macros; imported by cli/modes/mcp/transport-http/index.rs.njk (and upcoming cli/modes/a2a/). #}
+{%- macro host_origin_guards(parse_host_fn, parse_origin_fn, validate_fn, body_type, error_fn) -%}
+fn {{ parse_host_fn }}(raw: &str) -> Option<String> {
+    if raw.is_empty()
+        || raw.contains('@')
+        || raw.contains('/')
+        || raw.contains('?')
+        || raw.contains('#')
+        || raw.bytes().any(|b| b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let uri = format!("http://{raw}").parse::<hyper::Uri>().ok()?;
+    let host = uri.host()?;
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+fn {{ parse_origin_fn }}(raw: &str) -> Option<(String, String)> {
+    let uri = raw.parse::<hyper::Uri>().ok()?;
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let authority = uri.authority()?;
+    if authority.as_str().contains('@') {
+        return None;
+    }
+    let host = authority.host().to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some((scheme, host))
+}
+
+fn {{ validate_fn }}(
+    headers: &hyper::HeaderMap,
+    allowed_hosts: Option<&[String]>,
+    allowed_origins: Option<&[String]>,
+) -> Option<hyper::Response<{{ body_type }}>> {
+    if let Some(allowed) = allowed_hosts {
+        let mut host_iter = headers.get_all(hyper::header::HOST).iter();
+        let Some(first_host) = host_iter.next() else {
+            return Some({{ error_fn }}(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Missing Host header",
+            ));
+        };
+        if host_iter.next().is_some() {
+            return Some({{ error_fn }}(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Invalid Host header: duplicate Host headers",
+            ));
+        }
+        let Ok(raw_host) = first_host.to_str() else {
+            return Some({{ error_fn }}(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Invalid Host header",
+            ));
+        };
+        if raw_host.is_empty() {
+            return Some({{ error_fn }}(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                "Missing Host header",
+            ));
+        }
+        let Some(hostname) = {{ parse_host_fn }}(raw_host) else {
+            return Some({{ error_fn }}(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                &format!("Invalid Host header: {raw_host}"),
+            ));
+        };
+        if !allowed.iter().any(|a| a == &hostname) {
+            return Some({{ error_fn }}(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                &format!("Invalid Host: {hostname}"),
+            ));
+        }
+    }
+
+    if let Some(allowed) = allowed_origins {
+        if let Some(origin_val) = headers.get(hyper::header::ORIGIN) {
+            let Ok(origin_str) = origin_val.to_str() else {
+                return Some({{ error_fn }}(
+                    hyper::StatusCode::FORBIDDEN,
+                    -32000,
+                    "Invalid Origin header",
+                ));
+            };
+            if !origin_str.is_empty() {
+                let Some((scheme, hostname)) = {{ parse_origin_fn }}(origin_str) else {
+                    return Some({{ error_fn }}(
+                        hyper::StatusCode::FORBIDDEN,
+                        -32000,
+                        &format!("Invalid Origin header: {origin_str}"),
+                    ));
+                };
+                let scheme_wildcard = format!("{scheme}://*");
+                let allowed_by_scheme = scheme != "http"
+                    && scheme != "https"
+                    && allowed.iter().any(|a| a == &scheme_wildcard);
+                let allowed_by_host = allowed.iter().any(|a| a == &hostname);
+                if !allowed_by_scheme && !allowed_by_host {
+                    return Some({{ error_fn }}(
+                        hyper::StatusCode::FORBIDDEN,
+                        -32000,
+                        &format!("Invalid Origin: {hostname}"),
+                    ));
+                }
+            }
+        }
+    }
+
+    None
+}
+{%- endmacro -%}
