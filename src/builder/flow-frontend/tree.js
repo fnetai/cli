@@ -262,7 +262,9 @@ export async function initNodeTreeIndex({ root, atomName, typeIdsMet }) {
 export async function findNodeCallTarget({ refNode, curNode }) {
   if (!curNode) return;
   // With from: or import:, call: names an export or method of that module, never a subworkflow.
-  if (Reflect.has(refNode.definition, 'from') || Reflect.has(refNode.definition, 'import')) return;
+  // Match callName/targetLib truthiness so an empty `from:` (null) or `import: ''` still calls the flow.
+  const { from, import: imported } = refNode.definition;
+  if (from || imported) return;
 
   const callName = refNode.definition.call;
   const found = curNode.childs.find((w) => w.name === callName && w.type === 'subworkflow');

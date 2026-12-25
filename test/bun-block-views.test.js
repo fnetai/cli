@@ -1,4 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import {
   STEP_CAPABILITIES,
   buildLibraryView,
@@ -6,6 +10,8 @@ import {
   getStepCapabilities,
 } from '../src/builder/runtimes/bun/block-views.js';
 import { sealStrictViews } from '../src/builder/common/render-template.js';
+
+const CLI_ENTRY = path.resolve(import.meta.dir, '..', 'src', 'fnet-cli', 'index.js');
 
 function assertNoUndefined(val, path = 'stepView') {
   if (val === undefined) {
@@ -263,4 +269,50 @@ describe('Bun flow block-views (#536)', () => {
     const sealedPar = sealStrictViews({ stepView: buildStepView(parNode, { flowView: baseFlowView }) }, 'parallel.js.njk');
     expect(() => sealedPar.stepView.payload.children[0].typo).toThrow(/Unknown key "typo" on stepView\.payload\.children\[0\]/);
   });
+
+  test('findNodeCallTarget ignores subworkflows only when from: or import: is truthy (#536)', () => {
+    const buildCallStep = (flowsYaml, blockFile = 'B_0_0_call.js') => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-call-target-'));
+      try {
+        fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+        fs.writeFileSync(
+          path.join(dir, 'fnet.yml'),
+          'name: call-target-chk\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli: false\n'
+        );
+        fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml);
+        execFileSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: dir, stdio: 'pipe' });
+        return fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'blocks', blockFile), 'utf8');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    const orderFlow = 'order:\n  steps:\n    - one:\n        return: 1\n';
+
+    // 1. import: npm:dayjs (package used nowhere else), call: order -> imports order from dayjs
+    const case1 = buildCallStep(`main:\n  steps:\n    - s:\n        import: npm:dayjs\n        call: order\n${orderFlow}`);
+    expect(case1).toContain('import { order as LIBRARY } from "dayjs";');
+    expect(case1).toContain('const lib = LIBRARY;');
+
+    // 2. import: npm:dayjs (package also used by another step), call: order -> imports order from dayjs
+    const case2 = buildCallStep(`main:\n  steps:\n    - s:\n        import: npm:dayjs\n        call: order\n    - other:\n        call: npm:dayjs\n${orderFlow}`);
+    expect(case2).toContain('import { order as LIBRARY } from "dayjs";');
+    expect(case2).toContain('const lib = LIBRARY;');
+
+    // 3. new: [] + import: npm:dayjs, call: order -> imports default from dayjs and instantiates it
+    const case3 = buildCallStep(`main:\n  steps:\n    - s:\n        new: []\n        import: npm:dayjs\n        call: order\n${orderFlow}`);
+    expect(case3).toContain('import { default as LIBRARY } from "dayjs";');
+    expect(case3).toContain('const LibClass = LIBRARY;');
+    expect(case3).not.toContain('unsupported lib type');
+
+    // 4. from: left empty (null), call: order -> still calls the subworkflow order
+    const case4 = buildCallStep(`main:\n  steps:\n    - s:\n        from:\n        call: order\n${orderFlow}`);
+    expect(case4).toContain('import { default as B_1_subworkflow } from "../B_1_subworkflow.js";');
+    expect(case4).toContain('const lib = B_1_subworkflow;');
+
+    // 5. import: '' (empty string), call: order -> still calls the subworkflow order
+    const case5 = buildCallStep(`main:\n  steps:\n    - s:\n        import: ""\n        call: order\n${orderFlow}`);
+    expect(case5).toContain('import { default as B_1_subworkflow } from "../B_1_subworkflow.js";');
+    expect(case5).toContain('const lib = B_1_subworkflow;');
+  }, 60_000);
 });
