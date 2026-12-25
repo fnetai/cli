@@ -149,7 +149,7 @@ Flownet enforces strict runtime isolation and fails fast at `fnet build` with ac
 - **JavaScript / Node imports:** `npm:` packages and `node:` built-ins are refused. Use Cargo `dependencies:`, local `src/<name>.rs` modules, or `call: bin:<name>`.
 - **Browser / JS-only steps:** `form:`, `new:`, and `f::` are refused (use Bun for browser UI / form flows).
 - **Not yet supported in Rust flows:** `receive:` (Atom durable wait), flow-level `skill:` / `agent:` (A2A), and `prompt:` (MCP elicitation).
-- **Built-in `shell:` operations not supported on Rust:** `prompt::`, `filemap:`, and `pause:`.
+- **Built-in `shell:` operations not supported on Rust:** `filemap:`.
 - **Ambiguous or invalid Rust call signatures:** `from:` without `import:` (use `import:` + `call:` instead), borrowed `&str` parameters (use `String` or `serde_json::Value`), generic functions, `#[cfg(test)]`-only functions, and name collisions between flows and `src/*.rs` modules. (A callee returning a type that does not implement `serde::Serialize` fails during Cargo compilation with a `rustc` `E0277` error rather than a pre-Cargo refusal.)
 
 ## 6. Known differences vs Bun
@@ -170,7 +170,7 @@ When migrating or maintaining twin flows across Bun and Rust, keep these intenti
 | **`from:` without `import:`** | Refused at build time with a hint to use `import:` | Ignores `call: <fn>` and calls `default` / returns `null` |
 | **Default stdout (without `--stdout-format json`)** | Top-level `null` prints nothing; other non-strings print as 2-space pretty JSON | Top-level `null` prints `null`; other non-strings print via `console.log` (`util.inspect`, unquoted keys). Use `--stdout-format json` for byte-identical output. |
 | **`http:` TLS trust store & `User-Agent`** | Uses bundled `webpki-roots` only (private CAs via `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` are not trusted); default `User-Agent: flownet/<cli version> (rust)` unless overridden; requires Rust `1.88+` | Uses system / Bun trust store (honors `NODE_EXTRA_CA_CERTS`); default `User-Agent: Bun/<version>` |
-| **Built-in `shell:` operations** | All 10 non-interactive families (`json::`, `txt::`, `encode::`, `decode::`, `hash::`, `time::`, `assert::`, `env::`, `file::`, `http::`) work natively; only `prompt::`, `filemap:`, and `pause:` remain refused at build time (see `reference/rust.md` for family-level differences such as `time::format` `locale`). | Supports all built-in operations in `@fnet/shell-flow`. |
+| **Built-in `shell:` operations** | All 10 non-interactive families (`json::`, `txt::`, `encode::`, `decode::`, `hash::`, `time::`, `assert::`, `env::`, `file::`, `http::`) plus `prompt::` and `pause:` work natively; only `filemap:` remains refused at build time (see `reference/rust.md` for family-level differences such as `time::format` `locale`). | Supports all built-in operations in `@fnet/shell-flow`. |
 
 ## Related
 
