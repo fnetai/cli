@@ -1,10 +1,10 @@
 {% import "src/default/types/block.js.njk" as block %}
 
 {% call block.header(stepView, flowView) %}
-  {% for child in childs %}
-    {% if not child.definition.dynamic %}
-      // PARALLEL CHILD: {{child.indexKey | jsComment | safe}}
-      import {{child.codeKey}} from "./{{child.codeKey}}.js";
+  {% for child in stepView.payload.children %}
+    {% if not child.dynamic %}
+      // PARALLEL CHILD: {{ child.indexKey | jsComment | safe }}
+      import {{ child.codeKey }} from "./{{ child.codeKey }}.js";
     {% endif %}
   {% endfor %}
 {% endcall %}
@@ -12,7 +12,7 @@
 {% call block.definition(stepView, flowView) %}
   // PARALLEL EXECUTION
   const promises = [];
-{%- if childs.length %}
+{%- if stepView.payload.children.length %}
   const __detached = globalThis[Symbol.for('fnet.parallel.detached')];
   const __track = (p) => {
     if (__detached) {
@@ -24,14 +24,14 @@
   };
 {%- endif %}
 
-  {% for child in childs %}
-    {% if child.definition.dynamic %}
-      // PARALLEL CHILD: {{child.indexKey | jsComment | safe}}
-      const { default: {{child.codeKey}} } = await import("./{{child.codeKey}}.js");
+  {% for child in stepView.payload.children %}
+    {% if child.dynamic %}
+      // PARALLEL CHILD: {{ child.indexKey | jsComment | safe }}
+      const { default: {{ child.codeKey }} } = await import("./{{ child.codeKey }}.js");
     {% endif %}
 
     promises.push(__track((async () => {
-      const current = new {{child.codeKey}}({ parent: _this, engine, flow, caller: c, error });
+      const current = new {{ child.codeKey }}({ parent: _this, engine, flow, caller: c, error });
 
       {% if flowView.printRunners %}
         console.log(new Date().toLocaleString(), ' * ', _this.constructor.IndexKey, ' -> ', current.constructor.IndexKey);
@@ -51,20 +51,19 @@
   {% endfor %}
 
   // Execute based on strategy
-  {% set strategy = context.transform.strategy | default('all') %}
   let result;
 
-  {% if not childs.length %}
+  {% if not stepView.payload.children.length %}
     // No branch: every one of them has enabled: false. race would wait for ever and any would
     // fail, so the result is the empty list for every strategy.
     result = [];
-  {% elif strategy == 'race' %}
+  {% elif stepView.payload.strategy == 'race' %}
     // Promise.race - first to complete wins
     result = [await Promise.race(promises)];
-  {% elif strategy == 'any' %}
+  {% elif stepView.payload.strategy == 'any' %}
     // Promise.any - first successful wins
     result = [await Promise.any(promises)];
-  {% elif strategy == 'allsettled' %}
+  {% elif stepView.payload.strategy == 'allsettled' %}
     // Promise.allSettled - all complete, collect results
     const settled = await Promise.allSettled(promises);
     result = settled.map(r => r.status === 'fulfilled' ? r.value : null);

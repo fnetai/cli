@@ -158,7 +158,7 @@ export const STEP_CAPABILITIES = Object.freeze({
     template: 'receive',
   }),
 
-  // Group 7 — always fails (preserves legacy Bun wait check for ZERO_DIFF)
+  // Group 7 — always fails (with wait: and a next, registers a wait and then fails)
   raise: Object.freeze({
     hasResult: false,
     assigns: false,
@@ -335,11 +335,21 @@ function buildWaitView(t, node, caps) {
   const endIsPassed = Boolean(node.endIsPassed);
   const waitName = hasOwn(t, 'wait') && t.wait ? t.wait : null;
 
-  // Preserves exact `types/block.js.njk:46-51` logic (including `raise` wait behavior for ZERO_DIFF).
+  // A step that contains steps (hasEndModifiers) waits at its end: its steps run, then its own
+  // modifiers, then it holds what it hands on until the signal came. It hands something on when
+  // it returns, when the way on from its steps passes its end (endIsPassed), or when it goes on
+  // itself (an if no branch of which ran). Without one of these it has nothing to hold and does
+  // not wait, as any step.
   const waitsOnSteps = Boolean(waitName && hasEndModifiers && caps.goesOn === true);
+  // The wait of a step that contains steps holds what the step hands on, as the wait of any step
+  // does: with nothing after it and no return, the step does not wait. Its wait begins with the
+  // step, so a signal that came while its steps ran (including one that also released a step
+  // inside that waited) counts.
   const waitsAtEnd = Boolean(
     waitsOnSteps && (hasReturn || endIsPassed || (hasNext && !caps.endsWithChildren))
   );
+  // Any other step waits for a signal before it goes on or returns. A raise with wait: and a next
+  // (or return) still registers a wait here and then fails; form always waits for its answer.
   const waits = Boolean(
     !waitsOnSteps && ((waitName && (hasNext || hasReturn)) || caps.waitForNext === true)
   );

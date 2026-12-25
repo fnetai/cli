@@ -2,10 +2,10 @@
 {% from "src/default/macros/block-next.js.njk" import step_next %}
 
 {% call block.header(stepView, flowView) %}
-  {% for child in childs %}
-    {% if not child.definition.dynamic %}
-      // SCHEDULED CHILD: {{child.indexKey | jsComment | safe}}
-      import {{child.codeKey}} from "./{{child.codeKey}}.js";
+  {% for child in stepView.ownChildren %}
+    {% if not child.dynamic %}
+      // SCHEDULED CHILD: {{ child.indexKey | jsComment | safe }}
+      import {{ child.codeKey }} from "./{{ child.codeKey }}.js";
     {% endif %}
   {% endfor %}
 {% endcall %}
@@ -15,9 +15,9 @@
   const cron = await import('node-cron');
 
   // Schedule configuration
-  const cronExpression = {{ context.transform.schedule.cron | safe }};
-  const timezone = {{ context.transform.schedule.timezone | dump | safe }};
-  const enabled = {{ context.transform.schedule.enabled | dump | safe }};
+  const cronExpression = {{ stepView.payload.cron | safe }};
+  const timezone = {{ stepView.payload.timezone | dump | safe }};
+  const enabled = {{ stepView.payload.enabled | dump | safe }};
 
   // Check if schedule is enabled
   if (!enabled) {
@@ -34,7 +34,7 @@
 
   // Get child block (the scheduled task)
 
-  const scheduledTask = new {{childs[0].codeKey}}({
+  const scheduledTask = new {{ stepView.payload.child.codeKey }}({
     parent: _this,
     engine: engine,
     flow: flow
@@ -48,7 +48,7 @@
     try {
       await scheduledTask.run();
     } catch (error) {
-      console.error({{ ("Scheduled task '" + indexKey + "' failed:") | jsTemplateString | safe }}, {% if flowView.secretsEnabled %}globalThis[Symbol.for('fnet.secrets.redact')]?.(error) ?? {% endif %}error);
+      console.error({{ ("Scheduled task '" + stepView.indexKey + "' failed:") | jsTemplateString | safe }}, {% if flowView.secretsEnabled %}globalThis[Symbol.for('fnet.secrets.redact')]?.(error) ?? {% endif %}error);
     }
   }, scheduleOptions);
 
@@ -57,7 +57,7 @@
   engine?.signal?.addEventListener?.('abort', () => task.stop(), { once: true });
 
   // Store task reference for potential cleanup
-  flow.set({{ (indexKey + '_task') | jsSingleString | safe }}, task);
+  flow.set({{ (stepView.indexKey + '_task') | jsSingleString | safe }}, task);
 
 {% endcall %}
 

@@ -1,34 +1,27 @@
 {% import "src/default/types/block.js.njk" as block %}
 
-{# The children that are the step's own (its try and except, its body, its branches): not its
-   modules, which block.header imports and block.definition sets up. A module among them was
-   imported a second time, or taken for the body or a branch, and the step could not be built
-   (fnetai/cli#160). #}
-{% set own = [] %}
-{% for child in childs %}{% if child.module !== true %}{% set _ = own.push(child) %}{% endif %}{% endfor %}
-
 {% call block.header(stepView, flowView) %}
-  {% if own.length %}
-    {% if not own[0].definition.dynamic %}
-      // FIRST CHILD: {{own[0].indexKey | jsComment | safe}}
-      import {{own[0].codeKey}} from "./{{own[0].codeKey}}.js";
+  {% if stepView.ownChildren.length %}
+    {% if not stepView.ownChildren[0].dynamic %}
+      // FIRST CHILD: {{ stepView.ownChildren[0].indexKey | jsComment | safe }}
+      import {{ stepView.ownChildren[0].codeKey }} from "./{{ stepView.ownChildren[0].codeKey }}.js";
     {% endif %}
   {% endif%}
 {% endcall %}
 
 {% call block.definition(stepView, flowView) %}
 
-  {% if own.length %}
-    {% if own[0].definition.dynamic %}
-      // FIRST CHILD: {{own[0].indexKey | jsComment | safe}}
-      const { default: {{own[0].codeKey}} } = await import("./{{own[0].codeKey}}.js");
+  {% if stepView.ownChildren.length %}
+    {% if stepView.ownChildren[0].dynamic %}
+      // FIRST CHILD: {{ stepView.ownChildren[0].indexKey | jsComment | safe }}
+      const { default: {{ stepView.ownChildren[0].codeKey }} } = await import("./{{ stepView.ownChildren[0].codeKey }}.js");
     {% endif %}
   {% endif%}
 
-  for await(const {{context.transform.for.as | safe}} of {{context.transform.for.in | safe}}){
+  for await(const {{ stepView.payload.as | safe }} of {{ stepView.payload.inExpr | safe }}){
     // Create Proxy for closure-like variable resolution
     // Local variable shadows parent, but parent scope accessible via Proxy fallback
-    const localForVar = { {{context.transform.for.as | safe}}: {{context.transform.for.as | safe}} };
+    const localForVar = { {{ stepView.payload.as | safe }}: {{ stepView.payload.as | safe }} };
     const forProxy = new Proxy(localForVar, {
       get(target, prop) {
         // Check local scope first (shadowing)
@@ -41,12 +34,12 @@
     // Create new context with updated for
     const loopContext = { ...c, for: forProxy };
 
-    {% if own.length %}
+    {% if stepView.ownChildren.length %}
       {% if flowView.backEnabled %}
       {# Each pass is a list of its own: the way back does not lead into an earlier pass. #}
       const run={};
       {% endif %}
-      let current= new {{own[0].codeKey}}({ parent:_this, engine, flow, caller:loopContext{% if flowView.backEnabled %}, run{% endif %}  });
+      let current= new {{ stepView.ownChildren[0].codeKey }}({ parent:_this, engine, flow, caller:loopContext{% if flowView.backEnabled %}, run{% endif %}  });
       let currentArgs=args;
 
       do {

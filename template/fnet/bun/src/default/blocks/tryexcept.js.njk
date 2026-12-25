@@ -1,38 +1,31 @@
 {% import "src/default/types/block.js.njk" as block %}
 
-{# The children that are the step's own (its try and except, its body, its branches): not its
-   modules, which block.header imports and block.definition sets up. A module among them was
-   imported a second time, or taken for the body or a branch, and the step could not be built
-   (fnetai/cli#160). #}
-{% set own = [] %}
-{% for child in childs %}{% if child.module !== true %}{% set _ = own.push(child) %}{% endif %}{% endfor %}
-
 {% call block.header(stepView, flowView) %}
-  {% for child in own %}
-    {% if not child.definition.dynamic %}
-      // CHILD: {{child.indexKey | jsComment | safe}}
-      import {{child.codeKey}} from "./{{child.codeKey}}.js";
+  {% for child in stepView.ownChildren %}
+    {% if not child.dynamic %}
+      // CHILD: {{ child.indexKey | jsComment | safe }}
+      import {{ child.codeKey }} from "./{{ child.codeKey }}.js";
     {% endif %}
   {% endfor%}
 {% endcall %}
 
 {% call block.definition(stepView, flowView) %}
 
-  {% if hasEndModifiers %}
+  {% if stepView.hasEndModifiers %}
   let ended;
   {% endif %}
 
   try{
 
-    {% if context.try.definition.dynamic %}
-      const { default: {{context.try.codeKey}} } = await import("./{{context.try.codeKey}}.js");
+    {% if stepView.payload.tryChild.dynamic %}
+      const { default: {{ stepView.payload.tryChild.codeKey }} } = await import("./{{ stepView.payload.tryChild.codeKey }}.js");
     {% endif %}
 
     {% if flowView.backEnabled %}
     {# The steps of try are one list, those of except another: the way back leads within one. #}
     const run={};
     {% endif %}
-    let current=new {{context.try.codeKey}}({ parent:_this, engine, flow, caller:c, error{% if flowView.backEnabled %}, run{% endif %} });
+    let current=new {{ stepView.payload.tryChild.codeKey }}({ parent:_this, engine, flow, caller:c, error{% if flowView.backEnabled %}, run{% endif %} });
     let currentArgs=args;
 
     do {
@@ -52,7 +45,7 @@
       if(nextBlock?.type==='return') return resolve(nextBlock);
       else if(nextBlock?.type!=='block') break;
 
-      {% if hasEndModifiers %}
+      {% if stepView.hasEndModifiers %}
       if(nextBlock.toType.ParentTypeId!==_this.constructor.TypeId){
         {# The steps are done and the flow goes on outside: first the modifiers of this step. #}
         if(nextBlock.ends?.includes(_this.constructor.TypeId)) { ended=nextBlock; break; }
@@ -70,14 +63,14 @@
   }
   catch(error){
 
-    {% if context.except.definition.dynamic %}
-      const { default: {{context.except.codeKey}} } = await import("./{{context.except.codeKey}}.js");
+    {% if stepView.payload.exceptChild.dynamic %}
+      const { default: {{ stepView.payload.exceptChild.codeKey }} } = await import("./{{ stepView.payload.exceptChild.codeKey }}.js");
     {% endif %}
 
     {% if flowView.backEnabled %}
     const run={};
     {% endif %}
-    let current=new {{context.except.codeKey}}({ parent:_this, engine, flow, caller:c , error{% if flowView.backEnabled %}, run{% endif %} });
+    let current=new {{ stepView.payload.exceptChild.codeKey }}({ parent:_this, engine, flow, caller:c , error{% if flowView.backEnabled %}, run{% endif %} });
     let currentArgs=args;
 
     do {
@@ -97,7 +90,7 @@
       if(nextBlock?.type==='return') return resolve(nextBlock);
       else if(nextBlock?.type!=='block') break;
 
-      {% if hasEndModifiers %}
+      {% if stepView.hasEndModifiers %}
       if(nextBlock.toType.ParentTypeId!==_this.constructor.TypeId){
         {# The steps are done and the flow goes on outside: first the modifiers of this step. #}
         if(nextBlock.ends?.includes(_this.constructor.TypeId)) { ended=nextBlock; break; }

@@ -5,22 +5,22 @@
 
 {% call block.definition(stepView, flowView) %}
 
-  {% if hasEndModifiers %}
+  {% if stepView.hasEndModifiers %}
   let ended;
   {% endif %}
 
-  {% if context.next %}
+  {% if stepView.nextBlock %}
 
-    // NEXT : {{context.next.indexKey | jsComment | safe}}
-    {% if context.next.definition.dynamic %}
-      const { default: {{context.next.codeKey}} } = await import("./{{context.next.codeKey}}.js");
+    // NEXT : {{ stepView.nextBlock.indexKey | jsComment | safe }}
+    {% if stepView.nextBlock.dynamic %}
+      const { default: {{ stepView.nextBlock.codeKey }} } = await import("./{{ stepView.nextBlock.codeKey }}.js");
     {% endif %}
 
     {% if flowView.backEnabled %}
     {# The steps this loop runs are steps of one list: the way back leads among them. #}
     const run={};
     {% endif %}
-    let current=new {{context.next.codeKey}}({ parent:_this, engine, flow, caller:c , error{% if flowView.backEnabled %}, run{% endif %} });
+    let current=new {{ stepView.nextBlock.codeKey }}({ parent:_this, engine, flow, caller:c , error{% if flowView.backEnabled %}, run{% endif %} });
     let currentArgs=args;
 
     do {
@@ -40,7 +40,7 @@
       if(nextBlock?.type==='return') return resolve(nextBlock);
       else if(nextBlock?.type!=='block') break;
 
-      {% if hasEndModifiers %}
+      {% if stepView.hasEndModifiers %}
       if(nextBlock.toType.ParentTypeId!==_this.constructor.TypeId){
         {# The steps are done and the flow goes on outside: first the modifiers of this step. #}
         if(nextBlock.ends?.includes(_this.constructor.TypeId)) { ended=nextBlock; break; }
