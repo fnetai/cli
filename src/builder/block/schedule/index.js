@@ -20,12 +20,14 @@ async function init({ node, initNode }) {
       timezone: null,
       enabled: true
     };
-  } else if (typeof scheduleConfig === 'object') {
+  } else if (typeof scheduleConfig === 'object' && scheduleConfig !== null) {
     // Full object: schedule: { cron: "...", timezone: "...", enabled: true }
+    const rawTz = scheduleConfig.timezone;
+    const rawEnabled = scheduleConfig.enabled;
     scheduleSettings = {
       cron: scheduleConfig.cron,
-      timezone: scheduleConfig.timezone || null,
-      enabled: scheduleConfig.enabled !== false  // Default to true
+      timezone: rawTz === '' ? null : (rawTz ?? null),
+      enabled: rawEnabled === undefined || rawEnabled === null || rawEnabled === '' ? true : rawEnabled
     };
   } else {
     throw new Error(`Schedule step ${stepPath(node)} requires a cron expression string or object`);
@@ -75,8 +77,11 @@ async function resolve({ node, transformExpression, resolveNextBlock }) {
     if (transform.schedule.cron && typeof transform.schedule.cron === 'string') {
       transform.schedule.cron = await transformExpression(transform.schedule.cron);
     }
-    if (transform.schedule.timezone && typeof transform.schedule.timezone === 'string') {
+    if (typeof transform.schedule.timezone === 'string') {
       transform.schedule.timezone = await transformExpression(transform.schedule.timezone);
+    }
+    if (typeof transform.schedule.enabled === 'string') {
+      transform.schedule.enabled = await transformExpression(transform.schedule.enabled);
     }
   }
 

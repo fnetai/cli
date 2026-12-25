@@ -1,0 +1,68 @@
+{# Included by `blocks/index.rs.njk` when `step.block == 'schedule'`. #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
+    let __sched_cron_val = {{ step.scheduleBlock.cronExpr }};
+{%- if step.scheduleBlock.hasTimezone %}
+    let __sched_tz_val = {{ step.scheduleBlock.timezoneExpr }};
+{%- else %}
+    let __sched_tz_val: Option<serde_json::Value> = None;
+{%- endif %}
+    let __sched_enabled_val = {{ step.scheduleBlock.enabledExpr }};
+    if crate::core::flow_engine::is_truthy_opt(__sched_enabled_val.as_ref()) {
+        let __sched_cron_str = match __sched_cron_val {
+            Some(serde_json::Value::String(s)) => s,
+            Some(other) => return Err(FlowStepError::new(format!("Invalid cron expression: {other}"))),
+            None => return Err(FlowStepError::new("Invalid cron expression: undefined")),
+        };
+        let __sched_parsed = crate::core::flow_engine::CronSchedule::parse(&__sched_cron_str)
+            .map_err(|e| FlowStepError::new(format!("Invalid cron expression '{__sched_cron_str}': {e}")))?;
+        let __sched_tz_opt: Option<String> = match __sched_tz_val {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(s)) => Some(s),
+            Some(other) => return Err(FlowStepError::new(format!("Invalid timezone: {other}"))),
+        };
+        let __sched_tz = crate::core::flow_engine::resolve_schedule_timezone(__sched_tz_opt.as_deref())?;
+        let __sched_flow = flow.clone();
+        let __sched_ctx = ctx.clone();
+        let __sched_in = input.clone();
+        let __sched_args = args.clone();
+        let __sched_cancel = ctx.cancel.clone();
+{%- if flow.flowNeedsSignals %}
+        let __sched_keep_alive = ctx.acquire_signal_lease();
+{%- else %}
+        let __sched_keep_alive = ();
+{%- endif %}
+{%- if flow.secretsEnabled %}
+        let __sched_redact: fn(&str) -> String = crate::redact;
+{%- else %}
+        let __sched_redact: fn(&str) -> String = |s| s.to_string();
+{%- endif %}
+        crate::core::flow_engine::spawn_schedule(
+            {{ step.indexKeyLit }},
+            __sched_parsed,
+            __sched_tz,
+            __sched_cancel,
+            __sched_redact,
+            __sched_keep_alive,
+            move || {
+                let mut __tick_flow = __sched_flow.clone();
+                let __tick_ctx = __sched_ctx.clone();
+                let __tick_in = __sched_in.clone();
+                let __tick_args = __sched_args.clone();
+                async move {
+{%- if flow.flowNeedsParallel %}
+                    crate::core::flow_engine::drive_root(&__tick_ctx, |__rctx| async move {
+                        let _ = dispatch({{ step.scheduleBlock.childKeyLit }}, &mut __tick_flow, &__rctx, __tick_in, __tick_args).await?;
+                        Ok(None)
+                    }).await.map(|_| ())
+{%- else %}
+                    let _ = dispatch({{ step.scheduleBlock.childKeyLit }}, &mut __tick_flow, &__tick_ctx, __tick_in, __tick_args).await?;
+                    Ok(())
+{%- endif %}
+                }
+            },
+        )?;
+    }
+{{- stepMacros.modifiers_after(step) }}
+{%- if not step.hasCommonReturn %}
+{{- stepMacros.next_outcome(step) }}
+{%- endif %}

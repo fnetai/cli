@@ -1,5 +1,7 @@
 import { isExprIR, substituteMarkers } from '../../flow-frontend/expr-ir.js';
 import { restoreControlChars } from '../../expression/restore.js';
+import { stepPath } from '../../common/report.js';
+import { validateScheduleStep } from '../../common/schedule-validate.js';
 
 export const BUN_MARKER_MAP = {
   v: 'v.{stmt}',
@@ -202,11 +204,23 @@ function lowerNodeToBun(node) {
 
     case 'schedule':
       if (t.schedule) {
+        const { normalizedEnabled, normalizedTimezone } = validateScheduleStep({
+          runtime: 'bun',
+          stepLabel: stepPath(node),
+          cron: t.schedule.cron,
+          timezone: t.schedule.timezone,
+          enabled: t.schedule.enabled,
+        });
+        t.schedule.enabled = normalizedEnabled;
+        t.schedule.timezone = normalizedTimezone;
         if (t.schedule.cron && typeof node.definition?.schedule?.cron === 'string') {
           t.schedule.cron = emitJsExpr(t.schedule.cron);
         }
-        if (t.schedule.timezone && typeof node.definition?.schedule?.timezone === 'string') {
+        if (typeof t.schedule.timezone === 'string' || isExprIR(t.schedule.timezone)) {
           t.schedule.timezone = emitJsExpr(t.schedule.timezone);
+        }
+        if (typeof t.schedule.enabled === 'string' || isExprIR(t.schedule.enabled)) {
+          t.schedule.enabled = emitJsExpr(t.schedule.enabled);
         }
       }
       lowerCommonFields(t, { includeTypeCommon: false });

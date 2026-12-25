@@ -151,7 +151,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
 {%- if rust.mcpHasToolChanges %}
             let changes_args = input.clone();
 {%- endif %}
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
             let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
             let cancel_for_task = cancel.clone();
             let mut handle = tokio::spawn(async move {

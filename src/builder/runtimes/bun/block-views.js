@@ -525,9 +525,11 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
       if (!childs[0]) {
         throw new Error(`Step ${node.indexKey} (schedule) has no child`);
       }
+      const hasTimezone = s.timezone !== null && s.timezone !== undefined;
       return {
         cron: need(s, 'cron', node, 'schedule.cron'),
-        timezone: s.timezone ?? null,
+        hasTimezone,
+        timezone: hasTimezone ? s.timezone : null,
         enabled: need(s, 'enabled', node, 'schedule.enabled'),
         child: buildChildRef(childs[0]),
       };

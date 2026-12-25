@@ -1,0 +1,218 @@
+{# Tag-free static cron next-run matcher (DST-aware via jiff) and missed-tick planner. #}
+
+const SCHEDULE_MISSED_TOLERANCE_MS: i64 = 1_000;
+const SCHEDULE_MAX_SEARCH_DAYS: usize = 366 * 100;
+
+fn cron_nearest_weekday(date: jiff::civil::Date, target: u8) -> Option<u8> {
+    let last = date.days_in_month() as u8;
+    if target < 1 || target > last {
+        return None;
+    }
+    let target_date = jiff::civil::Date::new(date.year(), date.month(), target as i8).ok()?;
+    let wd = target_date.weekday().to_sunday_zero_offset();
+    let res = if wd == 6 {
+        if target == 1 { target + 2 } else { target - 1 }
+    } else if wd == 0 {
+        if target == last { target - 2 } else { target + 1 }
+    } else {
+        target
+    };
+    Some(res)
+}
+
+fn cron_matches_dom(tokens: &[CronDomToken], date: jiff::civil::Date) -> bool {
+    let day = date.day() as u8;
+    let last = date.days_in_month() as u8;
+    for tok in tokens {
+        match *tok {
+            CronDomToken::Day(d) => {
+                if d == day {
+                    return true;
+                }
+            }
+            CronDomToken::LastDay => {
+                if day == last {
+                    return true;
+                }
+            }
+            CronDomToken::LastWeekday => {
+                if cron_nearest_weekday(date, last) == Some(day) {
+                    return true;
+                }
+            }
+            CronDomToken::NearestWeekday(target) => {
+                if cron_nearest_weekday(date, target) == Some(day) {
+                    return true;
+                }
+            }
+            CronDomToken::LastDayOffset(offset) => {
+                if last > offset && last - offset == day {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn cron_matches_dow(tokens: &[CronDowToken], date: jiff::civil::Date) -> bool {
+    let wd = date.weekday().to_sunday_zero_offset() as u8;
+    let day = date.day() as u8;
+    let last = date.days_in_month() as u8;
+    for tok in tokens {
+        match *tok {
+            CronDowToken::Day(d) => {
+                if d == wd {
+                    return true;
+                }
+            }
+            CronDowToken::Nth { weekday, nth } => {
+                if weekday == wd && ((day - 1) / 7) + 1 == nth {
+                    return true;
+                }
+            }
+            CronDowToken::LastWeekday(d) => {
+                if d == wd && day + 7 > last {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TickPlan {
+    pub run_once: bool,
+    pub missed_count: usize,
+    pub next: jiff::Timestamp,
+}
+
+/// Pure missed-tick planner: never replays a burst.
+/// If delayed past `tolerance_ms` (capped by gap to next slot), returns `run_once = true`,
+/// counts missed slots in `missed_count`, and advances `next` to the first slot strictly after `now`.
+pub fn plan_schedule_tick(
+    expected: jiff::Timestamp,
+    now: jiff::Timestamp,
+    tolerance_ms: i64,
+    next_after: impl Fn(jiff::Timestamp) -> Result<jiff::Timestamp, String>,
+) -> Result<TickPlan, String> {
+    let now_ms = now.as_millisecond();
+    let expected_ms = expected.as_millisecond();
+    if now_ms < expected_ms {
+        return Ok(TickPlan {
+            run_once: false,
+            missed_count: 0,
+            next: expected,
+        });
+    }
+
+    let first_next = next_after(expected)?;
+    let first_next_ms = first_next.as_millisecond();
+    if first_next_ms <= expected_ms {
+        return Ok(TickPlan {
+            run_once: true,
+            missed_count: 0,
+            next: next_after(now)?,
+        });
+    }
+
+    let gap = first_next_ms - expected_ms;
+    let late_by = now_ms - expected_ms;
+    if late_by <= tolerance_ms && late_by < gap {
+        return Ok(TickPlan {
+            run_once: true,
+            missed_count: 0,
+            next: first_next,
+        });
+    }
+
+    let mut missed_count = 1usize;
+    let mut slot = first_next;
+    while slot.as_millisecond() <= now_ms {
+        missed_count += 1;
+        let next_slot = next_after(slot)?;
+        if next_slot.as_millisecond() <= slot.as_millisecond() {
+            slot = next_after(now)?;
+            break;
+        }
+        slot = next_slot;
+    }
+
+    Ok(TickPlan {
+        run_once: true,
+        missed_count,
+        next: slot,
+    })
+}
+
+impl CronSchedule {
+    /// Returns the next matching timestamp strictly after `after` (floored to whole seconds)
+    /// in `tz`. Spring-forward nonexistent wall times (`Gap`) are skipped; fall-back ambiguous
+    /// wall times (`Fold`) fire once on the earlier (`before`) occurrence only.
+    pub fn next_run_after(
+        &self,
+        after: jiff::Timestamp,
+        tz: &jiff::tz::TimeZone,
+    ) -> Result<jiff::Timestamp, String> {
+        let base_sec = after.as_second();
+        let base_ts = jiff::Timestamp::from_second(base_sec).map_err(|e| e.to_string())?;
+        let base_zdt = base_ts.to_zoned_datetime(tz.clone());
+        let mut date = jiff::civil::Date::new(base_zdt.year(), base_zdt.month(), base_zdt.day())
+            .map_err(|e| e.to_string())?;
+        let base_h = base_zdt.hour() as u8;
+        let base_m = base_zdt.minute() as u8;
+        let base_s = base_zdt.second() as u8;
+
+        for day_idx in 0..SCHEDULE_MAX_SEARCH_DAYS {
+            let month = date.month() as u8;
+            if self.months.binary_search(&month).is_ok()
+                && cron_matches_dom(&self.days_of_month, date)
+                && cron_matches_dow(&self.days_of_week, date)
+            {
+                let check_lower = day_idx == 0;
+                for &hour in &self.hours {
+                    if check_lower && hour < base_h {
+                        continue;
+                    }
+                    for &minute in &self.minutes {
+                        if check_lower && hour == base_h && minute < base_m {
+                            continue;
+                        }
+                        for &second in &self.seconds {
+                            if check_lower && hour == base_h && minute == base_m && second <= base_s {
+                                continue;
+                            }
+                            let Ok(dt) = jiff::civil::DateTime::new(
+                                date.year(),
+                                date.month(),
+                                date.day(),
+                                hour as i8,
+                                minute as i8,
+                                second as i8,
+                                0,
+                            ) else {
+                                continue;
+                            };
+                            let offset = match tz.to_ambiguous_zoned_datetime(dt).offset() {
+                                jiff::tz::AmbiguousOffset::Unambiguous { offset } => offset,
+                                jiff::tz::AmbiguousOffset::Fold { before, .. } => before,
+                                jiff::tz::AmbiguousOffset::Gap { .. } => continue,
+                            };
+                            if let Ok(ts) = offset.to_timestamp(dt) {
+                                if ts.as_second() > base_sec {
+                                    return Ok(ts);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if date.year() >= 9999 && date.month() == 12 && date.day() == 31 {
+                break;
+            }
+            date = date.tomorrow().map_err(|e| e.to_string())?;
+        }
+        Err("Could not find next matching date within reasonable time range".to_string())
+    }
+}

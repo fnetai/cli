@@ -614,6 +614,36 @@ function buildHttpView(ctx) {
   ctx.populateTail({ hasResult: true });
 }
 
+function buildScheduleView(ctx) {
+  const { node, common, ownChildren, hasCommonReturn, opts, helpers, view } = ctx;
+  const p = node.payload || {};
+  if (!ownChildren[0]) {
+    throw new Error(`Step ${node.indexKey} (schedule) has no child`);
+  }
+  const hasTimezone = p.timezone !== null && p.timezone !== undefined;
+  view.scheduleBlock = {
+    cronExpr: helpers.expr(p.cron, opts),
+    hasTimezone,
+    timezoneExpr: hasTimezone ? helpers.expr(p.timezone, opts) : null,
+    enabledExpr: helpers.expr(p.enabled === undefined ? true : p.enabled, opts),
+    childKeyLit: toRustStringLiteral(ownChildren[0]),
+  };
+  // Outer schedule step completes immediately when registered: assign/signal/result/print/assert
+  // belong to the scheduled child (matching Bun's STEP_CAPABILITIES.schedule). Only return:/next:
+  // belong to the outer step.
+  view.after = {
+    resultTargets: [],
+    assigns: [],
+    signalNameLit: null,
+    printExpr: null,
+    assertExpr: null,
+    returnExpr: hasCommonReturn ? helpers.expr(common.return, opts) : null,
+  };
+  if (!hasCommonReturn) {
+    view.nextBlock = buildNextBlockView(node, opts, helpers);
+  }
+}
+
 const BLOCK_BUILDERS = {
   simple: buildSimpleView,
   raise: buildRaiseView,
@@ -626,6 +656,7 @@ const BLOCK_BUILDERS = {
   pipeline: buildPipelineView,
   http: buildHttpView,
   call: buildCallView,
+  schedule: buildScheduleView,
 };
 
 function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) {
@@ -758,6 +789,7 @@ export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
     flowNeedsSignals: Boolean(codegenCtx.flowNeedsSignals),
     flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
     flowNeedsProcess: Boolean(codegenCtx.flowNeedsProcess),
+    secretsEnabled: Boolean(codegenCtx.secretsEnabled),
     modules,
     steps,
     params,

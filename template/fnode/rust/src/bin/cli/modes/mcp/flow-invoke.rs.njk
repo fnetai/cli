@@ -25,7 +25,7 @@ async fn invoke_mcp_flow(
     input: Value,
     ct: Option<&rmcp::service::RequestContext<rmcp::RoleServer>>,
 ) -> Result<Value, rmcp::ErrorData> {
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
     let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
     let cancel_for_task = cancel.clone();
     let mut handle = tokio::spawn(async move {
@@ -46,7 +46,7 @@ async fn invoke_mcp_flow(
         tokio::select! {
             biased;
             _ = ctx.ct.cancelled() => {
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
                 cancel.cancel();
                 let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut handle).await;
 {%- endif %}

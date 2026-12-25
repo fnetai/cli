@@ -1185,16 +1185,8 @@
         },
         "rust": {
           "node": "n/a",
-          "flow": "no"
+          "flow": "yes"
         }
-      },
-      "whenUnsupported": {
-        "rust": {
-          "flow": "refuse"
-        }
-      },
-      "message": {
-        "rust": "Step {key} uses 'schedule:', which is not supported in the Rust flow runtime yet."
       }
     },
     {

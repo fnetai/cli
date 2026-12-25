@@ -4,6 +4,8 @@ import { rustLiteralRanges } from './lower-ir.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { evaluateIrNodeCapabilities } from '../../common/capabilities.js';
+import { warn as reportWarn } from '../../common/report.js';
+import { validateScheduleStep } from '../../common/schedule-validate.js';
 import { buildParentMap, buildModView, buildFlowView } from './flow-views.js';
 import { escapeRustComment } from './api/init-features.js';
 
@@ -286,6 +288,7 @@ export function detectRustFlowRequirements(ir) {
   let needsHttp = false;
   let needsSignals = false;
   let needsParallel = false;
+  let needsSchedule = false;
   const srcCalls = [];
   const crateCalls = [];
 
@@ -295,6 +298,9 @@ export function detectRustFlowRequirements(ir) {
     }
     if (node.kind === 'parallel' && (node.children || []).length > 0) {
       needsParallel = true;
+    }
+    if (node.kind === 'schedule') {
+      needsSchedule = true;
     }
     if (node.kind === 'pipeline') {
       needsProcess = true;
@@ -384,6 +390,7 @@ export function detectRustFlowRequirements(ir) {
     needsHttp,
     needsSignals,
     needsParallel,
+    needsSchedule,
     srcCalls,
     crateCalls,
   };
@@ -1028,6 +1035,18 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
       case 'signal':
       case 'wait':
         break;
+      case 'schedule': {
+        const warnFn = typeof warn === 'function' ? warn : (warn ? reportWarn : () => {});
+        validateScheduleStep({
+          runtime: 'rust',
+          stepLabel: key,
+          cron: node.payload?.cron,
+          timezone: node.payload?.timezone,
+          enabled: node.payload?.enabled,
+          warnFn,
+        });
+        break;
+      }
       case 'pipeline':
         break;
       case 'call': {

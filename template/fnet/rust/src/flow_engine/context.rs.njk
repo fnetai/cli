@@ -7,7 +7,7 @@ pub struct FlowContext {
 {%- if rust.secretsEnabled %}
     pub secrets: Option<Arc<crate::Context>>,
 {%- endif %}
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
     pub cancel: CancelToken,
 {%- endif %}
 {%- if rust.flowNeedsSignals %}
@@ -27,7 +27,7 @@ impl Default for FlowContext {
 {%- if rust.secretsEnabled %}
             secrets: None,
 {%- endif %}
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
             cancel: CancelToken::new(),
 {%- endif %}
 {%- if rust.flowNeedsSignals %}
@@ -48,7 +48,7 @@ impl FlowContext {
     pub fn new() -> Self {
         Self::default()
     }
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
 
     pub fn with_cancel(cancel: CancelToken) -> Self {
         Self {
@@ -80,7 +80,7 @@ impl FlowContext {
 {%- if rust.secretsEnabled %}
             secrets: self.secrets.clone(),
 {%- endif %}
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
             cancel: self.cancel.clone(),
 {%- endif %}
 {%- if rust.flowNeedsSignals %}
@@ -101,7 +101,7 @@ impl FlowContext {
 {%- if rust.secretsEnabled %}
             secrets: self.secrets.clone(),
 {%- endif %}
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
             cancel: self.cancel.clone(),
 {%- endif %}
 {%- if rust.flowNeedsSignals %}
@@ -153,7 +153,7 @@ impl FlowContext {
 {%- if rust.secretsEnabled %}
             secrets: self.secrets.clone(),
 {%- endif %}
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
             cancel: self.cancel.clone(),
 {%- endif %}
             signals: self.signals.clone(),
@@ -186,7 +186,7 @@ impl FlowContext {
         Self {
             depth: 0,
             secrets: Some(Arc::new(ctx.clone())),
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
             cancel: CancelToken::new(),
 {%- endif %}
 {%- if rust.flowNeedsSignals %}
@@ -199,7 +199,7 @@ impl FlowContext {
 {%- endif %}
         }
     }
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
 
     pub fn with_secrets_and_cancel(ctx: &crate::Context, cancel: CancelToken) -> Self {
         Self {
