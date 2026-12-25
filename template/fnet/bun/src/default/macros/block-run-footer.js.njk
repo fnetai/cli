@@ -1,7 +1,7 @@
-{% if context.transform.print %}
-console.log({{context.transform.print | safe}});
-{% endif%}
+{% if stepView.after.hasPrint %}
+console.log({{ stepView.after.print | safe }});
+{% endif %}
 
-{% if context.transform.assert %}
-assert({{context.transform.assert | safe}});
-{% endif%}
+{% if stepView.after.hasAssert %}
+assert({{ stepView.after.assert | safe }});
+{% endif %}

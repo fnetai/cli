@@ -50,7 +50,7 @@ globalThis.__cov = function __cov(id) {
 };
 
 const TAG_RE =
-  /\{#[\s\S]*?#\}|\{%-?\s*raw\s*-?%\}[\s\S]*?\{%-?\s*endraw\s*-?%\}|\{%-?\s*(if|elif|else|endif|for|endfor|macro)\b(?:'[^']*'|"[^"]*"|[^%'"]|%(?!\}))*?%\}/g;
+  /\{#[\s\S]*?#\}|\{%-?\s*raw\s*-?%\}[\s\S]*?\{%-?\s*endraw\s*-?%\}|\{%-?\s*(if|elseif|elif|else|endif|for|endfor|macro)\b(?:'[^']*'|"[^"]*"|[^%'"]|%(?!\}))*?%\}/g;
 
 /**
  * Computes all coverage points for a template source:
@@ -97,7 +97,7 @@ function analyze(src) {
       stack.push({ kind: 'if', hasElse: false, idx: n, line, label });
       points.push({ key: String(n), kind: 'if', line, tag: label });
       edits.push({ pos: end, kind: 'enter', key: String(n), trim: trimEnd });
-    } else if (kw === 'elif') {
+    } else if (kw === 'elif' || kw === 'elseif') {
       const n = ++seq;
       points.push({ key: String(n), kind: 'elif', line, tag: label });
       edits.push({ pos: end, kind: 'enter', key: String(n), trim: trimEnd });

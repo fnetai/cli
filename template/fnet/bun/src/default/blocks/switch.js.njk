@@ -1,52 +1,41 @@
-{% set assign=true %}
-{% set signal=true %}
-{% set resolve=true %}
+{% import "src/default/types/block.js.njk" as block %}
 
-{% import "src/default/types/block.js.njk" as block with context %}
+{% call block.header(stepView, flowView) %}
 
-{# The children that are the step's own (its try and except, its body, its branches): not its
-   modules, which block.header imports and block.definition sets up. A module among them was
-   imported a second time, or taken for the body or a branch, and the step could not be built
-   (fnetai/cli#160). #}
-{% set own = [] %}
-{% for child in childs %}{% if child.module !== true %}{% set _ = own.push(child) %}{% endif %}{% endfor %}
-
-{% call block.header() %}
-
-  {% for child in own %}
-    {% if not child.definition.dynamic %}
-      // CHILD: {{child.indexKey | jsComment | safe}}
-      import {{child.codeKey}} from "./{{child.codeKey}}.js";
+  {% for child in stepView.payload.branches %}
+    {% if not child.dynamic %}
+      // CHILD: {{ child.indexKey | jsComment | safe }}
+      import {{ child.codeKey }} from "./{{ child.codeKey }}.js";
     {% endif %}
   {% endfor%}
 
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
 
-  {% if hasEndModifiers %}
+  {% if stepView.hasEndModifiers %}
   let ended;
   {% endif %}
 
-  {% for child in own %}
+  {% for child in stepView.payload.branches %}
     {% if loop.first %}
-      if ({{child.context.transform.condition | safe}}) 
+      if ({{ child.condition | safe }}) 
     {% else %}
-      {%if child.context.transform.condition %}
-        else if ({{child.context.transform.condition | safe}}) 
+      {%if child.hasCondition %}
+        else if ({{ child.condition | safe }}) 
       {% else %}
         else
       {% endif %}
     {% endif %} 
       {
-        {% if child.definition.dynamic %}
-          // CHILD: {{child.indexKey | jsComment | safe}}
-          const { default: {{child.codeKey}} } = await import("./{{child.codeKey}}.js");
+        {% if child.dynamic %}
+          // CHILD: {{ child.indexKey | jsComment | safe }}
+          const { default: {{ child.codeKey }} } = await import("./{{ child.codeKey }}.js");
         {% endif %}
 
         {# (again: running this step again leads to the same branch, so a form that is a branch
            is gone back to through this step.) #}
-        const current=new {{child.codeKey}}({ parent:_this, engine, flow, caller:c, error{% if flowView.backEnabled %}, up:'again'{% endif %} });
+        const current=new {{ child.codeKey }}({ parent:_this, engine, flow, caller:c, error{% if flowView.backEnabled %}, up:'again'{% endif %} });
 
         {% if flowView.printRunners %}
           console.log(new Date().toLocaleString(),' * ',_this.constructor.IndexKey,' -> ',current.constructor.IndexKey);
@@ -59,10 +48,10 @@
         if(current.constructor.ClosesWayBack===true && !nextBlock?.back) flow.closeWayBack();
         {% endif %}
 
-        {% if context.transform.return %}
+        {% if stepView.after.hasReturn %}
         {# The switch has its own return: a branch that ends reaches it. #}
         if (nextBlock) return resolve(nextBlock);
-        {% elif hasEndModifiers %}
+        {% elif stepView.hasEndModifiers %}
         {# A branch that returns or jumps away does not come back. One that is done reaches the
            modifiers of this step: with a block when the flow goes on outside, with null when
            the path ends in the branch. #}
@@ -76,5 +65,5 @@
 
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

@@ -14,6 +14,7 @@ import { createSecrets, checkSecretReads, checkPlaySecrets } from "../../common/
 import { createAsk } from "../../common/ask.js";
 import { createCallBin, parseBinTarget } from "../../common/call-bin.js";
 import { buildFlowView } from "../../common/views/flow.js";
+import { buildStepView, getStepCapabilities } from "./block-views.js";
 import createBuildJs from "../../api/create-build-js/index.js";
 import createInputArgs from "../../api/create-input-args/index.js";
 import createGitIgnore from "../../common/create-git-ignore.js";
@@ -508,9 +509,7 @@ class Builder {
         // Handled by self-contained src/default/call-bin.js written in createEngine.
       }
       else {
-        const atomLibPath = `${projectDir}/src/libs/${atomLib.id}.js`;
-        const content = atomLib.doc.contents?.find(w => w.format === 'esm') || atomLib.doc;
-        fs.writeFileSync(path.normalize(atomLibPath), content.content, 'utf8');
+        throw new Error(`Unsupported atom library protocol '${atomLib.protocol}' for '${atomLib.name}'.`);
       }
     }
   }
@@ -661,26 +660,29 @@ class Builder {
 
   async createBlockFromTemplate({ node }) {
     const template = this.getBlockTemplate({ node });
+    const flowView = buildFlowView(this.#atom, { flow: node.workflow });
+    const stepView = buildStepView(node, { flowView });
     node.context.render = await renderTemplate(
       template,
-      { ...node, flowView: buildFlowView(this.#atom, { flow: node.workflow }) },
+      { flowView, stepView },
       `of step ${node.indexKey} (${node.type})`
     );
     this.createStepFile({ node });
   }
 
   getBlockTemplate({ node }) {
-    let template = this.#stepTemplateCache[node.type];
+    const tpl = getStepCapabilities(node.type).template;
+    let template = this.#stepTemplateCache[tpl];
     if (template) return template;
 
     const templateDir = this.#context.templateDir;
 
     template = compilePartialFile(
-      path.resolve(templateDir, `src/default/blocks/${node.type}.js.njk`),
+      path.resolve(templateDir, `src/default/blocks/${tpl}.js.njk`),
       this.#njEnv
     );
 
-    this.#stepTemplateCache[node.type] = template;
+    this.#stepTemplateCache[tpl] = template;
 
     return template;
   }

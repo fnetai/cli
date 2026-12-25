@@ -1,11 +1,11 @@
-{% import "src/default/types/block.js.njk" as block with context %}
+{% import "src/default/types/block.js.njk" as block %}
 
-{% call block.header() %}
+{% call block.header(stepView, flowView) %}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
 
-  const raise = {{context.transform.raise | safe}};
+  const raise = {{ stepView.payload.valueExpr | safe }};
 
   const raised = new Error(raise?.message||raise||"Unknown error");
   {# What the error is called and carries besides its message: said in the step (name:,
@@ -13,7 +13,7 @@
      (raise: e::error). Any other value an expression gives is read for its message alone,
      as before: a record that happens to have a name is not an error that has one.
      RUN_STOPPED is the engine's own code (a stopped run is not tried again): it is not taken. #}
-  {% if context.transform.raiseWritten %}
+  {% if stepView.payload.written %}
   const says = raise;
   {% else %}
   const says = raise instanceof Error ? raise : null;
@@ -27,5 +27,5 @@
 
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

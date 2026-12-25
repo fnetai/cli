@@ -24,6 +24,8 @@ queries:
   - "How does a flow template reuse a node template?"
   - "My template stops with 'attempted to output null or undefined value', what do I do?"
   - "How do I prove that a template change alters nothing?"
+  - "How do I change what a Bun flow step generates?"
+  - "Where are Bun flow block templates and stepView defined?"
   - "Where does the CLI look for a template?"
   - "Where do CLI and flow block partials live under template/?"
   - "How should a template partial be included in Flownet CLI?"
@@ -103,6 +105,7 @@ owns one job and the builder computes decisions before rendering.
 - **Rust library (`template/fnode/rust/src/`):** root `lib.rs.njk` + partials under `lib/` (`errors`, `output-schema`, `secrets/`, `call/`).
 - **Rust flow runtime (`template/fnet/rust/src/`):** `flow_engine.rs.njk` + `flow_engine/*`; `call_bin.rs.njk` + `call_bin/{sha-cache,env-and-stdio,process/**,call/**,pipeline,shell/**}`; `http_client.rs.njk`; `flow_core.rs.njk`.
 - **Rust flow blocks (`template/fnet/rust/src/flows/`):** `mod.rs.njk`, `flow.rs.njk`, `macros/step.rs.njk`, `blocks/{index,simple,raise,steps,switch,for,tryexcept,retry,parallel,pipeline,http}.rs.njk` and `blocks/call/{index,bin,shell,subworkflow,function,atom}.rs.njk`, fed by pure view-model objects from `src/builder/runtimes/rust/flow-views.js`.
+- **Bun flow blocks (`template/fnet/bun/src/default/`):** `types/block.js.njk`, `macros/*`, `blocks/simple.js.njk` (7 identical plain kinds: `assign`, `modules`, `next`, `output`, `return`, `signal`, `wait`), and per-kind blocks (`call`, `new`, `form`, `http`, `pipeline`, `receive`, `raise`, `steps`, `for`, `switch`, `tryexcept`, `parallel`, `retry`, `schedule`), fed strictly by `flowView` + `stepView` from the closed `STEP_CAPABILITIES` table and `buildStepView` in `src/builder/runtimes/bun/block-views.js` (zero `...node` spread, zero `{% set %}` flags, zero `with context` macro imports; every macro receives `(stepView, flowView)` explicitly). Outside `{blocks,macros,types}`, `workflow.js.njk` and `engine.js.njk` still receive `flow`/node fields alongside `flowView`.
 - **Bun CLI (`template/fnode/bun/src/cli/`):** `core/*` and `modes/<mode>/*` include tree (the reference layout that Rust mirrors). Shared/Bun monoliths under `template/common/` and `template/fnet/bun/` follow the same rules as they are split.
 - **A published file carried as it is:** `template/common/end-tree.js` is the built file of `@fnet/end-tree`, copied into a flow that has a `pipeline:` or `call: bin:` step. It is not a template and is never edited here: change the node, publish it, then set its exact version in `package.json` and copy the file (`test/end-tree-vendored.test.js` compares the two). Its Rust counterpart is `template/fnet/rust/src/call_bin/process/**`, written by hand part for part (`machine`, `tree`, `end-tree`, `program`; `speaking` is part of the node's `program`): a change of the rules goes into both. How a step uses it is `call_bin/process/step-program.rs.njk` in Rust and `call-bin/step-process.js.njk` for Bun.
 
@@ -169,7 +172,9 @@ the flow folder only where a flow really differs, and only the smallest partial 
 When `strictUndefined` is enabled, `renderTemplate` passes context through `sealStrictViews`,
 which wraps every top-level context key ending in `View` (and its nested plain objects) in a
 closed `Proxy` that throws `Unknown key "<prop>" on <viewPath> in template <name>` on unknown
-property reads. Arrays are left unwrapped.
+property reads. Closed arrays tagged with `markStrictArray(arr)` (such as `stepView.modules`,
+`ownChildren`, `after.assign`, `after.result`, and `parallel` `payload.children`) also have every
+item wrapped in a closed `Proxy`; legacy open arrays without that marker remain unwrapped.
 
 Four caveats to keep in mind when editing templates that read `*View` objects:
 

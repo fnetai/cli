@@ -1,13 +1,12 @@
-{% for child in childs %}
+{% macro step_modules(stepView, flowView) -%}
+{% for child in stepView.modules %}
 
-  {% if child.module===true%}
-
-    // MODULE : {{child.indexKey | jsComment | safe}}
-    {% if child.definition.dynamic %}
-      const { default: {{child.codeKey}} } = await import("./{{child.codeKey}}.js");
+    // MODULE : {{ child.indexKey | jsComment | safe }}
+    {% if child.dynamic %}
+      const { default: {{ child.codeKey }} } = await import("./{{ child.codeKey }}.js");
     {% endif %}
 
-    m[{{child.name | jsSingleString | safe}}]=async function(){
+    m[{{ child.name | jsSingleString | safe }}]=async function(){
       {# A function of a step can be given a screen of its own: called with an app as `this`
          (fn.apply(app, args), as Mount of @fnet/react-app does), the forms of its steps are
          shown in that app and not in place of the form that is on the screen. Called as any
@@ -16,7 +15,7 @@
          asked for, so that a function called as a method of something else is not taken for it. #}
       const screen=this && typeof this.setActiveForm==='function' && typeof this.init==='function' && typeof this.destroy==='function'
         && typeof engine.withScreen==='function' ? this : null;
-      const entry=new {{child.codeKey}}({engine: screen ? engine.withScreen(screen) : engine,flow,parent:_this,caller:c,module:true{% if flowView.backEnabled %},up:true,mounted: !!screen,resume: screen ? flow.comeBackInto({{child.codeKey}}) : undefined{% endif %}});
+      const entry=new {{ child.codeKey }}({engine: screen ? engine.withScreen(screen) : engine,flow,parent:_this,caller:c,module:true{% if flowView.backEnabled %},up:true,mounted: !!screen,resume: screen ? flow.comeBackInto({{ child.codeKey }}) : undefined{% endif %}});
       const nextBlock=await entry.run.apply(entry,arguments);
 
       {% if flowView.backEnabled %}
@@ -33,10 +32,9 @@
       }
     }
     
-    {% if child.context.transform.export %}
-      flow.setModule({{child.context.transform.export | safe}}, m[{{child.name | jsSingleString | safe}}]);
+    {% if child.hasExport %}
+      flow.setModule({{ child.exportExpr | safe }}, m[{{ child.name | jsSingleString | safe }}]);
     {% endif %}
 
-  {% endif %}
-
-{% endfor%}
+{% endfor %}
+{%- endmacro %}

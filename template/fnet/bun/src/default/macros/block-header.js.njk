@@ -1,11 +1,11 @@
-// BLOCK: {{indexKey | jsComment | safe}}
+// BLOCK: {{ stepView.indexKey | jsComment | safe }}
 
 import Message from "../../core/message.js";
 
-{% if context.transform.sleep %}
+{% if stepView.hasSleep %}
 import sleep from "../../core/sleep.js";
 {% endif %}
 
-{% if context.transform.assert %}
+{% if stepView.after.hasAssert %}
 import assert from "../../core/assert.js";
 {% endif %}

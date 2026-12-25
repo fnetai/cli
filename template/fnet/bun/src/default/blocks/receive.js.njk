@@ -1,59 +1,60 @@
-{% import "src/default/types/block.js.njk" as block with context %}
+{% import "src/default/types/block.js.njk" as block %}
+{% from "src/default/macros/block-next.js.njk" import step_next %}
 
-{% call block.header() %}
+{% call block.header(stepView, flowView) %}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
   {# RECEIVE (fnetai/cli#212): the run waits here for a message, or a time, in a host that keeps
      runs that wait (an Atom: the-runs-that-wait.md). The leg returns what engine.wait gives
      back, and keeps the place and the variables of the flow; the next leg begins at the step
      after this one (see the flow). A host that keeps no runs has no engine.wait: the step
      fails there, and never waits in the process instead. #}
-  const wait = engine?.wait;{% if context.transform.receiveAsk %}
+  const wait = engine?.wait;{% if stepView.payload.hasAsk %}
   const answerAsk = engine?.answerAsk;
   if (typeof wait !== 'function' && typeof answerAsk !== 'function')
-    throw new Error({{ ("receive: step " + name + " of the flow " + workflow.name + " asks a person, and this host keeps no runs (engine.wait is not there) and cannot ask directly: run it in an Atom, in a terminal, as an MCP tool, or as an A2A skill.") | dump | safe }});{% else %}
+    throw new Error({{ ("receive: step " + stepView.name + " of the flow " + stepView.workflowName + " asks a person, and this host keeps no runs (engine.wait is not there) and cannot ask directly: run it in an Atom, in a terminal, as an MCP tool, or as an A2A skill.") | dump | safe }});{% else %}
   if (typeof wait !== 'function')
-    throw new Error({{ ("receive: step " + name + " of the flow " + workflow.name + " waits for a message, and this host keeps no runs (engine.wait is not there): the flow runs where runs are kept, as in an Atom.") | dump | safe }});{% endif %}
+    throw new Error({{ ("receive: step " + stepView.name + " of the flow " + stepView.workflowName + " waits for a message, and this host keeps no runs (engine.wait is not there): the flow runs where runs are kept, as in an Atom.") | dump | safe }});{% endif %}
 
   const asked = {};
-  {% if context.transform.receiveFor %}
-  const names = {{ context.transform.receiveFor | safe }};
+  {% if stepView.payload.hasFor %}
+  const names = {{ stepView.payload.forExpr | safe }};
   if (names !== undefined && names !== null) asked.for = names;
   {% endif %}
-  {% if context.transform.receiveUntil %}
+  {% if stepView.payload.hasUntil %}
   {# A Date is written as toISOString writes it; text must be written so already (RN2). #}
-  let until = {{ context.transform.receiveUntil | safe }};
+  let until = {{ stepView.payload.untilExpr | safe }};
   if (until instanceof Date) {
-    if (Number.isNaN(until.getTime())) throw new TypeError({{ ("receive: until of step " + name + " is a Date that is not a time (Invalid Date).") | dump | safe }});
+    if (Number.isNaN(until.getTime())) throw new TypeError({{ ("receive: until of step " + stepView.name + " is a Date that is not a time (Invalid Date).") | dump | safe }});
     until = until.toISOString();
   }
   else if (until !== undefined && until !== null && (typeof until !== 'string' || Number.isNaN(Date.parse(until)) || new Date(until).toISOString() !== until))
-    throw new TypeError({{ ("receive: until of step " + name + " is a Date, or a time as toISOString writes it (2026-12-14T12:00:00.000Z), not ") | dump | safe }} + JSON.stringify(until) + '.');
+    throw new TypeError({{ ("receive: until of step " + stepView.name + " is a Date, or a time as toISOString writes it (2026-12-14T12:00:00.000Z), not ") | dump | safe }} + JSON.stringify(until) + '.');
   if (until !== undefined && until !== null) asked.until = until;
   {% endif %}
-  {% if context.transform.receiveTell %}
-  const tell = {{ context.transform.receiveTell | safe }};
+  {% if stepView.payload.hasTell %}
+  const tell = {{ stepView.payload.tellExpr | safe }};
   if (tell !== undefined) asked.tell = tell;
   {% endif %}
-  {% if context.transform.receiveAsk %}
+  {% if stepView.payload.hasAsk %}
   {# ASK (fnetai/cli#218): a person is asked to answer (Atom's ask, the-asks.md AS1); the wait
      checks it whole. Without message:, its answers are what the run waits for (Atom takes for
      from them). #}
-  const ask = {{ context.transform.receiveAsk | safe }};
+  const ask = {{ stepView.payload.askExpr | safe }};
   if (ask !== undefined) asked.ask = ask;
   if (typeof wait !== 'function') {
     {# Answered locally without an Atom (terminal or MCP elicitation, fnetai/cli#221).
        Guard secrets before anything is shown to the person, then set as: and continue. #}
     {% if flowView.secretsEnabled %}
-    engine?.[Symbol.for('fnet.secrets.wait')]?.({ ask: asked.ask, keep: { $flownet: { flow: {{ workflow.name | dump | safe }}, step: {{ indexKey | dump | safe }}, variables: {} } } });
+    engine?.[Symbol.for('fnet.secrets.wait')]?.({ ask: asked.ask, keep: { $flownet: { flow: {{ stepView.workflowName | dump | safe }}, step: {{ stepView.indexKey | dump | safe }}, variables: {} } } });
     {% endif %}
     const answered = await answerAsk(asked);
-    {% if context.transform.receiveAs %}
-    flow.set({{ context.transform.receiveAs | dump | safe }}, answered);
+    {% if stepView.payload.hasAs %}
+    flow.set({{ stepView.payload.asName | dump | safe }}, answered);
     {% endif %}
-    {% if context.next %}
-    {% include "src/default/macros/block-next.js.njk" %}
+    {% if stepView.nextBlock %}
+    {{ step_next(stepView) }}
     {% else %}
     resolve();
     {% endif %}
@@ -61,10 +62,10 @@
   }
   {% endif %}
   {# The place to go on at and the variables of the flow, checked: JSON must write them. #}
-  asked.keep = flow.keepAt({{ indexKey | dump | safe }});
+  asked.keep = flow.keepAt({{ stepView.indexKey | dump | safe }});
 
   resolve({ type: 'return', value: wait(asked) });
 {% endcall %}
 
-{% call block.footer()%}
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

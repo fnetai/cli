@@ -1,26 +1,23 @@
-{% set resolve=true %}
+{% import "src/default/types/block.js.njk" as block %}
 
-{% import "src/default/types/block.js.njk" as block with context %}
-
-{% call block.header() %}
-  {% for child in childs %}
-    {% if not child.definition.dynamic %}
-      // RETRYABLE CHILD: {{child.indexKey | jsComment | safe}}
-      import {{child.codeKey}} from "./{{child.codeKey}}.js";
+{% call block.header(stepView, flowView) %}
+  {% for child in stepView.ownChildren %}
+    {% if not child.dynamic %}
+      // RETRYABLE CHILD: {{ child.indexKey | jsComment | safe }}
+      import {{ child.codeKey }} from "./{{ child.codeKey }}.js";
     {% endif %}
   {% endfor %}
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
   // Retry configuration (always an object)
-  const attempts = {{ context.transform.retry.attempts | safe }};
-  const initialDelay = {{ context.transform.retry.delay | safe }};
-  const backoff = {{ context.transform.retry.backoff | jsDoubleString | safe }};
-  const maxDelay = {% if context.transform.retry.maxDelay %}{{ context.transform.retry.maxDelay | safe }}{% else %}null{% endif %};
+  const attempts = {{ stepView.payload.attempts | safe }};
+  const initialDelay = {{ stepView.payload.delay | safe }};
+  const backoff = {{ stepView.payload.backoff | jsDoubleString | safe }};
+  const maxDelay = {% if stepView.payload.hasMaxDelay %}{{ stepView.payload.maxDelay | safe }}{% else %}null{% endif %};
 
-  {% if childs[0] %}
   // Create child block instance
-  const retryableBlock = new {{childs[0].codeKey}}({
+  const retryableBlock = new {{ stepView.payload.child.codeKey }}({
     parent: _this,
     engine: engine,
     flow: flow{% if flowView.backEnabled %},
@@ -58,7 +55,7 @@
       }
 
       // Wait before retry
-{% if context.transform.retry.onRetry %}      await ({{ context.transform.retry.onRetry | safe }});
+{% if stepView.payload.hasOnRetry %}      await ({{ stepView.payload.onRetry | safe }});
 {% endif %}      await new Promise(resolve => setTimeout(resolve, currentDelay));
 
       // Calculate next delay based on backoff strategy
@@ -83,9 +80,8 @@
 
   // The child's return, or the step it goes on to
   return resolve(childResult);
-  {% endif %}
 
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

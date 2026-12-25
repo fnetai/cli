@@ -471,13 +471,7 @@ describe('Template include & git-tracking guard (#356)', () => {
   // Guard 2 — Byte-identical duplicate ratchet (Design II / Decision 4 / TG-3)
   // ---------------------------------------------------------------------------
   test('byte-identical template duplicates stay on a strictly shrinking allowlist', () => {
-    // Exempt per Decision 1: four simple block templates equal by chance; each describes one step kind.
-    const INTENTIONAL_EQUAL_BLOCKS = new Set([
-      'template/fnet/bun/src/default/blocks/assign.js.njk',
-      'template/fnet/bun/src/default/blocks/modules.js.njk',
-      'template/fnet/bun/src/default/blocks/next.js.njk',
-      'template/fnet/bun/src/default/blocks/signal.js.njk',
-    ]);
+    const INTENTIONAL_EQUAL_BLOCKS = new Set([]);
 
     const ALLOWED_DUPLICATE_GROUPS = [];
 
@@ -507,11 +501,7 @@ describe('Template include & git-tracking guard (#356)', () => {
   // ---------------------------------------------------------------------------
   test('template .features reads and {% set %} tags only shrink per subtree (Rust {% set %} locked at 0)', () => {
     const FEATURE_READ_CEILINGS = {};
-    const SET_TAG_CEILINGS = {
-      'fnet/bun/blocks': 67,
-      'fnet/bun/macros': 2,
-      'fnet/bun/types': 6,
-    };
+    const SET_TAG_CEILINGS = {};
 
     const bucketOf = (rel) => {
       if (rel.startsWith('template/fnet/bun/src/default/blocks/')) return 'fnet/bun/blocks';

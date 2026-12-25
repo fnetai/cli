@@ -43,6 +43,7 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
   // They all execute concurrently
 
   node.context.transform = node.context.transform || structuredClone(node.definition);
+  node.context.transform.strategy = node.context.transform.strategy || 'all';
 
   if (node.childs.length > 0) {
     const atom = node.workflow?.parent?.context?.atom;

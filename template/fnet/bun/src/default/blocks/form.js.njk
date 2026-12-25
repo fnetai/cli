@@ -1,34 +1,21 @@
-{% set waitForNext=true %}
-{% set assign=true %}
-{% set signal=true %}
-{# The form can give an answer when it says it is done (actionAnswer). result: is set from it
-   then, before the step goes on or returns. #}
-{% set answers=true %}
+{% import "src/default/types/block.js.njk" as block %}
+{% from "src/default/macros/block-library-header.js.njk" import step_library_header %}
 
-{% import "src/default/types/block.js.njk" as block with context %}
+{% call block.header(stepView, flowView) %}
 
-{% call block.header() %}
-
-  {% include "src/default/macros/block-library-header.js.njk" %}
+  {{ step_library_header(stepView) }}
 
   import React from "react";
 
 {% endcall %}
 
-{% call block.definition() %}
+{% call block.definition(stepView, flowView) %}
 
-  {% if context.lib.type==='atom'%}
-    const formLib=LIBRARY;
-  {% elseif context.lib.type==='subworkflow' %}
-    const formLib={{context.lib.codeKey}};
-  {% else %}
-    const formLib=undefined; 
-    throw new Error('Couldnt find form.');
-  {% endif %}
+  const formLib=LIBRARY;
 
   {% include "src/default/macros/block-run-form.js.njk" %}
 
 {% endcall %}
 
-{% call block.footer()%} 
+{% call block.footer(stepView, flowView) %}
 {% endcall %}

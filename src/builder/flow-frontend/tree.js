@@ -261,22 +261,16 @@ export async function initNodeTreeIndex({ root, atomName, typeIdsMet }) {
 
 export async function findNodeCallTarget({ refNode, curNode }) {
   if (!curNode) return;
+  // With from: or import:, call: names an export or method of that module, never a subworkflow.
+  // Match callName/targetLib truthiness so an empty `from:` (null) or `import: ''` still calls the flow.
+  const { from, import: imported } = refNode.definition;
+  if (from || imported) return;
 
   const callName = refNode.definition.call;
   const found = curNode.childs.find((w) => w.name === callName && w.type === 'subworkflow');
 
   if (found) return found;
   return await findNodeCallTarget({ refNode, curNode: curNode.parent });
-}
-
-export async function findNodeFormTarget({ refNode, curNode }) {
-  if (!curNode) return;
-
-  const formName = refNode.definition.form;
-  const found = curNode.childs.find((w) => w.name === formName && w.type === 'subworkflow');
-
-  if (found) return found;
-  return await findNodeFormTarget({ refNode, curNode: curNode.parent });
 }
 
 export async function initNodeCalls({ root }) {
@@ -457,12 +451,10 @@ export async function initNodeFormLibs({ root }) {
   for await (const node of forms) {
     const formName = node.definition.from || node.definition.import || node.definition.form;
 
-    const targetNode =
-      await findNodeCallTarget({ refNode: node, curNode: node.parent }) ||
-      {
-        name: formName,
-        type: 'atom',
-      };
+    const targetNode = {
+      name: formName,
+      type: 'atom',
+    };
 
     const foundTargetNode = libs.find((w) => w.name === targetNode.name && w.type === targetNode.type);
     if (!foundTargetNode) libs.push(targetNode);
