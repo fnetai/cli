@@ -614,7 +614,10 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
         params: { name: toolName, arguments: { mode: 'all' } },
       }) + '\n');
       await waitForCondition(() => mcpLines().some((m) => m.id === 3), 5_000, `MCP tools/call (${mcpErr})`);
-      expect(JSON.stringify(mcpLines().find((m) => m.id === 3))).toContain("Cannot ask 'prompt' in a non-interactive mode");
+      const mcpCallRes = mcpLines().find((m) => m.id === 3)?.result;
+      expect(mcpCallRes?.isError).toBe(true);
+      expect(mcpCallRes?._meta?.['ai.flownet/error']?.code).toBe('PROMPT_NOT_ASKED');
+      expect(mcpCallRes?.content?.[0]?.text).toContain('asks for a secret (password); a tool does not ask its client for one');
     } finally {
       mcpProc.stdin.end();
       mcpProc.kill('SIGTERM');
