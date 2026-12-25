@@ -1,8 +1,6 @@
 {% if stepView.hasPage %}
     const page= {{ stepView.page | safe }};
-    
-    {% if stepView.page.title %}
-        document? document.title=page.title:undefined;
-    {% endif %}
-    
+    {# page: may be an expression as a whole, so whether it has a title is known when the step
+       runs. A terminal or a server has no document: there the step goes on without it. #}
+    if(typeof document!=='undefined' && page?.title!=null) document.title=page.title;
 {% endif %}

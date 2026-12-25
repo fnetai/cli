@@ -8,6 +8,18 @@ $meta:
     - How to wait between retries?
     - What are the options of retry?
     - How to use exponential backoff in retry?
+    - "What does retry do when no numbers are given?"
+    - "How many times does retry try by default, and how long does it wait?"
+    - "What does delay: 0 or attempts: 0 do in retry?"
+  notes:
+    - |
+      Without them, attempts is 3, delay is 1000 (ms) and backoff is
+      exponential; without maxDelay the wait has no upper limit.
+    - |
+      delay: 0 tries again at once. attempts: 0 is refused by the build,
+      since the step would never run. Up to 1.73.0 a written 0 counted as
+      missing: delay: 0 waited 1000 ms and attempts: 0 tried 3 times
+      (fnetai/cli#545).
 
 main:
   steps:

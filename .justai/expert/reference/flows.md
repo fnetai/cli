@@ -557,18 +557,20 @@ another action they are modifiers. These keys can be added to an action:
 | `print` | prints a value when the step is done |
 | `assert` | `[condition, message]`: fails the step when the condition is false |
 | `sleep` | waits so many milliseconds before the step; a number or an `e::` expression (`retry/03.yml`) |
+| `page: { title: <text> }` | sets the title of the browser page when the step starts (`form/41.yml`; see "The title of the page" in `forms.md`) |
 | `enabled: false` | leaves the step out |
 
 The parts of a step run in this order, whatever order the keys have in the YAML:
 
 1. `sleep`
-2. the action
-3. `result`
-4. `assign`
-5. `signal`
-6. `print`, then `assert`
-7. `wait`: the step is held here until a signal comes
-8. `return`; without it, `next` or the following step
+2. `page`
+3. the action
+4. `result`
+5. `assign`
+6. `signal`
+7. `print`, then `assert`
+8. `wait`: the step is held here until a signal comes
+9. `return`; without it, `next` or the following step
 
 So `return` sees every variable that the step set.
 
