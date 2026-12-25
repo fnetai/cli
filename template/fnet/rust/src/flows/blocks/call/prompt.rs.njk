@@ -3,7 +3,7 @@
 {%- if step.callPrompt.isDynamic %}
     let __prompt_args: serde_json::Value = ({{ step.callPrompt.argsExpr | safe }}).unwrap_or(serde_json::Value::Null);
     let __step_result: Option<serde_json::Value> = Some(
-        crate::core::flow_engine::run_prompt_step_dynamic(
+        crate::core::flow_engine::run_prompt_step_dynamic{% if flow.a2aEnabled %}_a2a{% endif %}(
             __prompt_args,
             {{ 'true' if step.callPrompt.isArgList else 'false' }},
             Some(&ctx.cancel),
@@ -41,7 +41,7 @@
 {%- endfor %}
     ];
     let __step_result: Option<serde_json::Value> = Some(
-        crate::core::flow_engine::run_prompt_step(
+        crate::core::flow_engine::run_prompt_step{% if flow.a2aEnabled %}_a2a{% endif %}(
             __prompt_questions,
             {{ 'true' if step.callPrompt.isArray else 'false' }},
             Some(&ctx.cancel),

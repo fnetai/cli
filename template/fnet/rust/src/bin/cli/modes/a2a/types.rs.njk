@@ -214,6 +214,42 @@ fn a2a_data_part(data: Value) -> Value {
     serde_json::json!({ "data": data, "mediaType": "application/json" })
 }
 
+fn a2a_schema_part(schema: Value) -> Value {
+    serde_json::json!({ "data": schema, "mediaType": "application/schema+json" })
+}
+
+fn a2a_reply_of(normalized_message: &Value) -> (Map<String, Value>, Option<String>) {
+    let mut content = Map::new();
+    let mut texts: Vec<String> = Vec::new();
+    if let Some(parts) = normalized_message.get("parts").and_then(Value::as_array) {
+        for part in parts {
+            let Some(pobj) = part.as_object() else { continue };
+            if let Some(t) = pobj.get("text").and_then(Value::as_str) {
+                texts.push(t.to_string());
+            } else if let Some(Value::Object(dobj)) = pobj.get("data") {
+                for (k, v) in dobj {
+                    content.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+    let text = if texts.is_empty() {
+        None
+    } else {
+        Some(texts.join("\n"))
+    };
+    (content, text)
+}
+
+fn a2a_answers_json(answers: &[(String, Value)]) -> Value {
+    Value::Array(
+        answers
+            .iter()
+            .map(|(q, a)| serde_json::json!({ "question": q, "answer": a }))
+            .collect(),
+    )
+}
+
 fn a2a_parts_of(value: Option<Value>) -> Vec<Value> {
     match value {
         None | Some(Value::Null) => Vec::new(),

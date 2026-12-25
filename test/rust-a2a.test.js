@@ -213,9 +213,20 @@ echo:
             steps:
               - q:
                   prompt:
+                    type: select
+                    name: size
+                    message: "Pick a size"
+                    choices: [small, medium, large]
+                  result: ans
+              - r: { return: v::ans }
+          - condition: 'e::v::mode == "ask_val"'
+            steps:
+              - q:
+                  prompt:
                     type: input
-                    name: x
-                    message: "Ask?"
+                    name: code
+                    message: "Enter code"
+                    validate: 'e::|v: &serde_json::Value| if v.as_str().is_some_and(|s| s.len() >= 3) { Ok(()) } else { Err("Too short".to_string()) }'
                   result: ans
               - r: { return: v::ans }
           - condition: 'e::v::mode == "secret_test"'
@@ -367,12 +378,89 @@ quiet:
       expect(fail.json.result.task.status.message.parts[0].text).toBe('Error: boom');
       expect(fail.json.result.task.status.message.metadata.error).toEqual({ code: 'A2A_BOOM', status: 418 });
 
-      // 7. PR A: prompt: returns PROMPT_NOT_ASKED
-      const ask = await srv.rpc('SendMessage', {
-        message: { messageId: 'm-ask', role: 'ROLE_USER', metadata: { skill: 'echo' }, parts: [{ data: { mode: 'ask' } }] },
+      // 7. PR B: input-required replay (select wrong->valid, validate error->valid, cancel while asking, password PROMPT_NOT_ASKED)
+      const ask1 = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-ask-1', role: 'ROLE_USER', metadata: { skill: 'echo' }, parts: [{ data: { mode: 'ask' } }] },
       });
-      expect(ask.json.result.task.status.state).toBe('TASK_STATE_FAILED');
-      expect(ask.json.result.task.status.message.metadata.error.code).toBe('PROMPT_NOT_ASKED');
+      expect(ask1.json.result.task.status.state).toBe('TASK_STATE_INPUT_REQUIRED');
+      const askTid = ask1.json.result.task.id;
+      const askCid = ask1.json.result.task.contextId;
+      expect(ask1.json.result.task.status.message.parts[1].mediaType).toBe('application/schema+json');
+
+      const askBad = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-ask-bad', role: 'ROLE_USER', taskId: askTid, contextId: askCid, parts: [{ text: '__invalid__' }] },
+      });
+      expect(askBad.json.result.task.status.state).toBe('TASK_STATE_INPUT_REQUIRED');
+      expect(askBad.json.result.task.status.message.parts[0].text).toContain('That answer does not fit the question:');
+
+      const askGood = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-ask-good', role: 'ROLE_USER', taskId: askTid, contextId: askCid, parts: [{ text: 'large' }] },
+      });
+      expect(askGood.json.result.task.status.state).toBe('TASK_STATE_COMPLETED');
+      expect(askGood.json.result.task.artifacts[0].parts[0].data).toEqual({ size: 'large' });
+      expect(askGood.json.result.task.metadata.answers).toEqual([
+        { question: 'Pick a size', answer: { size: 'large' } },
+      ]);
+
+      // Validate error re-ask -> valid via streaming
+      const askVal1 = await srv.rpc('SendStreamingMessage', {
+        message: { messageId: 'm-val-1', role: 'ROLE_USER', metadata: { skill: 'echo' }, parts: [{ data: { mode: 'ask_val' } }] },
+      });
+      expect(askVal1.contentType).toBe('text/event-stream');
+      expect(askVal1.events.some((e) => e.result?.statusUpdate?.status?.state === 'TASK_STATE_INPUT_REQUIRED')).toBe(true);
+      const valTid = askVal1.events[0].result.task.id;
+      const valCid = askVal1.events[0].result.task.contextId;
+      const askValBad = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-val-bad', role: 'ROLE_USER', taskId: valTid, contextId: valCid, parts: [{ text: 'ab' }] },
+      });
+      expect(askValBad.json.result.task.status.state).toBe('TASK_STATE_INPUT_REQUIRED');
+      expect(askValBad.json.result.task.status.message.parts[0].text).toContain('Too short');
+      const askValGood = await srv.rpc('SendStreamingMessage', {
+        message: { messageId: 'm-val-good', role: 'ROLE_USER', taskId: valTid, contextId: valCid, parts: [{ text: 'abc' }] },
+      });
+      expect(askValGood.events.some((e) => e.result?.statusUpdate?.status?.state === 'TASK_STATE_COMPLETED')).toBe(true);
+
+      // Cancel while asking + idempotent second CancelTask
+      const askCan = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-ask-can', role: 'ROLE_USER', metadata: { skill: 'echo' }, parts: [{ data: { mode: 'ask' } }] },
+      });
+      const canTid = askCan.json.result.task.id;
+      const can1 = await srv.rpc('CancelTask', { id: canTid });
+      expect(can1.json.result.status.state).toBe('TASK_STATE_CANCELED');
+      const can2 = await srv.rpc('CancelTask', { id: canTid });
+      expect(can2.json.result.status.state).toBe('TASK_STATE_CANCELED');
+
+      // Secret prompt type stays PROMPT_NOT_ASKED
+      const secAsk = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-ask-sec', role: 'ROLE_USER', metadata: { skill: 'echo' }, parts: [{ data: { mode: 'secret_test' } }] },
+      });
+      expect(secAsk.json.result.task.status.state).toBe('TASK_STATE_FAILED');
+      expect(secAsk.json.result.task.status.message.metadata.error.code).toBe('PROMPT_NOT_ASKED');
+
+      // PR A parity checks: unknown taskId, missing messageId, push methods, extended card, terminal SubscribeToTask
+      const unkTask = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-unk-tid', role: 'ROLE_USER', taskId: 'does-not-exist', parts: [{ text: 'x' }] },
+      });
+      expect(unkTask.json.error.code).toBe(-32001);
+      expect(unkTask.json.error.data[0].reason).toBe('TASK_NOT_FOUND');
+
+      const noMid = await srv.rpc('SendMessage', {
+        message: { role: 'ROLE_USER', parts: [{ text: 'x' }] },
+      });
+      expect(noMid.json.error.code).toBe(-32602);
+      expect(noMid.json.error.data[0].reason).toBe('INVALID_PARAMS');
+
+      const pushErr = await srv.rpc('CreateTaskPushNotificationConfig', { taskId: 'x', id: 'y' });
+      expect(pushErr.json.error.code).toBe(-32003);
+      expect(pushErr.json.error.data[0].reason).toBe('PUSH_NOTIFICATION_NOT_SUPPORTED');
+
+      const extCard = await srv.rpc('GetExtendedAgentCard', {});
+      expect(extCard.json.error.code).toBe(-32004);
+      expect(extCard.json.error.data[0].reason).toBe('UNSUPPORTED_OPERATION');
+
+      const subDone = await srv.rpc('SubscribeToTask', { id: askTid });
+      expect(subDone.json.error.code).toBe(-32004);
+      expect(subDone.json.error.data[0].reason).toBe('UNSUPPORTED_OPERATION');
 
       // 8. Streaming + step progress + quiet flow + history exclusion + historyLength
       const st = await srv.rpc('SendStreamingMessage', {

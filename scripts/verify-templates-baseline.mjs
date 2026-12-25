@@ -1334,6 +1334,11 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  skill: Minimal secret skill\n  steps:\n    - r:\n        return: "ok"\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  addSynth('rf-a2a-prompt', 'fnet', {
+    'fnet.yml': `name: rf-a2a-prompt\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    a2a:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  skill:\n    name: Ask\n  params:\n    - qs: []\n  steps:\n    - q:\n        prompt:\n          type: select\n          name: size\n          message: "Size?"\n          choices: [small, large]\n        result: ans\n    - qd:\n        call: npm:@fnet/prompt\n        args: v::qs\n        result: dans\n    - r:\n        return: v::ans\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('rf-a2a-mcp-combo', 'fnet', {
     'fnet.yml': `name: rf-a2a-mcp\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      ws: true\n`,
     'fnet/flows.yaml': `main:\n  tool: true\n  skill: true\n  steps:\n    - w:\n        wait: go\n        signal: go\n    - r:\n        return: "both"\n`,

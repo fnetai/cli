@@ -1,0 +1,774 @@
+{# Tag-free A2A input-required prompt replay engine (matches Bun modes/questions.njk); included when rust.flowNeedsPromptStep and rust.a2aEnabled. #}
+
+#[derive(Debug, Clone)]
+pub struct A2aKnownReply {
+    pub message: Option<String>,
+    pub content: Map<String, Value>,
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct A2aStoredAnswer {
+    pub question: String,
+    pub answer: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct A2aAskQuestion {
+    pub message: String,
+    pub shown: String,
+    pub requested_schema: Value,
+    pub accepted_answers: Vec<A2aStoredAnswer>,
+}
+
+struct A2aAskerState {
+    known: Vec<A2aKnownReply>,
+    asked: usize,
+    accepted: Vec<A2aStoredAnswer>,
+    question_tx: Option<tokio::sync::oneshot::Sender<A2aAskQuestion>>,
+}
+
+pub struct A2aReplayAsker {
+    state: Mutex<A2aAskerState>,
+}
+
+tokio::task_local! {
+    pub static A2A_ASKER: Arc<A2aReplayAsker>;
+}
+
+impl A2aReplayAsker {
+    pub fn new(known: Vec<A2aKnownReply>) -> (Arc<Self>, tokio::sync::oneshot::Receiver<A2aAskQuestion>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let asker = Arc::new(Self {
+            state: Mutex::new(A2aAskerState {
+                known,
+                asked: 0,
+                accepted: Vec::new(),
+                question_tx: Some(tx),
+            }),
+        });
+        (asker, rx)
+    }
+
+    pub fn accepted_answers(&self) -> Vec<A2aStoredAnswer> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.accepted.clone()
+    }
+
+    fn leave(&self, message: String, shown: String, requested_schema: Value, truncate_to: Option<usize>) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = truncate_to {
+            st.accepted.truncate(n);
+            st.known.truncate(n);
+        }
+        let accepted_answers = st.accepted.clone();
+        if let Some(tx) = st.question_tx.take() {
+            let _ = tx.send(A2aAskQuestion {
+                message,
+                shown,
+                requested_schema,
+                accepted_answers,
+            });
+        }
+    }
+}
+
+fn a2a_question_error(message: impl Into<String>, code: &str) -> FlowStepError {
+    FlowStepError::new(message.into()).with_code(Value::String(code.to_string()))
+}
+
+fn a2a_choice_name(choice: &Value) -> String {
+    match choice {
+        Value::String(s) => s.clone(),
+        Value::Object(m) => m
+            .get("name")
+            .or_else(|| m.get("value"))
+            .or_else(|| m.get("message"))
+            .map(prompt_value_text)
+            .unwrap_or_default(),
+        other => prompt_value_text(other),
+    }
+}
+
+enum A2aFieldValueKind {
+    Plain,
+    List,
+    Form(Vec<(String, Option<String>)>),
+}
+
+struct A2aFieldDef {
+    name: String,
+    properties: Map<String, Value>,
+    required: Vec<String>,
+    kind: A2aFieldValueKind,
+    initial: Option<Value>,
+}
+
+fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>) -> Result<A2aFieldDef, FlowStepError> {
+    let ty = spec_obj
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("input");
+    let text = spec_obj
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or(name);
+
+    if matches!(ty, "password" | "invisible" | "basicauth") {
+        return Err(a2a_question_error(
+            format!("The question \"{text}\" asks for a secret ({ty}); a skill does not ask the agent that sent the task for one (A2A asks for credentials apart, not in a message)."),
+            "PROMPT_NOT_ASKED",
+        ));
+    }
+
+    let choices_arr: Vec<Value> = spec_obj
+        .get("choices")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let names: Vec<String> = choices_arr.iter().map(a2a_choice_name).collect();
+
+    let mut initial = spec_obj.get("initial").cloned().filter(|v| !v.is_null());
+    if matches!(ty, "select" | "autocomplete") {
+        if let Some(Value::Number(n)) = initial.as_ref() {
+            if let Some(idx) = n.as_u64().map(|u| u as usize) {
+                initial = names.get(idx).cloned().map(Value::String);
+            }
+        }
+    } else if ty == "multiselect" {
+        if let Some(ref init_v) = initial {
+            let items: Vec<Value> = match init_v {
+                Value::Array(arr) => arr.clone(),
+                other => vec![other.clone()],
+            };
+            let mapped: Vec<Value> = items
+                .into_iter()
+                .map(|it| {
+                    if let Some(idx) = it.as_u64().map(|u| u as usize) {
+                        Value::String(names.get(idx).cloned().unwrap_or_default())
+                    } else {
+                        Value::String(a2a_choice_name(&it))
+                    }
+                })
+                .collect();
+            initial = Some(Value::Array(mapped));
+        }
+    } else if matches!(ty, "input" | "text" | "list") {
+        if let Some(ref init_v) = initial {
+            match init_v {
+                Value::String(_) => {}
+                Value::Array(arr) => {
+                    let joined = arr
+                        .iter()
+                        .map(prompt_value_text)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    initial = Some(Value::String(joined));
+                }
+                other => {
+                    initial = Some(Value::String(prompt_value_text(other)));
+                }
+            }
+        }
+    }
+
+    if ty == "form" {
+        let mut properties = Map::new();
+        let mut required = Vec::new();
+        let mut parts = Vec::new();
+        for ch in &choices_arr {
+            let (part_name, part_title, part_init) = match ch {
+                Value::String(s) => (s.clone(), s.clone(), None),
+                Value::Object(m) => {
+                    let pn = m.get("name").map(prompt_value_text).unwrap_or_default();
+                    let pt = m
+                        .get("message")
+                        .map(prompt_value_text)
+                        .unwrap_or_else(|| pn.clone());
+                    let pi = m
+                        .get("initial")
+                        .filter(|v| !v.is_null())
+                        .map(prompt_value_text);
+                    (pn, pt, pi)
+                }
+                other => {
+                    let s = prompt_value_text(other);
+                    (s.clone(), s, None)
+                }
+            };
+            let full_key = format!("{name}.{part_name}");
+            let mut fschema = Map::new();
+            fschema.insert("type".to_string(), Value::String("string".to_string()));
+            fschema.insert("title".to_string(), Value::String(part_title));
+            if let Some(ref pi) = part_init {
+                fschema.insert("default".to_string(), Value::String(pi.clone()));
+            } else {
+                required.push(full_key.clone());
+            }
+            properties.insert(full_key, Value::Object(fschema));
+            parts.push((part_name, part_init));
+        }
+        return Ok(A2aFieldDef {
+            name: name.to_string(),
+            properties,
+            required,
+            kind: A2aFieldValueKind::Form(parts),
+            initial: None,
+        });
+    }
+
+    let mut schema = Map::new();
+    schema.insert("title".to_string(), Value::String(text.to_string()));
+    let kind = match ty {
+        "input" | "text" => {
+            schema.insert("type".to_string(), Value::String("string".to_string()));
+            A2aFieldValueKind::Plain
+        }
+        "list" => {
+            schema.insert("type".to_string(), Value::String("string".to_string()));
+            A2aFieldValueKind::List
+        }
+        "numeral" | "number" => {
+            let is_int = spec_obj.get("float").and_then(Value::as_bool) == Some(false);
+            schema.insert(
+                "type".to_string(),
+                Value::String(if is_int { "integer" } else { "number" }.to_string()),
+            );
+            if let Some(min_v) = spec_obj.get("min") {
+                schema.insert("minimum".to_string(), min_v.clone());
+            }
+            if let Some(max_v) = spec_obj.get("max") {
+                schema.insert("maximum".to_string(), max_v.clone());
+            }
+            A2aFieldValueKind::Plain
+        }
+        "confirm" | "toggle" => {
+            schema.insert("type".to_string(), Value::String("boolean".to_string()));
+            A2aFieldValueKind::Plain
+        }
+        "select" | "autocomplete" => {
+            schema.insert("type".to_string(), Value::String("string".to_string()));
+            schema.insert(
+                "enum".to_string(),
+                Value::Array(names.into_iter().map(Value::String).collect()),
+            );
+            A2aFieldValueKind::Plain
+        }
+        "multiselect" => {
+            schema.insert("type".to_string(), Value::String("array".to_string()));
+            schema.insert(
+                "items".to_string(),
+                serde_json::json!({
+                    "type": "string",
+                    "enum": names,
+                }),
+            );
+            A2aFieldValueKind::Plain
+        }
+        _ => {
+            return Err(a2a_question_error(
+                format!("The question \"{text}\" is a {ty}, which a skill cannot ask: it asks with the flat fields of a schema (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form)."),
+                "PROMPT_NOT_ASKED",
+            ));
+        }
+    };
+
+    if let Some(ref init_v) = initial {
+        schema.insert("default".to_string(), init_v.clone());
+    }
+    let required = if initial.is_none() {
+        vec![name.to_string()]
+    } else {
+        Vec::new()
+    };
+    let mut properties = Map::new();
+    properties.insert(name.to_string(), Value::Object(schema));
+    Ok(A2aFieldDef {
+        name: name.to_string(),
+        properties,
+        required,
+        kind,
+        initial,
+    })
+}
+
+fn a2a_field_value_of(def: &A2aFieldDef, content: &Map<String, Value>) -> Value {
+    match &def.kind {
+        A2aFieldValueKind::Form(parts) => {
+            let mut obj = Map::new();
+            for (pn, pi) in parts {
+                let fk = format!("{}.{pn}", def.name);
+                let v = content
+                    .get(&fk)
+                    .cloned()
+                    .or_else(|| pi.clone().map(Value::String))
+                    .unwrap_or_else(|| Value::String(String::new()));
+                obj.insert(pn.clone(), v);
+            }
+            Value::Object(obj)
+        }
+        A2aFieldValueKind::List => {
+            let v = content
+                .get(&def.name)
+                .cloned()
+                .or_else(|| def.initial.clone())
+                .unwrap_or(Value::Null);
+            let s = prompt_value_text(&v);
+            Value::Array(
+                s.split(',')
+                    .map(|it| it.trim())
+                    .filter(|it| !it.is_empty())
+                    .map(|it| Value::String(it.to_string()))
+                    .collect(),
+            )
+        }
+        A2aFieldValueKind::Plain => content
+            .get(&def.name)
+            .cloned()
+            .or_else(|| def.initial.clone())
+            .unwrap_or(Value::Null),
+    }
+}
+
+fn a2a_value_of_text(text: &str, field: &Value) -> Value {
+    let said = text.trim();
+    let fty = field.get("type").and_then(Value::as_str).unwrap_or("");
+    if fty == "number" || fty == "integer" {
+        if !said.is_empty() {
+            if let Ok(n) = said.parse::<f64>() {
+                if n.is_finite() {
+                    if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
+                        return Value::from(n as i64);
+                    }
+                    if let Some(jn) = serde_json::Number::from_f64(n) {
+                        return Value::Number(jn);
+                    }
+                }
+            }
+        }
+        return Value::String(said.to_string());
+    }
+    if fty == "boolean" {
+        let low = said.to_ascii_lowercase();
+        if matches!(low.as_str(), "y" | "yes" | "true" | "ok") {
+            return Value::Bool(true);
+        }
+        if matches!(low.as_str(), "n" | "no" | "false") {
+            return Value::Bool(false);
+        }
+        return Value::String(said.to_string());
+    }
+    let by_name = |names: Option<&Vec<Value>>, item: &str| -> String {
+        if let Some(arr) = names {
+            let low = item.to_ascii_lowercase();
+            for n in arr {
+                let ns = prompt_value_text(n);
+                if ns.to_ascii_lowercase() == low {
+                    return ns;
+                }
+            }
+        }
+        item.to_string()
+    };
+    if fty == "array" {
+        let enum_arr = field
+            .get("items")
+            .and_then(|it| it.get("enum"))
+            .and_then(Value::as_array);
+        return Value::Array(
+            said.split(',')
+                .map(|it| it.trim())
+                .filter(|it| !it.is_empty())
+                .map(|it| Value::String(by_name(enum_arr, it)))
+                .collect(),
+        );
+    }
+    if let Some(enum_arr) = field.get("enum").and_then(Value::as_array) {
+        return Value::String(by_name(Some(enum_arr), said));
+    }
+    Value::String(text.to_string())
+}
+
+fn a2a_content_of_reply(reply: &A2aKnownReply, schema: &Value) -> Result<Map<String, Value>, String> {
+    let mut content = reply.content.clone();
+    let Some(ref text) = reply.text else {
+        return Ok(content);
+    };
+    let props = schema
+        .get("properties")
+        .and_then(Value::as_object);
+    let keys: Vec<String> = props
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    let req_keys: Vec<String> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if text.trim().is_empty() {
+        let empty_req: Vec<&String> = req_keys
+            .iter()
+            .filter(|k| !content.contains_key(*k))
+            .collect();
+        if empty_req.len() == 1 {
+            let k = empty_req[0];
+            if let Some(f) = props.and_then(|p| p.get(k)) {
+                if f.get("type").and_then(Value::as_str) == Some("string")
+                    && !f.get("enum").is_some_and(Value::is_array)
+                {
+                    content.insert(k.clone(), Value::String(String::new()));
+                }
+            }
+        }
+        return Ok(content);
+    }
+
+    let mut open: Vec<&String> = keys.iter().filter(|k| !content.contains_key(*k)).collect();
+    if open.len() > 1 {
+        open.retain(|k| req_keys.contains(k));
+    }
+    if open.is_empty() && keys.iter().all(|k| content.contains_key(k)) {
+        return Ok(content);
+    }
+    if open.len() != 1 {
+        return Err(format!("answer with data that holds {}", keys.join(", ")));
+    }
+    let key = open[0].clone();
+    if let Some(field) = props.and_then(|p| p.get(&key)) {
+        content.insert(key, a2a_value_of_text(text, field));
+    }
+    Ok(content)
+}
+
+fn a2a_schema_fits(field: &Value, value: &Value) -> bool {
+    let fty = field.get("type").and_then(Value::as_str).unwrap_or("");
+    match fty {
+        "string" => {
+            let Some(s) = value.as_str() else { return false };
+            if let Some(enum_arr) = field.get("enum").and_then(Value::as_array) {
+                return enum_arr.iter().any(|e| e.as_str() == Some(s));
+            }
+            true
+        }
+        "number" | "integer" => {
+            let Some(n) = value.as_f64() else { return false };
+            if !n.is_finite() {
+                return false;
+            }
+            if fty == "integer" && n.fract() != 0.0 {
+                return false;
+            }
+            if let Some(min_v) = field.get("minimum").and_then(Value::as_f64) {
+                if n < min_v {
+                    return false;
+                }
+            }
+            if let Some(max_v) = field.get("maximum").and_then(Value::as_f64) {
+                if n > max_v {
+                    return false;
+                }
+            }
+            true
+        }
+        "boolean" => value.is_boolean(),
+        "array" => {
+            let Some(arr) = value.as_array() else { return false };
+            let item_schema = field.get("items").unwrap_or(&Value::Null);
+            arr.iter().all(|it| a2a_schema_fits(item_schema, it))
+        }
+        _ => true,
+    }
+}
+
+fn a2a_schema_expected(field: &Value) -> String {
+    if let Some(enum_arr) = field.get("enum").and_then(Value::as_array) {
+        let names: Vec<String> = enum_arr.iter().map(prompt_value_text).collect();
+        return format!("one of {}", names.join(", "));
+    }
+    let fty = field.get("type").and_then(Value::as_str).unwrap_or("");
+    if fty == "array" {
+        if let Some(enum_arr) = field
+            .get("items")
+            .and_then(|it| it.get("enum"))
+            .and_then(Value::as_array)
+        {
+            let names: Vec<String> = enum_arr.iter().map(prompt_value_text).collect();
+            return format!("a list of {}", names.join(", "));
+        }
+        return "a list".to_string();
+    }
+    let base = match fty {
+        "integer" => "a whole number",
+        "number" => "a number",
+        "boolean" => "yes or no",
+        _ => "a text",
+    };
+    let mut bounds = Vec::new();
+    if let Some(min_v) = field.get("minimum") {
+        bounds.push(format!("at least {min_v}"));
+    }
+    if let Some(max_v) = field.get("maximum") {
+        bounds.push(format!("at most {max_v}"));
+    }
+    if bounds.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base} {}", bounds.join(" and "))
+    }
+}
+
+fn a2a_fit_of_answer(schema: &Value, content: &Map<String, Value>) -> Option<String> {
+    let mut problems = Vec::new();
+    if let Some(req_arr) = schema.get("required").and_then(Value::as_array) {
+        for rv in req_arr {
+            if let Some(k) = rv.as_str() {
+                if !content.contains_key(k) {
+                    problems.push(format!("{k} is missing"));
+                }
+            }
+        }
+    }
+    if let Some(props) = schema.get("properties").and_then(Value::as_object) {
+        for (k, field) in props {
+            if let Some(v) = content.get(k) {
+                if !a2a_schema_fits(field, v) {
+                    let vjson = serde_json::to_string(v).unwrap_or_else(|_| v.to_string());
+                    problems.push(format!("{k} is {}, not {vjson}", a2a_schema_expected(field)));
+                }
+            }
+        }
+    }
+    if problems.is_empty() {
+        None
+    } else {
+        Some(problems.join("; "))
+    }
+}
+
+async fn a2a_run_prompt_replay<'a>(
+    asker: Arc<A2aReplayAsker>,
+    questions: Vec<PromptQuestionInput<'a>>,
+    is_array: bool,
+) -> Result<Value, FlowStepError> {
+    let mut answers = Map::new();
+    let dynamic = questions.iter().any(|q| q.skip.is_some());
+    let mut normalized: Vec<(String, Map<String, Value>, PromptQuestionInput<'a>)> = Vec::new();
+
+    for (idx, q) in questions.into_iter().enumerate() {
+        let spec_obj = match q.spec.clone() {
+            Value::Object(m) => m,
+            Value::String(s) => {
+                let mut m = Map::new();
+                m.insert("message".to_string(), Value::String(s));
+                m
+            }
+            other => {
+                return Err(FlowStepError::new(format!(
+                    "prompt: expected question object or string, got {other}"
+                ))
+                .with_name("InputError"));
+            }
+        };
+        let name = spec_obj
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| {
+                if is_array {
+                    format!("input_{idx}")
+                } else {
+                    "input".to_string()
+                }
+            });
+        normalized.push((name, spec_obj, q));
+    }
+
+    let groups: Vec<Vec<(String, Map<String, Value>, PromptQuestionInput<'a>)>> = if dynamic {
+        normalized.into_iter().map(|one| vec![one]).collect()
+    } else {
+        vec![normalized]
+    };
+
+    for group in groups {
+        let mut asking: Vec<(A2aFieldDef, PromptQuestionInput<'a>)> = Vec::new();
+        let mut msg_parts: Vec<String> = Vec::new();
+        for (name, spec_obj, q) in group {
+            let skip_bool = spec_obj.get("skip").and_then(Value::as_bool).unwrap_or(false);
+            let skip_fn_res = q
+                .skip
+                .as_ref()
+                .is_some_and(|f| f(&name, &Value::Object(answers.clone())));
+            if skip_bool || skip_fn_res {
+                let init = spec_obj
+                    .get("initial")
+                    .cloned()
+                    .filter(|v| !v.is_null())
+                    .unwrap_or_else(|| Value::String(String::new()));
+                answers.insert(name, init);
+                continue;
+            }
+            let text = spec_obj
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or(&name)
+                .to_string();
+            let def = a2a_fields_of(&name, &spec_obj)?;
+            msg_parts.push(text);
+            asking.push((def, q));
+        }
+        if asking.is_empty() {
+            continue;
+        }
+        let message = msg_parts.join("\n");
+        let mut props = Map::new();
+        let mut required = Vec::new();
+        for (def, _) in &asking {
+            for (k, v) in &def.properties {
+                props.insert(k.clone(), v.clone());
+            }
+            for r in &def.required {
+                required.push(Value::String(r.clone()));
+            }
+        }
+        let mut schema_obj = Map::new();
+        schema_obj.insert("type".to_string(), Value::String("object".to_string()));
+        schema_obj.insert("properties".to_string(), Value::Object(props));
+        if !required.is_empty() {
+            schema_obj.insert("required".to_string(), Value::Array(required));
+        }
+        let requested_schema = Value::Object(schema_obj);
+
+        let (index, maybe_reply) = {
+            let mut st = asker.state.lock().unwrap_or_else(|e| e.into_inner());
+            let idx = st.asked;
+            st.asked += 1;
+            let rep = st.known.get(idx).cloned();
+            (idx, rep)
+        };
+
+        let Some(reply) = maybe_reply else {
+            asker.leave(message.clone(), message, requested_schema, None);
+            std::future::pending::<()>().await;
+            unreachable!();
+        };
+
+        if let Some(ref prev_msg) = reply.message {
+            if prev_msg != &message {
+                return Err(a2a_question_error(
+                    format!("The flow asked \"{message}\" where it asked \"{prev_msg}\" when it ran before. A skill runs its flow again with each answer, so its questions have to be the same each time."),
+                    "PROMPT_CHANGED",
+                ));
+            }
+        }
+
+        let filled = match a2a_content_of_reply(&reply, &requested_schema) {
+            Ok(c) => c,
+            Err(problem) => {
+                let shown = format!("That answer does not fit the question: {problem}.\n{message}");
+                asker.leave(message, shown, requested_schema, Some(index));
+                std::future::pending::<()>().await;
+                unreachable!();
+            }
+        };
+        if let Some(wrong) = a2a_fit_of_answer(&requested_schema, &filled) {
+            let shown = format!("That answer does not fit the question: {wrong}.\n{message}");
+            asker.leave(message, shown, requested_schema, Some(index));
+            std::future::pending::<()>().await;
+            unreachable!();
+        }
+
+        let mut finished = Map::new();
+        let mut validate_err: Option<String> = None;
+        for (def, q) in &asking {
+            let val = a2a_field_value_of(def, &filled);
+            if let Some(ref vfn) = q.validate {
+                if let Err(msg) = vfn(&val) {
+                    validate_err = Some(msg);
+                    break;
+                }
+            }
+            finished.insert(def.name.clone(), val);
+        }
+        if let Some(problem) = validate_err {
+            let shown = format!("{problem}\n{message}");
+            asker.leave(message, shown, requested_schema, Some(index));
+            std::future::pending::<()>().await;
+            unreachable!();
+        }
+
+        {
+            let mut st = asker.state.lock().unwrap_or_else(|e| e.into_inner());
+            let stored = A2aStoredAnswer {
+                question: reply.message.unwrap_or_else(|| message.clone()),
+                answer: Value::Object(filled),
+            };
+            if index < st.accepted.len() {
+                st.accepted[index] = stored;
+            } else {
+                st.accepted.push(stored);
+            }
+        }
+        for (k, v) in finished {
+            answers.insert(k, v);
+        }
+    }
+
+    Ok(Value::Object(answers))
+}
+
+pub async fn run_prompt_step_a2a<'a>(
+    questions: Vec<PromptQuestionInput<'a>>,
+    is_array: bool,
+    cancel: Option<&CancelToken>,
+    register_secret: fn(&str, &str),
+) -> Result<Value, FlowStepError> {
+    if let Ok(asker) = A2A_ASKER.try_with(Arc::clone) {
+        return a2a_run_prompt_replay(asker, questions, is_array).await;
+    }
+    run_prompt_step(questions, is_array, cancel, register_secret).await
+}
+
+pub async fn run_prompt_step_dynamic_a2a(
+    raw: Value,
+    is_arg_list: bool,
+    cancel: Option<&CancelToken>,
+    register_secret: fn(&str, &str),
+) -> Result<Value, FlowStepError> {
+    if let Ok(asker) = A2A_ASKER.try_with(Arc::clone) {
+        let (items, is_array) = match raw {
+            Value::Array(arr) if is_arg_list && arr.len() >= 2 => {
+                return Err(FlowStepError::new(format!(
+                    "prompt: received {} top-level list items ([q1, q2, ...]). A list under 'prompt:' is the call argument list — to ask more than one question, write the list inside a list ('prompt: [[q1, q2, ...]]' or 'prompt: [v::questions]').",
+                    arr.len()
+                ))
+                .with_name("InputError"));
+            }
+            Value::Array(arr) if is_arg_list && arr.len() == 1 => {
+                match arr.into_iter().next().unwrap() {
+                    Value::Array(inner) => (inner, true),
+                    other => (vec![other], false),
+                }
+            }
+            Value::Array(arr) => (arr, true),
+            other => (vec![other], false),
+        };
+        let questions = items
+            .into_iter()
+            .map(|spec| PromptQuestionInput {
+                spec,
+                validate: None,
+                skip: None,
+            })
+            .collect();
+        return a2a_run_prompt_replay(asker, questions, is_array).await;
+    }
+    run_prompt_step_dynamic(raw, is_arg_list, cancel, register_secret).await
+}

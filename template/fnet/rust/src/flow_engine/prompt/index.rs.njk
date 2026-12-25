@@ -17,4 +17,7 @@
 {%- include "./widget-bool.rs.njk" %}
 {%- include "./widget-choice.rs.njk" %}
 {%- include "./step-runner.rs.njk" %}
+{%- if rust.a2aEnabled %}
+{%- include "./a2a-replay.rs.njk" %}
+{%- endif %}
 {%- endif %}

@@ -1,36 +1,16 @@
-{# A2A detached task runner (working/step/artifact/terminal lifecycle with watch completion channel); included by modes/a2a/index.rs.njk #}
+{# A2A detached task runner (working/step/input-required/artifact/terminal lifecycle with watch completion channel); included by modes/a2a/index.rs.njk #}
 
-fn a2a_spawn_task(
+#[allow(clippy::too_many_arguments)]
+fn a2a_run_task_loop(
     store: std::sync::Arc<A2aTaskStore>,
     task_id: String,
     context_id: String,
-    user_message: Value,
+    started_message: Value,
     target: A2aTarget,
-    initial_sub: Option<A2aSubscriber>,
+    known_answers: Vec<(String, Value)>,
+    new_reply: Option<(String, Value)>,
     verbose: bool,
 ) -> tokio::sync::watch::Receiver<bool> {
-    let meta = match target.skill_id {
-        Some(id) => serde_json::json!({ "skill": id }),
-        None => serde_json::json!({ "agent": true }),
-    };
-    let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_SUBMITTED, None);
-    let submitted_task = serde_json::json!({
-        "id": task_id,
-        "contextId": context_id,
-        "status": status,
-        "history": [user_message],
-        "metadata": meta,
-    });
-    store.insert_new_task(
-        task_id.clone(),
-        context_id.clone(),
-        A2A_STATE_SUBMITTED,
-        ts_str,
-        ts_ms,
-        submitted_task,
-        initial_sub,
-    );
-
     let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
     let (done_tx, done_rx) = tokio::sync::watch::channel(false);
     store.register_running(
@@ -40,7 +20,7 @@ fn a2a_spawn_task(
         done_tx,
     );
 
-    let params = a2a_params_of(&user_message);
+    let params = a2a_params_of(&started_message);
     let flow_name = target.flow_name;
     let store_for_task = std::sync::Arc::clone(&store);
     let tid = task_id.clone();
@@ -77,6 +57,80 @@ fn a2a_spawn_task(
             });
 
         let cancel_run = cancel.clone();
+{%- if rust.flowNeedsPromptStep %}
+        let mut known_replies: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> = known_answers
+            .into_iter()
+            .map(|(q, a)| {
+                let content = a.as_object().cloned().unwrap_or_default();
+                {{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                    message: Some(q),
+                    content,
+                    text: None,
+                }
+            })
+            .collect();
+        if let Some((asking, reply_msg)) = new_reply {
+            let (content, text) = a2a_reply_of(&reply_msg);
+            known_replies.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                message: Some(asking),
+                content,
+                text,
+            });
+        }
+        let (asker, question_rx) = {{ rust.libIdent }}::core::flow_engine::A2aReplayAsker::new(known_replies);
+        let asker_for_run = std::sync::Arc::clone(&asker);
+        let mut flow_handle = tokio::spawn(async move {
+            {{ rust.libIdent }}::core::flow_engine::A2A_ASKER
+                .scope(
+                    asker_for_run,
+                    {{ rust.libIdent }}::call_flow_checked_with_cancel_and_step(
+                        flow_name,
+                        params,
+                        cancel_run,
+                        Some(on_step),
+                    ),
+                )
+                .await
+                .map_err(|call_err| a2a_extract_call_error(&call_err))
+        });
+
+        let join_res = tokio::select! {
+            res = &mut flow_handle => res,
+            q_res = question_rx => {
+                ended.store(true, std::sync::atomic::Ordering::Release);
+                cancel.cancel();
+                flow_handle.abort();
+                if let Ok(q) = q_res {
+                    let ans_pairs: Vec<(String, Value)> = q
+                        .accepted_answers
+                        .into_iter()
+                        .map(|a| (a2a_redact_str(&a.question), a2a_redact_value(a.answer)))
+                        .collect();
+                    if verbose {
+                        write_server_log_line(&format!("[A2A] asks {}", a2a_redact_str(&q.message)));
+                    }
+                    store_for_task.publish_input_required(
+                        &tid,
+                        &cid,
+                        &a2a_redact_str(&q.shown),
+                        a2a_redact_value(q.requested_schema),
+                        a2a_redact_str(&q.message),
+                        ans_pairs,
+                    );
+                }
+                return;
+            }
+        };
+        let accepted_pairs: Option<Vec<(String, Value)>> = {
+            let list: Vec<(String, Value)> = asker
+                .accepted_answers()
+                .into_iter()
+                .map(|a| (a2a_redact_str(&a.question), a2a_redact_value(a.answer)))
+                .collect();
+            if list.is_empty() { None } else { Some(list) }
+        };
+{%- else %}
+        let _ = (known_answers, new_reply);
         let join_res = tokio::spawn(async move {
             {{ rust.libIdent }}::call_flow_checked_with_cancel_and_step(
                 flow_name,
@@ -88,6 +142,8 @@ fn a2a_spawn_task(
             .map_err(|call_err| a2a_extract_call_error(&call_err))
         })
         .await;
+        let accepted_pairs: Option<Vec<(String, Value)>> = None;
+{%- endif %}
 
         ended.store(true, std::sync::atomic::Ordering::Release);
         if cancel.is_cancelled() {
@@ -99,7 +155,7 @@ fn a2a_spawn_task(
                 let redacted = val_opt.map(a2a_redact_value);
                 let parts = a2a_parts_of(redacted);
                 store_for_task.publish_artifact(&tid, &cid, parts);
-                store_for_task.finish_task(&tid, &cid, A2A_STATE_COMPLETED, None, true);
+                store_for_task.finish_task(&tid, &cid, A2A_STATE_COMPLETED, None, accepted_pairs, true);
             }
             Ok(Err((msg_text, meta))) => {
                 let err_msg = a2a_agent_message(
@@ -108,7 +164,7 @@ fn a2a_spawn_task(
                     vec![a2a_text_part(&format!("Error: {msg_text}"))],
                     meta,
                 );
-                store_for_task.finish_task(&tid, &cid, A2A_STATE_FAILED, Some(err_msg), true);
+                store_for_task.finish_task(&tid, &cid, A2A_STATE_FAILED, Some(err_msg), accepted_pairs, true);
             }
             Err(join_err) => {
                 let msg_text = a2a_redact_str(&join_err.to_string());
@@ -118,10 +174,46 @@ fn a2a_spawn_task(
                     vec![a2a_text_part(&format!("Error: {msg_text}"))],
                     None,
                 );
-                store_for_task.finish_task(&tid, &cid, A2A_STATE_FAILED, Some(err_msg), true);
+                store_for_task.finish_task(&tid, &cid, A2A_STATE_FAILED, Some(err_msg), accepted_pairs, true);
             }
         }
     });
     store.set_running_handle(&task_id, handle);
     done_rx
+}
+
+fn a2a_spawn_task(
+    store: std::sync::Arc<A2aTaskStore>,
+    task_id: String,
+    context_id: String,
+    user_message: Value,
+    target: A2aTarget,
+    initial_sub: Option<A2aSubscriber>,
+    verbose: bool,
+) -> tokio::sync::watch::Receiver<bool> {
+    let meta = match target.skill_id {
+        Some(id) => serde_json::json!({ "skill": id }),
+        None => serde_json::json!({ "agent": true }),
+    };
+    let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_SUBMITTED, None);
+    let submitted_task = serde_json::json!({
+        "id": task_id,
+        "contextId": context_id,
+        "status": status,
+        "history": [user_message],
+        "metadata": meta,
+    });
+    store.insert_new_task(
+        task_id.clone(),
+        context_id.clone(),
+        A2A_STATE_SUBMITTED,
+        ts_str,
+        ts_ms,
+        submitted_task,
+        user_message.clone(),
+        target.flow_name,
+        target.skill_id,
+        initial_sub,
+    );
+    a2a_run_task_loop(store, task_id, context_id, user_message, target, Vec::new(), None, verbose)
 }

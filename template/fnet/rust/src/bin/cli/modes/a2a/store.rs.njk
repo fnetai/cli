@@ -1,8 +1,9 @@
-{# In-memory A2A task store, subscriber fan-out, watch completion channel, and running-task registry; included by modes/a2a/index.rs.njk #}
+{# In-memory A2A task store, subscriber fan-out, watch completion channel, input-required state, and running-task registry; included by modes/a2a/index.rs.njk #}
 
 struct A2aSubscriber {
     rpc_id: Value,
     tx: tokio::sync::mpsc::UnboundedSender<hyper::body::Bytes>,
+    close_on_input_required: bool,
 }
 
 struct A2aRunningTask {
@@ -19,7 +20,20 @@ struct A2aTaskEntry {
     status_ts_str: String,
     status_ts_ms: i64,
     task: Value,
+    started_message: Value,
+    target_flow_name: &'static str,
+    target_skill_id: Option<&'static str>,
+    stored_answers: Vec<(String, Value)>,
+    asking: Option<String>,
     subscribers: Vec<A2aSubscriber>,
+}
+
+struct A2aResumeInfo {
+    context_id: String,
+    started_message: Value,
+    target: A2aTarget,
+    previous_answers: Vec<(String, Value)>,
+    prev_asking: Option<String>,
 }
 
 struct A2aListQuery {
@@ -68,6 +82,7 @@ impl A2aTaskStore {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn insert_new_task(
         &self,
         task_id: String,
@@ -76,6 +91,9 @@ impl A2aTaskStore {
         status_ts_str: String,
         status_ts_ms: i64,
         task: Value,
+        started_message: Value,
+        target_flow_name: &'static str,
+        target_skill_id: Option<&'static str>,
         initial_sub: Option<A2aSubscriber>,
     ) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -93,6 +111,11 @@ impl A2aTaskStore {
                 status_ts_str,
                 status_ts_ms,
                 task,
+                started_message,
+                target_flow_name,
+                target_skill_id,
+                stored_answers: Vec::new(),
+                asking: None,
                 subscribers,
             },
         );
@@ -124,8 +147,13 @@ impl A2aTaskStore {
         }
     }
 
-    fn check_existing_task(&self, task_id: &str) -> Result<(), A2aErrorKind> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+    fn begin_resume_task(
+        &self,
+        task_id: &str,
+        raw_reply_msg: Value,
+        initial_sub: Option<A2aSubscriber>,
+    ) -> Result<(A2aResumeInfo, Value), A2aErrorKind> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = inner.tasks.get(task_id) else {
             return Err(A2aErrorKind::TaskNotFound(task_id.to_string()));
         };
@@ -140,7 +168,45 @@ impl A2aTaskStore {
                 a2a_state_num(&entry.state)
             )));
         }
-        Ok(())
+        if entry.state != A2A_STATE_INPUT_REQUIRED {
+            return Err(A2aErrorKind::UnsupportedOperation(format!(
+                "The task {task_id} is not waiting for input."
+            )));
+        }
+        let context_id = entry.context_id.clone();
+        let reply_msg = a2a_attach_ids(raw_reply_msg, task_id, &context_id);
+        let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_WORKING, None);
+        let entry = inner.tasks.get_mut(task_id).unwrap();
+        entry.state = A2A_STATE_WORKING.to_string();
+        entry.status_ts_str = ts_str;
+        entry.status_ts_ms = ts_ms;
+        let prev_answers = entry.stored_answers.clone();
+        let prev_asking = entry.asking.take();
+        if let Some(obj) = entry.task.as_object_mut() {
+            obj.insert("status".to_string(), status.clone());
+            let hist = obj
+                .entry("history".to_string())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(arr) = hist.as_array_mut() {
+                arr.push(reply_msg.clone());
+            }
+        }
+        if let Some(sub) = initial_sub {
+            let snap = entry.task.clone();
+            entry.subscribers.push(sub);
+            Self::send_event(&mut entry.subscribers, || serde_json::json!({ "task": snap }));
+        }
+        let info = A2aResumeInfo {
+            context_id,
+            started_message: entry.started_message.clone(),
+            target: A2aTarget {
+                flow_name: entry.target_flow_name,
+                skill_id: entry.target_skill_id,
+            },
+            previous_answers: prev_answers,
+            prev_asking,
+        };
+        Ok((info, reply_msg))
     }
 
     fn get_task(&self, task_id: &str, history_length: Option<usize>) -> Option<Value> {
@@ -280,12 +346,78 @@ impl A2aTaskStore {
         });
     }
 
+    fn publish_input_required(
+        &self,
+        task_id: &str,
+        context_id: &str,
+        shown: &str,
+        schema: Value,
+        asking: String,
+        answers: Vec<(String, Value)>,
+    ) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let done_tx = inner.running.remove(task_id).map(|r| r.done_tx);
+        if let Some(entry) = inner.tasks.get_mut(task_id) {
+            if !a2a_is_terminal_state(&entry.state) {
+                let agent_msg = a2a_agent_message(
+                    task_id,
+                    context_id,
+                    vec![a2a_text_part(shown), a2a_schema_part(schema)],
+                    None,
+                );
+                let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_INPUT_REQUIRED, Some(agent_msg.clone()));
+                entry.state = A2A_STATE_INPUT_REQUIRED.to_string();
+                entry.status_ts_str = ts_str;
+                entry.status_ts_ms = ts_ms;
+                entry.asking = Some(asking.clone());
+                entry.stored_answers = answers.clone();
+                let answers_json = a2a_answers_json(&answers);
+                let meta_patch = serde_json::json!({
+                    "answers": answers_json,
+                    "asking": asking,
+                });
+                if let Some(obj) = entry.task.as_object_mut() {
+                    obj.insert("status".to_string(), status.clone());
+                    let hist = obj
+                        .entry("history".to_string())
+                        .or_insert_with(|| Value::Array(Vec::new()));
+                    if let Some(arr) = hist.as_array_mut() {
+                        arr.push(agent_msg);
+                    }
+                    let meta = obj
+                        .entry("metadata".to_string())
+                        .or_insert_with(|| Value::Object(Map::new()));
+                    if let Some(mobj) = meta.as_object_mut() {
+                        mobj.insert("answers".to_string(), answers_json.clone());
+                        mobj.insert("asking".to_string(), Value::String(asking));
+                    }
+                }
+                Self::send_event(&mut entry.subscribers, || {
+                    serde_json::json!({
+                        "statusUpdate": {
+                            "taskId": task_id,
+                            "contextId": context_id,
+                            "status": status,
+                            "metadata": meta_patch,
+                        }
+                    })
+                });
+                entry.subscribers.retain(|s| !s.close_on_input_required);
+            }
+        }
+        drop(inner);
+        if let Some(tx) = done_tx {
+            tx.send_replace(true);
+        }
+    }
+
     fn finish_task(
         &self,
         task_id: &str,
         context_id: &str,
         state: &str,
         message: Option<Value>,
+        answers: Option<Vec<(String, Value)>>,
         close_subs: bool,
     ) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -296,6 +428,13 @@ impl A2aTaskStore {
                 entry.state = state.to_string();
                 entry.status_ts_str = ts_str;
                 entry.status_ts_ms = ts_ms;
+                entry.asking = None;
+                let answers_meta = answers
+                    .filter(|a| !a.is_empty())
+                    .map(|a| {
+                        entry.stored_answers = a.clone();
+                        serde_json::json!({ "answers": a2a_answers_json(&a) })
+                    });
                 if let Some(obj) = entry.task.as_object_mut() {
                     obj.insert("status".to_string(), status.clone());
                     if let Some(msg) = message {
@@ -306,15 +445,27 @@ impl A2aTaskStore {
                             arr.push(msg);
                         }
                     }
+                    if let Some(Value::Object(ref am)) = answers_meta {
+                        let meta = obj
+                            .entry("metadata".to_string())
+                            .or_insert_with(|| Value::Object(Map::new()));
+                        if let Some(mobj) = meta.as_object_mut() {
+                            mobj.remove("asking");
+                            if let Some(av) = am.get("answers") {
+                                mobj.insert("answers".to_string(), av.clone());
+                            }
+                        }
+                    }
                 }
                 Self::send_event(&mut entry.subscribers, || {
-                    serde_json::json!({
-                        "statusUpdate": {
-                            "taskId": task_id,
-                            "contextId": context_id,
-                            "status": status,
-                        }
-                    })
+                    let mut su = Map::new();
+                    su.insert("taskId".to_string(), Value::String(task_id.to_string()));
+                    su.insert("contextId".to_string(), Value::String(context_id.to_string()));
+                    su.insert("status".to_string(), status.clone());
+                    if let Some(ref am) = answers_meta {
+                        su.insert("metadata".to_string(), am.clone());
+                    }
+                    serde_json::json!({ "statusUpdate": Value::Object(su) })
                 });
             }
             if close_subs {
@@ -349,6 +500,7 @@ impl A2aTaskStore {
             entry.state = A2A_STATE_CANCELED.to_string();
             entry.status_ts_str = ts_str;
             entry.status_ts_ms = ts_ms;
+            entry.asking = None;
             if let Some(obj) = entry.task.as_object_mut() {
                 obj.insert("status".to_string(), status.clone());
             }
@@ -397,7 +549,11 @@ impl A2aTaskStore {
         })
         .to_string();
         let _ = tx.send(hyper::body::Bytes::from(format_sse_data(&snap)));
-        entry.subscribers.push(A2aSubscriber { rpc_id, tx });
+        entry.subscribers.push(A2aSubscriber {
+            rpc_id,
+            tx,
+            close_on_input_required: false,
+        });
         Ok(rx)
     }
 
@@ -417,6 +573,7 @@ impl A2aTaskStore {
                     entry.state = A2A_STATE_CANCELED.to_string();
                     entry.status_ts_str = ts_str;
                     entry.status_ts_ms = ts_ms;
+                    entry.asking = None;
                     if let Some(obj) = entry.task.as_object_mut() {
                         obj.insert("status".to_string(), status);
                     }

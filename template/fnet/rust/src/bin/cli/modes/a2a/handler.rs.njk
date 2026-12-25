@@ -334,10 +334,54 @@ async fn a2a_handle_request(
                 }
             };
 
-            if let Some(existing_tid) = parsed_msg.get("taskId").and_then(Value::as_str) {
-                if let Err(err_kind) = state.store.check_existing_task(existing_tid) {
-                    return Ok(a2a_sdk_error_response(id, err_kind));
+            let config = params_map.get("configuration");
+            let return_immediately = config
+                .and_then(|c| c.get("returnImmediately").or_else(|| c.get("return_immediately")))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let conf_hl = a2a_parse_history_length(
+                config.and_then(|c| c.get("historyLength").or_else(|| c.get("history_length"))),
+            );
+
+            if let Some(existing_tid) = parsed_msg.get("taskId").and_then(Value::as_str).map(String::from) {
+                let (sub_opt, rx_opt) = if streaming {
+                    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                    (
+                        Some(A2aSubscriber {
+                            rpc_id: id.clone(),
+                            tx,
+                            close_on_input_required: true,
+                        }),
+                        Some(rx),
+                    )
+                } else {
+                    (None, None)
+                };
+                let (resume, reply_msg) = match state.store.begin_resume_task(&existing_tid, parsed_msg, sub_opt) {
+                    Ok(res) => res,
+                    Err(err_kind) => {
+                        return Ok(a2a_sdk_error_response(id, err_kind));
+                    }
+                };
+                let new_reply = resume.prev_asking.map(|q| (q, reply_msg));
+                let mut done_rx = a2a_run_task_loop(
+                    std::sync::Arc::clone(&state.store),
+                    existing_tid.clone(),
+                    resume.context_id,
+                    resume.started_message,
+                    resume.target,
+                    resume.previous_answers,
+                    new_reply,
+                    state.verbose,
+                );
+                if let Some(rx) = rx_opt {
+                    return Ok(a2a_sse_response(rx));
                 }
+                if !return_immediately {
+                    let _ = done_rx.wait_for(|&done| done).await;
+                }
+                let task = state.store.get_task(&existing_tid, conf_hl).unwrap_or(Value::Null);
+                return Ok(a2a_rpc_ok_response(id, serde_json::json!({ "task": task })));
             }
 
             let task_id = a2a_uuid_v4();
@@ -362,7 +406,11 @@ async fn a2a_handle_request(
                     let rej_msg = a2a_agent_message(&task_id, &context_id, vec![a2a_text_part(&why)], None);
                     if streaming {
                         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-                        let sub = A2aSubscriber { rpc_id: id, tx };
+                        let sub = A2aSubscriber {
+                            rpc_id: id,
+                            tx,
+                            close_on_input_required: true,
+                        };
                         state.store.insert_new_task(
                             task_id.clone(),
                             context_id.clone(),
@@ -370,9 +418,12 @@ async fn a2a_handle_request(
                             sub_ts_str,
                             sub_ts_ms,
                             submitted_task,
+                            user_msg,
+                            "",
+                            None,
                             Some(sub),
                         );
-                        state.store.finish_task(&task_id, &context_id, A2A_STATE_REJECTED, Some(rej_msg), true);
+                        state.store.finish_task(&task_id, &context_id, A2A_STATE_REJECTED, Some(rej_msg), None, true);
                         return Ok(a2a_sse_response(rx));
                     }
                     state.store.insert_new_task(
@@ -382,9 +433,12 @@ async fn a2a_handle_request(
                         sub_ts_str,
                         sub_ts_ms,
                         submitted_task,
+                        user_msg,
+                        "",
+                        None,
                         None,
                     );
-                    state.store.finish_task(&task_id, &context_id, A2A_STATE_REJECTED, Some(rej_msg), true);
+                    state.store.finish_task(&task_id, &context_id, A2A_STATE_REJECTED, Some(rej_msg), None, true);
                     let task = state.store.get_task(&task_id, None).unwrap_or(Value::Null);
                     return Ok(a2a_rpc_ok_response(id, serde_json::json!({ "task": task })));
                 }
@@ -392,7 +446,11 @@ async fn a2a_handle_request(
 
             if streaming {
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-                let sub = A2aSubscriber { rpc_id: id, tx };
+                let sub = A2aSubscriber {
+                    rpc_id: id,
+                    tx,
+                    close_on_input_required: true,
+                };
                 let _ = a2a_spawn_task(
                     std::sync::Arc::clone(&state.store),
                     task_id,
@@ -405,14 +463,6 @@ async fn a2a_handle_request(
                 return Ok(a2a_sse_response(rx));
             }
 
-            let config = params_map.get("configuration");
-            let return_immediately = config
-                .and_then(|c| c.get("returnImmediately").or_else(|| c.get("return_immediately")))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let conf_hl = a2a_parse_history_length(
-                config.and_then(|c| c.get("historyLength").or_else(|| c.get("history_length"))),
-            );
             let mut done_rx = a2a_spawn_task(
                 std::sync::Arc::clone(&state.store),
                 task_id.clone(),
