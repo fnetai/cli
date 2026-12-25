@@ -1,0 +1,492 @@
+{# Tag-free text, password, invisible, list, and number/numeral widgets for prompt: flow steps. #}
+
+fn render_text_widget(
+    prefix: &str,
+    display_chars: &[char],
+    display_cursor: usize,
+    err_msg: Option<&str>,
+    prev_cursor_row: &mut usize,
+    prev_end_row: &mut usize,
+) {
+    use std::io::Write;
+    let err_suffix = prompt_error_suffix(err_msg);
+    if err_suffix.is_empty() {
+        draw_tty_line(prefix, display_chars, display_cursor, prev_cursor_row, prev_end_row);
+        return;
+    }
+    let cols = crossterm::terminal::size()
+        .map(|(c, _)| c as usize)
+        .unwrap_or(80)
+        .max(1);
+    let text_layout = compute_cursor_layout(prefix, display_chars, display_cursor, cols);
+    let full_chars: Vec<char> = display_chars
+        .iter()
+        .copied()
+        .chain(err_suffix.chars())
+        .collect();
+    let full_layout = compute_cursor_layout(prefix, &full_chars, display_cursor, cols);
+
+    let mut out_buf = String::with_capacity(prefix.len() + full_chars.len() + 64);
+    if *prev_cursor_row > 0 {
+        out_buf.push_str(&format!("\x1b[{}A", *prev_cursor_row));
+    }
+    out_buf.push_str("\r\x1b[0J");
+    out_buf.push_str(prefix);
+    for ch in &full_chars {
+        out_buf.push(*ch);
+    }
+    let up = full_layout.end_row.saturating_sub(text_layout.cursor_row);
+    if up > 0 {
+        out_buf.push_str(&format!("\x1b[{up}A"));
+    }
+    out_buf.push('\r');
+    if text_layout.cursor_col > 0 {
+        out_buf.push_str(&format!("\x1b[{}C", text_layout.cursor_col));
+    }
+    let mut out = std::io::stdout();
+    let _ = out.write_all(out_buf.as_bytes());
+    let _ = out.flush();
+    *prev_cursor_row = text_layout.cursor_row;
+    *prev_end_row = full_layout.end_row;
+}
+
+fn finish_text_prompt_echo(
+    message: &str,
+    mode: &str,
+    submitted: &str,
+    prev_cursor_row: usize,
+) {
+    use std::io::Write;
+    let shown = match mode {
+        "password" => "*".repeat(submitted.chars().count()),
+        "invisible" => String::new(),
+        _ => submitted.to_string(),
+    };
+    let mut out_buf = String::with_capacity(message.len() + shown.len() + 32);
+    if prev_cursor_row > 0 {
+        out_buf.push_str(&format!("\x1b[{prev_cursor_row}A"));
+    }
+    out_buf.push_str(&format!("\r\x1b[0J? {message} › {shown}\n"));
+    let mut out = std::io::stdout();
+    let _ = out.write_all(out_buf.as_bytes());
+    let _ = out.flush();
+}
+
+async fn prompt_text_tty(
+    ty: &str,
+    message: &str,
+    initial: &str,
+    separator: Option<&str>,
+    err_msg: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<Value, FlowStepError> {
+    use crossterm::event::{self, Event, KeyEventKind};
+    use std::io::Write;
+
+    let hint = if !initial.is_empty() && ty != "password" && ty != "invisible" {
+        format!("({initial})")
+    } else {
+        String::new()
+    };
+    let prefix = prompt_prefix_line(message, &hint);
+    let guard = RawModeGuard::enter()
+        .map_err(|e| FlowStepError::new(format!("Failed to enter terminal raw mode: {e}")))?;
+
+    let mut state = LineEditState::default();
+    let mut prev_cursor_row = 0usize;
+    let mut prev_end_row = 0usize;
+
+    let mask_display = |chars: &[char], cursor: usize| -> (Vec<char>, usize) {
+        match ty {
+            "password" => (vec!['*'; chars.len()], cursor.min(chars.len())),
+            "invisible" => (Vec::new(), 0),
+            _ => (chars.to_vec(), cursor.min(chars.len())),
+        }
+    };
+
+    let (disp, disp_cur) = mask_display(&state.chars, state.cursor);
+    render_text_widget(&prefix, &disp, disp_cur, err_msg, &mut prev_cursor_row, &mut prev_end_row);
+
+    loop {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            drop(guard);
+            return Err(
+                FlowStepError::new("The run was stopped.")
+                    .with_code(Value::String("RUN_STOPPED".to_string())),
+            );
+        }
+        let ready = event::poll(std::time::Duration::from_millis(10))
+            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
+        if !ready {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            continue;
+        }
+        let ev = event::read()
+            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
+        let Event::Key(key) = ev else { continue };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+
+        let mapped = from_crossterm_key(key);
+        if matches!(mapped, LineEditKey::Esc | LineEditKey::CtrlC) {
+            drop(guard);
+            finish_tty_line(prev_cursor_row, prev_end_row);
+            return Err(prompt_cancelled_error());
+        }
+        if matches!(mapped, LineEditKey::Tab) && !initial.is_empty() {
+            let current: String = state.chars.iter().collect();
+            if initial.starts_with(&current) {
+                state.chars = initial.chars().collect();
+                state.cursor = state.chars.len();
+                let (d, dc) = mask_display(&state.chars, state.cursor);
+                render_text_widget(&prefix, &d, dc, None, &mut prev_cursor_row, &mut prev_end_row);
+            }
+            continue;
+        }
+        if matches!(mapped, LineEditKey::CtrlD) {
+            if state.cursor < state.chars.len() {
+                state.chars.remove(state.cursor);
+                let (d, dc) = mask_display(&state.chars, state.cursor);
+                render_text_widget(&prefix, &d, dc, None, &mut prev_cursor_row, &mut prev_end_row);
+            }
+            continue;
+        }
+
+        match apply_line_edit_key(&mut state, mapped) {
+            LineEditOutcome::Submit => {
+                let raw: String = state.chars.into_iter().collect();
+                let final_str = if raw.is_empty() && !initial.is_empty() {
+                    initial.to_string()
+                } else {
+                    raw
+                };
+                drop(guard);
+                finish_text_prompt_echo(message, ty, &final_str, prev_cursor_row);
+                if ty == "list" {
+                    let parts = split_prompt_list(&final_str, separator)
+                        .into_iter()
+                        .map(Value::String)
+                        .collect();
+                    return Ok(Value::Array(parts));
+                }
+                return Ok(Value::String(final_str));
+            }
+            LineEditOutcome::Cancel => {
+                drop(guard);
+                finish_tty_line(prev_cursor_row, prev_end_row);
+                return Err(prompt_cancelled_error());
+            }
+            LineEditOutcome::Redraw => {
+                let mut out = std::io::stdout();
+                let _ = out.write_all(b"\x1b[2J\x1b[H");
+                let _ = out.flush();
+                prev_cursor_row = 0;
+                prev_end_row = 0;
+                let (d, dc) = mask_display(&state.chars, state.cursor);
+                render_text_widget(&prefix, &d, dc, None, &mut prev_cursor_row, &mut prev_end_row);
+            }
+            LineEditOutcome::Continue => {
+                let (d, dc) = mask_display(&state.chars, state.cursor);
+                render_text_widget(&prefix, &d, dc, None, &mut prev_cursor_row, &mut prev_end_row);
+            }
+            LineEditOutcome::Eof | LineEditOutcome::Noop => {}
+        }
+    }
+}
+
+async fn prompt_text_pipe(
+    ty: &str,
+    message: &str,
+    initial: &str,
+    separator: Option<&str>,
+    err_msg: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<Value, FlowStepError> {
+    use std::io::Write;
+    let hint = if !initial.is_empty() && ty != "password" && ty != "invisible" {
+        format!("({initial})")
+    } else {
+        String::new()
+    };
+    let mut out = std::io::stdout();
+    let _ = out.write_all(prompt_prefix_line(message, &hint).as_bytes());
+    if let Some(err) = err_msg {
+        if !err.is_empty() {
+            let _ = out.write_all(format!("» {}\n", err.trim()).as_bytes());
+        }
+    }
+    let _ = out.flush();
+
+    let Some(raw) = read_non_tty_line(cancel).await? else {
+        return Err(prompt_input_ended_error(message));
+    };
+    let final_str = if raw.is_empty() && !initial.is_empty() {
+        initial.to_string()
+    } else {
+        raw
+    };
+    if ty == "list" {
+        let parts = split_prompt_list(&final_str, separator)
+            .into_iter()
+            .map(Value::String)
+            .collect();
+        return Ok(Value::Array(parts));
+    }
+    Ok(Value::String(final_str))
+}
+
+fn apply_number_step(
+    state: &mut LineEditState,
+    step: f64,
+    min: f64,
+    max: f64,
+    is_float: bool,
+    edited: &mut bool,
+) {
+    *edited = true;
+    let cur_str: String = state.chars.iter().collect();
+    let cur_num = if cur_str.is_empty() {
+        0.0
+    } else {
+        cur_str.parse::<f64>().unwrap_or(0.0)
+    };
+    let next_num = cur_num + step;
+    if step > 0.0 && cur_num > max + step {
+        return;
+    }
+    if step < 0.0 && cur_num < min + step {
+        return;
+    }
+    let formatted = if !is_float {
+        format!("{}", next_num.round() as i64)
+    } else if next_num.fract() == 0.0 && next_num.abs() < 1e15 {
+        format!("{}", next_num as i64)
+    } else {
+        format!("{next_num}")
+    };
+    state.chars = formatted.chars().collect();
+    state.cursor = state.chars.len();
+}
+
+async fn prompt_number_widget(
+    map: &Map<String, Value>,
+    message: &str,
+    err_msg: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<Value, FlowStepError> {
+    use crossterm::event::{self, Event, KeyEventKind};
+    use std::io::IsTerminal;
+    use std::io::Write;
+
+    let initial = prompt_initial_text(map);
+    let is_float = map.get("float").and_then(Value::as_bool).unwrap_or(true)
+        && !map.get("round").and_then(Value::as_bool).unwrap_or(false);
+    let min = map
+        .get("min")
+        .and_then(|v| match v {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) if is_valid_enquirer_number(s) => s.parse::<f64>().ok(),
+            _ => None,
+        })
+        .unwrap_or(f64::NEG_INFINITY);
+    let max = map
+        .get("max")
+        .and_then(|v| match v {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) if is_valid_enquirer_number(s) => s.parse::<f64>().ok(),
+            _ => None,
+        })
+        .unwrap_or(f64::INFINITY);
+    let minor = map
+        .get("minor")
+        .and_then(Value::as_f64)
+        .filter(|v| *v != 0.0)
+        .unwrap_or(1.0);
+    let major = map
+        .get("major")
+        .and_then(Value::as_f64)
+        .filter(|v| *v != 0.0)
+        .unwrap_or(10.0);
+
+    let parse_submit = |input: &str| -> Value {
+        let chosen = if is_valid_enquirer_number(input) {
+            input
+        } else if is_valid_enquirer_number(&initial) {
+            &initial
+        } else {
+            "0"
+        };
+        let n = chosen.parse::<f64>().unwrap_or(0.0);
+        json_number_from_f64(n, is_float)
+    };
+
+    if !std::io::stdin().is_terminal() {
+        let prefix = prompt_prefix_line(message, "");
+        let mut out = std::io::stdout();
+        let _ = out.write_all(prefix.as_bytes());
+        if let Some(err) = err_msg {
+            if !err.is_empty() {
+                let _ = out.write_all(format!("» {}\n", err.trim()).as_bytes());
+            }
+        }
+        let _ = out.flush();
+        let Some(raw) = read_non_tty_line(cancel).await? else {
+            return Err(prompt_input_ended_error(message));
+        };
+        let mut filtered = String::new();
+        for ch in raw.chars() {
+            if ch.is_ascii_digit() || ch == '-' || ch == '+' || (ch == '.' && !filtered.contains('.')) {
+                filtered.push(ch);
+            }
+        }
+        return Ok(parse_submit(&filtered));
+    }
+
+    let prefix = prompt_prefix_line(message, "");
+    let guard = RawModeGuard::enter()
+        .map_err(|e| FlowStepError::new(format!("Failed to enter terminal raw mode: {e}")))?;
+    let mut state = LineEditState {
+        chars: initial.chars().collect(),
+        cursor: initial.chars().count(),
+        kill_buf: Vec::new(),
+    };
+    let mut edited = false;
+    let mut prev_cursor_row = 0usize;
+    let mut prev_end_row = 0usize;
+    render_text_widget(
+        &prefix,
+        &state.chars,
+        state.cursor,
+        err_msg,
+        &mut prev_cursor_row,
+        &mut prev_end_row,
+    );
+
+    loop {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            drop(guard);
+            return Err(
+                FlowStepError::new("The run was stopped.")
+                    .with_code(Value::String("RUN_STOPPED".to_string())),
+            );
+        }
+        let ready = event::poll(std::time::Duration::from_millis(10))
+            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
+        if !ready {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            continue;
+        }
+        let ev = event::read()
+            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
+        let Event::Key(key) = ev else { continue };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+
+        let mapped = from_crossterm_key(key);
+        match mapped {
+            LineEditKey::Enter => {
+                let raw: String = state.chars.into_iter().collect();
+                let val = parse_submit(&raw);
+                drop(guard);
+                finish_text_prompt_echo(message, "number", &prompt_value_text(&val), prev_cursor_row);
+                return Ok(val);
+            }
+            LineEditKey::Esc | LineEditKey::CtrlC => {
+                drop(guard);
+                finish_tty_line(prev_cursor_row, prev_end_row);
+                return Err(prompt_cancelled_error());
+            }
+            LineEditKey::Up => {
+                apply_number_step(&mut state, minor, min, max, is_float, &mut edited);
+                render_text_widget(&prefix, &state.chars, state.cursor, None, &mut prev_cursor_row, &mut prev_end_row);
+            }
+            LineEditKey::Down => {
+                apply_number_step(&mut state, -minor, min, max, is_float, &mut edited);
+                render_text_widget(&prefix, &state.chars, state.cursor, None, &mut prev_cursor_row, &mut prev_end_row);
+            }
+            LineEditKey::ShiftUp => {
+                apply_number_step(&mut state, major, min, max, is_float, &mut edited);
+                render_text_widget(&prefix, &state.chars, state.cursor, None, &mut prev_cursor_row, &mut prev_end_row);
+            }
+            LineEditKey::ShiftDown => {
+                apply_number_step(&mut state, -major, min, max, is_float, &mut edited);
+                render_text_widget(&prefix, &state.chars, state.cursor, None, &mut prev_cursor_row, &mut prev_end_row);
+            }
+            LineEditKey::Char(ch) => {
+                if ch.is_ascii_digit() || ch == '-' || ch == '+' || ch == '.' {
+                    // Match fnetai/prompt#10: first typed digit/sign replaces `initial`.
+                    if !edited {
+                        edited = true;
+                        let cur: String = state.chars.iter().collect();
+                        if !initial.is_empty() && cur == initial {
+                            state.chars.clear();
+                            state.cursor = 0;
+                        }
+                    }
+                    if ch == '.' && state.chars.contains(&'.') {
+                        continue;
+                    }
+                    state.chars.insert(state.cursor, ch);
+                    state.cursor += 1;
+                    render_text_widget(&prefix, &state.chars, state.cursor, None, &mut prev_cursor_row, &mut prev_end_row);
+                }
+            }
+            LineEditKey::Left
+            | LineEditKey::Right
+            | LineEditKey::Home
+            | LineEditKey::End
+            | LineEditKey::CtrlA
+            | LineEditKey::CtrlE
+            | LineEditKey::CtrlB
+            | LineEditKey::CtrlF
+            | LineEditKey::Backspace
+            | LineEditKey::CtrlH
+            | LineEditKey::Delete
+            | LineEditKey::CtrlU
+            | LineEditKey::CtrlK => {
+                edited = true;
+                if matches!(apply_line_edit_key(&mut state, mapped), LineEditOutcome::Continue) {
+                    render_text_widget(&prefix, &state.chars, state.cursor, None, &mut prev_cursor_row, &mut prev_end_row);
+                }
+            }
+            LineEditKey::CtrlD => {
+                edited = true;
+                if state.cursor < state.chars.len() {
+                    state.chars.remove(state.cursor);
+                    render_text_widget(&prefix, &state.chars, state.cursor, None, &mut prev_cursor_row, &mut prev_end_row);
+                }
+            }
+            LineEditKey::CtrlL => {
+                let mut out = std::io::stdout();
+                let _ = out.write_all(b"\x1b[2J\x1b[H");
+                let _ = out.flush();
+                prev_cursor_row = 0;
+                prev_end_row = 0;
+                render_text_widget(&prefix, &state.chars, state.cursor, None, &mut prev_cursor_row, &mut prev_end_row);
+            }
+            _ => {}
+        }
+    }
+}
+
+async fn prompt_text_widget(
+    ty: &str,
+    map: &Map<String, Value>,
+    message: &str,
+    err_msg: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<Value, FlowStepError> {
+    use std::io::IsTerminal;
+    if ty == "number" || ty == "numeral" {
+        return prompt_number_widget(map, message, err_msg, cancel).await;
+    }
+    let initial = prompt_initial_text(map);
+    let separator = map.get("separator").and_then(Value::as_str);
+    if std::io::stdin().is_terminal() {
+        prompt_text_tty(ty, message, &initial, separator, err_msg, cancel).await
+    } else {
+        prompt_text_pipe(ty, message, &initial, separator, err_msg, cancel).await
+    }
+}

@@ -524,6 +524,16 @@ describe('Rust shell: prompt:: and pause: (#460 PR 1)', () => {
                     - 'prompt::text::q2': 'Q2?'
                   result: out
               - r: { return: v::out }
+          - condition: e::v::mode == "opost"
+            steps:
+              - p:
+                  parallel:
+                    - q:
+                        shell:
+                          - 'prompt::text::t': 'Ask?'
+                    - e:
+                        shell:
+                          - 'sleep 0.2 && printf "line1\\nline2\\n"'
 `,
       {
         'src/boom.rs': `use serde::Deserialize;
@@ -693,7 +703,16 @@ print(json.dumps({"rc": proc.returncode, "timed_out": timed_out, "before": befor
     expect(twoQ.after).toBe(twoQ.before);
     expect(JSON.parse(twoQ.out.slice(twoQ.out.indexOf('{'))).$).toEqual({ q1: 'one', q2: 'aXc' });
 
-    // 10. Rust unit tests for pure line editor and display layout
+    // 10. OPOST stays enabled during raw mode (parallel sibling printf has \r\n, no staircase)
+    const opost = runPtyStty(bin, ['--mode', 'opost', '--stdout-format', 'json'], [
+      ['done\r', 0.4],
+    ]);
+    expect(opost.timed_out).toBe(false);
+    expect(opost.rc).toBe(0);
+    expect(opost.after).toBe(opost.before);
+    expect(opost.out).toContain('line1\r\nline2\r\n');
+
+    // 11. Rust unit tests for pure line editor, display layout, and Windows AltGr
     const cargoUnit = spawnSync('cargo', ['test', '--lib', 'line_edit_tests'], {
       cwd: path.join(dir, '.workspace', 'rust'),
       env: { ...process.env, CARGO_TARGET_DIR: CARGO_TARGET.dir, RUSTFLAGS: '-D warnings' },

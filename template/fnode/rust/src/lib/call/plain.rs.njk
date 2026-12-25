@@ -1,4 +1,5 @@
 {# Plain call/call_checked entry points (no secrets Context); included by lib.rs.njk when not rust.secretsEnabled #}
+{%- import "./macros.rs.njk" as callMacros %}
 {%- include "./wrap-err.rs.njk" %}
 
 {% if rust.isAsync %}
@@ -15,8 +16,8 @@ where
     F: FnOnce(I) -> Fut,
 {
     let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
-    let output: O = f(typed_input).await.map_err(|e| CallError::Core(wrap(e)))?;
-    serde_json::to_value(output).map_err(|e| CallError::Core(Box::new(e)))
+    let output: O = f(typed_input).await.map_err(|e| CallError::Core({{ callMacros.core_err('wrap(e)', rust.needsRedaction) }}))?;
+    serde_json::to_value(output).map_err(|e| CallError::Core({{ callMacros.core_err('Box::new(e)', rust.needsRedaction) }}))
 }
 
 /// Checked JSON entry point separating input deserialization errors from Core errors.
@@ -29,7 +30,7 @@ pub async fn call_checked(input: serde_json::Value) -> Result<serde_json::Value,
 pub async fn call_checked_opt(input: serde_json::Value) -> Result<Option<serde_json::Value>, CallError> {
     core::default_opt(input)
         .await
-        .map_err(|e| CallError::Core(e.into()))
+        .map_err(|e| CallError::Core({{ callMacros.core_err('e.into()', rust.needsRedaction) }}))
 }
 {%- if rust.flowNeedsCancel %}
 
@@ -40,7 +41,7 @@ pub async fn call_checked_with_cancel(
 ) -> Result<serde_json::Value, CallError> {
     core::default_with_cancel(input, cancel)
         .await
-        .map_err(|e| CallError::Core(e.into()))
+        .map_err(|e| CallError::Core({{ callMacros.core_err('e.into()', rust.needsRedaction) }}))
 }
 {%- endif %}
 {%- if rust.needsCallFlow %}
@@ -52,7 +53,7 @@ pub async fn call_flow_checked(
 ) -> Result<serde_json::Value, CallError> {
     core::call_flow(flow_name, input)
         .await
-        .map_err(|e| CallError::Core(e.into()))
+        .map_err(|e| CallError::Core({{ callMacros.core_err('e.into()', rust.needsRedaction) }}))
 }
 {%- if rust.flowNeedsCancel %}
 
@@ -64,7 +65,7 @@ pub async fn call_flow_checked_with_cancel(
 ) -> Result<serde_json::Value, CallError> {
     core::call_flow_with_cancel(flow_name, input, cancel)
         .await
-        .map_err(|e| CallError::Core(e.into()))
+        .map_err(|e| CallError::Core({{ callMacros.core_err('e.into()', rust.needsRedaction) }}))
 }
 {%- endif %}
 {%- endif %}

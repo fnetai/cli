@@ -1,0 +1,208 @@
+{# Tag-free confirm and toggle widgets for prompt: flow steps. #}
+
+async fn prompt_confirm_widget(
+    map: &Map<String, Value>,
+    message: &str,
+    err_msg: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<Value, FlowStepError> {
+    use crossterm::event::{self, Event, KeyEventKind};
+    use std::io::IsTerminal;
+    use std::io::Write;
+
+    let initial = parse_prompt_initial_bool(map.get("initial"));
+    let default_hint = map
+        .get("default")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if initial { "(Y/n)" } else { "(y/N)" });
+    let prefix = prompt_prefix_line(message, default_hint);
+
+    if !std::io::stdin().is_terminal() {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(prefix.as_bytes());
+        if let Some(err) = err_msg {
+            if !err.is_empty() {
+                let _ = out.write_all(format!("» {}\n", err.trim()).as_bytes());
+            }
+        }
+        let _ = out.flush();
+        let Some(raw) = read_non_tty_line(cancel).await? else {
+            return Err(prompt_input_ended_error(message));
+        };
+        let val = if raw.is_empty() {
+            initial
+        } else {
+            js_is_true_bool(&raw)
+        };
+        return Ok(Value::Bool(val));
+    }
+
+    let guard = RawModeGuard::enter()
+        .map_err(|e| FlowStepError::new(format!("Failed to enter terminal raw mode: {e}")))?;
+    {
+        let mut out = std::io::stdout();
+        let err_s = prompt_error_suffix(err_msg);
+        let _ = out.write_all(format!("{prefix}{err_s}").as_bytes());
+        let _ = out.flush();
+    }
+
+    loop {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            drop(guard);
+            return Err(
+                FlowStepError::new("The run was stopped.")
+                    .with_code(Value::String("RUN_STOPPED".to_string())),
+            );
+        }
+        let ready = event::poll(std::time::Duration::from_millis(10))
+            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
+        if !ready {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            continue;
+        }
+        let ev = event::read()
+            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
+        let Event::Key(key) = ev else { continue };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        let val = match from_crossterm_key(key) {
+            LineEditKey::Enter => initial,
+            LineEditKey::Esc | LineEditKey::CtrlC => {
+                drop(guard);
+                finish_tty_line(0, 0);
+                return Err(prompt_cancelled_error());
+            }
+            LineEditKey::Char(c) => {
+                let s = c.to_string();
+                if js_is_true_bool(&s) {
+                    true
+                } else if js_is_false_bool(&s) {
+                    false
+                } else {
+                    continue;
+                }
+            }
+            _ => continue,
+        };
+        drop(guard);
+        let mut out = std::io::stdout();
+        let _ = out.write_all(format!("\r\x1b[0J? {message} › {val}\n").as_bytes());
+        let _ = out.flush();
+        return Ok(Value::Bool(val));
+    }
+}
+
+async fn prompt_toggle_widget(
+    map: &Map<String, Value>,
+    message: &str,
+    err_msg: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<Value, FlowStepError> {
+    use crossterm::event::{self, Event, KeyEventKind};
+    use std::io::IsTerminal;
+    use std::io::Write;
+
+    let mut value = parse_prompt_initial_bool(map.get("initial"));
+    let enabled_lbl = map.get("enabled").and_then(Value::as_str).unwrap_or("yes");
+    let disabled_lbl = map.get("disabled").and_then(Value::as_str).unwrap_or("no");
+
+    let draw_toggle = |cur: bool, err: Option<&str>| {
+        let state_str = if cur {
+            format!("{disabled_lbl} / [{enabled_lbl}]")
+        } else {
+            format!("[{disabled_lbl}] / {enabled_lbl}")
+        };
+        let mut out = std::io::stdout();
+        let err_s = prompt_error_suffix(err);
+        let _ = out.write_all(format!("\r\x1b[0J? {message} › {state_str}{err_s}").as_bytes());
+        let _ = out.flush();
+    };
+
+    if !std::io::stdin().is_terminal() {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(prompt_prefix_line(message, "").as_bytes());
+        if let Some(err) = err_msg {
+            if !err.is_empty() {
+                let _ = out.write_all(format!("» {}\n", err.trim()).as_bytes());
+            }
+        }
+        let _ = out.flush();
+        let Some(raw) = read_non_tty_line(cancel).await? else {
+            return Err(prompt_input_ended_error(message));
+        };
+        for ch in raw.chars() {
+            match ch.to_ascii_lowercase() {
+                ' ' => value = !value,
+                '1' | 'y' | 't' => value = true,
+                '0' | 'n' | 'f' => value = false,
+                _ => {}
+            }
+        }
+        return Ok(Value::Bool(value));
+    }
+
+    let guard = RawModeGuard::enter()
+        .map_err(|e| FlowStepError::new(format!("Failed to enter terminal raw mode: {e}")))?;
+    draw_toggle(value, err_msg);
+
+    loop {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            drop(guard);
+            return Err(
+                FlowStepError::new("The run was stopped.")
+                    .with_code(Value::String("RUN_STOPPED".to_string())),
+            );
+        }
+        let ready = event::poll(std::time::Duration::from_millis(10))
+            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
+        if !ready {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            continue;
+        }
+        let ev = event::read()
+            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
+        let Event::Key(key) = ev else { continue };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        match from_crossterm_key(key) {
+            LineEditKey::Enter => {
+                drop(guard);
+                let chosen_lbl = if value { enabled_lbl } else { disabled_lbl };
+                let mut out = std::io::stdout();
+                let _ = out.write_all(format!("\r\x1b[0J? {message} › {chosen_lbl}\n").as_bytes());
+                let _ = out.flush();
+                return Ok(Value::Bool(value));
+            }
+            LineEditKey::Esc | LineEditKey::CtrlC => {
+                drop(guard);
+                finish_tty_line(0, 0);
+                return Err(prompt_cancelled_error());
+            }
+            LineEditKey::Up
+            | LineEditKey::Down
+            | LineEditKey::Left
+            | LineEditKey::Right
+            | LineEditKey::Tab
+            | LineEditKey::ShiftTab => {
+                value = !value;
+                draw_toggle(value, None);
+            }
+            LineEditKey::Char(' ') => {
+                value = !value;
+                draw_toggle(value, None);
+            }
+            LineEditKey::Char('1' | 'y' | 'Y' | 't' | 'T') => {
+                value = true;
+                draw_toggle(value, None);
+            }
+            LineEditKey::Char('0' | 'n' | 'N' | 'f' | 'F') => {
+                value = false;
+                draw_toggle(value, None);
+            }
+            _ => {}
+        }
+    }
+}

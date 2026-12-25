@@ -1,0 +1,185 @@
+{# Tag-free orchestrator for prompt: flow steps (skip, validate loop, and secret registration). #}
+
+fn default_value_for_skipped_prompt(ty: &str, map: &Map<String, Value>) -> Value {
+    match ty {
+        "confirm" | "toggle" => Value::Bool(parse_prompt_initial_bool(map.get("initial"))),
+        "number" | "numeral" => {
+            let init = prompt_initial_text(map);
+            let is_float = map.get("float").and_then(Value::as_bool).unwrap_or(true)
+                && !map.get("round").and_then(Value::as_bool).unwrap_or(false);
+            let n = if is_valid_enquirer_number(&init) {
+                init.parse::<f64>().unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            json_number_from_f64(n, is_float)
+        }
+        "list" => {
+            let init = prompt_initial_text(map);
+            let sep = map.get("separator").and_then(Value::as_str);
+            Value::Array(
+                split_prompt_list(&init, sep)
+                    .into_iter()
+                    .map(Value::String)
+                    .collect(),
+            )
+        }
+        "select" => {
+            if let Ok(mut choices) = normalize_prompt_choices(map.get("choices")) {
+                let idx = apply_choice_initial(&mut choices, map.get("initial"), false);
+                return selected_choice_value(&choices, idx, false);
+            }
+            Value::String(prompt_initial_text(map))
+        }
+        "multiselect" => {
+            if let Ok(mut choices) = normalize_prompt_choices(map.get("choices")) {
+                let idx = apply_choice_initial(&mut choices, map.get("initial"), true);
+                return selected_choice_value(&choices, idx, true);
+            }
+            Value::Array(Vec::new())
+        }
+        _ => Value::String(prompt_initial_text(map)),
+    }
+}
+
+pub async fn run_prompt_step<'a>(
+    questions: Vec<PromptQuestionInput<'a>>,
+    is_array: bool,
+    cancel: Option<&CancelToken>,
+    register_secret: fn(&str, &str),
+) -> Result<Value, FlowStepError> {
+    ensure_prompts_allowed("prompt")?;
+    let _guard = lock_prompt().await;
+
+    let mut answers = Map::new();
+    for (idx, q) in questions.into_iter().enumerate() {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            return Err(
+                FlowStepError::new("The run was stopped.")
+                    .with_code(Value::String("RUN_STOPPED".to_string())),
+            );
+        }
+        let spec_obj = match q.spec {
+            Value::Object(m) => m,
+            Value::String(s) => {
+                let mut m = Map::new();
+                m.insert("message".to_string(), Value::String(s));
+                m
+            }
+            other => {
+                return Err(FlowStepError::new(format!(
+                    "prompt: expected question object or string, got {}",
+                    other
+                ))
+                .with_name("InputError"));
+            }
+        };
+
+        let ty = spec_obj
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("input")
+            .to_string();
+        validate_prompt_type_runtime(&ty)?;
+
+        if spec_obj.contains_key("format") {
+            return Err(
+                FlowStepError::new("prompt: hook 'format' is not supported in Rust flows yet.")
+                    .with_name("InputError"),
+            );
+        }
+        if spec_obj.contains_key("result") {
+            return Err(
+                FlowStepError::new("prompt: hook 'result' is not supported in Rust flows yet.")
+                    .with_name("InputError"),
+            );
+        }
+
+        let name = spec_obj
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| {
+                if is_array {
+                    format!("input_{idx}")
+                } else {
+                    "input".to_string()
+                }
+            });
+        let message = prompt_truthy_str(&spec_obj, &["message"]).unwrap_or_default();
+
+        let skip_bool = spec_obj.get("skip").and_then(Value::as_bool).unwrap_or(false);
+        let skip_fn_res = q
+            .skip
+            .as_ref()
+            .is_some_and(|f| f(&name, &Value::Object(answers.clone())));
+        let value = if skip_bool || skip_fn_res {
+            default_value_for_skipped_prompt(&ty, &spec_obj)
+        } else {
+            let mut err_msg: Option<String> = None;
+            loop {
+                let candidate = match ty.as_str() {
+                    "confirm" => {
+                        prompt_confirm_widget(&spec_obj, &message, err_msg.as_deref(), cancel)
+                            .await?
+                    }
+                    "toggle" => {
+                        prompt_toggle_widget(&spec_obj, &message, err_msg.as_deref(), cancel)
+                            .await?
+                    }
+                    "select" => {
+                        prompt_choice_widget(&spec_obj, &message, false, err_msg.as_deref(), cancel)
+                            .await?
+                    }
+                    "multiselect" => {
+                        prompt_choice_widget(&spec_obj, &message, true, err_msg.as_deref(), cancel)
+                            .await?
+                    }
+                    other => {
+                        prompt_text_widget(other, &spec_obj, &message, err_msg.as_deref(), cancel)
+                            .await?
+                    }
+                };
+                if let Some(ref validate_fn) = q.validate {
+                    if let Err(msg) = validate_fn(&candidate) {
+                        err_msg = Some(msg);
+                        continue;
+                    }
+                }
+                break candidate;
+            }
+        };
+
+        if matches!(ty.as_str(), "password" | "invisible") {
+            if let Value::String(ref secret_val) = value {
+                if !secret_val.is_empty() {
+                    register_secret(&name, secret_val);
+                }
+            }
+        }
+        answers.insert(name, value);
+    }
+    Ok(Value::Object(answers))
+}
+
+pub async fn run_prompt_step_dynamic(
+    raw: Value,
+    cancel: Option<&CancelToken>,
+    register_secret: fn(&str, &str),
+) -> Result<Value, FlowStepError> {
+    let (items, is_array) = match raw {
+        Value::Array(arr) => (arr, true),
+        other => (vec![other], false),
+    };
+    let questions = items
+        .into_iter()
+        .map(|spec| PromptQuestionInput {
+            spec,
+            validate: None,
+            skip: None,
+        })
+        .collect();
+    run_prompt_step(questions, is_array, cancel, register_secret).await
+}

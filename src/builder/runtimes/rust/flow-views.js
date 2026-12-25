@@ -9,7 +9,7 @@
 import { isExprIR } from '../../flow-frontend/expr-ir.js';
 import { emitRustExpr, emitRustKeyExpr, substituteRustMarkers } from './lower-ir.js';
 import { toRustStringLiteral } from './api/init-features.js';
-import { toRustIdent, inspectRustFn, parseSrcModuleRef, parseCrateCallRef, isShellFlowCall } from './flow-codegen.js';
+import { toRustIdent, inspectRustFn, parseSrcModuleRef, parseCrateCallRef, isShellFlowCall, isPromptStepCall } from './flow-codegen.js';
 
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
 
@@ -540,12 +540,126 @@ function buildAtomCallView(p, ctx) {
   };
 }
 
+function countRustClosureArity(source) {
+  const trimmed = String(source || '').trim();
+  const body = trimmed.startsWith('move ') ? trimmed.slice(5).trim() : trimmed;
+  if (!body.startsWith('|')) return null;
+  let depth = 0;
+  let end = -1;
+  for (let i = 1; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '(' || ch === '[' || ch === '{' || ch === '<') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}' || ch === '>') depth = Math.max(0, depth - 1);
+    else if (ch === '|' && depth === 0) {
+      end = i;
+      break;
+    }
+  }
+  if (end === -1) return null;
+  const params = body.slice(1, end).trim();
+  if (!params) return 0;
+  let count = 1;
+  let pDepth = 0;
+  for (let i = 0; i < params.length; i++) {
+    const ch = params[i];
+    if (ch === '(' || ch === '[' || ch === '{' || ch === '<') pDepth++;
+    else if (ch === ')' || ch === ']' || ch === '}' || ch === '>') pDepth = Math.max(0, pDepth - 1);
+    else if (ch === ',' && pDepth === 0) count++;
+  }
+  return count;
+}
+
+function isPlainPromptObj(val) {
+  return Boolean(val && typeof val === 'object' && !Array.isArray(val) && !isExprIR(val));
+}
+
+function isStaticPromptObj(val) {
+  return (isExprIR(val) && val.$expr === 'object' && Array.isArray(val.entries)) || isPlainPromptObj(val);
+}
+
+function buildSinglePromptQuestionView(objExpr, { opts, helpers }) {
+  const isIrObj = isExprIR(objExpr) && objExpr.$expr === 'object';
+  const rawEntries = isIrObj
+    ? (objExpr.entries || [])
+    : Object.entries(objExpr).map(([key, value]) => ({ key, value }));
+  const strippedEntries = [];
+  const strippedObj = {};
+  let validateExpr = null;
+  let skipExpr = null;
+  let skipArity = 0;
+  for (const entry of rawEntries) {
+    if (!entry) continue;
+    if (entry.key === 'validate' && isExprIR(entry.value) && entry.value.$expr === 'e') {
+      validateExpr = substituteRustMarkers(entry.value.source, opts);
+      continue;
+    }
+    if (entry.key === 'skip' && isExprIR(entry.value) && entry.value.$expr === 'e') {
+      const arity = countRustClosureArity(entry.value.source);
+      if (arity !== null) {
+        skipArity = arity;
+        skipExpr = substituteRustMarkers(entry.value.source, opts);
+        continue;
+      }
+    }
+    strippedEntries.push(entry);
+    strippedObj[entry.key] = entry.value;
+  }
+  return {
+    specExpr: isIrObj
+      ? helpers.expr({ $expr: 'object', entries: strippedEntries }, opts)
+      : helpers.expr(strippedObj, opts),
+    hasValidate: validateExpr !== null,
+    validateExpr,
+    hasSkipFn: skipExpr !== null,
+    skipArity,
+    skipExpr,
+  };
+}
+
+function buildCallPromptView(p, ctx) {
+  const { opts, helpers } = ctx;
+  const args = p.args;
+  if (isStaticPromptObj(args)) {
+    return {
+      isDynamic: false,
+      isArray: false,
+      questions: [buildSinglePromptQuestionView(args, ctx)],
+      argsExpr: null,
+    };
+  }
+  if (isExprIR(args) && args.$expr === 'array' && Array.isArray(args.items) && args.items.every(isStaticPromptObj)) {
+    return {
+      isDynamic: false,
+      isArray: true,
+      questions: args.items.map((it) => buildSinglePromptQuestionView(it, ctx)),
+      argsExpr: null,
+    };
+  }
+  if (Array.isArray(args) && args.every(isStaticPromptObj)) {
+    return {
+      isDynamic: false,
+      isArray: true,
+      questions: args.map((it) => buildSinglePromptQuestionView(it, ctx)),
+      argsExpr: null,
+    };
+  }
+  return {
+    isDynamic: true,
+    isArray: false,
+    questions: [],
+    argsExpr: args !== undefined ? helpers.expr(args, opts) : 'serde_json::Value::Null',
+  };
+}
+
 function buildCallView(ctx) {
   const { node, view } = ctx;
   const p = node.payload || {};
   if (p.callKind === 'bin') {
     view.callKind = 'bin';
     view.callBin = buildCallBinView(p, ctx);
+  } else if (isPromptStepCall(p)) {
+    view.callKind = 'prompt';
+    view.callPrompt = buildCallPromptView(p, ctx);
   } else if (isShellFlowCall(p)) {
     view.callKind = 'shell';
     view.callShell = buildCallShellView(p, ctx);
@@ -790,6 +904,7 @@ export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
     flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
     flowNeedsProcess: Boolean(codegenCtx.flowNeedsProcess),
     secretsEnabled: Boolean(codegenCtx.secretsEnabled),
+    needsRedaction: Boolean(codegenCtx.needsRedaction || codegenCtx.secretsEnabled),
     modules,
     steps,
     params,

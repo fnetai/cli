@@ -108,14 +108,18 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   const shellNeedsRegress = Boolean(base.flowNeedsShell && base.flowNeedsShellRegress);
   const shellNeedsPrompt = Boolean(base.flowNeedsShell && base.flowNeedsShellPrompt);
   const shellNeedsPause = Boolean(base.flowNeedsShell && base.flowNeedsShellPause);
-  const flowNeedsPrompt = Boolean(shellNeedsPrompt || shellNeedsPause);
-  const flowNeedsCrossterm = Boolean(shellNeedsPrompt);
+  const flowNeedsPromptStep = Boolean(base.flowNeedsPromptStep);
+  const flowNeedsPromptSecret = Boolean(base.flowNeedsPromptSecret);
+  const flowNeedsPrompt = Boolean(shellNeedsPrompt || shellNeedsPause || flowNeedsPromptStep);
+  const flowNeedsCrossterm = Boolean(shellNeedsPrompt || flowNeedsPromptStep);
+  const needsRedaction = Boolean(base.secretsEnabled || flowNeedsPromptSecret);
+  const needsPanicHook = Boolean(needsRedaction || flowNeedsCrossterm);
   const shellNeedsProcs = Boolean(
     shellNeedsJson || shellNeedsTxt || shellNeedsEncode || shellNeedsHash ||
     shellNeedsTime || shellNeedsAssert || shellNeedsEnv || shellNeedsFile || shellNeedsHttp
   );
   const flowNeedsSha2 = Boolean(base.flowNeedsCallBin || shellNeedsSha256);
-  const flowNeedsCancel = Boolean(base.flowNeedsProcess || base.flowNeedsSchedule);
+  const flowNeedsCancel = Boolean(base.flowNeedsProcess || base.flowNeedsSchedule || flowNeedsPromptStep);
   const flowNeedsJiff = Boolean(shellNeedsTime || base.flowNeedsSchedule);
 
   return {
@@ -162,8 +166,12 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     shellNeedsRegress,
     shellNeedsPrompt,
     shellNeedsPause,
+    flowNeedsPromptStep,
+    flowNeedsPromptSecret,
     flowNeedsPrompt,
     flowNeedsCrossterm,
+    needsRedaction,
+    needsPanicHook,
     shellNeedsProcs,
   };
 }

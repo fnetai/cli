@@ -258,17 +258,17 @@ async fn after(ms: Option<u64>) -> u64 {
     ms
 }
 
-fn append_stderr_tail(tail: &mut Vec<u8>, chunk: &[u8]{% if rust.secretsEnabled %}, cap: usize{% endif %}) {
+fn append_stderr_tail(tail: &mut Vec<u8>, chunk: &[u8]{% if rust.needsRedaction %}, cap: usize{% endif %}) {
     if chunk.is_empty() {
         return;
     }
-    if chunk.len() >= {% if rust.secretsEnabled %}cap{% else %}STDERR_TAIL_CAP{% endif %} {
+    if chunk.len() >= {% if rust.needsRedaction %}cap{% else %}STDERR_TAIL_CAP{% endif %} {
         tail.clear();
-        tail.extend_from_slice(&chunk[chunk.len() - {% if rust.secretsEnabled %}cap{% else %}STDERR_TAIL_CAP{% endif %}..]);
+        tail.extend_from_slice(&chunk[chunk.len() - {% if rust.needsRedaction %}cap{% else %}STDERR_TAIL_CAP{% endif %}..]);
     } else {
         let total = tail.len() + chunk.len();
-        if total > {% if rust.secretsEnabled %}cap{% else %}STDERR_TAIL_CAP{% endif %} {
-            let drop_n = total - {% if rust.secretsEnabled %}cap{% else %}STDERR_TAIL_CAP{% endif %};
+        if total > {% if rust.needsRedaction %}cap{% else %}STDERR_TAIL_CAP{% endif %} {
+            let drop_n = total - {% if rust.needsRedaction %}cap{% else %}STDERR_TAIL_CAP{% endif %};
             tail.drain(0..drop_n);
         }
         tail.extend_from_slice(chunk);
@@ -278,17 +278,17 @@ fn append_stderr_tail(tail: &mut Vec<u8>, chunk: &[u8]{% if rust.secretsEnabled 
 struct StderrForwarder {
     prefix: String,
     partial: Vec<u8>,
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
     redactor: Arc<crate::ChildRedactor>,
 {%- endif %}
 }
 
 impl StderrForwarder {
-    fn new(step_label: &str{% if rust.secretsEnabled %}, redactor: Arc<crate::ChildRedactor>{% endif %}) -> Self {
+    fn new(step_label: &str{% if rust.needsRedaction %}, redactor: Arc<crate::ChildRedactor>{% endif %}) -> Self {
         Self {
             prefix: format!("[{step_label}] "),
             partial: Vec::new(),
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
             redactor,
 {%- endif %}
         }
@@ -300,7 +300,7 @@ impl StderrForwarder {
         while let Some(pos) = self.partial.iter().position(|&b| b == b'\n') {
             let line_bytes: Vec<u8> = self.partial.drain(..=pos).collect();
             let line = String::from_utf8_lossy(&line_bytes);
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
             let line = self.redactor.redact(&line);
 {%- endif %}
             let mut err = std::io::stderr().lock();
@@ -312,7 +312,7 @@ impl StderrForwarder {
         use std::io::Write;
         if !self.partial.is_empty() {
             let line = String::from_utf8_lossy(&self.partial);
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
             let line = self.redactor.redact(&line);
 {%- endif %}
             let mut err = std::io::stderr().lock();

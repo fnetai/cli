@@ -263,6 +263,104 @@ export function isShellFlowCall(p) {
   return libName === 'npm:@fnet/shell-flow' || (p.lib?.protocol === 'npm:' && p.lib?.name === '@fnet/shell-flow');
 }
 
+export const SUPPORTED_PROMPT_TYPES = new Set([
+  'input', 'text', 'password', 'invisible', 'number', 'numeral',
+  'confirm', 'toggle', 'select', 'multiselect', 'list',
+]);
+
+export function isPromptStepCall(p) {
+  if (!p || typeof p !== 'object') return false;
+  if (p.shorthand === 'prompt') return true;
+  if (p.callKind !== 'atom') return false;
+  if (p.new || p.from || p.import || (p.libMember && p.libMember !== 'default')) return false;
+  const libName = String(p.lib?.name || p.call || '');
+  if (/^npm:@fnet\/prompt(@[^/]+)?$/.test(libName)) return true;
+  return p.lib?.protocol === 'npm:' && /^@fnet\/prompt(@[^/]+)?$/.test(String(p.lib?.name || ''));
+}
+
+function getExprObjectEntries(expr) {
+  if (expr && typeof expr === 'object' && !Array.isArray(expr)) {
+    if (expr.$expr === 'object' && Array.isArray(expr.entries)) {
+      return expr.entries;
+    }
+    if (!Object.prototype.hasOwnProperty.call(expr, '$expr')) {
+      return Object.entries(expr).map(([key, value]) => ({ key, value }));
+    }
+  }
+  return null;
+}
+
+function promptQuestionObjNeedsSecret(objExpr) {
+  const entries = getExprObjectEntries(objExpr);
+  if (!entries) return true;
+  for (const entry of entries) {
+    if (!entry || entry.key !== 'type') continue;
+    if (typeof entry.value === 'string') {
+      if (entry.value === 'password' || entry.value === 'invisible') return true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+function promptArgsNeedSecret(args) {
+  if (args === undefined || args === null) return false;
+  if (getExprObjectEntries(args) !== null) {
+    return promptQuestionObjNeedsSecret(args);
+  }
+  if (args && typeof args === 'object' && args.$expr === 'array' && Array.isArray(args.items)) {
+    return args.items.some((item) => promptQuestionObjNeedsSecret(item));
+  }
+  if (Array.isArray(args)) {
+    return args.some((item) => promptQuestionObjNeedsSecret(item));
+  }
+  return true;
+}
+
+function validatePromptQuestionObj(stepKey, objExpr) {
+  const entries = getExprObjectEntries(objExpr);
+  if (!entries) return;
+  for (const entry of entries) {
+    if (!entry) continue;
+    const { key, value } = entry;
+    if (key === 'type' && typeof value === 'string' && !SUPPORTED_PROMPT_TYPES.has(value)) {
+      throw new Error(
+        `Step ${stepKey}: prompt: type '${value}' is not supported in Rust flows yet. ` +
+        `Supported types: ${[...SUPPORTED_PROMPT_TYPES].join(', ')}.`
+      );
+    }
+    if (key === 'format' || key === 'result') {
+      throw new Error(
+        `Step ${stepKey}: prompt: hook '${key}' is not supported in Rust flows yet.`
+      );
+    }
+    if (key === 'validate') {
+      const isRustExpr = value && typeof value === 'object' && value.$expr === 'e' && typeof value.source === 'string';
+      if (!isRustExpr) {
+        throw new Error(
+          `Step ${stepKey}: prompt: 'validate' must be a Rust closure expression ('e::|v| ...').`
+        );
+      }
+    }
+  }
+}
+
+function validateRustPromptArgs(stepKey, args) {
+  if (args === undefined || args === null) return;
+  if (getExprObjectEntries(args) !== null) {
+    validatePromptQuestionObj(stepKey, args);
+    return;
+  }
+  if (args && typeof args === 'object' && args.$expr === 'array' && Array.isArray(args.items)) {
+    for (const item of args.items) validatePromptQuestionObj(stepKey, item);
+    return;
+  }
+  if (Array.isArray(args)) {
+    for (const item of args) validatePromptQuestionObj(stepKey, item);
+  }
+}
+
 /**
  * Inspect `ir` to determine which optional Rust runtime pieces the generated crate needs:
  * - `needsProcess`: `call_bin.rs` + Tokio `process`/`io-util` features (`call: bin:`, `pipeline:`, `shell:`)
@@ -287,6 +385,8 @@ export function detectRustFlowRequirements(ir) {
   let needsShellRegress = false;
   let needsShellPrompt = false;
   let needsShellPause = false;
+  let needsPromptStep = false;
+  let needsPromptSecret = false;
   let needsHttp = false;
   let needsSignals = false;
   let needsParallel = false;
@@ -317,6 +417,11 @@ export function detectRustFlowRequirements(ir) {
       if (p.callKind === 'bin') {
         needsProcess = true;
         needsCallBin = true;
+        continue;
+      }
+      if (isPromptStepCall(p)) {
+        needsPromptStep = true;
+        if (promptArgsNeedSecret(p.args)) needsPromptSecret = true;
         continue;
       }
       if (isShellFlowCall(p)) {
@@ -395,6 +500,8 @@ export function detectRustFlowRequirements(ir) {
     needsShellRegress,
     needsShellPrompt,
     needsShellPause,
+    needsPromptStep,
+    needsPromptSecret,
     needsHttp,
     needsSignals,
     needsParallel,
@@ -1073,6 +1180,10 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
       case 'call': {
         const p = node.payload || {};
         if (p.callKind === 'bin') break;
+        if (isPromptStepCall(p)) {
+          validateRustPromptArgs(key, p.args);
+          break;
+        }
         if (isShellFlowCall(p)) {
           validateRustShellArgs(key, p.args, warn);
           break;

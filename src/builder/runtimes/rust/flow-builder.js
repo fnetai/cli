@@ -432,6 +432,12 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsSchedule) {
       this.#atom.doc.features.rust.flowNeedsSchedule = true;
     }
+    if (this.#flowReqs.needsPromptStep) {
+      this.#atom.doc.features.rust.flowNeedsPromptStep = true;
+    }
+    if (this.#flowReqs.needsPromptSecret) {
+      this.#atom.doc.features.rust.flowNeedsPromptSecret = true;
+    }
     if (this.#referencedSrcModules.size > 0) {
       this.#atom.doc.features.rust.flowHasUserSrc = true;
     }
@@ -584,6 +590,7 @@ class RustFlowBuilder {
         srcModules: this.#referencedSrcModules,
         pathCrates: this.#pathCrates,
         secretsEnabled: Boolean(this.#atom.doc.features.rust.secretsEnabled),
+        needsRedaction: Boolean(this.#atom.doc.features.rust.secretsEnabled || this.#flowReqs?.needsPromptSecret),
         flowNeedsSignals: Boolean(this.#flowReqs?.needsSignals),
         flowNeedsParallel: Boolean(this.#flowReqs?.needsParallel),
         flowNeedsProcess: Boolean(this.#flowReqs?.needsProcess),

@@ -9,6 +9,10 @@ pub use core::default;
 {%- if rust.outputSchemaLiteral %}
 {%- include "./lib/output-schema.rs.njk" %}
 {%- endif %}
+{%- if rust.needsRedaction %}
+{%- include "./lib/secrets/declared.rs.njk" %}
+{%- include "./lib/secrets/redact.rs.njk" %}
+{%- endif %}
 {%- if rust.secretsEnabled %}
 {%- include "./lib/secrets/index.rs.njk" %}
 {%- include "./lib/call/with-context.rs.njk" %}

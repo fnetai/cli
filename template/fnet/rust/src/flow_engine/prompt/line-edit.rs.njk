@@ -10,6 +10,7 @@ pub struct LineEditState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEditKey {
     Enter,
+    Esc,
     CtrlC,
     CtrlZ,
     CtrlD,
@@ -36,6 +37,13 @@ pub enum LineEditKey {
     End,
     Backspace,
     Delete,
+    Up,
+    Down,
+    ShiftUp,
+    ShiftDown,
+    ShiftTab,
+    PageUp,
+    PageDown,
     Tab,
     Char(char),
     Ignore,
@@ -52,15 +60,30 @@ pub enum LineEditOutcome {
 }
 
 pub fn from_crossterm_key(key: crossterm::event::KeyEvent) -> LineEditKey {
+    from_crossterm_key_for_platform(key, cfg!(windows))
+}
+
+pub fn from_crossterm_key_for_platform(key: crossterm::event::KeyEvent, is_windows: bool) -> LineEditKey {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+
+    // On Windows, crossterm reports AltGr characters (@ € [ ] { } \) as CONTROL|ALT + Char.
+    if is_windows && ctrl && alt {
+        if let KeyCode::Char(c) = key.code {
+            if !c.is_ascii_alphanumeric() {
+                return LineEditKey::Char(c);
+            }
+        }
+    }
 
     match key.code {
         // Also accept Ctrl+J (LF): cooked-mode ICRNL between prompts or during type-ahead
         // turns \r into \n, which crossterm reports as Ctrl+J once raw mode is active.
         KeyCode::Enter => LineEditKey::Enter,
+        KeyCode::Esc => LineEditKey::Esc,
         KeyCode::Char('j' | 'J') if ctrl && !alt => LineEditKey::Enter,
         KeyCode::Char('c' | 'C') if ctrl && !alt => LineEditKey::CtrlC,
         KeyCode::Char('z' | 'Z') if ctrl && !alt => LineEditKey::CtrlZ,
@@ -88,7 +111,15 @@ pub fn from_crossterm_key(key: crossterm::event::KeyEvent) -> LineEditKey {
         KeyCode::Delete => LineEditKey::Delete,
         KeyCode::Home => LineEditKey::Home,
         KeyCode::End => LineEditKey::End,
+        KeyCode::Up if shift => LineEditKey::ShiftUp,
+        KeyCode::Down if shift => LineEditKey::ShiftDown,
+        KeyCode::Up => LineEditKey::Up,
+        KeyCode::Down => LineEditKey::Down,
+        KeyCode::BackTab => LineEditKey::ShiftTab,
+        KeyCode::Tab if shift && !ctrl && !alt => LineEditKey::ShiftTab,
         KeyCode::Tab if !ctrl && !alt => LineEditKey::Tab,
+        KeyCode::PageUp => LineEditKey::PageUp,
+        KeyCode::PageDown => LineEditKey::PageDown,
         KeyCode::Char(c) if !ctrl && !alt => LineEditKey::Char(c),
         _ => LineEditKey::Ignore,
     }
@@ -178,7 +209,16 @@ pub fn apply_line_edit_key(state: &mut LineEditState, key: LineEditKey) -> LineE
     match key {
         LineEditKey::Enter => LineEditOutcome::Submit,
         LineEditKey::CtrlC => LineEditOutcome::Cancel,
-        LineEditKey::CtrlZ | LineEditKey::Ignore => LineEditOutcome::Noop,
+        LineEditKey::CtrlZ
+        | LineEditKey::Esc
+        | LineEditKey::Up
+        | LineEditKey::Down
+        | LineEditKey::ShiftUp
+        | LineEditKey::ShiftDown
+        | LineEditKey::ShiftTab
+        | LineEditKey::PageUp
+        | LineEditKey::PageDown
+        | LineEditKey::Ignore => LineEditOutcome::Noop,
         LineEditKey::CtrlL => LineEditOutcome::Redraw,
         LineEditKey::CtrlD => {
             if state.chars.is_empty() {
@@ -496,5 +536,19 @@ mod line_edit_tests {
         let wide_wrap: Vec<char> = "界".chars().collect();
         let lww = compute_cursor_layout("1234567890123456789", &wide_wrap, 0, 20);
         assert_eq!(lww, CursorLayout { end_row: 1, cursor_row: 1, cursor_col: 0 });
+    }
+
+    #[test]
+    fn windows_altgr_treated_as_char() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mods = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        for ch in ['@', '€', '[', ']', '{', '}', '\\'] {
+            let ev = KeyEvent::new(KeyCode::Char(ch), mods);
+            assert_eq!(from_crossterm_key_for_platform(ev, true), LineEditKey::Char(ch));
+        }
+        let alnum = KeyEvent::new(KeyCode::Char('a'), mods);
+        assert_eq!(from_crossterm_key_for_platform(alnum, true), LineEditKey::Ignore);
+        let unix_at = KeyEvent::new(KeyCode::Char('@'), mods);
+        assert_eq!(from_crossterm_key_for_platform(unix_at, false), LineEditKey::Ignore);
     }
 }

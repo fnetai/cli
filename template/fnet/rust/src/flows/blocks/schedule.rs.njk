@@ -31,7 +31,7 @@
 {%- else %}
         let __sched_keep_alive = ();
 {%- endif %}
-{%- if flow.secretsEnabled %}
+{%- if flow.needsRedaction %}
         let __sched_redact: fn(&str) -> String = crate::redact;
 {%- else %}
         let __sched_redact: fn(&str) -> String = |s| s.to_string();

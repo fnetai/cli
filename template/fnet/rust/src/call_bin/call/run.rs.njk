@@ -174,12 +174,12 @@ pub async fn call_bin(
     let stderr_tail_shared = Arc::new(Mutex::new(Vec::<u8>::new()));
     let stderr_tail_clone = stderr_tail_shared.clone();
     let step_label_clone = step_label.clone();
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
     let redactor = Arc::new(crate::ChildRedactor::new(merged_env));
     let stderr_redactor = Arc::clone(&redactor);
 {%- endif %}
     let stderr_task = tokio::spawn(async move {
-        let mut forwarder = StderrForwarder::new(&step_label_clone{% if rust.secretsEnabled %}, Arc::clone(&stderr_redactor){% endif %});
+        let mut forwarder = StderrForwarder::new(&step_label_clone{% if rust.needsRedaction %}, Arc::clone(&stderr_redactor){% endif %});
         if let Some(mut reader) = stderr {
             let mut buf = [0u8; 4096];
             loop {
@@ -187,7 +187,7 @@ pub async fn call_bin(
                     Ok(0) => break,
                     Ok(n) => {
                         if let Ok(mut tail) = stderr_tail_clone.lock() {
-                            append_stderr_tail(&mut tail, &buf[..n]{% if rust.secretsEnabled %}, STDERR_TAIL_CAP + stderr_redactor.max_byte_len().saturating_sub(1){% endif %});
+                            append_stderr_tail(&mut tail, &buf[..n]{% if rust.needsRedaction %}, STDERR_TAIL_CAP + stderr_redactor.max_byte_len().saturating_sub(1){% endif %});
                         }
                         forwarder.push(&buf[..n]);
                     }
@@ -266,7 +266,7 @@ pub async fn call_bin(
 
             let tail_text = stderr_tail_shared
                 .lock()
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
                 .map(|b| redactor.redact_tail(&b, STDERR_TAIL_CAP))
 {%- else %}
                 .map(|b| String::from_utf8_lossy(&b).trim().to_string())
@@ -274,7 +274,7 @@ pub async fn call_bin(
                 .unwrap_or_default();
 
             let crash_error = |detail: String, code: Value| -> crate::core::flow_engine::FlowStepError {
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
                 let prefix = redactor.redact(&format!("bin:{name} {detail}"));
                 let msg = if tail_text.is_empty() {
                     prefix
@@ -313,21 +313,21 @@ pub async fn call_bin(
                     if let Ok(Value::Object(root)) = serde_json::from_str::<Value>(text) {
                         if let Some(Value::Object(err_obj)) = root.get("error") {
                             if let Some(msg) = err_obj.get("message").and_then(|v| v.as_str()) {
-                                let mut err = crate::core::flow_engine::FlowStepError::new({% if rust.secretsEnabled %}redactor.redact(msg){% else %}msg{% endif %});
+                                let mut err = crate::core::flow_engine::FlowStepError::new({% if rust.needsRedaction %}redactor.redact(msg){% else %}msg{% endif %});
                                 if let Some(n) = err_obj
                                     .get("name")
                                     .and_then(|v| v.as_str())
                                     .filter(|s| !s.is_empty())
                                 {
-                                    err = err.with_name({% if rust.secretsEnabled %}redactor.redact(n){% else %}n{% endif %});
+                                    err = err.with_name({% if rust.needsRedaction %}redactor.redact(n){% else %}n{% endif %});
                                 }
                                 if let Some(c) = err_obj.get("code") {
                                     if let Some(cs) = c.as_str() {
                                         if cs != "RUN_STOPPED" {
-                                            err = err.with_code(Value::String({% if rust.secretsEnabled %}redactor.redact(cs){% else %}cs.to_string(){% endif %}));
+                                            err = err.with_code(Value::String({% if rust.needsRedaction %}redactor.redact(cs){% else %}cs.to_string(){% endif %}));
                                         }
                                     } else if c.is_number() {
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
                                         let cs = c.to_string();
                                         let redacted = redactor.redact(&cs);
                                         if redacted != cs {

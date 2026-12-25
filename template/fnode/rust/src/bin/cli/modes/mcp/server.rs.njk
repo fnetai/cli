@@ -163,7 +163,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                         } else {
                             join_err.to_string()
                         };
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
                         let msg = {{ rust.libIdent }}::redact(&msg);
 {%- endif %}
                         Err((msg, None))
@@ -184,7 +184,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                         } else {
                             "task panicked".to_string()
                         };
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
                         let msg = {{ rust.libIdent }}::redact(&msg);
 {%- endif %}
                         Err((msg, None))

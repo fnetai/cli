@@ -13,7 +13,7 @@ fn extract_mcp_join_error(join_err: tokio::task::JoinError) -> String {
     } else {
         join_err.to_string()
     };
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
     {{ rust.libIdent }}::redact(&msg)
 {%- else %}
     msg

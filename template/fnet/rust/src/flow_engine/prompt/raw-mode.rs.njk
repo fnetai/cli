@@ -79,6 +79,8 @@ impl RawModeGuard {
                 RAW_MODE_ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
                 let mut raw = orig;
                 libc::cfmakeraw(&mut raw);
+                // Keep OPOST so concurrent parallel: branch output does not turn into a staircase.
+                raw.c_oflag = orig.c_oflag;
                 if tcsetattr_masked(&raw) != 0 {
                     RAW_MODE_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
                     return Err(std::io::Error::last_os_error());

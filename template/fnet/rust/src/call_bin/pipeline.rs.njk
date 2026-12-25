@@ -202,13 +202,13 @@ pub async fn run_pipeline(
     let stderr_buf_clone = stderr_buf_shared.clone();
     let forward_stderr = opts.stderr_forward;
     let step_label_clone = step_label.clone();
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
     let redactor = Arc::new(crate::ChildRedactor::new(merged_env));
     let stderr_redactor = Arc::clone(&redactor);
 {%- endif %}
     let stderr_task = tokio::spawn(async move {
         let mut forwarder = if forward_stderr {
-            Some(StderrForwarder::new(&step_label_clone{% if rust.secretsEnabled %}, stderr_redactor{% endif %}))
+            Some(StderrForwarder::new(&step_label_clone{% if rust.needsRedaction %}, stderr_redactor{% endif %}))
         } else {
             None
         };
@@ -320,7 +320,7 @@ pub async fn run_pipeline(
         .map(|b| b.clone())
         .unwrap_or_default();
     let full_stderr = String::from_utf8_lossy(&stderr_raw).to_string();
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
     let full_stderr = redactor.redact(&full_stderr);
 {%- endif %}
 
@@ -349,7 +349,7 @@ pub async fn run_pipeline(
 
     if stdout_str.is_empty() {
         let stderr_tail = {
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
             let cap = STDERR_TAIL_CAP + redactor.max_byte_len().saturating_sub(1);
             let slice = if stderr_raw.len() > cap { &stderr_raw[stderr_raw.len() - cap..] } else { &stderr_raw[..] };
             redactor.redact_tail(slice, STDERR_TAIL_CAP)
@@ -368,7 +368,7 @@ pub async fn run_pipeline(
     }
 
     serde_json::from_str::<Value>(&stdout_str).map_err(|e| {
-{%- if rust.secretsEnabled %}
+{%- if rust.needsRedaction %}
         let parse_err = redactor.redact(&e.to_string());
         crate::core::flow_engine::FlowStepError::new(format!(
             "Failed to parse pipeline output as JSON: {parse_err}"

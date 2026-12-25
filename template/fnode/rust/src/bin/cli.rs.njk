@@ -45,7 +45,7 @@ const DESCRIPTION: &str = {{ rust.description | dump | safe }};
 {%- include "./cli/modes/mcp/index.rs.njk" %}
 {%- endif %}
 
-{%- if rust.secretsEnabled or rust.flowNeedsCrossterm %}
+{%- if rust.needsPanicHook %}
 {%- include "./cli/core/secrets.rs.njk" %}
 {%- endif %}
 
