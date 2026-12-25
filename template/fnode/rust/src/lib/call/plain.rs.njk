@@ -69,6 +69,20 @@ pub async fn call_flow_checked_with_cancel(
 }
 {%- endif %}
 {%- endif %}
+{%- if rust.a2aEnabled %}
+
+/// Checked optional JSON entry point invoking a named flow for A2A tasks (cancel + step callback).
+pub async fn call_flow_checked_with_cancel_and_step(
+    flow_name: &str,
+    input: serde_json::Value,
+    cancel: core::flow_engine::CancelToken,
+    on_step: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
+) -> Result<Option<serde_json::Value>, CallError> {
+    core::call_flow_with_cancel_and_step(flow_name, input, cancel, on_step)
+        .await
+        .map_err(|e| CallError::Core({{ callMacros.core_err('e.into()', rust.needsRedaction) }}))
+}
+{%- endif %}
 {%- endif %}
 
 /// Uniform JSON entry point for CLI, services, Tauri commands, and Rust flows.

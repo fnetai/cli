@@ -18,6 +18,9 @@ pub struct FlowContext {
     pub scheduler: Arc<SchedulerShared>,
     pub task_id: TaskId,
 {%- endif %}
+{%- if rust.a2aEnabled %}
+    pub on_step: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+{%- endif %}
 }
 
 impl Default for FlowContext {
@@ -37,6 +40,9 @@ impl Default for FlowContext {
 {%- if rust.flowNeedsParallel %}
             scheduler: SchedulerShared::new(),
             task_id: 0,
+{%- endif %}
+{%- if rust.a2aEnabled %}
+            on_step: None,
 {%- endif %}
         }
     }
@@ -65,8 +71,35 @@ impl FlowContext {
             scheduler: SchedulerShared::new(),
             task_id: 0,
 {%- endif %}
+{%- if rust.a2aEnabled %}
+            on_step: None,
+{%- endif %}
         }
     }
+{%- if rust.a2aEnabled %}
+
+    pub fn with_cancel_and_step(
+        cancel: CancelToken,
+        on_step: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    ) -> Self {
+        Self {
+            depth: 0,
+{%- if rust.secretsEnabled %}
+            secrets: None,
+{%- endif %}
+            cancel,
+{%- if rust.flowNeedsSignals %}
+            signals: Arc::new(SignalHub::new()),
+            flow_id: None,
+{%- endif %}
+{%- if rust.flowNeedsParallel %}
+            scheduler: SchedulerShared::new(),
+            task_id: 0,
+{%- endif %}
+            on_step,
+        }
+    }
+{%- endif %}
 {%- endif %}
 
     pub fn enter_subflow(&self) -> Result<Self, FlowStepError> {
@@ -91,6 +124,9 @@ impl FlowContext {
             scheduler: self.scheduler.clone(),
             task_id: self.task_id,
 {%- endif %}
+{%- if rust.a2aEnabled %}
+            on_step: self.on_step.clone(),
+{%- endif %}
         })
     }
 {%- if rust.flowNeedsParallel %}
@@ -110,6 +146,9 @@ impl FlowContext {
 {%- endif %}
             scheduler,
             task_id,
+{%- if rust.a2aEnabled %}
+            on_step: self.on_step.clone(),
+{%- endif %}
         }
     }
 
@@ -162,6 +201,9 @@ impl FlowContext {
             scheduler: self.scheduler.clone(),
             task_id: self.task_id,
 {%- endif %}
+{%- if rust.a2aEnabled %}
+            on_step: self.on_step.clone(),
+{%- endif %}
         };
         (next, guard)
     }
@@ -197,6 +239,9 @@ impl FlowContext {
             scheduler: SchedulerShared::new(),
             task_id: 0,
 {%- endif %}
+{%- if rust.a2aEnabled %}
+            on_step: None,
+{%- endif %}
         }
     }
 {%- if rust.flowNeedsCancel %}
@@ -214,8 +259,34 @@ impl FlowContext {
             scheduler: SchedulerShared::new(),
             task_id: 0,
 {%- endif %}
+{%- if rust.a2aEnabled %}
+            on_step: None,
+{%- endif %}
         }
     }
+{%- if rust.a2aEnabled %}
+
+    pub fn with_secrets_and_cancel_and_step(
+        ctx: &crate::Context,
+        cancel: CancelToken,
+        on_step: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    ) -> Self {
+        Self {
+            depth: 0,
+            secrets: Some(Arc::new(ctx.clone())),
+            cancel,
+{%- if rust.flowNeedsSignals %}
+            signals: Arc::new(SignalHub::new()),
+            flow_id: None,
+{%- endif %}
+{%- if rust.flowNeedsParallel %}
+            scheduler: SchedulerShared::new(),
+            task_id: 0,
+{%- endif %}
+            on_step,
+        }
+    }
+{%- endif %}
 {%- endif %}
 
     pub fn secret(&self, name: &str) -> Result<String, FlowStepError> {

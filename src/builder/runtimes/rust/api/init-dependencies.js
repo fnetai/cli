@@ -179,6 +179,15 @@ export default async function initDependenciesRust(apiContext) {
     }
   }
 
+  if (rust.a2aEnabled) {
+    const tokioA2aSpec = { version: '1', features: ['rt-multi-thread', 'macros', 'net', 'io-util', 'time', 'sync', 'signal'] };
+    depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), tokioA2aSpec) : tokioA2aSpec);
+    depMap.set('socket2', '0.6');
+    depMap.set('hyper', { version: '1', features: ['http1', 'server'] });
+    depMap.set('hyper-util', { version: '0.1', features: ['tokio'] });
+    depMap.set('http-body-util', '0.1');
+  }
+
   if (views.needsSchemaValidator) {
     depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
     depMap.set('regex', '1');
