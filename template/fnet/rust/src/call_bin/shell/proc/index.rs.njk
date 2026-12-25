@@ -7,6 +7,7 @@ mod shell_proc {
     enum ShellProcOut {
         Value(Value),
         Undefined,
+        StoreAndErr { value: Value, message: String },
     }
 
     fn js_opt_to_string(v: Option<&Value>) -> String {
@@ -52,9 +53,66 @@ mod shell_proc {
 {%- endif %}
 {%- if rust.shellNeedsTxt %}
 {%- include "./txt.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsEncode %}
+{%- include "./encode.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsSha256 %}
+{%- include "./hash-sha256.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsMd5 %}
+{%- include "./hash-md5.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsHash %}
+
+    fn ops_hash(
+        operation: &str,
+        input: Option<&Value>,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        let s = js_opt_to_string(input);
+        Ok(match operation {
+{%- if rust.shellNeedsSha256 %}
+            "sha256" => (
+                "SHA256 hash failed",
+                "hash::sha256",
+                Ok(ShellProcOut::Value(Value::String(hash_sha256_hex(&s)))),
+            ),
+{%- endif %}
+{%- if rust.shellNeedsMd5 %}
+            "md5" => (
+                "MD5 hash failed",
+                "hash::md5",
+                Ok(ShellProcOut::Value(Value::String(hash_md5_hex(&s)))),
+            ),
+{%- endif %}
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown hash operation: {other}. Supported: sha256, md5"),
+                    format!("hash::{other}"),
+                    1,
+                ));
+            }
+        })
+    }
+{%- endif %}
+{%- if rust.shellNeedsTime %}
+{%- include "./time.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsAssert %}
+{%- include "./assert.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsEnv %}
+{%- include "./env.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsFile %}
+{%- include "./file.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsHttp %}
+{%- include "./http.rs.njk" %}
+{%- endif %}
 {%- if rust.shellNeedsRegress %}
 {%- include "./regex.rs.njk" %}
-{%- else %}
+{%- elif rust.shellNeedsTxt or rust.shellNeedsEnv %}
 
     fn shell_regex_replace(
         _input: &str,
@@ -64,11 +122,15 @@ mod shell_proc {
     ) -> Result<String, String> {
         Err("regex engine not compiled into this binary".to_string())
     }
-{%- endif %}
+
+    fn shell_regex_is_match(_pattern: &str, _text: &str) -> Result<bool, String> {
+        Err("regex engine not compiled into this binary".to_string())
+    }
 {%- endif %}
 
     pub(super) async fn dispatch_builtin(
         state: &Arc<ShellSharedState>,
+        scope: &ShellExecScope,
         processor: &str,
         statement: &str,
         input: Option<Value>,
@@ -87,53 +149,36 @@ mod shell_proc {
         let operation = js_trim(&statement[..colon_idx]);
         let context_name = js_trim(&statement[colon_idx + 2..]);
 
-        let dispatched: Result<(&str, &str, ShellProcOut), (&str, &str, String)> = match (processor, operation) {
+        let (prefix, label, res) = match processor {
 {%- if rust.shellNeedsJson %}
-            ("json", "parse") => op_json_parse(input.as_ref())
-                .map(|o| ("JSON parse failed", "json::parse", o))
-                .map_err(|e| ("JSON parse failed", "json::parse", e)),
-            ("json", "stringify") => op_json_stringify(original_input.as_ref(), effective_ctx)
-                .map(|o| ("JSON stringify failed", "json::stringify", o))
-                .map_err(|e| ("JSON stringify failed", "json::stringify", e)),
-            ("json", "get") => op_json_get(input.as_ref(), effective_ctx)
-                .map(|o| ("JSON get failed", "json::get", o))
-                .map_err(|e| ("JSON get failed", "json::get", e)),
-            ("json", other) => {
-                return Err(ShellRunErr::shell(
-                    format!("Unknown json operation: {other}. Supported: parse, stringify, get"),
-                    format!("json::{other}"),
-                    1,
-                ));
-            }
+            "json" => ops_json(operation, input.as_ref(), original_input.as_ref(), effective_ctx)?,
 {%- endif %}
 {%- if rust.shellNeedsTxt %}
-            ("txt", "upper") | ("txt", "uppercase") => op_txt_upper(input.as_ref())
-                .map(|o| ("Text uppercase failed", "txt::uppercase", o))
-                .map_err(|e| ("Text uppercase failed", "txt::uppercase", e)),
-            ("txt", "lower") | ("txt", "lowercase") => op_txt_lower(input.as_ref())
-                .map(|o| ("Text lowercase failed", "txt::lowercase", o))
-                .map_err(|e| ("Text lowercase failed", "txt::lowercase", e)),
-            ("txt", "trim") => op_txt_trim(input.as_ref())
-                .map(|o| ("Text trim failed", "txt::trim", o))
-                .map_err(|e| ("Text trim failed", "txt::trim", e)),
-            ("txt", "replace") => op_txt_replace(input.as_ref())
-                .map(|o| ("Text replace failed", "txt::replace", o))
-                .map_err(|e| ("Text replace failed", "txt::replace", e)),
-            ("txt", "split") => op_txt_split(input.as_ref())
-                .map(|o| ("Text split failed", "txt::split", o))
-                .map_err(|e| ("Text split failed", "txt::split", e)),
-            ("txt", "join") => op_txt_join(original_input.as_ref(), effective_ctx)
-                .map(|o| ("Text join failed", "txt::join", o))
-                .map_err(|e| ("Text join failed", "txt::join", e)),
-            ("txt", other) => {
-                return Err(ShellRunErr::shell(
-                    format!("Unknown txt operation: {other}. Supported: upper, lower, trim, replace, split, join"),
-                    format!("txt::{other}"),
-                    1,
-                ));
-            }
+            "txt" => ops_txt(operation, input.as_ref(), original_input.as_ref(), effective_ctx)?,
 {%- endif %}
-            (other, _) => {
+{%- if rust.shellNeedsEncode %}
+            "encode" => ops_encode(operation, input.as_ref())?,
+            "decode" => ops_decode(operation, input.as_ref())?,
+{%- endif %}
+{%- if rust.shellNeedsHash %}
+            "hash" => ops_hash(operation, input.as_ref())?,
+{%- endif %}
+{%- if rust.shellNeedsTime %}
+            "time" => ops_time(operation, input.as_ref())?,
+{%- endif %}
+{%- if rust.shellNeedsAssert %}
+            "assert" => ops_assert(operation, input.as_ref())?,
+{%- endif %}
+{%- if rust.shellNeedsEnv %}
+            "env" => ops_env(state, scope, operation, input.as_ref())?,
+{%- endif %}
+{%- if rust.shellNeedsFile %}
+            "file" => ops_file(operation, input.as_ref()).await?,
+{%- endif %}
+{%- if rust.shellNeedsHttp %}
+            "http" => ops_http(&state.cancel, operation, input.as_ref()).await?,
+{%- endif %}
+            other => {
                 return Err(ShellRunErr::from(unsupported_shell_error(
                     &state.step_label,
                     &format!("{other}::"),
@@ -141,18 +186,20 @@ mod shell_proc {
             }
         };
 
-        match dispatched {
-            Ok((_, _, ShellProcOut::Value(val))) => {
+        match res {
+            Ok(ShellProcOut::Value(val)) => {
                 state.insert_runtime(context_name.to_string(), val);
                 Ok(())
             }
-            Ok((_, _, ShellProcOut::Undefined)) => {
+            Ok(ShellProcOut::Undefined) => {
                 state.remove_runtime(context_name);
                 Ok(())
             }
-            Err((prefix, label, msg)) => {
-                Err(ShellRunErr::shell(format!("{prefix}: {msg}"), label, 1))
+            Ok(ShellProcOut::StoreAndErr { value, message }) => {
+                state.insert_runtime(context_name.to_string(), value);
+                Err(ShellRunErr::shell(format!("{prefix}: {message}"), label, 1))
             }
+            Err(msg) => Err(ShellRunErr::shell(format!("{prefix}: {msg}"), label, 1)),
         }
     }
 }
@@ -162,6 +209,7 @@ mod shell_proc {
 
     pub(super) async fn dispatch_builtin(
         state: &Arc<ShellSharedState>,
+        _scope: &ShellExecScope,
         processor: &str,
         _statement: &str,
         _input: Option<Value>,

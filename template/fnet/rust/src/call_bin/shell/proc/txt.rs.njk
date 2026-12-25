@@ -94,3 +94,26 @@
             .join(&delimiter);
         Ok(ShellProcOut::Value(Value::String(joined)))
     }
+
+    fn ops_txt(
+        operation: &str,
+        input: Option<&Value>,
+        original_input: Option<&Value>,
+        effective_ctx: &Value,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        Ok(match operation {
+            "upper" | "uppercase" => ("Text uppercase failed", "txt::uppercase", op_txt_upper(input)),
+            "lower" | "lowercase" => ("Text lowercase failed", "txt::lowercase", op_txt_lower(input)),
+            "trim" => ("Text trim failed", "txt::trim", op_txt_trim(input)),
+            "replace" => ("Text replace failed", "txt::replace", op_txt_replace(input)),
+            "split" => ("Text split failed", "txt::split", op_txt_split(input)),
+            "join" => ("Text join failed", "txt::join", op_txt_join(original_input, effective_ctx)),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown txt operation: {other}. Supported: upper, lower, trim, replace, split, join"),
+                    format!("txt::{other}"),
+                    1,
+                ));
+            }
+        })
+    }

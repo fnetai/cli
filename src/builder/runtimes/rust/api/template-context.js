@@ -96,8 +96,21 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   const callBinSha2Crate = base.webhookEnabled ? 'sha2_callbin' : 'sha2';
   const shellNeedsJson = Boolean(base.flowNeedsShell && base.flowNeedsShellJson);
   const shellNeedsTxt = Boolean(base.flowNeedsShell && base.flowNeedsShellTxt);
+  const shellNeedsEncode = Boolean(base.flowNeedsShell && base.flowNeedsShellEncode);
+  const shellNeedsSha256 = Boolean(base.flowNeedsShell && base.flowNeedsShellSha256);
+  const shellNeedsMd5 = Boolean(base.flowNeedsShell && base.flowNeedsShellMd5);
+  const shellNeedsHash = Boolean(shellNeedsSha256 || shellNeedsMd5);
+  const shellNeedsTime = Boolean(base.flowNeedsShell && base.flowNeedsShellTime);
+  const shellNeedsAssert = Boolean(base.flowNeedsShell && base.flowNeedsShellAssert);
+  const shellNeedsEnv = Boolean(base.flowNeedsShell && base.flowNeedsShellEnv);
+  const shellNeedsFile = Boolean(base.flowNeedsShell && base.flowNeedsShellFile);
+  const shellNeedsHttp = Boolean(base.flowNeedsShell && base.flowNeedsShellHttp);
   const shellNeedsRegress = Boolean(base.flowNeedsShell && base.flowNeedsShellRegress);
-  const shellNeedsProcs = Boolean(shellNeedsJson || shellNeedsTxt);
+  const shellNeedsProcs = Boolean(
+    shellNeedsJson || shellNeedsTxt || shellNeedsEncode || shellNeedsHash ||
+    shellNeedsTime || shellNeedsAssert || shellNeedsEnv || shellNeedsFile || shellNeedsHttp
+  );
+  const flowNeedsSha2 = Boolean(base.flowNeedsCallBin || shellNeedsSha256);
 
   return {
     anyServerEnabled,
@@ -126,8 +139,18 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     serverHelpersSite,
     needsInvokeServerCore,
     callBinSha2Crate,
+    flowNeedsSha2,
     shellNeedsJson,
     shellNeedsTxt,
+    shellNeedsEncode,
+    shellNeedsSha256,
+    shellNeedsMd5,
+    shellNeedsHash,
+    shellNeedsTime,
+    shellNeedsAssert,
+    shellNeedsEnv,
+    shellNeedsFile,
+    shellNeedsHttp,
     shellNeedsRegress,
     shellNeedsProcs,
   };

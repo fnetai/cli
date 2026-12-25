@@ -55,9 +55,10 @@ async fn execute_shell_echo(
     let msg = js_value_to_string(&processed);
     let safe_msg = msg.replace('\\', "\\\\").replace('"', "\\\"");
     let command = format!("echo \"{safe_msg}\"");
+    let merged_env = state.merged_env(&scope.step_env);
     let (code, _, _) = run_one_shell_command(
         &command,
-        &scope.env,
+        &merged_env,
         scope.wdir.as_deref(),
         false,
         None,

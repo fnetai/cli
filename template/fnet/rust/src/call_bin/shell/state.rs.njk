@@ -85,7 +85,7 @@ fn handle_shell_error(
         return Err(err);
     }
     if on_error == "stop" {
-        set_shell_exit_code_if_unset(err.code_i32().unwrap_or(1));
+        state.record_stop_exit_code(err.code_i32().unwrap_or(1));
         return Ok(true);
     }
     Ok(false)
@@ -140,7 +140,7 @@ impl ShellEnding {
 #[derive(Clone)]
 struct ShellExecScope {
     on_error: String,
-    env: HashMap<String, String>,
+    step_env: Arc<Mutex<HashMap<String, Option<String>>>>,
     wdir: Option<PathBuf>,
     capture_name: Option<String>,
     mirror_capture_to_runtime: bool,
@@ -148,6 +148,47 @@ struct ShellExecScope {
     loop_ctx: Map<String, Value>,
     timeout_ms: Option<u64>,
     ending: ShellEnding,
+}
+
+fn env_find_key<'a, V>(map: &'a HashMap<String, V>, name: &str) -> Option<&'a String> {
+    if map.contains_key(name) {
+        return map.get_key_value(name).map(|(k, _)| k);
+    }
+    #[cfg(windows)]
+    {
+        let lower = name.to_ascii_lowercase();
+        for k in map.keys() {
+            if k.to_ascii_lowercase() == lower {
+                return Some(k);
+            }
+        }
+    }
+    None
+}
+
+fn env_remove_key<V>(map: &mut HashMap<String, V>, name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let lower = name.to_ascii_lowercase();
+        let before = map.len();
+        map.retain(|k, _| k.to_ascii_lowercase() != lower);
+        return map.len() != before;
+    }
+    #[cfg(not(windows))]
+    {
+        map.remove(name).is_some()
+    }
+}
+
+fn env_set_key<V>(map: &mut HashMap<String, V>, name: &str, value: V) {
+    #[cfg(windows)]
+    {
+        if let Some(existing) = env_find_key(map, name).cloned() {
+            map.insert(existing, value);
+            return;
+        }
+    }
+    map.insert(name.to_string(), value);
 }
 
 struct ShellSharedState {
@@ -160,6 +201,8 @@ struct ShellSharedState {
     fork_handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// The programs of what `fork:` started.
     forks: StepPrograms,
+    run_exit_code: AtomicI32,
+    env_overlay: Mutex<HashMap<String, String>>,
 }
 
 impl ShellSharedState {
@@ -167,6 +210,7 @@ impl ShellSharedState {
         step_label: String,
         cancel: Option<crate::core::flow_engine::CancelToken>,
         base_context: Map<String, Value>,
+        initial_env: HashMap<String, String>,
     ) -> Self {
         Self {
             step_label,
@@ -177,7 +221,56 @@ impl ShellSharedState {
             errors: Mutex::new(Vec::new()),
             fork_handles: Mutex::new(Vec::new()),
             forks: Arc::default(),
+            run_exit_code: AtomicI32::new(0),
+            env_overlay: Mutex::new(initial_env),
         }
+    }
+
+    fn record_stop_exit_code(&self, code: i32) {
+        let normalized = if code == 0 { 1 } else { code };
+        let _ = self.run_exit_code.compare_exchange(0, normalized, Ordering::SeqCst, Ordering::SeqCst);
+        set_shell_exit_code_if_unset(normalized);
+    }
+
+    fn merged_env(&self, step_env: &Mutex<HashMap<String, Option<String>>>) -> HashMap<String, String> {
+        let mut out = self.env_overlay.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let step_guard = step_env.lock().unwrap_or_else(|e| e.into_inner());
+        for (k, v) in step_guard.iter() {
+            match v {
+                Some(s) => env_set_key(&mut out, k, s.clone()),
+                None => {
+                    let _ = env_remove_key(&mut out, k);
+                }
+            }
+        }
+        out
+    }
+
+    fn set_env_overlay(&self, step_env: &Mutex<HashMap<String, Option<String>>>, name: &str, value: String) {
+        {
+            let mut overlay = self.env_overlay.lock().unwrap_or_else(|e| e.into_inner());
+            env_set_key(&mut overlay, name, value);
+        }
+        {
+            let mut step = step_env.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = env_remove_key(&mut step, name);
+        }
+    }
+
+    fn delete_env_overlay(&self, step_env: &Mutex<HashMap<String, Option<String>>>, name: &str) -> bool {
+        let existed = {
+            let merged = self.merged_env(step_env);
+            env_find_key(&merged, name).is_some()
+        };
+        {
+            let mut overlay = self.env_overlay.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = env_remove_key(&mut overlay, name);
+        }
+        {
+            let mut step = step_env.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = env_remove_key(&mut step, name);
+        }
+        existed
     }
 
     fn register_fork(&self, handle: tokio::task::JoinHandle<()>) {
@@ -235,7 +328,7 @@ impl ShellSharedState {
 
     fn remove_runtime(&self, name: &str) {
         let mut guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
-        guard.remove(name);
+        guard.shift_remove(name);
     }
 
     fn insert_capture_and_runtime(&self, name: String, value: Value) {
@@ -271,7 +364,10 @@ impl ShellSharedState {
             std::mem::take(&mut *guard)
         };
         let mut result_map = Map::new();
-        result_map.insert("exitCode".to_string(), serde_json::json!(get_shell_exit_code()));
+        result_map.insert(
+            "exitCode".to_string(),
+            serde_json::json!(self.run_exit_code.load(Ordering::SeqCst)),
+        );
         for (k, v) in capture_map {
             result_map.insert(k, v);
         }

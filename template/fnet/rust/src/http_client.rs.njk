@@ -41,7 +41,7 @@ pub fn build_http_context(
     Value::Object(map)
 }
 
-fn shared_client() -> Result<&'static reqwest::Client, FlowStepError> {
+pub(crate) fn shared_client() -> Result<&'static reqwest::Client, FlowStepError> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     match CLIENT.get_or_init(|| {
         reqwest::Client::builder()
@@ -223,7 +223,7 @@ fn format_error_chain(err: &reqwest::Error) -> (String, Option<&'static str>) {
     (full, code)
 }
 
-fn extract_status_reason(response: &reqwest::Response) -> String {
+pub(crate) fn extract_status_reason(response: &reqwest::Response) -> String {
     let status = response.status();
     let code_str = status.as_str();
     if let Err(err) = response.error_for_status_ref() {

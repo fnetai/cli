@@ -21,6 +21,7 @@ async fn dispatch_shell_expr_object(
     if IMPLEMENTED_SHELL_PROCESSORS.contains(&proc_name) {
         return shell_proc::dispatch_builtin(
             &state,
+            scope,
             proc_name,
             stmt,
             Some(processed_val),
@@ -175,6 +176,7 @@ async fn dispatch_shell_expr_object(
                             };
                             shell_proc::dispatch_builtin(
                                 &state,
+                                scope,
                                 p,
                                 rest,
                                 builtin_in.clone(),

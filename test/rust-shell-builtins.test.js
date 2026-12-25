@@ -9,6 +9,7 @@ import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 const CLI_ENTRY = path.join(REPO_ROOT, 'src', 'fnet-cli', 'index.js');
 const TABLE_PATH = path.join(REPO_ROOT, 'conformance', 'shell-builtins', 'json-txt.yml');
+const TABLE2_PATH = path.join(REPO_ROOT, 'conformance', 'shell-builtins', 'encode-hash-time-assert.yml');
 const MERGED_SHELL_FLOW = process.env.FNET_MERGED_SHELL_FLOW || '';
 const IS_WIN = process.platform === 'win32';
 const CARGO_TARGET = resolveTestCargoTargetDir('fnet-shell-5b-target-');
@@ -106,15 +107,15 @@ function buildBunShellRunner(name, flowsYaml) {
   };
 }
 
-function runPayload(rt, built, payload, { expectFail = false } = {}) {
+function runPayload(rt, built, payload, { expectFail = false, cwd = built.dir, env = {} } = {}) {
   const cmd = rt === 'rust' ? built.binPath : process.execPath;
   const args = rt === 'rust'
     ? ['--stdout-format', 'json', '--json', JSON.stringify({ payload })]
     : [built.entry, '--stdout-format', 'json', '--json', JSON.stringify({ payload })];
   const res = spawnSync(cmd, args, {
-    cwd: built.dir,
+    cwd,
     encoding: 'utf8',
-    env: makeChildEnv(),
+    env: makeChildEnv(env),
     timeout: 30_000,
   });
   const expectedStatus = expectFail ? 1 : 0;
@@ -146,15 +147,16 @@ function runPayloadAsync(binPath, cwd, payload) {
   });
 }
 
-function runMergedShellFlow(payload, { expectFail = false } = {}) {
+function runMergedShellFlow(payload, { expectFail = false, cwd, env = {} } = {}) {
   const code = `
     import sf from ${JSON.stringify(MERGED_SHELL_FLOW)};
     const res = await sf(${JSON.stringify(payload)});
     console.log(JSON.stringify(res));
   `;
   const res = spawnSync(process.execPath, ['-e', code], {
+    ...(cwd ? { cwd } : {}),
     encoding: 'utf8',
-    env: makeChildEnv(),
+    env: makeChildEnv(env),
     timeout: 30_000,
   });
   const expectedStatus = expectFail ? 1 : 0;
@@ -203,6 +205,7 @@ function assertCaseResult(c, res) {
 }
 
 const table = yaml.parse(fs.readFileSync(TABLE_PATH, 'utf8'));
+const table2 = yaml.parse(fs.readFileSync(TABLE2_PATH, 'utf8'));
 
 const DYN_FLOWS = `main:
   params:
@@ -226,28 +229,59 @@ afterAll(() => {
 }, 120_000);
 
 describe('shell: Step 5b json:: & txt:: conformance', () => {
-  test('dynamic shell: builds both Rust (with json, txt, regress) and Bun runners', () => {
+  test('dynamic shell: builds both Rust (with all 10 families + crates) and Bun runners', () => {
     rustDyn = buildRustShellRunner('sh5b-dyn', DYN_FLOWS);
     expect(rustDyn.cargoToml).toContain('regress = ');
+    expect(rustDyn.cargoToml).toContain('jiff = ');
+    expect(rustDyn.cargoToml).toContain('md-5 = ');
+    expect(rustDyn.cargoToml).toContain('sha2 = ');
+    expect(rustDyn.cargoToml).toContain('reqwest = ');
+    expect(rustDyn.cargoToml).toContain('"fs"');
     expect(rustDyn.callBinRs).toContain('fn op_json_parse');
     expect(rustDyn.callBinRs).toContain('fn op_txt_upper');
+    expect(rustDyn.callBinRs).toContain('fn ops_encode');
+    expect(rustDyn.callBinRs).toContain('fn hash_sha256_hex');
+    expect(rustDyn.callBinRs).toContain('fn hash_md5_hex');
+    expect(rustDyn.callBinRs).toContain('fn op_time_format');
+    expect(rustDyn.callBinRs).toContain('fn op_assert_equal');
+    expect(rustDyn.callBinRs).toContain('fn op_env_get');
+    expect(rustDyn.callBinRs).toContain('fn op_file_read');
+    expect(rustDyn.callBinRs).toContain('fn ops_http');
     bunDyn = buildBunShellRunner('sh5b-dyn', DYN_FLOWS);
   }, 240_000);
 
-  test('per-family and per-crate gating omits unused families and regress', () => {
+  test('per-family and per-crate gating omits unused families and crates', () => {
     const echoOnly = generateRustShellProject(
       'sh5b-echo-only',
       `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - echo: "hi"\n`
     );
     expect(echoOnly.cargoToml).not.toContain('regress');
+    expect(echoOnly.cargoToml).not.toContain('jiff');
+    expect(echoOnly.cargoToml).not.toContain('md-5');
+    expect(echoOnly.cargoToml).not.toContain('sha2');
+    expect(echoOnly.cargoToml).not.toContain('reqwest');
+    expect(echoOnly.cargoToml).not.toContain('"fs"');
     expect(echoOnly.callBinRs).not.toContain('fn op_json_parse');
     expect(echoOnly.callBinRs).not.toContain('fn op_txt_upper');
+    expect(echoOnly.callBinRs).not.toContain('fn ops_encode');
+    expect(echoOnly.callBinRs).not.toContain('fn hash_sha256_hex');
+    expect(echoOnly.callBinRs).not.toContain('fn hash_md5_hex');
+    expect(echoOnly.callBinRs).not.toContain('fn op_time_format');
+    expect(echoOnly.callBinRs).not.toContain('fn op_assert_equal');
+    expect(echoOnly.callBinRs).not.toContain('fn op_env_get');
+    expect(echoOnly.callBinRs).not.toContain('fn op_file_read');
+    expect(echoOnly.callBinRs).not.toContain('fn ops_http');
 
     const jsonOnly = generateRustShellProject(
       'sh5b-json-only',
       `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - json::parse::obj: '{"x":1}'\n`
     );
     expect(jsonOnly.cargoToml).not.toContain('regress');
+    expect(jsonOnly.cargoToml).not.toContain('jiff');
+    expect(jsonOnly.cargoToml).not.toContain('md-5');
+    expect(jsonOnly.cargoToml).not.toContain('sha2');
+    expect(jsonOnly.cargoToml).not.toContain('reqwest');
+    expect(jsonOnly.cargoToml).not.toContain('"fs"');
     expect(jsonOnly.callBinRs).toContain('fn op_json_parse');
     expect(jsonOnly.callBinRs).not.toContain('fn op_txt_upper');
 
@@ -258,7 +292,99 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
     expect(txtUpperOnly.cargoToml).not.toContain('regress');
     expect(txtUpperOnly.callBinRs).not.toContain('fn op_json_parse');
     expect(txtUpperOnly.callBinRs).toContain('fn op_txt_upper');
-  }, 60_000);
+
+    const shaOnly = generateRustShellProject(
+      'sh5b-sha-only',
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - hash::sha256::h: "hi"\n`
+    );
+    expect(shaOnly.cargoToml).toContain('sha2 = ');
+    expect(shaOnly.cargoToml).not.toContain('md-5');
+    expect(shaOnly.cargoToml).not.toContain('jiff');
+    expect(shaOnly.cargoToml).not.toContain('reqwest');
+    expect(shaOnly.cargoToml).not.toContain('regress');
+    expect(shaOnly.cargoToml).not.toContain('"fs"');
+    expect(shaOnly.callBinRs).toContain('fn hash_sha256_hex');
+    expect(shaOnly.callBinRs).not.toContain('fn hash_md5_hex');
+
+    const md5Only = generateRustShellProject(
+      'sh5b-md5-only',
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - hash::md5::h: "hi"\n`
+    );
+    expect(md5Only.cargoToml).toContain('md-5 = ');
+    expect(md5Only.cargoToml).not.toContain('sha2');
+    expect(md5Only.callBinRs).toContain('fn hash_md5_hex');
+    expect(md5Only.callBinRs).not.toContain('fn hash_sha256_hex');
+
+    const timeOnly = generateRustShellProject(
+      'sh5b-time-only',
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - time::now::t: ""\n`
+    );
+    expect(timeOnly.cargoToml).toContain('jiff = ');
+    expect(timeOnly.cargoToml).not.toContain('regress');
+    expect(timeOnly.cargoToml).not.toContain('reqwest');
+    expect(timeOnly.cargoToml).not.toContain('"fs"');
+    expect(timeOnly.callBinRs).toContain('fn op_time_format');
+
+    const fileOnly = generateRustShellProject(
+      'sh5b-file-only',
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - file::exists::e: "a.txt"\n`
+    );
+    expect(fileOnly.cargoToml).toContain('"fs"');
+    expect(fileOnly.cargoToml).not.toContain('reqwest');
+    expect(fileOnly.cargoToml).not.toContain('jiff');
+    expect(fileOnly.callBinRs).toContain('fn op_file_read');
+
+    const httpOnly = generateRustShellProject(
+      'sh5b-http-only',
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - http::get::r: "http://127.0.0.1:9"\n`
+    );
+    expect(httpOnly.cargoToml).toContain('reqwest = ');
+    expect(httpOnly.cargoToml).not.toContain('jiff');
+    expect(httpOnly.cargoToml).not.toContain('"fs"');
+    expect(httpOnly.callBinRs).toContain('fn ops_http');
+
+    const envOnly = generateRustShellProject(
+      'sh5b-env-only',
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - env::list::l: "FOO*"\n`
+    );
+    expect(envOnly.cargoToml).toContain('regress = ');
+    expect(envOnly.cargoToml).not.toContain('jiff');
+    expect(envOnly.callBinRs).toContain('fn op_env_get');
+
+    const encOnly = generateRustShellProject(
+      'sh5b-enc-only',
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - encode::base64::e: "hi"\n`
+    );
+    expect(encOnly.cargoToml).not.toContain('regress');
+    expect(encOnly.cargoToml).not.toContain('jiff');
+    expect(encOnly.cargoToml).not.toContain('sha2');
+    expect(encOnly.cargoToml).not.toContain('md-5');
+    expect(encOnly.cargoToml).not.toContain('reqwest');
+    expect(encOnly.cargoToml).not.toContain('"fs"');
+    expect(encOnly.callBinRs).toContain('fn ops_encode');
+
+    const assertOnly = generateRustShellProject(
+      'sh5b-assert-only',
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - assert::equal::a: ["x", "x"]\n`
+    );
+    expect(assertOnly.cargoToml).not.toContain('regress');
+    expect(assertOnly.cargoToml).not.toContain('jiff');
+    expect(assertOnly.cargoToml).not.toContain('reqwest');
+    expect(assertOnly.callBinRs).toContain('fn op_assert_equal');
+
+    const dynPipe = generateRustShellProject(
+      'sh5b-dyn-pipe',
+      `main:\n  params:\n    - stepExpr: "echo ok"\n  steps:\n    - s:\n        shell:\n          commands:\n            - pipe::out:\n                - "echo hi"\n                - "{{stepExpr}}"\n`
+    );
+    expect(dynPipe.cargoToml).toContain('regress = ');
+    expect(dynPipe.cargoToml).toContain('jiff = ');
+    expect(dynPipe.cargoToml).toContain('md-5 = ');
+    expect(dynPipe.cargoToml).toContain('sha2 = ');
+    expect(dynPipe.cargoToml).toContain('reqwest = ');
+    expect(dynPipe.cargoToml).toContain('"fs"');
+    expect(dynPipe.callBinRs).toContain('fn op_json_parse');
+    expect(dynPipe.callBinRs).toContain('fn ops_http');
+  }, 120_000);
 
   for (const c of table.cases) {
     const payload = {
@@ -283,6 +409,323 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
       }
     }, 60_000);
   }
+
+  for (const c of table2.cases) {
+    const payload = {
+      commands: c.commands,
+      ...(c.context ? { context: c.context } : {}),
+      ...(c.onError ? { onError: c.onError } : {}),
+    };
+    const isMergedOnly = c.requires_shell_flow === 'merged';
+    const expectFail = Boolean(c.expect_error_contains) && c.onError !== 'continue';
+    const tzEnv = { TZ: 'America/New_York' };
+    test(`conformance [${c.id}] (${isMergedOnly ? 'rust + FNET_MERGED_SHELL_FLOW' : 'rust vs published bun'})`, () => {
+      const rsRes = runPayload('rust', rustDyn, payload, { expectFail, env: tzEnv });
+      assertCaseResult(c, rsRes);
+
+      if (isMergedOnly) {
+        if (MERGED_SHELL_FLOW) {
+          const sfRes = runMergedShellFlow(payload, { expectFail, env: tzEnv });
+          assertCaseResult(c, sfRes);
+        }
+      } else {
+        const bunRes = runPayload('bun', bunDyn, payload, { expectFail, env: tzEnv });
+        assertCaseResult(c, bunRes);
+      }
+    }, 60_000);
+  }
+
+  test('time::now returns epoch ms and time::format locale is refused statically & dynamically', () => {
+    const before = Date.now();
+    const rsNow = runPayload('rust', rustDyn, { commands: [{ 'time::now::t': '' }] });
+    const after = Date.now();
+    expect(typeof rsNow.$.t).toBe('number');
+    expect(rsNow.$.t).toBeGreaterThanOrEqual(before - 1000);
+    expect(rsNow.$.t).toBeLessThanOrEqual(after + 1000);
+
+    const dynLocale = runPayload('rust', rustDyn, {
+      commands: [{ 'time::format::f': { timestamp: 1736937000000, format: 'locale' } }],
+    }, { expectFail: true });
+    expect(dynLocale.error?.message || '').toContain("format: 'locale' is not supported in Rust flows");
+
+    const dir = makeTempDir('fnet-sh5b-locale-');
+    fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: sh5b-locale\nfeatures:\n  runtime:\n    type: rust\n`, 'utf8');
+    fs.writeFileSync(
+      path.join(dir, 'fnet', 'flows.yaml'),
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - time::format::f:\n                timestamp: 1736937000000\n                format: locale\n`,
+      'utf8'
+    );
+    const gen = spawnSync(process.execPath, [CLI_ENTRY, 'build', '--mode', 'file'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: makeChildEnv({ CARGO_TARGET_DIR: SHARED_CARGO_TARGET }),
+      timeout: 60_000,
+    });
+    expect(gen.status).not.toBe(0);
+    expect(`${gen.stdout}\n${gen.stderr}`).toContain("format: 'locale' is not supported in Rust flows");
+  }, 60_000);
+
+  test('env:: ops, additive env: layering, null-unset, parallel/fork isolation, and per-run exitCode', () => {
+    const readEnv = (k) => `bun -e "process.stdout.write(process.env['${k}'] === undefined ? '<UNSET>' : process.env['${k}'])"`;
+    const scriptOutFile = path.join(makeTempDir('fnet-sh5b-script-'), 'env.txt');
+    const payload = {
+      env: { E_ROOT: 'r0', E_OVER: 'r0', E_PROC_DROP: null, E_SET_NULL: null },
+      commands: [
+        { 'env::get::root_proc_drop': 'E_PROC_DROP' },
+        { 'env::set::s1': ['E_SET_NULL', 'setval'] },
+        { 'env::get::after_set_null': 'E_SET_NULL' },
+        { 'env::exists::ex_yes': 'E_SET_NULL' },
+        { 'env::list::lst': 'E_ROOT' },
+        { 'env::delete::del1': 'E_SET_NULL' },
+        { 'env::delete::del2': 'E_SET_NULL' },
+        { 'env::exists::ex_no': 'E_SET_NULL' },
+        {
+          env: { E_MID: 'm1', E_OVER: 'm1' },
+          steps: [
+            {
+              env: { E_INNER: 'i2', E_ROOT: null },
+              steps: [
+                { command: readEnv('E_MID'), captureName: 'in_mid' },
+                { command: readEnv('E_OVER'), captureName: 'in_over' },
+                { command: readEnv('E_INNER'), captureName: 'in_inner' },
+                { command: readEnv('E_ROOT'), captureName: 'in_root_dropped' },
+                { 'env::get::in_get_root': 'E_ROOT' },
+              ],
+            },
+            { command: readEnv('E_ROOT'), captureName: 'mid_root_restored' },
+            { command: readEnv('E_INNER'), captureName: 'mid_inner_gone' },
+            {
+              env: { E_SCRIPT: 'from-script' },
+              useScript: true,
+              steps: [
+                `printf "%s|%s" "$E_MID" "$E_SCRIPT" > ${JSON.stringify(scriptOutFile)}`,
+              ],
+            },
+          ],
+        },
+        {
+          parallel: [
+            {
+              env: { E_BRANCH: 'bA' },
+              steps: [
+                { 'env::get::par_a': 'E_BRANCH' },
+              ],
+            },
+            {
+              env: { E_BRANCH: 'bB' },
+              steps: [
+                { 'env::get::par_b': 'E_BRANCH' },
+              ],
+            },
+          ],
+        },
+        {
+          fork: [
+            {
+              env: { E_FORK: 'f1' },
+              steps: [{ 'env::get::fk1': 'E_FORK' }],
+            },
+          ],
+        },
+        { command: readEnv('E_FORK'), captureName: 'after_fork_gone' },
+        { 'env::get::after_outer_root': 'E_ROOT' },
+      ],
+    };
+    const envVars = { E_PROC_DROP: 'procval' };
+    const rsRes = runPayload('rust', rustDyn, payload, { env: envVars });
+    expect(rsRes.$.root_proc_drop).toBeNull();
+    expect(rsRes.$.after_set_null).toBe('setval');
+    expect(rsRes.$.ex_yes).toBe(true);
+    expect(rsRes.$.lst).toEqual({ E_ROOT: 'r0' });
+    expect(rsRes.$.del1).toEqual({ name: 'E_SET_NULL', deleted: true });
+    expect(rsRes.$.del2).toEqual({ name: 'E_SET_NULL', deleted: false });
+    expect(rsRes.$.ex_no).toBe(false);
+    expect(rsRes.in_mid.items[0].stdout).toBe('m1');
+    expect(rsRes.in_over.items[0].stdout).toBe('m1');
+    expect(rsRes.in_inner.items[0].stdout).toBe('i2');
+    expect(rsRes.in_root_dropped.items[0].stdout).toBe('<UNSET>');
+    expect(rsRes.$.in_get_root).toBeNull();
+    expect(rsRes.mid_root_restored.items[0].stdout).toBe('r0');
+    expect(rsRes.mid_inner_gone.items[0].stdout).toBe('<UNSET>');
+    if (!IS_WIN) {
+      expect(fs.readFileSync(scriptOutFile, 'utf8')).toBe('m1|from-script');
+    }
+    expect(rsRes.$.par_a).toBe('bA');
+    expect(rsRes.$.par_b).toBe('bB');
+    expect(rsRes.$.fk1).toBe('f1');
+    expect(rsRes.after_fork_gone.items[0].stdout).toBe('<UNSET>');
+    expect(rsRes.$.after_outer_root).toBe('r0');
+
+    if (MERGED_SHELL_FLOW) {
+      if (!IS_WIN) fs.rmSync(scriptOutFile, { force: true });
+      const sfRes = runMergedShellFlow(payload, { env: envVars });
+      expect(sfRes.$.root_proc_drop).toBeNull();
+      expect(sfRes.$.after_set_null).toBe('setval');
+      expect(sfRes.in_mid.items[0].stdout).toBe('m1');
+      expect(sfRes.in_root_dropped.items[0].stdout).toBe('<UNSET>');
+      expect(sfRes.mid_root_restored.items[0].stdout).toBe('r0');
+      expect(sfRes.mid_inner_gone.items[0].stdout).toBe('<UNSET>');
+      if (!IS_WIN) {
+        expect(fs.readFileSync(scriptOutFile, 'utf8')).toBe('m1|from-script');
+      }
+      expect(sfRes.$.par_a).toBe('bA');
+      expect(sfRes.$.par_b).toBe('bB');
+      expect(sfRes.after_fork_gone.items[0].stdout).toBe('<UNSET>');
+    }
+
+    // Per-run exitCode keeps first non-zero failure on stop; continue stays 0
+    const firstFail = {
+      onError: 'stop',
+      commands: [{ 'assert::equal::a': ['x', 'y'] }],
+    };
+    const rFail = runPayload('rust', rustDyn, firstFail, { expectFail: true });
+    expect(rFail.exitCode).toBe(1);
+    const rOk = runPayload('rust', rustDyn, {
+      onError: 'continue',
+      commands: [{ 'assert::equal::a': ['x', 'y'] }],
+    });
+    expect(rOk.exitCode).toBe(0);
+    if (MERGED_SHELL_FLOW) {
+      expect(runMergedShellFlow(firstFail, { expectFail: true }).exitCode).toBe(1);
+      expect(runMergedShellFlow({ onError: 'continue', commands: [{ 'assert::equal::a': ['x', 'y'] }] }).exitCode).toBe(0);
+    }
+  }, 60_000);
+
+  test('file:: ops (roundtrip, non-UTF-8 lossy, missing/dir errors, cwd vs wdir)', () => {
+    const cwdDir = makeTempDir('fnet-sh5b-cwd-');
+    const wdirOnly = makeTempDir('fnet-sh5b-wdir-');
+    fs.writeFileSync(path.join(cwdDir, 'in-cwd.txt'), 'from-cwd', 'utf8');
+    fs.writeFileSync(path.join(cwdDir, 'bad.bin'), Buffer.from([0x61, 0xff, 0xfe, 0x62]));
+    fs.mkdirSync(path.join(cwdDir, 'sub'));
+    fs.writeFileSync(path.join(wdirOnly, 'only-wdir.txt'), 'nope', 'utf8');
+
+    const payload = {
+      wdir: wdirOnly,
+      commands: [
+        { 'file::read::cwd_rel': 'in-cwd.txt' },
+        { 'file::exists::wdir_rel': 'only-wdir.txt' },
+        { 'file::write::w': { path: 'out.txt', content: 'abc' } },
+        { 'file::exists::e1': 'out.txt' },
+        { 'file::read::r': 'out.txt' },
+        { 'file::copy::cp': { from: 'out.txt', to: 'out2.txt' } },
+        { 'file::read::r2': 'out2.txt' },
+        { 'file::read::bad': 'bad.bin' },
+        { 'file::list::ls': '.' },
+        { 'file::delete::d': 'out2.txt' },
+        { 'file::exists::e2': 'out2.txt' },
+        { 'assert::exists::ax': 'in-cwd.txt' },
+      ],
+    };
+    const rsRes = runPayload('rust', rustDyn, payload, { cwd: cwdDir });
+    expect(rsRes.$.cwd_rel).toBe('from-cwd');
+    expect(rsRes.$.wdir_rel).toBe(false);
+    expect(rsRes.$.e1).toBe(true);
+    expect(rsRes.$.r).toBe('abc');
+    expect(rsRes.$.r2).toBe('abc');
+    expect(rsRes.$.bad).toBe('a\uFFFD\uFFFDb');
+    expect(Array.isArray(rsRes.$.ls)).toBe(true);
+    expect(rsRes.$.ls).toContain('in-cwd.txt');
+    expect(rsRes.$.e2).toBe(false);
+    expect(rsRes.$.ax.passed).toBe(true);
+
+    const rsMissing = runPayload('rust', rustDyn, { commands: [{ 'file::read::r': path.join(cwdDir, 'missing.txt') }] }, { expectFail: true });
+    expect(rsMissing.error?.message || '').toContain('File read failed:');
+
+    const rsDir = runPayload('rust', rustDyn, { commands: [{ 'file::read::r': path.join(cwdDir, 'sub') }] }, { expectFail: true });
+    expect(rsDir.error?.message || '').toContain('File read failed:');
+
+    if (MERGED_SHELL_FLOW) {
+      const sfRes = runMergedShellFlow(payload, { cwd: cwdDir });
+      expect(sfRes.$.cwd_rel).toBe('from-cwd');
+      expect(sfRes.$.wdir_rel).toBe(false);
+      expect(sfRes.$.bad).toBe('a\uFFFD\uFFFDb');
+      expect(sfRes.$.e2).toBe(false);
+    }
+  }, 60_000);
+
+  test('http:: ops (GET/POST/PUT/DELETE, headers, 404/500 as results, refused & timeout)', async () => {
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === '/ok') {
+          return new Response(JSON.stringify({ ok: true, method: req.method }), {
+            headers: { 'content-type': 'application/json', 'x-custom': 'yes' },
+          });
+        }
+        if (url.pathname === '/echo') {
+          return new Response(await req.text(), {
+            headers: {
+              'content-type': req.headers.get('content-type') || 'text/plain',
+              'x-hdr': req.headers.get('x-hdr') || '',
+            },
+          });
+        }
+        if (url.pathname === '/404') return new Response('nope', { status: 404, statusText: 'Not Found' });
+        if (url.pathname === '/500') return new Response('boom', { status: 500, statusText: 'Internal Server Error' });
+        if (url.pathname === '/slow') {
+          await Bun.sleep(2500);
+          return new Response('late');
+        }
+        return new Response('ok');
+      },
+    });
+    try {
+      const baseUrl = `http://127.0.0.1:${server.port}`;
+      const payload = {
+        commands: [
+          { 'http::get::g': `${baseUrl}/ok` },
+          { 'http::post::p': { url: `${baseUrl}/echo`, headers: { 'X-Hdr': 'v1' }, body: { a: 1 } } },
+          { 'http::put::u': { url: `${baseUrl}/echo`, body: 'plain' } },
+          { 'http::delete::d': `${baseUrl}/ok` },
+          { 'http::get::r404': `${baseUrl}/404` },
+          { 'http::get::r500': `${baseUrl}/500` },
+        ],
+      };
+      const rsRes = await runPayloadAsync(rustDyn.binPath, rustDyn.dir, payload);
+      expect(rsRes.$.g.status).toBe(200);
+      expect(JSON.parse(rsRes.$.g.body)).toEqual({ ok: true, method: 'GET' });
+      expect(rsRes.$.g.headers['x-custom']).toBe('yes');
+      expect(rsRes.$.p.status).toBe(200);
+      expect(rsRes.$.p.headers['x-hdr']).toBe('v1');
+      expect(rsRes.$.u.body).toBe('plain');
+      expect(JSON.parse(rsRes.$.d.body)).toEqual({ ok: true, method: 'DELETE' });
+      expect(rsRes.$.r404.status).toBe(404);
+      expect(rsRes.$.r404.body).toBe('nope');
+      expect(rsRes.$.r500.status).toBe(500);
+      expect(rsRes.$.r500.body).toBe('boom');
+
+      if (MERGED_SHELL_FLOW) {
+        const sf = (await import(MERGED_SHELL_FLOW)).default;
+        const sfRes = await sf(structuredClone(payload));
+        expect(sfRes.$.g.status).toBe(rsRes.$.g.status);
+        expect(sfRes.$.g.body).toEqual(rsRes.$.g.body);
+        expect(sfRes.$.p.headers['x-hdr']).toBe('v1');
+        expect(sfRes.$.r404.status).toBe(404);
+        expect(sfRes.$.r500.status).toBe(500);
+      }
+
+      // Connection refused (ephemeral closed port)
+      const closed = Bun.serve({ port: 0, fetch: () => new Response('') });
+      const closedPort = closed.port;
+      closed.stop(true);
+      const rsRefused = await runPayloadAsync(rustDyn.binPath, rustDyn.dir, {
+        commands: [{ 'http::get::r': `http://127.0.0.1:${closedPort}/x` }],
+      });
+      expect(rsRefused.exitCode).toBe(1);
+      expect(rsRefused.error?.message || '').toContain('HTTP GET failed');
+
+      // Timeout
+      const rsTimeout = await runPayloadAsync(rustDyn.binPath, rustDyn.dir, {
+        timeout: '250ms',
+        commands: [{ 'http::get::r': `${baseUrl}/slow` }],
+      });
+      expect(rsTimeout.exitCode).toBe(124);
+    } finally {
+      server.stop(true);
+    }
+  }, 60_000);
 
   test('fixed-seed differential run (120 flows, Rust vs FNET_MERGED_SHELL_FLOW when set)', async () => {
     if (!MERGED_SHELL_FLOW) return;

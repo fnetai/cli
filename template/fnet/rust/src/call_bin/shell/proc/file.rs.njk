@@ -1,0 +1,118 @@
+{# Built-in file:: shell processors (read, write, exists, delete, copy, list; async tokio::fs). #}
+
+    fn resolve_cwd_path(raw: &str) -> PathBuf {
+        let p = Path::new(raw);
+        let joined = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join(p)
+        };
+        let mut normalized = PathBuf::new();
+        for comp in joined.components() {
+            match comp {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    normalized.pop();
+                }
+                other => normalized.push(other.as_os_str()),
+            }
+        }
+        if normalized.as_os_str().is_empty() {
+            PathBuf::from("/")
+        } else {
+            normalized
+        }
+    }
+
+    async fn op_file_read(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let resolved = resolve_cwd_path(&js_opt_to_string(input));
+        let bytes = tokio::fs::read(&resolved).await.map_err(|e| e.to_string())?;
+        Ok(ShellProcOut::Value(Value::String(String::from_utf8_lossy(&bytes).to_string())))
+    }
+
+    async fn op_file_write(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Write requires: path, content".to_string());
+        };
+        let (Some(path_v), Some(content_v)) = (cfg.get("path"), cfg.get("content")) else {
+            return Err("Write requires: path, content".to_string());
+        };
+        if is_js_falsy(Some(path_v)) {
+            return Err("Write requires: path, content".to_string());
+        }
+        let resolved = resolve_cwd_path(&js_value_to_string(path_v));
+        let content = js_value_to_string(content_v);
+        tokio::fs::write(&resolved, content.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(ShellProcOut::Value(serde_json::json!({
+            "path": resolved.to_string_lossy(),
+            "success": true,
+        })))
+    }
+
+    async fn op_file_exists(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let resolved = resolve_cwd_path(&js_opt_to_string(input));
+        let exists = tokio::fs::metadata(&resolved).await.is_ok();
+        Ok(ShellProcOut::Value(Value::Bool(exists)))
+    }
+
+    async fn op_file_delete(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let resolved = resolve_cwd_path(&js_opt_to_string(input));
+        tokio::fs::remove_file(&resolved).await.map_err(|e| e.to_string())?;
+        Ok(ShellProcOut::Value(serde_json::json!({
+            "path": resolved.to_string_lossy(),
+            "deleted": true,
+        })))
+    }
+
+    async fn op_file_copy(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Copy requires: from, to".to_string());
+        };
+        let (Some(from_v), Some(to_v)) = (cfg.get("from"), cfg.get("to")) else {
+            return Err("Copy requires: from, to".to_string());
+        };
+        if is_js_falsy(Some(from_v)) || is_js_falsy(Some(to_v)) {
+            return Err("Copy requires: from, to".to_string());
+        }
+        let from_p = resolve_cwd_path(&js_value_to_string(from_v));
+        let to_p = resolve_cwd_path(&js_value_to_string(to_v));
+        tokio::fs::copy(&from_p, &to_p).await.map_err(|e| e.to_string())?;
+        Ok(ShellProcOut::Value(serde_json::json!({
+            "from": from_p.to_string_lossy(),
+            "to": to_p.to_string_lossy(),
+            "success": true,
+        })))
+    }
+
+    async fn op_file_list(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let resolved = resolve_cwd_path(&js_opt_to_string(input));
+        let mut rd = tokio::fs::read_dir(&resolved).await.map_err(|e| e.to_string())?;
+        let mut names = Vec::new();
+        while let Some(entry) = rd.next_entry().await.map_err(|e| e.to_string())? {
+            names.push(Value::String(entry.file_name().to_string_lossy().to_string()));
+        }
+        Ok(ShellProcOut::Value(Value::Array(names)))
+    }
+
+    async fn ops_file(
+        operation: &str,
+        input: Option<&Value>,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        Ok(match operation {
+            "read" => ("File read failed", "file::read", op_file_read(input).await),
+            "write" => ("File write failed", "file::write", op_file_write(input).await),
+            "exists" => ("File exists check failed", "file::exists", op_file_exists(input).await),
+            "delete" => ("File delete failed", "file::delete", op_file_delete(input).await),
+            "copy" => ("File copy failed", "file::copy", op_file_copy(input).await),
+            "list" => ("File list failed", "file::list", op_file_list(input).await),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown file operation: {other}. Supported: read, write, exists, delete, copy, list"),
+                    format!("file::{other}"),
+                    1,
+                ));
+            }
+        })
+    }

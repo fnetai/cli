@@ -65,10 +65,11 @@ async fn dispatch_shell_keyword_object(
                 let sc = child_scope.clone();
                 async move {
                     if use_script {
+                        let script_env = st.merged_env(&sc.step_env);
                         execute_steps_with_script(
                             &st,
                             &sv,
-                            &sc.env,
+                            &script_env,
                             sc.wdir.as_deref(),
                             sc.capture_name.as_deref(),
                             sc.mirror_capture_to_runtime,
@@ -128,9 +129,6 @@ async fn dispatch_shell_keyword_object(
 
     if let Some(raw_cmd) = obj.get("command").and_then(|v| v.as_str()) {
         let mut child_scope = child_scope_from_obj(scope, &obj)?;
-        if let Some(ev) = obj.get("env") {
-            child_scope.env = merge_shell_env_overlay(&scope.env, ev)?;
-        }
         let cmd_timeout_spec = obj.get("timeout").and_then(parse_shell_timeout_secs);
         let group = GroupScope::new();
         let grace = child_scope.ending.grace;

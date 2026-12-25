@@ -413,14 +413,10 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsShell) {
       this.#atom.doc.features.rust.flowNeedsShell = true;
     }
-    if (this.#flowReqs.needsShellJson) {
-      this.#atom.doc.features.rust.flowNeedsShellJson = true;
-    }
-    if (this.#flowReqs.needsShellTxt) {
-      this.#atom.doc.features.rust.flowNeedsShellTxt = true;
-    }
-    if (this.#flowReqs.needsShellRegress) {
-      this.#atom.doc.features.rust.flowNeedsShellRegress = true;
+    for (const key of ['Json', 'Txt', 'Encode', 'Sha256', 'Md5', 'Time', 'Assert', 'Env', 'File', 'Http', 'Regress']) {
+      if (this.#flowReqs[`needsShell${key}`]) {
+        this.#atom.doc.features.rust[`flowNeedsShell${key}`] = true;
+      }
     }
     if (this.#flowReqs.needsHttp) {
       this.#atom.doc.features.rust.flowNeedsHttp = true;

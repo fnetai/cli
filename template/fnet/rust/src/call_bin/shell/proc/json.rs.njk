@@ -75,3 +75,23 @@
             None => Ok(ShellProcOut::Undefined),
         }
     }
+
+    fn ops_json(
+        operation: &str,
+        input: Option<&Value>,
+        original_input: Option<&Value>,
+        effective_ctx: &Value,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        Ok(match operation {
+            "parse" => ("JSON parse failed", "json::parse", op_json_parse(input)),
+            "stringify" => ("JSON stringify failed", "json::stringify", op_json_stringify(original_input, effective_ctx)),
+            "get" => ("JSON get failed", "json::get", op_json_get(input, effective_ctx)),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown json operation: {other}. Supported: parse, stringify, get"),
+                    format!("json::{other}"),
+                    1,
+                ));
+            }
+        })
+    }

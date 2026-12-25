@@ -1,14 +1,14 @@
 {# Step 5b processor/key refusal sets, expression parser, and shell command validators. #}
 
 // ============================================================================
-// 3. Native Rust `shell:` / `npm:@fnet/shell-flow` runner (Step 5a)
+// 3. Native Rust `shell:` / `npm:@fnet/shell-flow` runner (Step 5b)
 // ============================================================================
 
-const IMPLEMENTED_SHELL_PROCESSORS: &[&str] = &["json", "txt"];
-
-const STEP5B_SHELL_PROCESSORS: &[&str] = &[
-    "file", "http", "encode", "decode", "hash", "time", "assert", "env", "prompt",
+const IMPLEMENTED_SHELL_PROCESSORS: &[&str] = &[
+    "json", "txt", "encode", "decode", "hash", "time", "assert", "env", "file", "http",
 ];
+
+const STEP5B_SHELL_PROCESSORS: &[&str] = &["prompt"];
 
 const STEP5B_SHELL_KEYS: &[&str] = &["filemap", "pause"];
 

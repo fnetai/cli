@@ -21,7 +21,7 @@ path = "src/bin/cli.rs"
 inherits = "release"
 strip = true
 codegen-units = 1
-{%- endif %}{%- if rust.flowNeedsCallBin %}
+{%- endif %}{%- if rust.flowNeedsSha2 %}
 
 [profile.dev.package.sha2]
 opt-level = 3

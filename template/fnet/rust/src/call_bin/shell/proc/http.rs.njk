@@ -1,0 +1,100 @@
+{# Built-in http:: shell processors (get, post, put, delete; reuses crate::core::http_client). #}
+
+    async fn run_shell_http_req(
+        cancel: &Option<crate::core::flow_engine::CancelToken>,
+        method_str: &str,
+        with_body: bool,
+        input: Option<&Value>,
+    ) -> Result<ShellProcOut, String> {
+        if cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+            return Err("CANCELLED".to_string());
+        }
+        let (url_opt, headers_opt, body_opt) = match input {
+            Some(Value::String(s)) if !with_body => (Some(s.clone()), None, None),
+            Some(Value::Object(map)) => (
+                map.get("url").filter(|v| !is_js_falsy(Some(v))).map(js_value_to_string),
+                map.get("headers").and_then(|v| v.as_object()),
+                map.get("body"),
+            ),
+            _ => (None, None, None),
+        };
+        let Some(url) = url_opt else {
+            return Err(format!("{method_str} requires: url"));
+        };
+        let client = crate::core::http_client::shared_client().map_err(|e| e.message)?;
+        let method = reqwest::Method::from_bytes(method_str.as_bytes()).map_err(|e| e.to_string())?;
+        let mut req = client.request(method, &url);
+        let mut has_ct = false;
+        if let Some(hdrs) = headers_opt {
+            for (k, v) in hdrs {
+                if k.eq_ignore_ascii_case("content-type") {
+                    has_ct = true;
+                }
+                req = req.header(k.as_str(), js_value_to_string(v));
+            }
+        }
+        if with_body {
+            if !has_ct {
+                req = req.header("Content-Type", "application/json");
+            }
+            if let Some(b) = body_opt {
+                let payload = match b {
+                    Value::String(s) => s.clone(),
+                    other => serde_json::to_string(other).map_err(|e| e.to_string())?,
+                };
+                req = req.body(payload);
+            }
+        }
+        let resp = tokio::select! {
+            r = req.send() => r.map_err(|e| e.without_url().to_string())?,
+            _ = wait_cancelled(cancel) => return Err("CANCELLED".to_string()),
+        };
+        let status = resp.status().as_u16();
+        let status_text = crate::core::http_client::extract_status_reason(&resp);
+        let mut resp_headers = Map::new();
+        for (k, v) in resp.headers() {
+            if let Ok(s) = v.to_str() {
+                resp_headers.insert(k.as_str().to_ascii_lowercase(), Value::String(s.to_string()));
+            }
+        }
+        let body = tokio::select! {
+            r = resp.text() => r.map_err(|e| e.without_url().to_string())?,
+            _ = wait_cancelled(cancel) => return Err("CANCELLED".to_string()),
+        };
+        Ok(ShellProcOut::Value(serde_json::json!({
+            "status": status,
+            "statusText": status_text,
+            "headers": Value::Object(resp_headers),
+            "body": body,
+        })))
+    }
+
+    async fn ops_http(
+        cancel: &Option<crate::core::flow_engine::CancelToken>,
+        operation: &str,
+        input: Option<&Value>,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        let (prefix, label, method, with_body) = match operation {
+            "get" => ("HTTP GET failed", "http::get", "GET", false),
+            "post" => ("HTTP POST failed", "http::post", "POST", true),
+            "put" => ("HTTP PUT failed", "http::put", "PUT", true),
+            "delete" => ("HTTP DELETE failed", "http::delete", "DELETE", false),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown http operation: {other}. Supported: get, post, put, delete"),
+                    format!("http::{other}"),
+                    1,
+                ));
+            }
+        };
+        let res = run_shell_http_req(cancel, method, with_body, input).await;
+        if matches!(&res, Err(s) if s == "CANCELLED") {
+            return Err(ShellRunErr::from_flow(
+                crate::core::flow_engine::FlowStepError::new("Shell command cancelled")
+                    .with_name("ShellError")
+                    .with_code(Value::String("CANCELLED".to_string())),
+                Some(label.to_string()),
+            ));
+        }
+        Ok((prefix, label, res))
+    }

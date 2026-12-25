@@ -86,6 +86,7 @@ export default async function initDependenciesRust(apiContext) {
   setProgress('Initializing Rust dependencies...');
 
   const rust = atom.doc.features.rust;
+  const views = rustViewFlags(rust, atom.doc.features?.mcp_project_resources);
   const depMap = new Map();
 
   // Base dependencies required by the Flownet Rust Layers
@@ -101,14 +102,26 @@ export default async function initDependenciesRust(apiContext) {
     if (rust.flowNeedsProcess) {
       flowFeatures.push('process', 'io-util', 'signal');
     }
+    if (views.shellNeedsFile) {
+      flowFeatures.push('fs');
+    }
     const flowTokio = { version: '1', features: flowFeatures };
     depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), flowTokio) : flowTokio);
-    if (rust.flowNeedsCallBin) {
-      const sha2Crate = rustViewFlags(rust).callBinSha2Crate;
+    if (views.flowNeedsSha2) {
+      const sha2Crate = views.callBinSha2Crate;
       depMap.set(
         sha2Crate,
         sha2Crate === 'sha2' ? '0.11' : { package: 'sha2', version: '0.11' }
       );
+    }
+    if (views.shellNeedsRegress) {
+      depMap.set('regress', '0.12');
+    }
+    if (views.shellNeedsMd5) {
+      depMap.set('md-5', '0.11');
+    }
+    if (views.shellNeedsTime) {
+      depMap.set('jiff', '1');
     }
     if (rust.flowNeedsHttp) {
       depMap.set('reqwest', {
@@ -157,12 +170,6 @@ export default async function initDependenciesRust(apiContext) {
       depMap.set('tokio-tungstenite', { version: '0.30', defaultFeatures: false, features: ['handshake'] });
       depMap.set('futures-util', { version: '0.3', defaultFeatures: false, features: ['std', 'sink'] });
     }
-  }
-
-  const views = rustViewFlags(rust, atom.doc.features?.mcp_project_resources);
-
-  if (views.shellNeedsRegress) {
-    depMap.set('regress', '0.12');
   }
 
   if (views.needsSchemaValidator) {

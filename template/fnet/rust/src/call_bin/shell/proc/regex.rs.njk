@@ -164,3 +164,9 @@
             Ok(input.to_string())
         }
     }
+
+    fn shell_regex_is_match(pattern: &str, text: &str) -> Result<bool, String> {
+        let re = regress::Regex::new(pattern)
+            .map_err(|e| format!("Invalid regular expression: {e}"))?;
+        Ok(re.find(text).is_some())
+    }

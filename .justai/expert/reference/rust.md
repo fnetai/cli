@@ -456,7 +456,7 @@ Flow projects (`fnet.yml` + `src/index.yml` or `fnet/flows.yaml`) compile direct
   - `call: crate:<name>::<fn>` (and `import: crate:<name>` + `call: <fn>`): calls Cargo crate functions declared under `dependencies:` in `fnet.yml`.
   - `call: bin:<name>`: invokes `fbin`-installed binaries over the `call/1` protocol (`--cli-mode call`) with exact `#317` registry/SHA-256/capability checks, `timeout`, `maxBytes`, `env`/`cwd`, and `[<step>]` stderr prefixing.
   - `pipeline:`: runs external executables directly with zero extra flags injected (`#335`/`#339` contract: `format: json|text`, `args`, `input`, `env`, `cwd` with `~` expansion, `stderr: forward`, `timeout`, `isolate: true`).
-  - `shell:` (and `call: npm:@fnet/shell-flow` alias): native Rust `@fnet/shell-flow` core orchestration (0 additional Cargo crates, strictly gated on flows using `shell:` or `call: npm:@fnet/shell-flow` for 0-byte diff on non-shell flows) — plain commands, `commands:`, `steps:` (with `useScript: true`), `parallel:`, `fork:`, `when:` (`equal`, `not`, `contains`, `gt`, `gte`, `lt`, `lte`, `exists` against process cwd; empty `when: []` skips), `each::item::path`, `pipe::name`, `retry:` (`true`, `false`, bare number defaulting to 3 attempts, or `{ attempts, delay, factor, maxDelay, codes }`; explicit `codes: []` disables retries), `retry::<attempts>::<cmd>`, `sleep:`, `echo:` (executed through the shell so `$VAR`/backticks expand, matching Bun), `exit:` (0–127), `wdir:`/`cwd:`, and `onError: stop|continue|throw` (exiting with the failing command's code on `stop`, numeric `error.code` on `throw`, forwarding non-captured stdout/stderr). The built-in operations (`json::`, `txt::`, `file::`, `http::`, `encode::`, `decode::`, `hash::`, `time::`, `assert::`, `env::`, `prompt::`, `filemap:`, `pause:`) are refused at build time. See the dedicated `shell:` sections below.
+  - `shell:` (and `call: npm:@fnet/shell-flow` alias): native Rust `@fnet/shell-flow` core orchestration and built-in processors (strictly gated per family and per crate so unused families/crates add zero code or dependencies) — plain commands, `commands:`, `steps:` (with `useScript: true`), `parallel:`, `fork:`, `when:` (`equal`, `not`, `contains`, `gt`, `gte`, `lt`, `lte`, `exists` against process cwd; empty `when: []` skips), `each::item::path`, `pipe::name`, `retry:` (`true`, `false`, bare number defaulting to 3 attempts, or `{ attempts, delay, factor, maxDelay, codes }`; explicit `codes: []` disables retries), `retry::<attempts>::<cmd>`, `sleep:`, `echo:` (executed through the shell so `$VAR`/backticks expand, matching Bun), `exit:` (0–127), `wdir:`/`cwd:`, `onError: stop|continue|throw` (exiting with the failing command's code on `stop`, numeric `error.code` on `throw`, forwarding non-captured stdout/stderr), and the 10 built-in families (`json::`, `txt::`, `encode::`, `decode::`, `hash::`, `time::`, `assert::`, `env::`, `file::`, `http::`). Only `prompt::`, `filemap:`, and `pause:` remain refused at build time. See the dedicated `shell:` sections below.
   - **Process control (`#515`):** `call: bin:`, `pipeline:` and `shell:` end their programs by the same rules as a Bun flow (`what-happens-to-the-programs-of-a-flow-when-it-is-told-to-end.md`). The code is `template/fnet/rust/src/call_bin/process/` (a port of `@fnet/end-tree`): `/proc` on Linux, the kernel through `libproc` and `sysctl` on macOS, no `ps` and no crate. `call_bin.rs` and `tokio/{process,io-util,signal}` are left out when no step needs them.
   - **`wait:` / `signal:` steps and modifiers (`#460`):** cooperative in-process signal synchronization across `parallel:` branches and caller/callee lines (`wait: next`, `signal: next`, and named signals like `wait: ready` / `signal: ready`), with broadcast release, self-signal exclusion, early-signal preservation while a step's body or container (`steps:`, `if:`, `switch:`, `try:`/`except:`) runs, sibling-line isolation, per-root `SignalHub` isolation across concurrent HTTP/pipeline requests, and deterministic written-order cooperative branch startup/turn polling in `parallel:` (0 additional Cargo crates; strictly gated on flows that use `wait:` or `signal:` for 0-byte diff on all other flows). See Known differences #7 (`#468`) for remaining post-signal continuation and non-signal `parallel:` ordering differences.
   - **`http:` steps (`#460`):** shorthand string URL or full `{ url, method, headers, body, params, timeout }` with `m::` hooks, automatic JSON serialization (case-insensitive `Content-Type` preservation), query encoding, UTF-8 BOM stripping, headers-only timeout parity, `.referer(false)`, 126-redirect limit (`TooManyRedirects`), wire status reason phrases (`HTTP <status>: <reason>`, including empty reason phrases like `HTTP 599: `), full cause chains, and `call/1` error facts matching Bun (`name: "TypeError"` + `code` values `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, `ECONNRESET`, `ECONNABORTED`, `TooManyRedirects`, `ERR_INVALID_URL`, `DEPTH_ZERO_SELF_SIGNED_CERT`, `CERT_HAS_EXPIRED`, `ERR_TLS_CERT_ALTNAME_INVALID`). Strictly gated on flows that contain an `http:` step — non-HTTP flows omit `reqwest` and `http_client.rs` completely (0-byte diff). Enabling `http:` adds `reqwest 0.12` (`default-features = false`, `rustls-tls-webpki-roots` + `json`; measured cost on macOS arm64 cold `--release`: `+3.18 MiB` binary, `+4.07 s` build, `+9` tree depth / `+77` crates) and raises the minimum Rust toolchain to **`1.88+`** (via `icu_*` IDNA dependencies; `x86_64-pc-windows-gnu` cross-builds require a mingw C toolchain for `ring`).
@@ -480,7 +480,24 @@ This is the single reference for `shell:` in Rust flows (linked from `write-a-fl
 
 #### Environment merge
 
-- `env:` is additive: process environment < `env:` of the run < `env:` of the outer group < `env:` of the inner group, as in `@fnet/shell-flow` 0.9 and later. A variable set to `null` is unset for that run or group only; an inner group can set it again, and `""` stays an empty string.
+- `env:` is additive across scopes (`process env < run env < outer group env < inner group env`), matching `@fnet/shell-flow` 0.9+. Setting a variable to `null` unsets it for that run or group (leaving outer/host values intact after exiting the group); an inner group can re-set it, and `""` stays an empty string.
+- `env::set` and `env::delete` mutate a per-run overlay (never `std::env`): `env::set` wins over the current group's `env:` and lasts for the rest of the run; `env::get`, `env::exists`, and `env::list` read the merged overlay.
+
+#### Built-in processors
+
+All 10 non-interactive families are supported natively and gated per family/per crate (dynamic `shell:` enables all):
+
+- `json::` (`parse`, `stringify`, `get`) — zero extra crates.
+- `txt::` (`upper`/`uppercase`, `lower`/`lowercase`, `trim`, `split`, `join`, `replace`) — `regress` crate gated on `txt::replace`.
+- `encode::` / `decode::` (`base64`, `url`) — zero extra crates.
+- `hash::` (`sha256`, `md5`) — `sha2` reused for `sha256`, `md-5` gated on `hash::md5`.
+- `time::` (`now`, `format`, `parse`, `add`, `diff`) — `jiff` gated on `time::`. `format: "locale"` is refused at build and runtime; use `"iso"`, `"date"`, `"time"`, or an explicit pattern such as `"YYYY-MM-DD HH:mm:ss"`.
+- `assert::` (`equal`, `not_equal`, `contains`, `exists`, `truthy`, `gt`, `gte`, `lt`, `lte`) — zero extra crates.
+- `env::` (`get`, `set`, `exists`, `list`, `delete`) — `regress` gated on `env::list`.
+- `file::` (`read`, `write`, `exists`, `delete`, `copy`, `list`) — `tokio/fs` gated on `file::`; relative paths resolve against the process cwd (not `wdir:`), matching Bun.
+- `http::` (`get`, `post`, `put`, `delete`) — reuses `http_client.rs` (`reqwest`). 404/500 responses are returned as results; URLs are stripped from transport errors via `without_url()`.
+
+`prompt::`, `pause:`, and `filemap:` stay refused at build time (and dynamically at runtime).
 
 #### Templates
 
@@ -498,8 +515,9 @@ This is the single reference for `shell:` in Rust flows (linked from `write-a-fl
 - `json::parse` follows `serde_json` limits: lone UTF-16 surrogates, overflowing numbers such as `1e400`, and nesting deeper than 128 are rejected.
 - JS prototype properties (`constructor`, `__proto__`, methods such as `String.prototype.trim`) are not reachable via `json::get` or `json::stringify`.
 - `json::stringify` preserves written object key order (including integer keys) via `serde_json` `preserve_order`, matching the repo-wide rule for Rust nodes and flows.
-
-- The built-in operations (`json::`, `txt::`, `file::`, `http::`, `encode::`, `decode::`, `hash::`, `time::`, `assert::`, `env::`, `prompt::`, `filemap:`, `pause:`) are refused at build time on Rust.
+- `time::parse` accepts ISO-8601 (date-only as UTC, date+time without zone as local) and RFC 2822 strings (including mismatched weekday prefixes), but rejects JS-quirky bare integers (e.g. `"2"`).
+- `time::format` rejects `format: "locale"` and non-numeric timestamps (instead of returning `"Invalid Date"`).
+- `prompt::`, `pause:`, and `filemap:` remain refused at build time on Rust.
 
 ## Updating Rust dependencies
 

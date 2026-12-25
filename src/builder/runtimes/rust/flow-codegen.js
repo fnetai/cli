@@ -274,6 +274,14 @@ export function detectRustFlowRequirements(ir) {
   let needsShell = false;
   let needsShellJson = false;
   let needsShellTxt = false;
+  let needsShellEncode = false;
+  let needsShellSha256 = false;
+  let needsShellMd5 = false;
+  let needsShellTime = false;
+  let needsShellAssert = false;
+  let needsShellEnv = false;
+  let needsShellFile = false;
+  let needsShellHttp = false;
   let needsShellRegress = false;
   let needsHttp = false;
   let needsSignals = false;
@@ -310,12 +318,34 @@ export function detectRustFlowRequirements(ir) {
         if (found.all) {
           needsShellJson = true;
           needsShellTxt = true;
+          needsShellEncode = true;
+          needsShellSha256 = true;
+          needsShellMd5 = true;
+          needsShellTime = true;
+          needsShellAssert = true;
+          needsShellEnv = true;
+          needsShellFile = true;
+          needsShellHttp = true;
+          needsHttp = true;
           needsShellRegress = true;
         } else {
           for (const op of found.ops) {
             if (op.startsWith('json::')) needsShellJson = true;
             if (op.startsWith('txt::')) needsShellTxt = true;
-            if (op === 'txt::replace' || op === 'txt::*') needsShellRegress = true;
+            if (op.startsWith('encode::') || op.startsWith('decode::')) needsShellEncode = true;
+            if (op === 'hash::sha256' || op === 'hash::*') needsShellSha256 = true;
+            if (op === 'hash::md5' || op === 'hash::*') needsShellMd5 = true;
+            if (op.startsWith('time::')) needsShellTime = true;
+            if (op.startsWith('assert::')) needsShellAssert = true;
+            if (op.startsWith('env::')) needsShellEnv = true;
+            if (op.startsWith('file::')) needsShellFile = true;
+            if (op.startsWith('http::')) {
+              needsShellHttp = true;
+              needsHttp = true;
+            }
+            if (op === 'txt::replace' || op === 'txt::*' || op === 'env::list' || op === 'env::*') {
+              needsShellRegress = true;
+            }
           }
         }
         continue;
@@ -342,6 +372,14 @@ export function detectRustFlowRequirements(ir) {
     needsShell,
     needsShellJson,
     needsShellTxt,
+    needsShellEncode,
+    needsShellSha256,
+    needsShellMd5,
+    needsShellTime,
+    needsShellAssert,
+    needsShellEnv,
+    needsShellFile,
+    needsShellHttp,
     needsShellRegress,
     needsHttp,
     needsSignals,
@@ -381,18 +419,22 @@ function collectShellOpsFromString(s, state) {
   }
 }
 
-function collectShellOpsFromEntry(entry, state) {
+function collectShellOpsFromEntry(entry, state, inPipe = false) {
   if (state.all || entry === undefined || entry === null) return;
   if (isExprIR(entry) && entry.$expr !== 'object') {
     state.all = true;
     return;
   }
   if (typeof entry === 'string') {
+    if (inPipe && entry.includes('{{') && !entry.includes('::')) {
+      state.all = true;
+      return;
+    }
     collectShellOpsFromString(entry, state);
     return;
   }
   if (Array.isArray(entry)) {
-    for (const item of entry) collectShellOpsFromEntry(item, state);
+    for (const item of entry) collectShellOpsFromEntry(item, state, inPipe);
     return;
   }
   const entries = shellEntriesOf(entry);
@@ -404,7 +446,7 @@ function collectShellOpsFromEntry(entry, state) {
       if (m) {
         const proc = m[1];
         if (proc === 'capture' || proc === 'retry' || proc === 'each' || proc === 'pipe') {
-          collectShellOpsFromEntry(v, state);
+          collectShellOpsFromEntry(v, state, proc === 'pipe');
         }
       }
       continue;
@@ -447,12 +489,11 @@ function collectShellOps(args) {
 }
 
 const IMPLEMENTED_SHELL_PROCESSORS = new Set([
-  'json', 'txt',
+  'json', 'txt', 'encode', 'decode', 'hash', 'time', 'assert', 'env', 'file', 'http',
 ]);
 
 const STEP5B_SHELL_PROCESSORS = new Set([
-  'file', 'http', 'encode', 'decode',
-  'hash', 'time', 'assert', 'env', 'prompt',
+  'prompt',
 ]);
 
 const STEP5B_SHELL_KEYS = new Set([
@@ -679,6 +720,15 @@ function validateShellCommandEntry(stepKey, entry, warn = true) {
             throw new Error(
               `Step ${stepKey}: shell: invalid ${proc} expression '${exprKey}'. Expected '${proc}::<operation>::<contextName>'.`
             );
+          }
+          if (proc === 'time' && stmt.slice(0, sep).trim() === 'format') {
+            const valEntries = shellEntriesOf(exprVal);
+            const fmtEntry = valEntries?.find(([k]) => k === 'format');
+            if (fmtEntry && fmtEntry[1] === 'locale') {
+              throw new Error(
+                `Step ${stepKey}: shell: time::format format: 'locale' is not supported in Rust flows; use 'iso', 'date', 'time', or an explicit pattern like 'YYYY-MM-DD HH:mm:ss'.`
+              );
+            }
           }
         }
         return;

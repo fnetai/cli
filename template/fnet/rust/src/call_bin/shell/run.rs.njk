@@ -63,12 +63,13 @@ pub async fn run_shell(
         step_label.to_string(),
         cancel,
         base_context,
+        base_env,
     ));
 
     let root_group = GroupScope::new();
     let root_scope = ShellExecScope {
         on_error: on_error.clone(),
-        env: base_env,
+        step_env: Arc::new(Mutex::new(HashMap::new())),
         wdir: base_wdir,
         capture_name: top_capture_name,
         mirror_capture_to_runtime: false,
