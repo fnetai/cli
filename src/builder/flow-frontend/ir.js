@@ -61,7 +61,7 @@ function serializePayload(node) {
       return {};
 
     case 'parallel':
-      return omitUndefined({ strategy: t.strategy });
+      return omitUndefined({ strategy: t.strategy, unordered: t.unordered });
 
     case 'next':
       return omitUndefined({ target: t.next });

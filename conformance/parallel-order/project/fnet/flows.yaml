@@ -1,0 +1,854 @@
+main:
+  steps:
+    - ok:
+        return: true
+
+# 1. Q1 round-robin
+q1_round_robin:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a1: { assign: [ { _t: 1 } ], print: A1 }
+                - a2: { assign: [ { _t: 1 } ], print: A2 }
+                - a3: { assign: [ { _t: 1 } ], print: A3 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+
+# 2. Q1 three branches
+q1_three_branches:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a1: { assign: [ { _t: 1 } ], print: A1 }
+                - a2: { assign: [ { _t: 1 } ], print: A2 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+          - c:
+              steps:
+                - c1: { assign: [ { _t: 1 } ], print: C1 }
+                - c2: { assign: [ { _t: 1 } ], print: C2 }
+
+# 3. Q1 nested parallel (Rule 1: inner parallel starts only when A is at front)
+q1_nested_parallel:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a0: { assign: [ { _t: 1 } ], print: A0 }
+                - inner:
+                    parallel:
+                      - i:
+                          steps:
+                            - i1: { assign: [ { _t: 1 } ], print: I1 }
+                            - i2: { assign: [ { _t: 1 } ], print: I2 }
+                      - j:
+                          assign: [ { _t: 1 } ]
+                          print: J1
+                - a_end: { assign: [ { _t: 1 } ], print: A_end }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+
+# 3b. Rule 1: switch condition sees sibling assign from prior turn
+q2_switch_sees_sibling_assign:
+  steps:
+    - init:
+        assign: [ { x: false } ]
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a1: { assign: [ { _t: 1 } ], print: A1 }
+                - sw:
+                    switch:
+                      - condition: v::x
+                        assign: [ { _t: 1 } ]
+                        print: A_yes
+                      - default:
+                          assign: [ { _t: 1 } ]
+                          print: A_no
+          - b:
+              steps:
+                - b1:
+                    assign:
+                      - x: true
+                    print: B1
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+
+# 4. Q2 transparent steps:
+q2_transparent_steps:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - grp:
+                    steps:
+                      - a1: { assign: [ { _t: 1 } ], print: A1 }
+                      - a2: { assign: [ { _t: 1 } ], print: A2 }
+                - a3: { assign: [ { _t: 1 } ], print: A3 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+
+# 5. Q2 transparent for: with 0 rounds
+q2_transparent_for_empty:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - loop:
+                    for:
+                      as: item
+                      in: []
+                      steps:
+                        - never: { assign: [ { _t: 1 } ], print: NEVER }
+                - a1: { assign: [ { _t: 1 } ], print: A1 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+
+# 6. Q2 transparent for: with items
+q2_transparent_for_items:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - loop:
+                    for:
+                      as: item
+                      in: [A1, A2]
+                      steps:
+                        - body: { assign: [ { _t: 1 } ], print: for::item }
+                - a_end: { assign: [ { _t: 1 } ], print: A_end }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+
+# 7. Q2 transparent try/except; raise is a single turn (with print: on raise:)
+q2_transparent_try_except:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - te:
+                    try:
+                      steps:
+                        - a1: { assign: [ { _t: 1 } ], print: A1 }
+                        - r: { raise: boom, print: A_raise }
+                    except:
+                      steps:
+                        - ac: { assign: [ { _t: 1 } ], print: A_catch }
+                - a_end: { assign: [ { _t: 1 } ], print: A_end }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+                - b4: { assign: [ { _t: 1 } ], print: B4 }
+
+# 8. Q2 transparent switch:
+q2_transparent_switch:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - sw:
+                    switch:
+                      - condition: true
+                        assign: [ { _t: 1 } ]
+                        print: A1
+                - a2: { assign: [ { _t: 1 } ], print: A2 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+
+# 9. Q2 transparent retry: + Q3 delay: 0 (B has 1 step so timer cannot race B2)
+q2_transparent_retry:
+  params:
+    - run_id
+  steps:
+    - p:
+        parallel:
+          - a:
+              retry:
+                attempts: 2
+                delay: 0
+              call: fail-once
+              args:
+                run_id: v::run_id
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+
+# 10. Q2 transparent subflow
+sub_two_steps:
+  steps:
+    - a1: { assign: [ { _t: 1 } ], print: A1 }
+    - a2: { assign: [ { _t: 1 } ], print: A2 }
+
+q2_transparent_subflow:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - call_sub:
+                    call: sub_two_steps
+                - a3: { assign: [ { _t: 1 } ], print: A3 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+
+# 11. Q2 container end modifier is 1 turn after inside steps
+q2_container_end_modifier:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - grp:
+                    steps:
+                      - a1: { assign: [ { _t: 1 } ], print: A1 }
+                    assign: [ { _t: 1 } ]
+                    print: A_mod
+                - a2: { assign: [ { _t: 1 } ], print: A2 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+
+# 12. Q2 return is a turn and exits branch
+q2_return_turn:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a1: { assign: [ { _t: 1 } ], print: A1 }
+                - ret: { return: 7, print: A_ret }
+                - dead: { assign: [ { _t: 1 } ], print: A_dead }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+        result: res
+    - done:
+        return: v::res
+
+# 13. Q3 sleep: 0 leaves queue and re-enters at back
+q3_sleep_zero:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a_pre: { assign: [ { _t: 1 } ], print: A_pre }
+                - a_post:
+                    sleep: 0
+                    assign: [ { _t: 1 } ]
+                    print: A_post
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+
+# 14. Q3 empty parallel does not wait
+q3_empty_parallel:
+  steps:
+    - p:
+        parallel: []
+        result: res
+    - after:
+        assign: [ { _t: 1 } ]
+        print: after
+    - done:
+        return: v::res
+
+# 15. Q3 pending HTTP request leaves queue; waking branch re-enters at back
+q3_pending_io:
+  params:
+    - url
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a_start: { assign: [ { _t: 1 } ], print: A_start }
+                - req:
+                    http: v::url
+                    print: A_done
+                - a_after: { assign: [ { _t: 1 } ], print: A_after }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+
+# 16. Q3 parent waits for last branch and does not run in a branch's turn
+q3_parent_waits_for_last:
+  steps:
+    - p:
+        parallel:
+          - a:
+              assign: [ { _t: 1 } ]
+              print: A1
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+    - p_after:
+        assign: [ { _t: 1 } ]
+        print: P_after
+
+# 16b. Rule 2 (Q3): step that waited on request keeps turn into next step
+q3_wait_keeps_turn_request:
+  params:
+    - url
+  steps:
+    - init:
+        assign:
+          - done_a3: false
+          - b_count: 0
+    - p:
+        parallel:
+          - a:
+              steps:
+                - req:
+                    http: v::url
+                    print: A_done
+                - a2: { assign: [ { _t: 1 } ], print: A2 }
+                - a3: { assign: [ { done_a3: true } ], print: A3 }
+          - b:
+              steps:
+                - b_loop:
+                    switch:
+                      - condition: "e::v::done_a3 || v::b_count >= 20000"
+                        return: done
+                      - default:
+                          steps:
+                            - b_tick:
+                                assign:
+                                  - b_count: "e::v::b_count + 1"
+                                print: B
+                            - b_again:
+                                next: b_loop
+                                print: B
+
+# 16c. Rule 2 (Q3): step that waited on sleep keeps turn into next step
+q3_wait_keeps_turn_sleep:
+  steps:
+    - init:
+        assign:
+          - done_a3: false
+          - b_count: 0
+    - p:
+        parallel:
+          - a:
+              steps:
+                - sl:
+                    sleep: 0
+                    assign: [ { _t: 1 } ]
+                    print: A_done
+                - a2: { assign: [ { _t: 1 } ], print: A2 }
+                - a3: { assign: [ { done_a3: true } ], print: A3 }
+          - b:
+              steps:
+                - b_loop:
+                    switch:
+                      - condition: "e::v::done_a3 || v::b_count >= 20000"
+                        return: done
+                      - default:
+                          steps:
+                            - b_tick:
+                                assign:
+                                  - b_count: "e::v::b_count + 1"
+                                print: B
+                            - b_again:
+                                next: b_loop
+                                print: B
+
+# 17. Q4 signal basic order
+q4_signal_basic_order:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a_w:
+                    wait: go
+                    assign: [ { _t: 1 } ]
+                    print: A_wait
+                - a_after: { assign: [ { _t: 1 } ], print: A_after }
+          - b:
+              steps:
+                - b_w:
+                    wait: go
+                    assign: [ { _t: 1 } ]
+                    print: B_wait
+                - b_after: { assign: [ { _t: 1 } ], print: B_after }
+          - s:
+              steps:
+                - s_sig:
+                    signal: go
+                    assign: [ { _t: 1 } ]
+                    print: S_sig
+                - s_after: { assign: [ { _t: 1 } ], print: S_after }
+
+# 18. Q4 cross-flow wait order sorted globally across all flows
+sub_w1:
+  steps:
+    - w1:
+        wait: go
+        assign: [ { _t: 1 } ]
+        print: W1_wait
+    - w1_after:
+        assign: [ { _t: 1 } ]
+        print: W1_after
+
+q4_cross_flow_wait_order:
+  steps:
+    - p:
+        parallel:
+          - w1_branch:
+              call: sub_w1
+          - w2_branch:
+              steps:
+                - w2:
+                    wait: go
+                    assign: [ { _t: 1 } ]
+                    print: W2_wait
+                - w2_after:
+                    assign: [ { _t: 1 } ]
+                    print: W2_after
+          - s_branch:
+              steps:
+                - s_sig:
+                    signal: go
+                    assign: [ { _t: 1 } ]
+                    print: S_sig
+                - s_after:
+                    assign: [ { _t: 1 } ]
+                    print: S_after
+
+# 19. Q4 no short way back
+q4_no_short_way_back:
+  steps:
+    - p:
+        parallel:
+          - w1:
+              steps:
+                - w1_wait:
+                    wait: go
+                    assign: [ { _t: 1 } ]
+                    print: W1_wait
+                - w1_ans:
+                    signal: ack
+                    assign: [ { _t: 1 } ]
+                    print: W1_ans
+          - w2:
+              steps:
+                - w2_wait:
+                    wait: go
+                    assign: [ { _t: 1 } ]
+                    print: W2_wait
+                - w2_after:
+                    assign: [ { _t: 1 } ]
+                    print: W2_after
+          - s:
+              steps:
+                - s_sig:
+                    signal: go
+                    wait: ack
+                    assign: [ { _t: 1 } ]
+                    print: S_sig
+                - s_after:
+                    assign: [ { _t: 1 } ]
+                    print: S_after
+
+# 20. Q4 ping-pong same step
+q4_ping_pong_same_step:
+  steps:
+    - p:
+        parallel:
+          - bp:
+              steps:
+                - p_wait:
+                    wait: ping
+                    assign: [ { _t: 1 } ]
+                    print: P_wait
+                - p_reply:
+                    signal: pong
+                    assign: [ { _t: 1 } ]
+                    print: P_reply
+          - bq:
+              steps:
+                - q_sig:
+                    signal: ping
+                    wait: pong
+                    assign: [ { _t: 1 } ]
+                    print: Q_sig
+                - q_after:
+                    assign: [ { _t: 1 } ]
+                    print: Q_after
+
+# 20b. Q3+Q4 ping-pong with third branch (signal: + wait: clears didSignal on park)
+q4_ping_pong_with_a_third:
+  steps:
+    - p:
+        parallel:
+          - bp:
+              steps:
+                - p_wait:
+                    wait: ping
+                    assign: [ { _t: 1 } ]
+                    print: P_wait
+                - p_reply:
+                    signal: pong
+                    assign: [ { _t: 1 } ]
+                    print: P_reply
+          - bq:
+              steps:
+                - q_sig:
+                    signal: ping
+                    wait: pong
+                    assign: [ { _t: 1 } ]
+                    print: Q_sig
+                - q_after:
+                    assign: [ { _t: 1 } ]
+                    print: Q_after
+          - bx:
+              steps:
+                - x1: { assign: [ { _t: 1 } ], print: X1 }
+                - x2: { assign: [ { _t: 1 } ], print: X2 }
+                - x3: { assign: [ { _t: 1 } ], print: X3 }
+
+# 21. Q4 documented trap: signal then next-step wait misses immediate reply
+q4_signal_trap_next_step:
+  steps:
+    - p:
+        parallel:
+          - bp:
+              steps:
+                - p_wait:
+                    wait: ping
+                    assign: [ { _t: 1 } ]
+                    print: P_wait
+                - p_reply:
+                    signal: pong
+                    assign: [ { _t: 1 } ]
+                    print: P_reply
+          - bq:
+              steps:
+                - q_sig:
+                    signal: ping
+                    assign: [ { _t: 1 } ]
+                    print: Q_sig
+                - q_wait:
+                    wait: pong
+                - q_after:
+                    assign: [ { _t: 1 } ]
+                    print: Q_after
+
+# 22. Q4 unheard signal is lost
+q4_unheard_signal_lost:
+  steps:
+    - s:
+        signal: nobody
+        print: S_emitted
+    - w:
+        wait: nobody
+    - after_w:
+        assign: [ { _t: 1 } ]
+        print: W_should_not_run
+
+# 23. Modifier timing: wait listens at start, runs work/assign/signal, then holds
+q4_wait_at_start_modifier:
+  steps:
+    - p:
+        parallel:
+          - c:
+              steps:
+                - c_w:
+                    wait: ack
+                    assign: [ { _t: 1 } ]
+                    print: C_wait
+                - c_after: { assign: [ { _t: 1 } ], print: C_after }
+          - a:
+              steps:
+                - a_w:
+                    wait: go
+                    signal: ack
+                    assign: [ { _t: 1 } ]
+                    print: A_work
+                - a_after: { assign: [ { _t: 1 } ], print: A_after }
+          - s:
+              steps:
+                - s_sig:
+                    signal: go
+                    assign: [ { _t: 1 } ]
+                    print: S_sig
+                - s_after: { assign: [ { _t: 1 } ], print: S_after }
+
+# 24. Q5 race early settle keeps losing branch in same queue
+q5_race_early_settle:
+  steps:
+    - p:
+        strategy: race
+        parallel:
+          - l:
+              steps:
+                - l1: { assign: [ { _t: 1 } ], print: L1 }
+                - l2: { assign: [ { _t: 1 } ], print: L2 }
+          - w:
+              return: win
+              print: W1
+        result: res
+    - p_after:
+        assign: [ { _t: 1 } ]
+        print: P_after
+    - done:
+        return: v::res
+
+# 25. Q5 any early settle keeps remaining branches in same queue
+q5_any_early_settle:
+  steps:
+    - p:
+        strategy: any
+        parallel:
+          - f:
+              steps:
+                - r: { raise: e1, print: F_raise }
+                - f2: { assign: [ { _t: 1 } ], print: F2 }
+          - w:
+              return: ok
+              print: W1
+          - l:
+              steps:
+                - l1: { assign: [ { _t: 1 } ], print: L1 }
+                - l2: { assign: [ { _t: 1 } ], print: L2 }
+        result: res
+    - p_after:
+        assign: [ { _t: 1 } ]
+        print: P_after
+    - p_end:
+        assign: [ { _t: 1 } ]
+        print: P_end
+    - done:
+        return: v::res
+
+# 26. Q5 caught all failure keeps sibling in same queue
+q5_all_error_caught:
+  steps:
+    - te:
+        try:
+          steps:
+            - p:
+                strategy: all
+                parallel:
+                  - a:
+                      raise: boom
+                      print: A_raise
+                  - b:
+                      steps:
+                        - b1: { assign: [ { _t: 1 } ], print: B1 }
+                        - b2: { assign: [ { _t: 1 } ], print: B2 }
+        except:
+          steps:
+            - e: { assign: [ { _t: 1 } ], print: E }
+    - p_end:
+        assign: [ { _t: 1 } ]
+        print: P_end
+
+# 26b. Q5 uncaught all failure rejects immediately even when sibling waits on unheard signal
+q5_all_uncaught:
+  steps:
+    - p:
+        strategy: all
+        parallel:
+          - a:
+              raise: boom
+              print: A_raise
+          - b:
+              steps:
+                - b_w:
+                    wait: never_comes
+                    print: B_wait
+                - b_after:
+                    assign: [ { _t: 1 } ]
+                    print: B_after
+
+# 27. Q5/Q1 allsettled collects slots in written order
+q5_allsettled_order:
+  steps:
+    - p:
+        strategy: allsettled
+        parallel:
+          - a:
+              return: 1
+              print: A1
+          - b:
+              raise: boom
+              print: B_raise
+          - c:
+              return: 3
+              print: C1
+        result: res
+    - done:
+        return: v::res
+
+# 28. Q6 in-process work / 10 resolved awaits stays inside turn
+q6_in_process_compute:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - ten:
+                    call: ten-awaits
+                - a2: { assign: [ { _t: 1 } ], print: A2 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+
+# 29. Double-park: sleep: 50 then slow HTTP request (50ms) printing A_req_start
+double_park_sleep_then_io:
+  params:
+    - url
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - a_sleep_start: { assign: [ { _t: 1 } ], print: A_sleep_start }
+                - req:
+                    sleep: 50
+                    call: slow-request
+                    args:
+                      url: v::url
+                    print: A_req_done
+                - a_after: { assign: [ { _t: 1 } ], print: A_after }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+
+# 30. 50 short nested branches leave queue empty
+many_short_nested_branches:
+  steps:
+    - p:
+        parallel:
+          - b0: { steps: [ { t0: { try: { steps: [ { l0: { assign: [ { _t: 1 } ], print: B0 } } ] }, except: { steps: [ { e0: { assign: [ { _t: 1 } ], print: E0 } } ] } } } ] }
+          - b1: { steps: [ { t1: { try: { steps: [ { l1: { assign: [ { _t: 1 } ], print: B1 } } ] }, except: { steps: [ { e1: { assign: [ { _t: 1 } ], print: E1 } } ] } } } ] }
+          - b2: { steps: [ { t2: { try: { steps: [ { l2: { assign: [ { _t: 1 } ], print: B2 } } ] }, except: { steps: [ { e2: { assign: [ { _t: 1 } ], print: E2 } } ] } } } ] }
+          - b3: { steps: [ { t3: { try: { steps: [ { l3: { assign: [ { _t: 1 } ], print: B3 } } ] }, except: { steps: [ { e3: { assign: [ { _t: 1 } ], print: E3 } } ] } } } ] }
+          - b4: { steps: [ { t4: { try: { steps: [ { l4: { assign: [ { _t: 1 } ], print: B4 } } ] }, except: { steps: [ { e4: { assign: [ { _t: 1 } ], print: E4 } } ] } } } ] }
+          - b5: { steps: [ { t5: { try: { steps: [ { l5: { assign: [ { _t: 1 } ], print: B5 } } ] }, except: { steps: [ { e5: { assign: [ { _t: 1 } ], print: E5 } } ] } } } ] }
+          - b6: { steps: [ { t6: { try: { steps: [ { l6: { assign: [ { _t: 1 } ], print: B6 } } ] }, except: { steps: [ { e6: { assign: [ { _t: 1 } ], print: E6 } } ] } } } ] }
+          - b7: { steps: [ { t7: { try: { steps: [ { l7: { assign: [ { _t: 1 } ], print: B7 } } ] }, except: { steps: [ { e7: { assign: [ { _t: 1 } ], print: E7 } } ] } } } ] }
+          - b8: { steps: [ { t8: { try: { steps: [ { l8: { assign: [ { _t: 1 } ], print: B8 } } ] }, except: { steps: [ { e8: { assign: [ { _t: 1 } ], print: E8 } } ] } } } ] }
+          - b9: { steps: [ { t9: { try: { steps: [ { l9: { assign: [ { _t: 1 } ], print: B9 } } ] }, except: { steps: [ { e9: { assign: [ { _t: 1 } ], print: E9 } } ] } } } ] }
+          - b10: { steps: [ { t10: { try: { steps: [ { l10: { assign: [ { _t: 1 } ], print: B10 } } ] }, except: { steps: [ { e10: { assign: [ { _t: 1 } ], print: E10 } } ] } } } ] }
+          - b11: { steps: [ { t11: { try: { steps: [ { l11: { assign: [ { _t: 1 } ], print: B11 } } ] }, except: { steps: [ { e11: { assign: [ { _t: 1 } ], print: E11 } } ] } } } ] }
+          - b12: { steps: [ { t12: { try: { steps: [ { l12: { assign: [ { _t: 1 } ], print: B12 } } ] }, except: { steps: [ { e12: { assign: [ { _t: 1 } ], print: E12 } } ] } } } ] }
+          - b13: { steps: [ { t13: { try: { steps: [ { l13: { assign: [ { _t: 1 } ], print: B13 } } ] }, except: { steps: [ { e13: { assign: [ { _t: 1 } ], print: E13 } } ] } } } ] }
+          - b14: { steps: [ { t14: { try: { steps: [ { l14: { assign: [ { _t: 1 } ], print: B14 } } ] }, except: { steps: [ { e14: { assign: [ { _t: 1 } ], print: E14 } } ] } } } ] }
+          - b15: { steps: [ { t15: { try: { steps: [ { l15: { assign: [ { _t: 1 } ], print: B15 } } ] }, except: { steps: [ { e15: { assign: [ { _t: 1 } ], print: E15 } } ] } } } ] }
+          - b16: { steps: [ { t16: { try: { steps: [ { l16: { assign: [ { _t: 1 } ], print: B16 } } ] }, except: { steps: [ { e16: { assign: [ { _t: 1 } ], print: E16 } } ] } } } ] }
+          - b17: { steps: [ { t17: { try: { steps: [ { l17: { assign: [ { _t: 1 } ], print: B17 } } ] }, except: { steps: [ { e17: { assign: [ { _t: 1 } ], print: E17 } } ] } } } ] }
+          - b18: { steps: [ { t18: { try: { steps: [ { l18: { assign: [ { _t: 1 } ], print: B18 } } ] }, except: { steps: [ { e18: { assign: [ { _t: 1 } ], print: E18 } } ] } } } ] }
+          - b19: { steps: [ { t19: { try: { steps: [ { l19: { assign: [ { _t: 1 } ], print: B19 } } ] }, except: { steps: [ { e19: { assign: [ { _t: 1 } ], print: E19 } } ] } } } ] }
+          - b20: { steps: [ { t20: { try: { steps: [ { l20: { assign: [ { _t: 1 } ], print: B20 } } ] }, except: { steps: [ { e20: { assign: [ { _t: 1 } ], print: E20 } } ] } } } ] }
+          - b21: { steps: [ { t21: { try: { steps: [ { l21: { assign: [ { _t: 1 } ], print: B21 } } ] }, except: { steps: [ { e21: { assign: [ { _t: 1 } ], print: E21 } } ] } } } ] }
+          - b22: { steps: [ { t22: { try: { steps: [ { l22: { assign: [ { _t: 1 } ], print: B22 } } ] }, except: { steps: [ { e22: { assign: [ { _t: 1 } ], print: E22 } } ] } } } ] }
+          - b23: { steps: [ { t23: { try: { steps: [ { l23: { assign: [ { _t: 1 } ], print: B23 } } ] }, except: { steps: [ { e23: { assign: [ { _t: 1 } ], print: E23 } } ] } } } ] }
+          - b24: { steps: [ { t24: { try: { steps: [ { l24: { assign: [ { _t: 1 } ], print: B24 } } ] }, except: { steps: [ { e24: { assign: [ { _t: 1 } ], print: E24 } } ] } } } ] }
+          - b25: { steps: [ { t25: { try: { steps: [ { l25: { assign: [ { _t: 1 } ], print: B25 } } ] }, except: { steps: [ { e25: { assign: [ { _t: 1 } ], print: E25 } } ] } } } ] }
+          - b26: { steps: [ { t26: { try: { steps: [ { l26: { assign: [ { _t: 1 } ], print: B26 } } ] }, except: { steps: [ { e26: { assign: [ { _t: 1 } ], print: E26 } } ] } } } ] }
+          - b27: { steps: [ { t27: { try: { steps: [ { l27: { assign: [ { _t: 1 } ], print: B27 } } ] }, except: { steps: [ { e27: { assign: [ { _t: 1 } ], print: E27 } } ] } } } ] }
+          - b28: { steps: [ { t28: { try: { steps: [ { l28: { assign: [ { _t: 1 } ], print: B28 } } ] }, except: { steps: [ { e28: { assign: [ { _t: 1 } ], print: E28 } } ] } } } ] }
+          - b29: { steps: [ { t29: { try: { steps: [ { l29: { assign: [ { _t: 1 } ], print: B29 } } ] }, except: { steps: [ { e29: { assign: [ { _t: 1 } ], print: E29 } } ] } } } ] }
+          - b30: { steps: [ { t30: { try: { steps: [ { l30: { assign: [ { _t: 1 } ], print: B30 } } ] }, except: { steps: [ { e30: { assign: [ { _t: 1 } ], print: E30 } } ] } } } ] }
+          - b31: { steps: [ { t31: { try: { steps: [ { l31: { assign: [ { _t: 1 } ], print: B31 } } ] }, except: { steps: [ { e31: { assign: [ { _t: 1 } ], print: E31 } } ] } } } ] }
+          - b32: { steps: [ { t32: { try: { steps: [ { l32: { assign: [ { _t: 1 } ], print: B32 } } ] }, except: { steps: [ { e32: { assign: [ { _t: 1 } ], print: E32 } } ] } } } ] }
+          - b33: { steps: [ { t33: { try: { steps: [ { l33: { assign: [ { _t: 1 } ], print: B33 } } ] }, except: { steps: [ { e33: { assign: [ { _t: 1 } ], print: E33 } } ] } } } ] }
+          - b34: { steps: [ { t34: { try: { steps: [ { l34: { assign: [ { _t: 1 } ], print: B34 } } ] }, except: { steps: [ { e34: { assign: [ { _t: 1 } ], print: E34 } } ] } } } ] }
+          - b35: { steps: [ { t35: { try: { steps: [ { l35: { assign: [ { _t: 1 } ], print: B35 } } ] }, except: { steps: [ { e35: { assign: [ { _t: 1 } ], print: E35 } } ] } } } ] }
+          - b36: { steps: [ { t36: { try: { steps: [ { l36: { assign: [ { _t: 1 } ], print: B36 } } ] }, except: { steps: [ { e36: { assign: [ { _t: 1 } ], print: E36 } } ] } } } ] }
+          - b37: { steps: [ { t37: { try: { steps: [ { l37: { assign: [ { _t: 1 } ], print: B37 } } ] }, except: { steps: [ { e37: { assign: [ { _t: 1 } ], print: E37 } } ] } } } ] }
+          - b38: { steps: [ { t38: { try: { steps: [ { l38: { assign: [ { _t: 1 } ], print: B38 } } ] }, except: { steps: [ { e38: { assign: [ { _t: 1 } ], print: E38 } } ] } } } ] }
+          - b39: { steps: [ { t39: { try: { steps: [ { l39: { assign: [ { _t: 1 } ], print: B39 } } ] }, except: { steps: [ { e39: { assign: [ { _t: 1 } ], print: E39 } } ] } } } ] }
+          - b40: { steps: [ { t40: { try: { steps: [ { l40: { assign: [ { _t: 1 } ], print: B40 } } ] }, except: { steps: [ { e40: { assign: [ { _t: 1 } ], print: E40 } } ] } } } ] }
+          - b41: { steps: [ { t41: { try: { steps: [ { l41: { assign: [ { _t: 1 } ], print: B41 } } ] }, except: { steps: [ { e41: { assign: [ { _t: 1 } ], print: E41 } } ] } } } ] }
+          - b42: { steps: [ { t42: { try: { steps: [ { l42: { assign: [ { _t: 1 } ], print: B42 } } ] }, except: { steps: [ { e42: { assign: [ { _t: 1 } ], print: E42 } } ] } } } ] }
+          - b43: { steps: [ { t43: { try: { steps: [ { l43: { assign: [ { _t: 1 } ], print: B43 } } ] }, except: { steps: [ { e43: { assign: [ { _t: 1 } ], print: E43 } } ] } } } ] }
+          - b44: { steps: [ { t44: { try: { steps: [ { l44: { assign: [ { _t: 1 } ], print: B44 } } ] }, except: { steps: [ { e44: { assign: [ { _t: 1 } ], print: E44 } } ] } } } ] }
+          - b45: { steps: [ { t45: { try: { steps: [ { l45: { assign: [ { _t: 1 } ], print: B45 } } ] }, except: { steps: [ { e45: { assign: [ { _t: 1 } ], print: E45 } } ] } } } ] }
+          - b46: { steps: [ { t46: { try: { steps: [ { l46: { assign: [ { _t: 1 } ], print: B46 } } ] }, except: { steps: [ { e46: { assign: [ { _t: 1 } ], print: E46 } } ] } } } ] }
+          - b47: { steps: [ { t47: { try: { steps: [ { l47: { assign: [ { _t: 1 } ], print: B47 } } ] }, except: { steps: [ { e47: { assign: [ { _t: 1 } ], print: E47 } } ] } } } ] }
+          - b48: { steps: [ { t48: { try: { steps: [ { l48: { assign: [ { _t: 1 } ], print: B48 } } ] }, except: { steps: [ { e48: { assign: [ { _t: 1 } ], print: E48 } } ] } } } ] }
+          - b49: { steps: [ { t49: { try: { steps: [ { l49: { assign: [ { _t: 1 } ], print: B49 } } ] }, except: { steps: [ { e49: { assign: [ { _t: 1 } ], print: E49 } } ] } } } ] }
+
+# 31. unordered: true isolates inner ordered parallel with its own queue
+unordered_nested_ordered:
+  steps:
+    - p:
+        unordered: true
+        parallel:
+          - o1:
+              parallel:
+                - a:
+                    steps:
+                      - a1: { assign: [ { _t: 1 } ], print: A1 }
+                      - a2: { assign: [ { _t: 1 } ], print: A2 }
+                - b:
+                    steps:
+                      - b1: { assign: [ { _t: 1 } ], print: B1 }
+                      - b2: { assign: [ { _t: 1 } ], print: B2 }
+          - o2:
+              assign: [ { _t: 1 } ]
+              print: O2
+
+# 33. Abort stops waiting/sleeping branches cleanly
+abort_stops_waiters:
+  steps:
+    - p:
+        parallel:
+          - s:
+              sleep: 5000
+              assign: [ { _t: 1 } ]
+              print: NEVER_SLEEP
+          - w:
+              steps:
+                - w_hold:
+                    wait: never_comes
+                - w_after:
+                    assign: [ { _t: 1 } ]
+                    print: NEVER_WAIT

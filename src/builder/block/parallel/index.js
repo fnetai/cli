@@ -45,6 +45,15 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
   node.context.transform = node.context.transform || structuredClone(node.definition);
   node.context.transform.strategy = node.context.transform.strategy || 'all';
 
+  if (Object.prototype.hasOwnProperty.call(node.definition, 'unordered')) {
+    if (typeof node.definition.unordered !== 'boolean') {
+      throw new Error(
+        `Parallel step ${stepPath(node)} has invalid unordered value ${JSON.stringify(node.definition.unordered)}; expected true or false.`
+      );
+    }
+    node.context.transform.unordered = node.definition.unordered;
+  }
+
   if (node.childs.length > 0) {
     const atom = node.workflow?.parent?.context?.atom;
     if (atom?.doc) {

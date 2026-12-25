@@ -497,6 +497,7 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
     case 'parallel':
       return {
         strategy: need(t, 'strategy', node),
+        unordered: t.unordered === true,
         children: markStrictArray(childs.map(buildChildRef)),
       };
 
@@ -620,6 +621,10 @@ export function buildStepView(node, { flowView } = {}) {
       }
     : null;
 
+  const library = (kind === 'call' || kind === 'new' || kind === 'form')
+    ? buildLibraryView(node, flowView)
+    : null;
+
   const view = {
     kind,
     template: caps.template,
@@ -630,6 +635,9 @@ export function buildStepView(node, { flowView } = {}) {
     name: node.name ?? null,
     workflowName: node.workflow?.name ?? null,
     caps,
+    isContainer:
+      ['steps', 'for', 'switch', 'tryexcept', 'retry'].includes(kind) ||
+      (kind === 'call' && library?.type === 'subworkflow'),
     hasEndModifiers: Boolean(node.hasEndModifiers),
     endIsPassed: Boolean(node.endIsPassed),
     hasModules: Boolean(node.hasModules),
@@ -662,8 +670,8 @@ export function buildStepView(node, { flowView } = {}) {
     payload: buildPayload(kind, node, ctx, t, ownChildren, childs),
   };
 
-  if (kind === 'call' || kind === 'new' || kind === 'form') {
-    view.library = buildLibraryView(node, flowView);
+  if (library) {
+    view.library = library;
   }
 
   return view;

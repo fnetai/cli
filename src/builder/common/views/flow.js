@@ -24,5 +24,6 @@ export function buildFlowView(atom, { flow = null, tool = false } = {}) {
     printFormMounts: Boolean(features.print_form_mounts),
     printModuleFinalNext: Boolean(features.print_module_final_next),
     cjsCompat: features.project?.format === 'cjs' || Boolean(features.library_cjs),
+    parallelEnabled: features.parallel_enabled === true,
   };
 }

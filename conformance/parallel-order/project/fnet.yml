@@ -1,0 +1,8 @@
+name: parallel-order
+description: "Shared conformance fixture for deterministic parallel scheduling (#468)"
+features:
+  app: false
+  cli: false
+  print_steps: false
+  runtime:
+    type: bun
