@@ -1,7 +1,5 @@
 # Shared conformance rows for shell: built-in processors (json::, txt::).
-# Standard rows run on both Rust and published Bun (@fnet/shell-flow).
-# Rows with `requires_shell_flow: merged` always run on Rust and additionally run
-# against Bun when FNET_MERGED_SHELL_FLOW points to a merged fnetai/shell-flow build.
+# All rows run on both Rust and Bun (@fnet/shell-flow >= 0.9.0).
 
 cases:
   # --- json::parse ---
@@ -155,7 +153,6 @@ cases:
     expect_error_contains: "JSON get failed: Cannot read property 'b' of null"
 
   - id: json_get_non_string_path
-    requires_shell_flow: merged
     commands:
       - 'json::get::r': 5
     expect_error_contains: "JSON get failed: Path must be a string"
@@ -380,7 +377,6 @@ cases:
 
   # --- txt::join (post-shell-flow#29 raw {{$.path}}) ---
   - id: txt_join_from_split
-    requires_shell_flow: merged
     commands:
       - 'txt::split::a':
           input: 'x,y,z'
@@ -391,7 +387,6 @@ cases:
       j: "x-y-z"
 
   - id: txt_join_nested_and_brackets
-    requires_shell_flow: merged
     commands:
       - 'json::parse::parsed': '{"items":["one","two","three"]}'
       - 'txt::trim::sep': ' | '
@@ -407,7 +402,6 @@ cases:
       br: "mn"
 
   - id: txt_join_non_array_and_missing_error
-    requires_shell_flow: merged
     onError: continue
     commands:
       - 'txt::trim::s': 'hello'
@@ -435,7 +429,6 @@ cases:
       out2: "{\n  \"x\": 1\n}"
 
   - id: pipe_null_first_and_zero
-    requires_shell_flow: merged
     commands:
       - 'json::parse::o': '{"a":1}'
       - 'pipe::pnull':

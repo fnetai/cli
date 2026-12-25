@@ -10,7 +10,6 @@ const REPO_ROOT = path.resolve(import.meta.dir, '..');
 const CLI_ENTRY = path.join(REPO_ROOT, 'src', 'fnet-cli', 'index.js');
 const TABLE_PATH = path.join(REPO_ROOT, 'conformance', 'shell-builtins', 'json-txt.yml');
 const TABLE2_PATH = path.join(REPO_ROOT, 'conformance', 'shell-builtins', 'encode-hash-time-assert.yml');
-const MERGED_SHELL_FLOW = process.env.FNET_MERGED_SHELL_FLOW || '';
 const IS_WIN = process.platform === 'win32';
 const CARGO_TARGET = resolveTestCargoTargetDir('fnet-shell-5b-target-');
 const SHARED_CARGO_TARGET = CARGO_TARGET.dir;
@@ -145,25 +144,6 @@ function runPayloadAsync(binPath, cwd, payload) {
       }
     });
   });
-}
-
-function runMergedShellFlow(payload, { expectFail = false, cwd, env = {} } = {}) {
-  const code = `
-    import sf from ${JSON.stringify(MERGED_SHELL_FLOW)};
-    const res = await sf(${JSON.stringify(payload)});
-    console.log(JSON.stringify(res));
-  `;
-  const res = spawnSync(process.execPath, ['-e', code], {
-    ...(cwd ? { cwd } : {}),
-    encoding: 'utf8',
-    env: makeChildEnv(env),
-    timeout: 30_000,
-  });
-  const expectedStatus = expectFail ? 1 : 0;
-  if (res.status !== expectedStatus) {
-    throw new Error(`merged shell-flow exited ${res.status} (expected ${expectedStatus}):\nstdout=${res.stdout}\nstderr=${res.stderr}`);
-  }
-  return JSON.parse(res.stdout);
 }
 
 function normalizeDiffRecord(x) {
@@ -384,21 +364,13 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
       ...(c.context ? { context: c.context } : {}),
       ...(c.onError ? { onError: c.onError } : {}),
     };
-    const isMergedOnly = c.requires_shell_flow === 'merged';
     const expectFail = Boolean(c.expect_error_contains) && c.onError !== 'continue';
-    test(`conformance [${c.id}] (${isMergedOnly ? 'rust + FNET_MERGED_SHELL_FLOW' : 'rust vs published bun'})`, () => {
+    test(`conformance [${c.id}] (rust vs bun)`, () => {
       const rsRes = runPayload('rust', rustDyn, payload, { expectFail });
       assertCaseResult(c, rsRes);
 
-      if (isMergedOnly) {
-        if (MERGED_SHELL_FLOW) {
-          const sfRes = runMergedShellFlow(payload, { expectFail });
-          assertCaseResult(c, sfRes);
-        }
-      } else {
-        const bunRes = runPayload('bun', bunDyn, payload, { expectFail });
-        assertCaseResult(c, bunRes);
-      }
+      const bunRes = runPayload('bun', bunDyn, payload, { expectFail });
+      assertCaseResult(c, bunRes);
     }, 60_000);
   }
 
@@ -408,22 +380,14 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
       ...(c.context ? { context: c.context } : {}),
       ...(c.onError ? { onError: c.onError } : {}),
     };
-    const isMergedOnly = c.requires_shell_flow === 'merged';
     const expectFail = Boolean(c.expect_error_contains) && c.onError !== 'continue';
     const tzEnv = { TZ: 'America/New_York' };
-    test(`conformance [${c.id}] (${isMergedOnly ? 'rust + FNET_MERGED_SHELL_FLOW' : 'rust vs published bun'})`, () => {
+    test(`conformance [${c.id}] (rust vs bun)`, () => {
       const rsRes = runPayload('rust', rustDyn, payload, { expectFail, env: tzEnv });
       assertCaseResult(c, rsRes);
 
-      if (isMergedOnly) {
-        if (MERGED_SHELL_FLOW) {
-          const sfRes = runMergedShellFlow(payload, { expectFail, env: tzEnv });
-          assertCaseResult(c, sfRes);
-        }
-      } else {
-        const bunRes = runPayload('bun', bunDyn, payload, { expectFail, env: tzEnv });
-        assertCaseResult(c, bunRes);
-      }
+      const bunRes = runPayload('bun', bunDyn, payload, { expectFail, env: tzEnv });
+      assertCaseResult(c, bunRes);
     }, 60_000);
   }
 
@@ -549,22 +513,20 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
     expect(rsRes.after_fork_gone.items[0].stdout).toBe('<UNSET>');
     expect(rsRes.$.after_outer_root).toBe('r0');
 
-    if (MERGED_SHELL_FLOW) {
-      if (!IS_WIN) fs.rmSync(scriptOutFile, { force: true });
-      const sfRes = runMergedShellFlow(payload, { env: envVars });
-      expect(sfRes.$.root_proc_drop).toBeNull();
-      expect(sfRes.$.after_set_null).toBe('setval');
-      expect(sfRes.in_mid.items[0].stdout).toBe('m1');
-      expect(sfRes.in_root_dropped.items[0].stdout).toBe('<UNSET>');
-      expect(sfRes.mid_root_restored.items[0].stdout).toBe('r0');
-      expect(sfRes.mid_inner_gone.items[0].stdout).toBe('<UNSET>');
-      if (!IS_WIN) {
-        expect(fs.readFileSync(scriptOutFile, 'utf8')).toBe('m1|from-script');
-      }
-      expect(sfRes.$.par_a).toBe('bA');
-      expect(sfRes.$.par_b).toBe('bB');
-      expect(sfRes.after_fork_gone.items[0].stdout).toBe('<UNSET>');
+    if (!IS_WIN) fs.rmSync(scriptOutFile, { force: true });
+    const bnRes = runPayload('bun', bunDyn, payload, { env: envVars });
+    expect(bnRes.$.root_proc_drop).toBeNull();
+    expect(bnRes.$.after_set_null).toBe('setval');
+    expect(bnRes.in_mid.items[0].stdout).toBe('m1');
+    expect(bnRes.in_root_dropped.items[0].stdout).toBe('<UNSET>');
+    expect(bnRes.mid_root_restored.items[0].stdout).toBe('r0');
+    expect(bnRes.mid_inner_gone.items[0].stdout).toBe('<UNSET>');
+    if (!IS_WIN) {
+      expect(fs.readFileSync(scriptOutFile, 'utf8')).toBe('m1|from-script');
     }
+    expect(bnRes.$.par_a).toBe('bA');
+    expect(bnRes.$.par_b).toBe('bB');
+    expect(bnRes.after_fork_gone.items[0].stdout).toBe('<UNSET>');
 
     // Per-run exitCode keeps first non-zero failure on stop; continue stays 0
     const firstFail = {
@@ -578,10 +540,8 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
       commands: [{ 'assert::equal::a': ['x', 'y'] }],
     });
     expect(rOk.exitCode).toBe(0);
-    if (MERGED_SHELL_FLOW) {
-      expect(runMergedShellFlow(firstFail, { expectFail: true }).exitCode).toBe(1);
-      expect(runMergedShellFlow({ onError: 'continue', commands: [{ 'assert::equal::a': ['x', 'y'] }] }).exitCode).toBe(0);
-    }
+    expect(runPayload('bun', bunDyn, firstFail, { expectFail: true }).exitCode).toBe(1);
+    expect(runPayload('bun', bunDyn, { onError: 'continue', commands: [{ 'assert::equal::a': ['x', 'y'] }] }).exitCode).toBe(0);
   }, 60_000);
 
   test('file:: ops (roundtrip, non-UTF-8 lossy, missing/dir errors, cwd vs wdir)', () => {
@@ -627,13 +587,11 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
     const rsDir = runPayload('rust', rustDyn, { commands: [{ 'file::read::r': path.join(cwdDir, 'sub') }] }, { expectFail: true });
     expect(rsDir.error?.message || '').toContain('File read failed:');
 
-    if (MERGED_SHELL_FLOW) {
-      const sfRes = runMergedShellFlow(payload, { cwd: cwdDir });
-      expect(sfRes.$.cwd_rel).toBe('from-cwd');
-      expect(sfRes.$.wdir_rel).toBe(false);
-      expect(sfRes.$.bad).toBe('a\uFFFD\uFFFDb');
-      expect(sfRes.$.e2).toBe(false);
-    }
+    const bnRes = runPayload('bun', bunDyn, payload, { cwd: cwdDir });
+    expect(bnRes.$.cwd_rel).toBe('from-cwd');
+    expect(bnRes.$.wdir_rel).toBe(false);
+    expect(bnRes.$.bad).toBe('a\uFFFD\uFFFDb');
+    expect(bnRes.$.e2).toBe(false);
   }, 60_000);
 
   test('http:: ops (GET/POST/PUT/DELETE, headers, 404/500 as results, refused & timeout)', async () => {
@@ -694,15 +652,12 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
       expect(rsRes.$.r500.status).toBe(500);
       expect(rsRes.$.r500.body).toBe('boom');
 
-      if (MERGED_SHELL_FLOW) {
-        const sf = (await import(MERGED_SHELL_FLOW)).default;
-        const sfRes = await sf(structuredClone(payload));
-        expect(sfRes.$.g.status).toBe(rsRes.$.g.status);
-        expect(sfRes.$.g.body).toEqual(rsRes.$.g.body);
-        expect(sfRes.$.p.headers['x-hdr']).toBe('v1');
-        expect(sfRes.$.r404.status).toBe(404);
-        expect(sfRes.$.r500.status).toBe(500);
-      }
+      const bnRes = runPayload('bun', bunDyn, structuredClone(payload));
+      expect(bnRes.$.g.status).toBe(rsRes.$.g.status);
+      expect(bnRes.$.g.body).toEqual(rsRes.$.g.body);
+      expect(bnRes.$.p.headers['x-hdr']).toBe('v1');
+      expect(bnRes.$.r404.status).toBe(404);
+      expect(bnRes.$.r500.status).toBe(500);
 
       // Connection refused (ephemeral closed port)
       const closed = Bun.serve({ port: 0, fetch: () => new Response('') });
@@ -725,9 +680,8 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
     }
   }, 60_000);
 
-  test('fixed-seed differential run (120 flows, Rust vs FNET_MERGED_SHELL_FLOW when set)', async () => {
-    if (!MERGED_SHELL_FLOW) return;
-    const sf = (await import(MERGED_SHELL_FLOW)).default;
+  test('fixed-seed differential run (120 flows, Rust vs Bun)', async () => {
+    const sf = (await import('@fnet/shell-flow')).default;
     let s = 42 >>> 0;
     const rnd = () => {
       s = (s + 0x6D2B79F5) >>> 0;
@@ -974,10 +928,8 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
     };
     for (const [name, commands] of Object.entries(cases)) {
       const r = runPayload('rust', rustDyn, { commands });
-      if (MERGED_SHELL_FLOW) {
-        const b = runMergedShellFlow({ commands });
-        expect([r.$?.e, r.$?.g], name).toEqual([b.$?.e, b.$?.g]);
-      }
+      const b = runPayload('bun', bunDyn, { commands });
+      expect([r.$?.e, r.$?.g], name).toEqual([b.$?.e, b.$?.g]);
       // Sibling/group env must stay isolated (and wait — env::delete in parDel hits overlay so g is checked via exists/overlay).
       if (name === 'parDel') expect(r.$.e, name).toBe(true);
       if (name === 'parSet') expect([r.$.e, r.$.g], name).toEqual([true, '1']);

@@ -1,7 +1,5 @@
 # Shared conformance rows for shell: built-in processors (encode::, decode::, hash::, time::, assert::).
-# Standard rows run on both Rust and published Bun (@fnet/shell-flow).
-# Rows with `requires_shell_flow: merged` always run on Rust and additionally run
-# against Bun when FNET_MERGED_SHELL_FLOW points to a merged fnetai/shell-flow build.
+# All rows run on both Rust and Bun (@fnet/shell-flow >= 0.9.0).
 # Time rows assume TZ=America/New_York (set by test/rust-shell-builtins.test.js).
 
 cases:
@@ -112,7 +110,6 @@ cases:
       pat_s: '2025-07-15 06:30:00'
 
   - id: time_add_and_diff_numeric_and_string
-    requires_shell_flow: merged
     commands:
       - 'time::parse::t0': '2025-01-15T00:00:00Z'
       - 'time::add::t1': { timestamp: '{{$.t0}}', amount: '2', unit: 'hours' }
@@ -129,7 +126,6 @@ cases:
       z: 5000
 
   - id: time_add_diff_invalid_errors
-    requires_shell_flow: merged
     onError: continue
     commands:
       - 'time::add::bad_amt': { timestamp: 1000, amount: 'nope', unit: 'seconds' }

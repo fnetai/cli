@@ -507,6 +507,7 @@ All 10 non-interactive families are supported natively and gated per family/per 
 #### Captures
 
 - `capture::<name>::<cmd>` captures command output into `<name>` and mirrors it under `"$"`; `capture::<name>` with an object value runs the object without capturing (matching Bun).
+- A captured command gets an empty input (stdin), matching `@fnet/shell-flow` 0.9.1.
 - `captureName:` scopes and retried captures include failed command items to match `@fnet/shell-flow` (breaking change vs pre-Step-5a Rust stub). Standalone failing `capture::<name>::` keys remain omitted.
 
 #### Differences from Bun
