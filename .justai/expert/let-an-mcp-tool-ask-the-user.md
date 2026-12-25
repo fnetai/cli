@@ -55,8 +55,8 @@ Called without `drink`, the tool asks "Which drink?" through the client (the ass
 the question, or answers it) and returns `{ drink: "tea" }`. Run in a terminal, the same step
 asks there.
 
-- It needs the SDK v2, the default of the bun runtime; the client must be able to answer
-  questions (MCP elicitation).
+- Works on both the Bun runtime (SDK v2) and the Rust runtime (`rmcp`); the client must be able to answer
+  questions (MCP elicitation, 2025 or 2026-07-28).
 - The flow runs again from the start with each answer: ask first, then do what changes
   something.
 - A declined question fails the step with `PROMPT_CANCELLED`, as in a terminal; `try` catches it.

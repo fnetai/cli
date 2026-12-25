@@ -278,7 +278,7 @@ flows:
     });
     expect(res.status).not.toBe(0);
     expect(res.stderr).toContain("MCP prompt template 'tmpl' (flow 'tmpl') uses a 'prompt:' step");
-  });
+  }, 60_000);
 
   if (HAS_CARGO) {
     test('stdio + HTTP parity (2025-06-18, 2025-11-25, 2026-07-28), redaction, signed requestState, batch, reconnect, cancel & disconnect', async () => {
@@ -829,19 +829,35 @@ ${idleLine}flows:
         expect(Boolean(bEv1?.id)).toBe(false);
         await fetch(bunSrv.url, { method: 'DELETE', headers: { 'mcp-session-id': bunSid } });
 
-        // 2025 HTTP DELETE ends open session and kills running child programs
+        // Open a separate 2025 session early so its 2s idle timer elapses while running the checks below
+        const idleSid = await openSession2025(rustSrv.url, '2025-11-25');
+        const idleStart = Date.now();
+
+        // 2025 HTTP DELETE ends open session (with an active elicitation) and leaves no leaked child programs
         if (!IS_WIN) {
           const delSid = await openSession2025(rustSrv.url, '2025-11-25');
           const pidFileDel = path.join(rustProj.dir, 'pid-del.txt');
-          const delCall = fetch(rustSrv.url, {
+          const delRes = await fetch(rustSrv.url, {
             method: 'POST',
             headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': delSid },
             body: JSON.stringify({ jsonrpc: '2.0', id: 65, method: 'tools/call', params: { name: 'par_shell', arguments: { pid_file: pidFileDel } } }),
           });
-          await new Promise((r) => setTimeout(r, 300));
+          const delSse = buildSseReader(delRes);
+          let delElicit = null;
+          for (let tries = 0; tries < 5 && !delElicit; tries++) {
+            const ev = await delSse.readNextEvent(5000);
+            if (ev?.data?.method === 'elicitation/create') delElicit = ev;
+          }
+          expect(delElicit?.data?.method).toBe('elicitation/create');
           const delResp = await fetch(rustSrv.url, { method: 'DELETE', headers: { 'mcp-session-id': delSid } });
           expect([200, 202]).toContain(delResp.status);
-          try { (await delCall).body?.cancel(); } catch {}
+          await delSse.cancel();
+          const afterDel = await fetch(rustSrv.url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': delSid },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 66, method: 'ping' }),
+          });
+          expect(afterDel.status).toBe(404);
           if (fs.existsSync(pidFileDel)) {
             const delPid = Number(fs.readFileSync(pidFileDel, 'utf8').trim());
             expect(await waitPidDead(delPid, 5000)).toBe(true);
@@ -894,8 +910,10 @@ ${idleLine}flows:
         }
 
         // 2025 HTTP session idle timeout (session_idle: 2s) ends disconnected session
-        const idleSid = await openSession2025(rustSrv.url, '2025-11-25');
-        await new Promise((r) => setTimeout(r, 3200));
+        const idleTarget = idleStart + 3200;
+        while (Date.now() < idleTarget) {
+          await new Promise((r) => setTimeout(r, Math.min(200, idleTarget - Date.now())));
+        }
         const afterIdle = await fetch(rustSrv.url, {
           method: 'POST',
           headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': idleSid },
