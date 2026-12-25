@@ -12,7 +12,7 @@ async fn execute_shell_sleep(
         return Err(ShellRunErr::shell(
             format!(
                 "Sleep operation failed: Invalid sleep duration: {}. Must be a non-negative number.",
-                shell_value_to_string(&processed)
+                js_value_to_string(&processed)
             ),
             "sleep",
             1,
@@ -23,7 +23,7 @@ async fn execute_shell_sleep(
             ShellRunErr::shell(
                 format!(
                     "Sleep operation failed: Invalid sleep duration: {}. Out of range.",
-                    shell_value_to_string(&processed)
+                    js_value_to_string(&processed)
                 ),
                 "sleep",
                 1,
@@ -52,7 +52,7 @@ async fn execute_shell_echo(
 ) -> Result<(), ShellRunErr> {
     let processed = process_shell_templates(val, context)
         .map_err(|e| ShellRunErr::shell(format!("Echo operation failed: {}", e.message), "echo", 1))?;
-    let msg = shell_value_to_string(&processed);
+    let msg = js_value_to_string(&processed);
     let safe_msg = msg.replace('\\', "\\\\").replace('"', "\\\"");
     let command = format!("echo \"{safe_msg}\"");
     let (code, _, _) = run_one_shell_command(
@@ -83,7 +83,7 @@ async fn execute_shell_exit(val: &Value) -> Result<(), ShellRunErr> {
         return Err(ShellRunErr::from(
             crate::core::flow_engine::FlowStepError::new(format!(
                 "Invalid exit code: {}. Must be integer between 0 and 127.",
-                shell_value_to_string(val)
+                js_value_to_string(val)
             )),
         ));
     }

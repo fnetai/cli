@@ -56,8 +56,8 @@ fn evaluate_shell_when(condition: &Value) -> bool {
                     Some(arr) => (arr.first(), arr.get(1)),
                     None => (None, None),
                 };
-                let sa = a.map(shell_value_to_string).unwrap_or_else(|| "undefined".to_string());
-                let sb = b.map(shell_value_to_string).unwrap_or_else(|| "undefined".to_string());
+                let sa = a.map(js_value_to_string).unwrap_or_else(|| "undefined".to_string());
+                let sb = b.map(js_value_to_string).unwrap_or_else(|| "undefined".to_string());
                 return sa == sb;
             }
             if let Some(not_val) = map.get("not") {
@@ -74,8 +74,8 @@ fn evaluate_shell_when(condition: &Value) -> bool {
                 if let Some(Value::Array(arr)) = hay {
                     return needle.is_some_and(|n| arr.contains(n));
                 }
-                let sh = hay.map(shell_value_to_string).unwrap_or_else(|| "undefined".to_string());
-                let sn = needle.map(shell_value_to_string).unwrap_or_else(|| "undefined".to_string());
+                let sh = hay.map(js_value_to_string).unwrap_or_else(|| "undefined".to_string());
+                let sn = needle.map(js_value_to_string).unwrap_or_else(|| "undefined".to_string());
                 return sh.contains(&sn);
             }
             if let Some(gt_val) = map.get("gt") {
@@ -107,7 +107,7 @@ fn evaluate_shell_when(condition: &Value) -> bool {
                 return shell_when_to_number(&arr[0]) <= shell_when_to_number(&arr[1]);
             }
             if let Some(exists_val) = map.get("exists") {
-                let raw = shell_value_to_string(exists_val);
+                let raw = js_value_to_string(exists_val);
                 let trimmed = raw.trim();
                 // Match @fnet/shell-flow `existsSync(path.resolve(String(condition.exists).trim()))`.
                 return Path::new(trimmed).exists();

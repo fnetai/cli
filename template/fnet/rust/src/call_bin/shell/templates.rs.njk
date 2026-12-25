@@ -1,47 +1,5 @@
 {# Hand-written zero-crate double-brace template interpolation and path lookup matching @fnet/shell-flow. #}
 
-fn shell_value_to_string(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => if *b { "true" } else { "false" }.to_string(),
-        Value::Null => "null".to_string(),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                i.to_string()
-            } else if let Some(u) = n.as_u64() {
-                u.to_string()
-            } else {
-                let f = n.as_f64().unwrap_or(0.0);
-                if f.is_nan() {
-                    "NaN".to_string()
-                } else if f.is_infinite() {
-                    if f.is_sign_positive() {
-                        "Infinity".to_string()
-                    } else {
-                        "-Infinity".to_string()
-                    }
-                } else if f.fract() == 0.0 && f.abs() < 1e15 {
-                    format!("{}", f as i64)
-                } else {
-                    n.to_string()
-                }
-            }
-        }
-        Value::Array(arr) => arr
-            .iter()
-            .map(|el| {
-                if el.is_null() {
-                    String::new()
-                } else {
-                    shell_value_to_string(el)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_string(),
-    }
-}
-
 /// Normalizes bracket segments like `items[0].stdout` or `map['key']` into dot segments
 /// and resolves them against a JSON context value. Returns `None` only when a key/index
 /// is absent (distinct from `Some(&Value::Null)`).
@@ -208,7 +166,7 @@ fn resolve_shell_templates(
                     out.push_str(cv.trim());
                 }
             } else if let Some(val) = resolved {
-                out.push_str(&shell_value_to_string(&val));
+                out.push_str(&js_value_to_string(&val));
             } else if let Some(def) = default_val {
                 out.push_str(def.trim());
             } else if strict {

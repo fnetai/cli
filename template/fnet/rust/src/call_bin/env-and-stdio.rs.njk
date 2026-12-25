@@ -150,7 +150,7 @@ fn validate_and_merge_env(
     Ok(merged)
 }
 
-/// JS `String(val)` semantics for non-string `pipeline:` `args` items (F4):
+/// JS `String(val)` semantics shared by `pipeline:` `args` items (F4) and `shell:`:
 /// arrays join with commas (null -> ""), objects become `[object Object]`.
 fn js_value_to_string(v: &Value) -> String {
     match v {
