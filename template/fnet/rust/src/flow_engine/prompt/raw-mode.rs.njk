@@ -162,12 +162,35 @@ fn finish_tty_line(prev_cursor_row: usize, prev_end_row: usize) {
     let _ = out.flush();
 }
 
+async fn next_key(cancel: Option<&CancelToken>) -> Result<crossterm::event::KeyEvent, FlowStepError> {
+    use crossterm::event::{self, Event, KeyEventKind};
+    loop {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            return Err(
+                FlowStepError::new("The run was stopped.")
+                    .with_code(Value::String("RUN_STOPPED".to_string())),
+            );
+        }
+        let ready = event::poll(std::time::Duration::from_millis(10))
+            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
+        if !ready {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            continue;
+        }
+        let ev = event::read()
+            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
+        let Event::Key(key) = ev else { continue };
+        if key.kind == KeyEventKind::Press {
+            return Ok(key);
+        }
+    }
+}
+
 async fn read_tty_text_line(
     prefix: &str,
     cancel: Option<&CancelToken>,
     on_ctrl_c_sigint: bool,
 ) -> Result<Option<String>, FlowStepError> {
-    use crossterm::event::{self, Event, KeyEventKind};
     use std::io::Write;
 
     let guard = RawModeGuard::enter().map_err(|e| {
@@ -180,29 +203,7 @@ async fn read_tty_text_line(
     draw_tty_line(prefix, &state.chars, state.cursor, &mut prev_cursor_row, &mut prev_end_row);
 
     loop {
-        if cancel.is_some_and(|c| c.is_cancelled()) {
-            drop(guard);
-            return Err(
-                FlowStepError::new("The run was stopped.")
-                    .with_code(Value::String("RUN_STOPPED".to_string())),
-            );
-        }
-
-        let ready = event::poll(std::time::Duration::from_millis(10)).map_err(|e| {
-            FlowStepError::new(format!("Failed to read terminal input: {e}"))
-        })?;
-        if !ready {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            continue;
-        }
-
-        let ev = event::read().map_err(|e| {
-            FlowStepError::new(format!("Failed to read terminal input: {e}"))
-        })?;
-        let Event::Key(key) = ev else { continue };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
+        let key = next_key(cancel).await?;
 
         match apply_line_edit_key(&mut state, from_crossterm_key(key)) {
             LineEditOutcome::Submit => {

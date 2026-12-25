@@ -1311,7 +1311,7 @@ prompt_plain:
 
   addSynth('rf-prompt-plain', 'fnet', {
     'fnet.yml': `name: rf-pplain\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n`,
-    'fnet/flows.yaml': `main:\n  steps:\n    - ask:\n        prompt:\n          - type: input\n            name: who\n            message: "Who?"\n            validate: "e::|v| !v.as_str().unwrap_or(\\"\\").is_empty()"\n            skip: "e::|_name, _val| false"\n          - type: confirm\n            name: ok\n            message: "OK?"\n            skip: "e::|| true"\n          - type: text\n            name: note\n            message: "Note?"\n            skip: "e::|_name| false"\n        result: ans\n    - d:\n        return: v::ans\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - ask:\n        prompt:\n          -\n            - type: input\n              name: who\n              message: "Who?"\n              validate: "e::|v| !v.as_str().unwrap_or(\\"\\").is_empty()"\n              skip: "e::|_name, _val| false"\n            - type: confirm\n              name: ok\n              message: "OK?"\n              skip: "e::|| true"\n            - type: text\n              name: note\n              message: "Note?"\n              skip: "e::|_name| false"\n        result: ans\n    - d:\n        return: v::ans\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
   addSynth('rf-prompt-secret-dyn', 'fnet', {

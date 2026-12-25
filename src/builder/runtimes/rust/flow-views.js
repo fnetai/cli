@@ -616,6 +616,12 @@ function buildSinglePromptQuestionView(objExpr, { opts, helpers }) {
   };
 }
 
+function getPromptArrayItems(val) {
+  if (Array.isArray(val)) return val;
+  if (isExprIR(val) && val.$expr === 'array' && Array.isArray(val.items)) return val.items;
+  return null;
+}
+
 function buildCallPromptView(p, ctx) {
   const { opts, helpers } = ctx;
   const args = p.args;
@@ -627,20 +633,42 @@ function buildCallPromptView(p, ctx) {
       argsExpr: null,
     };
   }
-  if (isExprIR(args) && args.$expr === 'array' && Array.isArray(args.items) && args.items.every(isStaticPromptObj)) {
+  const topItems = getPromptArrayItems(args);
+  if (topItems !== null) {
+    if (topItems.length === 0) {
+      return { isDynamic: false, isArray: true, questions: [], argsExpr: null };
+    }
+    const first = topItems[0];
+    const innerItems = getPromptArrayItems(first);
+    if (innerItems !== null) {
+      if (innerItems.every(isStaticPromptObj)) {
+        return {
+          isDynamic: false,
+          isArray: true,
+          questions: innerItems.map((it) => buildSinglePromptQuestionView(it, ctx)),
+          argsExpr: null,
+        };
+      }
+      return {
+        isDynamic: true,
+        isArray: false,
+        questions: [],
+        argsExpr: helpers.expr(first, opts),
+      };
+    }
+    if (isStaticPromptObj(first)) {
+      return {
+        isDynamic: false,
+        isArray: false,
+        questions: [buildSinglePromptQuestionView(first, ctx)],
+        argsExpr: null,
+      };
+    }
     return {
-      isDynamic: false,
-      isArray: true,
-      questions: args.items.map((it) => buildSinglePromptQuestionView(it, ctx)),
-      argsExpr: null,
-    };
-  }
-  if (Array.isArray(args) && args.every(isStaticPromptObj)) {
-    return {
-      isDynamic: false,
-      isArray: true,
-      questions: args.map((it) => buildSinglePromptQuestionView(it, ctx)),
-      argsExpr: null,
+      isDynamic: true,
+      isArray: false,
+      questions: [],
+      argsExpr: helpers.expr(first, opts),
     };
   }
   return {

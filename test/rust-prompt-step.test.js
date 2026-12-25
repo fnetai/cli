@@ -204,6 +204,15 @@ describe('Rust prompt: flow step (#460 PR 2)', () => {
     expect(plainCargo).not.toContain('saphyr-parser');
     expect(plainLib).not.toContain('register_secret');
 
+    const flatList = writeProject(
+      'fnet-pr-flatlist-',
+      `name: pr-flat\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
+      `main:\n  steps:\n    - p:\n        prompt:\n          - { name: a, message: "A?" }\n          - { name: b, message: "B?" }\n`
+    );
+    const bFlat = buildProject(flatList, ['build', '--mode', 'file']);
+    expect(bFlat.status).not.toBe(0);
+    expect(`${bFlat.stdout}\n${bFlat.stderr}`).toContain('[[q1, q2');
+
     const secDir = writeProject(
       'fnet-pr-sec-gate-',
       `name: pr-sec\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
@@ -231,97 +240,125 @@ describe('Rust prompt: flow step (#460 PR 2)', () => {
             steps:
               - p:
                   prompt:
-                    - type: input
-                      name: inp
-                      message: "Input?"
-                    - type: text
-                      name: txt
-                      message: "Text?"
-                      initial: "defTxt"
-                    - type: password
-                      name: pw
-                      message: "PW?"
-                    - type: invisible
-                      name: inv
-                      message: "Inv?"
-                    - type: number
-                      name: num
-                      message: "Num?"
-                      initial: 18
-                    - type: numeral
-                      name: nmr
-                      message: "Numeral?"
-                      float: false
-                    - type: confirm
-                      name: cfm
-                      message: "Confirm?"
-                    - type: toggle
-                      name: tog
-                      message: "Toggle?"
-                      initial: false
-                    - type: select
-                      name: sel
-                      message: "Select?"
-                      choices:
-                        - { name: "red", message: "Red", value: "r" }
-                        - { name: "green", message: "Green", value: "g" }
-                        - { name: "blue", message: "Blue", value: "b" }
-                    - type: multiselect
-                      name: msel
-                      message: "Multi?"
-                      choices: ["alpha", "beta", "gamma"]
-                    - type: list
-                      name: lst
-                      message: "List?"
+                    -
+                      - type: input
+                        name: inp
+                        message: "Input?"
+                      - type: text
+                        name: txt
+                        message: "Text?"
+                        initial: "defTxt"
+                      - type: password
+                        name: pw
+                        message: "PW?"
+                      - type: invisible
+                        name: inv
+                        message: "Inv?"
+                      - type: number
+                        name: num
+                        message: "Num?"
+                        initial: 18
+                      - type: numeral
+                        name: nmr
+                        message: "Numeral?"
+                        float: false
+                      - type: confirm
+                        name: cfm
+                        message: "Confirm?"
+                      - type: toggle
+                        name: tog
+                        message: "Toggle?"
+                        initial: false
+                      - type: select
+                        name: sel
+                        message: "Select?"
+                        choices:
+                          - { name: "red", message: "Red", value: "r" }
+                          - { name: "green", message: "Green", value: "g" }
+                          - { name: "blue", message: "Blue", value: "b" }
+                      - type: multiselect
+                        name: msel
+                        message: "Multi?"
+                        choices: ["alpha", "beta", "gamma"]
+                      - type: list
+                        name: lst
+                        message: "List?"
+                  result: ans
+              - r: { return: v::ans }
+          - condition: e::v::mode == "single_list"
+            steps:
+              - p:
+                  prompt:
+                    - { message: "OnlyOne?" }
+                  result: ans
+              - r: { return: v::ans }
+          - condition: e::v::mode == "round_confirm"
+            steps:
+              - p:
+                  prompt:
+                    -
+                      - type: numeral
+                        name: neg_half
+                        message: "NH?"
+                        float: false
+                      - type: confirm
+                        name: lead_sp
+                        message: "LS?"
+                      - type: confirm
+                        name: no_match
+                        message: "NM?"
+                        initial: true
                   result: ans
               - r: { return: v::ans }
           - condition: e::v::mode == "validate"
             steps:
               - p:
                   prompt:
-                    - type: input
-                      name: b
-                      message: "BoolVal?"
-                      validate: "e::|v| v.as_str().unwrap_or(\\"\\").len() >= 3"
-                    - type: input
-                      name: s
-                      message: "StrVal?"
-                      validate: "e::|v| if v.as_str().unwrap_or(\\"\\") == \\"ok\\" { Ok(()) } else { Err(\\"need ok\\") }"
-                    - type: input
-                      name: res
-                      message: "ResVal?"
-                      validate: "e::|v| if v.as_str().unwrap_or(\\"\\") == \\"yes\\" { Ok(()) } else { Err(String::from(\\"must be yes\\")) }"
-                    - type: input
-                      name: skipped_b
-                      message: "SkipB?"
-                      initial: "keptB"
-                      skip: true
-                    - type: input
-                      name: skipped_f
-                      message: "SkipF?"
-                      initial: "keptF"
-                      skip: "e::|_n, vals| vals.get(\\"res\\").and_then(|v| v.as_str()) == Some(\\"yes\\")"
+                    -
+                      - type: input
+                        name: b
+                        message: "BoolVal?"
+                        validate: "e::|v| v.as_str().unwrap_or(\\"\\").len() >= 3"
+                      - type: input
+                        name: s
+                        message: "StrVal?"
+                        validate: "e::|v| if v.as_str().unwrap_or(\\"\\") == \\"ok\\" { Ok(()) } else { Err(\\"need ok\\") }"
+                      - type: input
+                        name: res
+                        message: "ResVal?"
+                        validate: "e::|v| if v.as_str().unwrap_or(\\"\\") == \\"yes\\" { Ok(()) } else { Err(String::from(\\"must be yes\\")) }"
+                      - type: input
+                        name: skipped_b
+                        message: "SkipB?"
+                        initial: "keptB"
+                        skip: true
+                      - type: input
+                        name: skipped_f
+                        message: "SkipF?"
+                        initial: "keptF"
+                        skip: "e::|_n, vals| vals.get(\\"res\\").and_then(|v| v.as_str()) == Some(\\"yes\\")"
                   result: ans
               - r: { return: v::ans }
           - condition: e::v::mode == "choice_pipe"
             steps:
               - p:
                   prompt:
-                    - type: select
-                      name: s1
-                      message: "S1?"
-                      choices:
-                        - { name: "a", value: "10", message: "First" }
-                        - { name: "b", value: "20", message: "Second" }
-                        - { name: "c", value: "30", message: "Third" }
-                    - type: select
-                      name: s2
-                      message: "S2?"
-                      choices: ["zero", "one", "two"]
-                    - type: multiselect
-                      name: m1
-                      message: "M1?"
-                      choices: ["x", "y", "z"]
+                    -
+                      - type: select
+                        name: s1
+                        message: "S1?"
+                        choices:
+                          - { name: "a", value: "10", message: "First" }
+                          - { name: "b", value: "20", message: "Second" }
+                          - { name: "c", value: "30", message: "Third" }
+                      - type: select
+                        name: s2
+                        message: "S2?"
+                        choices: ["zero", "one", "two"]
+                      - type: multiselect
+                        name: m1
+                        message: "M1?"
+                        choices: ["x", "y", "z"]
                   result: ans
               - r: { return: v::ans }
           - condition: e::v::mode == "leak_err"
@@ -399,6 +436,25 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
       sel: 'green',
       msel: ['alpha', 'gamma'],
       lst: ['x', 'y', 'z'],
+    });
+
+    // Single-element arg list [q1] and JS rounding + confirm char scan
+    const rSingle = spawnSync(bin, ['--mode', 'single_list', '--stdout-format', 'json'], {
+      input: 'solo\n',
+      encoding: 'utf8',
+    });
+    expect(rSingle.status).toBe(0);
+    expect(JSON.parse(rSingle.stdout.slice(rSingle.stdout.indexOf('{')))).toEqual({ input: 'solo' });
+
+    const rRC = spawnSync(bin, ['--mode', 'round_confirm', '--stdout-format', 'json'], {
+      input: '-2.5\n y\nx\n',
+      encoding: 'utf8',
+    });
+    expect(rRC.status).toBe(0);
+    expect(JSON.parse(rRC.stdout.slice(rRC.stdout.indexOf('{')))).toEqual({
+      neg_half: -2,
+      lead_sp: true,
+      no_match: true,
     });
 
     // Validate loop clears refused pipe input & skip works
@@ -528,6 +584,7 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
       `main:
   params:
     - mode: "widgets"
+    - self_bin: ""
   steps:
     - sw:
         switch:
@@ -535,42 +592,60 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
             steps:
               - p:
                   prompt:
-                    - type: input
-                      name: inp
-                      message: "INP?"
-                    - type: password
-                      name: pw
-                      message: "PW?"
-                    - type: invisible
-                      name: inv
-                      message: "INV?"
-                    - type: number
-                      name: num_rep
-                      message: "NREP?"
-                      initial: 18
-                    - type: number
-                      name: num_up
-                      message: "NUP?"
-                      initial: 18
-                    - type: confirm
-                      name: cfm
-                      message: "CFM?"
-                    - type: toggle
-                      name: tog
-                      message: "TOG?"
-                    - type: select
-                      name: sel
-                      message: "SEL?"
-                      choices: ["red", "green", "blue"]
-                    - type: multiselect
-                      name: msel
-                      message: "MSEL?"
-                      choices: ["a", "b", "c"]
-                    - type: list
-                      name: lst
-                      message: "LST?"
+                    -
+                      - type: input
+                        name: inp
+                        message: "INP?"
+                      - type: password
+                        name: pw
+                        message: "PW?"
+                      - type: invisible
+                        name: inv
+                        message: "INV?"
+                      - type: number
+                        name: num_rep
+                        message: "NREP?"
+                        initial: 18
+                      - type: number
+                        name: num_up
+                        message: "NUP?"
+                        initial: 18
+                      - type: confirm
+                        name: cfm
+                        message: "CFM?"
+                      - type: toggle
+                        name: tog
+                        message: "TOG?"
+                      - type: select
+                        name: sel
+                        message: "SEL?"
+                        choices: ["red", "green", "blue"]
+                      - type: multiselect
+                        name: msel
+                        message: "MSEL?"
+                        choices: ["a", "b", "c"]
+                      - type: list
+                        name: lst
+                        message: "LST?"
                   result: ans
               - r: { return: v::ans }
+          - condition: e::v::mode == "sel_open"
+            steps:
+              - p:
+                  prompt:
+                    type: select
+                    name: s
+                    message: "SELOPEN?"
+                    choices: ["red", "green", "blue"]
+          - condition: e::v::mode == "sel_timeout"
+            steps:
+              - s:
+                  shell:
+                    timeout: "600ms"
+                    env:
+                      SELF_BIN: v::self_bin
+                    commands:
+                      - '"$SELF_BIN" --mode sel_open'
           - condition: e::v::mode == "cancel_uncaught"
             steps:
               - p:
@@ -637,5 +712,74 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
     expect(ccCaught.rc).toBe(0);
     expect(ccCaught.stty_equal).toBe(true);
     expect(ccCaught.out).toContain('PROMPT_CANCELLED');
+
+    // Ctrl+C, SIGTERM, and race timeout while select is open all restore stty -a cleanly
+    const selCc = runPtySeq(bin, ['--mode', 'sel_open'], [['SELOPEN?', ['\x03']]]);
+    expect(selCc.timed_out).toBe(false);
+    expect(selCc.rc).toBe(130);
+    expect(selCc.stty_equal).toBe(true);
+
+    const selTimeout = runPtySeq(bin, ['--mode', 'sel_timeout', '--self_bin', bin], []);
+    expect(selTimeout.timed_out).toBe(false);
+    expect(selTimeout.rc).toBe(124);
+    expect(selTimeout.stty_equal).toBe(true);
+    expect(selTimeout.out).toContain('SELOPEN?');
+
+    const selTermPy = `
+import fcntl, json, os, pty, select, signal, struct, subprocess, sys, termios, time
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 80, 0, 0))
+def setup_ctty():
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+stty_fd = master if sys.platform == "darwin" else slave
+def stty_of():
+    r = subprocess.run(["stty", "-a"], stdin=stty_fd, capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        other = slave if stty_fd == master else master
+        r = subprocess.run(["stty", "-a"], stdin=other, capture_output=True, text=True)
+    return r.stdout
+before = stty_of()
+proc = subprocess.Popen([sys.argv[1], "--mode", "sel_open"], stdin=slave, stdout=slave, stderr=slave, preexec_fn=setup_ctty)
+buf = b""
+sent = False
+deadline = time.time() + 10.0
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.02)
+    if r:
+        try:
+            c = os.read(master, 4096)
+            if not c: break
+            buf += c
+        except OSError:
+            break
+    if not sent and b"SELOPEN?" in buf:
+        sent = True
+        time.sleep(0.08)
+        proc.send_signal(signal.SIGTERM)
+    if proc.poll() is not None:
+        break
+try:
+    proc.wait(timeout=2.0)
+    timed_out = False
+except subprocess.TimeoutExpired:
+    timed_out = True
+    proc.kill()
+    proc.wait()
+after = stty_of()
+os.close(slave)
+os.close(master)
+print(json.dumps({"timed_out": timed_out, "stty_equal": before == after, "sent": sent}))
+`;
+    const rSelTerm = spawnSync('python3', ['-c', selTermPy, bin], {
+      env: { ...process.env, TERM: 'xterm-256color' },
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    if (rSelTerm.status !== 0) throw new Error(`sel_term failed:\n${rSelTerm.stderr}`);
+    const selTerm = JSON.parse(rSelTerm.stdout.trim());
+    expect(selTerm.sent).toBe(true);
+    expect(selTerm.timed_out).toBe(false);
+    expect(selTerm.stty_equal).toBe(true);
   }, 240_000);
 });

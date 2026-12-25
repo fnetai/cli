@@ -399,6 +399,11 @@ pub fn compute_cursor_layout(prefix: &str, chars: &[char], cursor: usize, cols: 
     }
 }
 
+pub fn rendered_end_row(text: &str, cols: usize) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    compute_cursor_layout("", &chars, chars.len(), cols).end_row
+}
+
 #[cfg(test)]
 mod line_edit_tests {
     use super::*;
@@ -550,5 +555,13 @@ mod line_edit_tests {
         assert_eq!(from_crossterm_key_for_platform(alnum, true), LineEditKey::Ignore);
         let unix_at = KeyEvent::new(KeyCode::Char('@'), mods);
         assert_eq!(from_crossterm_key_for_platform(unix_at, false), LineEditKey::Ignore);
+    }
+
+    #[test]
+    fn rendered_end_row_counts_wrapped_labels() {
+        let wide_60 = "x".repeat(60);
+        assert_eq!(rendered_end_row(&wide_60, 30), 1);
+        let three_lines = format!("{}\n{}\n{}", "a".repeat(60), "b".repeat(60), "c".repeat(60));
+        assert_eq!(rendered_end_row(&three_lines, 30), 5);
     }
 }

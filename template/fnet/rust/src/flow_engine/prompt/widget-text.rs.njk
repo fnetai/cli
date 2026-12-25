@@ -80,7 +80,6 @@ async fn prompt_text_tty(
     err_msg: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<Value, FlowStepError> {
-    use crossterm::event::{self, Event, KeyEventKind};
     use std::io::Write;
 
     let hint = if !initial.is_empty() && ty != "password" && ty != "invisible" {
@@ -108,25 +107,7 @@ async fn prompt_text_tty(
     render_text_widget(&prefix, &disp, disp_cur, err_msg, &mut prev_cursor_row, &mut prev_end_row);
 
     loop {
-        if cancel.is_some_and(|c| c.is_cancelled()) {
-            drop(guard);
-            return Err(
-                FlowStepError::new("The run was stopped.")
-                    .with_code(Value::String("RUN_STOPPED".to_string())),
-            );
-        }
-        let ready = event::poll(std::time::Duration::from_millis(10))
-            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
-        if !ready {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            continue;
-        }
-        let ev = event::read()
-            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
-        let Event::Key(key) = ev else { continue };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
+        let key = next_key(cancel).await?;
 
         let mapped = from_crossterm_key(key);
         if matches!(mapped, LineEditKey::Esc | LineEditKey::CtrlC) {
@@ -246,10 +227,15 @@ fn apply_number_step(
 ) {
     *edited = true;
     let cur_str: String = state.chars.iter().collect();
-    let cur_num = if cur_str.is_empty() {
+    let raw_num = if cur_str.trim().is_empty() {
         0.0
     } else {
-        cur_str.parse::<f64>().unwrap_or(0.0)
+        cur_str.parse::<f64>().unwrap_or(f64::NAN)
+    };
+    let cur_num = if !is_float && raw_num.is_finite() {
+        (raw_num + 0.5).floor()
+    } else {
+        raw_num
     };
     let next_num = cur_num + step;
     if step > 0.0 && cur_num > max + step {
@@ -258,9 +244,9 @@ fn apply_number_step(
     if step < 0.0 && cur_num < min + step {
         return;
     }
-    let formatted = if !is_float {
-        format!("{}", next_num.round() as i64)
-    } else if next_num.fract() == 0.0 && next_num.abs() < 1e15 {
+    let formatted = if next_num.is_nan() {
+        "NaN".to_string()
+    } else if next_num.is_finite() && next_num.fract() == 0.0 && next_num.abs() < 1e15 {
         format!("{}", next_num as i64)
     } else {
         format!("{next_num}")
@@ -275,7 +261,6 @@ async fn prompt_number_widget(
     err_msg: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<Value, FlowStepError> {
-    use crossterm::event::{self, Event, KeyEventKind};
     use std::io::IsTerminal;
     use std::io::Write;
 
@@ -364,25 +349,7 @@ async fn prompt_number_widget(
     );
 
     loop {
-        if cancel.is_some_and(|c| c.is_cancelled()) {
-            drop(guard);
-            return Err(
-                FlowStepError::new("The run was stopped.")
-                    .with_code(Value::String("RUN_STOPPED".to_string())),
-            );
-        }
-        let ready = event::poll(std::time::Duration::from_millis(10))
-            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
-        if !ready {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            continue;
-        }
-        let ev = event::read()
-            .map_err(|e| FlowStepError::new(format!("Failed to read terminal input: {e}")))?;
-        let Event::Key(key) = ev else { continue };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
+        let key = next_key(cancel).await?;
 
         let mapped = from_crossterm_key(key);
         match mapped {

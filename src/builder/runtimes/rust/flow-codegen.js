@@ -290,6 +290,48 @@ function getExprObjectEntries(expr) {
   return null;
 }
 
+function getPromptArrayItems(expr) {
+  if (Array.isArray(expr)) return expr;
+  if (expr && typeof expr === 'object' && expr.$expr === 'array' && Array.isArray(expr.items)) {
+    return expr.items;
+  }
+  return null;
+}
+
+function unwrapPromptArgList(stepKey, args, { validate = false } = {}) {
+  if (args === undefined || args === null) {
+    return { kind: 'dynamic', expr: args };
+  }
+  if (getExprObjectEntries(args) !== null) {
+    return { kind: 'single', item: args };
+  }
+  const topItems = getPromptArrayItems(args);
+  if (topItems !== null) {
+    if (topItems.length === 0) {
+      return { kind: 'array', items: [] };
+    }
+    if (topItems.length >= 2) {
+      if (validate) {
+        throw new Error(
+          `Step ${stepKey}: prompt: received ${topItems.length} top-level list items ([q1, q2, ...]). ` +
+          `A list under 'prompt:' is the call argument list — to ask more than one question, write the list inside a list ('prompt: [[q1, q2, ...]]').`
+        );
+      }
+      return { kind: 'array', items: topItems };
+    }
+    const first = topItems[0];
+    const innerItems = getPromptArrayItems(first);
+    if (innerItems !== null) {
+      return { kind: 'array', items: innerItems };
+    }
+    if (getExprObjectEntries(first) !== null) {
+      return { kind: 'single', item: first };
+    }
+    return { kind: 'dynamic', expr: first };
+  }
+  return { kind: 'dynamic', expr: args };
+}
+
 function promptQuestionObjNeedsSecret(objExpr) {
   const entries = getExprObjectEntries(objExpr);
   if (!entries) return true;
@@ -305,15 +347,12 @@ function promptQuestionObjNeedsSecret(objExpr) {
 }
 
 function promptArgsNeedSecret(args) {
-  if (args === undefined || args === null) return false;
-  if (getExprObjectEntries(args) !== null) {
-    return promptQuestionObjNeedsSecret(args);
+  const unwrapped = unwrapPromptArgList('', args, { validate: false });
+  if (unwrapped.kind === 'single') {
+    return promptQuestionObjNeedsSecret(unwrapped.item);
   }
-  if (args && typeof args === 'object' && args.$expr === 'array' && Array.isArray(args.items)) {
-    return args.items.some((item) => promptQuestionObjNeedsSecret(item));
-  }
-  if (Array.isArray(args)) {
-    return args.some((item) => promptQuestionObjNeedsSecret(item));
+  if (unwrapped.kind === 'array') {
+    return unwrapped.items.some((item) => promptQuestionObjNeedsSecret(item));
   }
   return true;
 }
@@ -347,17 +386,13 @@ function validatePromptQuestionObj(stepKey, objExpr) {
 }
 
 function validateRustPromptArgs(stepKey, args) {
-  if (args === undefined || args === null) return;
-  if (getExprObjectEntries(args) !== null) {
-    validatePromptQuestionObj(stepKey, args);
+  const unwrapped = unwrapPromptArgList(stepKey, args, { validate: true });
+  if (unwrapped.kind === 'single') {
+    validatePromptQuestionObj(stepKey, unwrapped.item);
     return;
   }
-  if (args && typeof args === 'object' && args.$expr === 'array' && Array.isArray(args.items)) {
-    for (const item of args.items) validatePromptQuestionObj(stepKey, item);
-    return;
-  }
-  if (Array.isArray(args)) {
-    for (const item of args) validatePromptQuestionObj(stepKey, item);
+  if (unwrapped.kind === 'array') {
+    for (const item of unwrapped.items) validatePromptQuestionObj(stepKey, item);
   }
 }
 

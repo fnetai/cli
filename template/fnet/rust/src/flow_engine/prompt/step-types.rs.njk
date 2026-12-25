@@ -243,7 +243,7 @@ fn is_valid_enquirer_number(s: &str) -> bool {
 }
 
 fn json_number_from_f64(n: f64, is_float: bool) -> Value {
-    let val = if !is_float { n.round() } else { n };
+    let val = if !is_float { (n + 0.5).floor() } else { n };
     let val = if val == 0.0 { 0.0 } else { val };
     if val.is_finite() && val.fract() == 0.0 && val >= i64::MIN as f64 && val <= i64::MAX as f64 {
         Value::Number((val as i64).into())
