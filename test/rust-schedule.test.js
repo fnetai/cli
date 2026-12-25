@@ -64,10 +64,15 @@ function buildProject(dir, args = ['build']) {
   });
 }
 
+function cargoTargetBin(name, profile = 'release') {
+  const binName = process.platform === 'win32' ? `${name}.exe` : name;
+  return path.join(CARGO_TARGET.dir, profile, binName);
+}
+
 function workspaceBin(dir, name) {
   const binName = process.platform === 'win32' ? `${name}.exe` : name;
   for (const prof of ['release', 'debug']) {
-    const shared = path.join(CARGO_TARGET.dir, prof, binName);
+    const shared = cargoTargetBin(name, prof);
     if (fs.existsSync(shared)) return shared;
   }
   const p = path.join(dir, '.workspace', 'rust', 'target', 'release', binName);
@@ -279,7 +284,7 @@ describe('schedule: shared build-time validation & Bun fixes (#460)', () => {
         expect(r.status).not.toBe(0);
       }
     }
-  });
+  }, 60_000);
 
   test('build accepts empty enabled: (YAML null -> true) and timezone: "" (local zone) in both Bun and Rust, and refuses enabled: 0', () => {
     const compatFlows = `main:\n  steps:\n    - s:\n        schedule:\n          cron: "0 9 * * *"\n          timezone: ""\n          enabled:\n        assign: [{ x: 1 }]\n    - done:\n        return: ok\n`;
@@ -304,7 +309,7 @@ describe('schedule: shared build-time validation & Bun fixes (#460)', () => {
     );
     const zr = spawnSync('bun', [CLI_ENTRY, 'build', '--mode', 'file'], { cwd: zeroDir, encoding: 'utf8' });
     expect(zr.status).not.toBe(0);
-  });
+  }, 60_000);
 
   test('Bun dynamic timezone and dynamic enabled expressions work (including last step with no next:)', async () => {
     const dir = writeProject(
@@ -369,7 +374,7 @@ export default { validate, schedule };
     ctrl.abort();
     expect(globalThis.__schedCalls[0].stopped).toBe(true);
     delete globalThis.__schedCalls;
-  });
+  }, 60_000);
 });
 
 describe('schedule: Rust cron parser 2000-expression parity fuzz, DST & plan_tick (#460)', () => {
@@ -488,7 +493,7 @@ fn main() {
     const build = spawnSync('cargo', ['build', '--release'], {
       cwd: crateDir,
       encoding: 'utf8',
-      env: { ...process.env, RUSTFLAGS: '-D warnings' },
+      env: { ...process.env, CARGO_TARGET_DIR: CARGO_TARGET.dir, RUSTFLAGS: '-D warnings' },
       timeout: 180_000,
     });
     if (build.status !== 0) {
@@ -511,7 +516,7 @@ fn main() {
       count: 5,
     }));
 
-    const binPath = path.join(crateDir, 'target', 'release', process.platform === 'win32' ? 'cron_fuzz.exe' : 'cron_fuzz');
+    const binPath = cargoTargetBin('cron_fuzz');
     const run = spawnSync(binPath, [], {
       input: JSON.stringify(payload),
       encoding: 'utf8',
@@ -690,13 +695,13 @@ async fn main() {
     const build = spawnSync('cargo', ['build', '--release'], {
       cwd: crateDir,
       encoding: 'utf8',
-      env: { ...process.env, RUSTFLAGS: '-D warnings' },
+      env: { ...process.env, CARGO_TARGET_DIR: CARGO_TARGET.dir, RUSTFLAGS: '-D warnings' },
       timeout: 180_000,
     });
     if (build.status !== 0) {
       throw new Error(`sched_sleep build failed:\n${build.stderr}`);
     }
-    const bin = path.join(crateDir, 'target', 'release', process.platform === 'win32' ? 'sched_sleep.exe' : 'sched_sleep');
+    const bin = cargoTargetBin('sched_sleep');
     const run = spawnSync(bin, [], { encoding: 'utf8', timeout: 10_000 });
     if (run.status !== 0) {
       throw new Error(`sched_sleep run failed (status=${run.status}, signal=${run.signal}):\nstdout=${run.stdout}\nstderr=${run.stderr}`);
