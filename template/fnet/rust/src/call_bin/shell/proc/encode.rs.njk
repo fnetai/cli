@@ -1,0 +1,180 @@
+{# Built-in encode:: and decode:: shell processors (base64, url). #}
+
+    fn base64_encode_bytes(bytes: &[u8]) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+        let mut i = 0usize;
+        while i + 3 <= bytes.len() {
+            let n = ((bytes[i] as u32) << 16) | ((bytes[i + 1] as u32) << 8) | (bytes[i + 2] as u32);
+            out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+            out.push(TABLE[(n & 0x3F) as usize] as char);
+            i += 3;
+        }
+        match bytes.len() - i {
+            1 => {
+                let n = (bytes[i] as u32) << 16;
+                out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+                out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+                out.push('=');
+                out.push('=');
+            }
+            2 => {
+                let n = ((bytes[i] as u32) << 16) | ((bytes[i + 1] as u32) << 8);
+                out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+                out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+                out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+                out.push('=');
+            }
+            _ => {}
+        }
+        out
+    }
+
+    fn base64_decode_lenient(input: &str) -> String {
+        let mut vals = Vec::with_capacity(input.len());
+        for b in input.bytes() {
+            if b == b'=' {
+                break;
+            }
+            let v = match b {
+                b'A'..=b'Z' => b - b'A',
+                b'a'..=b'z' => b - b'a' + 26,
+                b'0'..=b'9' => b - b'0' + 52,
+                b'+' | b'-' => 62,
+                b'/' | b'_' => 63,
+                _ => continue,
+            };
+            vals.push(v);
+        }
+        let mut out = Vec::with_capacity((vals.len() * 3) / 4);
+        let mut i = 0usize;
+        while i + 4 <= vals.len() {
+            out.push((vals[i] << 2) | (vals[i + 1] >> 4));
+            out.push(((vals[i + 1] & 0x0F) << 4) | (vals[i + 2] >> 2));
+            out.push(((vals[i + 2] & 0x03) << 6) | vals[i + 3]);
+            i += 4;
+        }
+        match vals.len() - i {
+            2 => {
+                out.push((vals[i] << 2) | (vals[i + 1] >> 4));
+            }
+            3 => {
+                out.push((vals[i] << 2) | (vals[i + 1] >> 4));
+                out.push(((vals[i + 1] & 0x0F) << 4) | (vals[i + 2] >> 2));
+            }
+            _ => {}
+        }
+        String::from_utf8_lossy(&out).to_string()
+    }
+
+    fn url_encode_component(input: &str) -> String {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        let mut out = String::with_capacity(input.len());
+        for b in input.bytes() {
+            match b {
+                b'A'..=b'Z'
+                | b'a'..=b'z'
+                | b'0'..=b'9'
+                | b'-'
+                | b'_'
+                | b'.'
+                | b'!'
+                | b'~'
+                | b'*'
+                | b'\''
+                | b'('
+                | b')' => out.push(b as char),
+                _ => {
+                    out.push('%');
+                    out.push(HEX[(b >> 4) as usize] as char);
+                    out.push(HEX[(b & 0x0F) as usize] as char);
+                }
+            }
+        }
+        out
+    }
+
+    fn hex_nibble(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    fn url_decode_component(input: &str) -> Result<String, String> {
+        let bytes = input.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'%' {
+                if i + 2 >= bytes.len() {
+                    return Err("URI error".to_string());
+                }
+                let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) else {
+                    return Err("URI error".to_string());
+                };
+                out.push((hi << 4) | lo);
+                i += 3;
+            } else {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8(out).map_err(|_| "URI error".to_string())
+    }
+
+    fn ops_encode(
+        operation: &str,
+        input: Option<&Value>,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        let s = js_opt_to_string(input);
+        Ok(match operation {
+            "base64" => (
+                "Base64 encode failed",
+                "encode::base64",
+                Ok(ShellProcOut::Value(Value::String(base64_encode_bytes(s.as_bytes())))),
+            ),
+            "url" => (
+                "URL encode failed",
+                "encode::url",
+                Ok(ShellProcOut::Value(Value::String(url_encode_component(&s)))),
+            ),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown encode operation: {other}. Supported: base64, url"),
+                    format!("encode::{other}"),
+                    1,
+                ));
+            }
+        })
+    }
+
+    fn ops_decode(
+        operation: &str,
+        input: Option<&Value>,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        let s = js_opt_to_string(input);
+        Ok(match operation {
+            "base64" => (
+                "Base64 decode failed",
+                "decode::base64",
+                Ok(ShellProcOut::Value(Value::String(base64_decode_lenient(&s)))),
+            ),
+            "url" => (
+                "URL decode failed",
+                "decode::url",
+                url_decode_component(&s).map(|v| ShellProcOut::Value(Value::String(v))),
+            ),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown decode operation: {other}. Supported: base64, url"),
+                    format!("decode::{other}"),
+                    1,
+                ));
+            }
+        })
+    }

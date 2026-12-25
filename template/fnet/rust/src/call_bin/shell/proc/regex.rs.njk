@@ -1,0 +1,172 @@
+{# ECMAScript RegExp helper using regress (shared by txt::replace and later env::list). #}
+
+    fn parse_js_regex_flags(flags: &str) -> Result<(bool, bool, String), String> {
+        let mut seen = [false; 8];
+        let mut is_global = false;
+        let mut is_sticky = false;
+        let mut compile_flags = String::with_capacity(flags.len());
+        for ch in flags.chars() {
+            let slot = match ch {
+                'g' => { is_global = true; 0 }
+                'i' => 1,
+                'm' => 2,
+                's' => 3,
+                'u' => 4,
+                'v' => 5,
+                'y' => { is_sticky = true; 6 }
+                'd' => 7,
+                _ => return Err("Invalid flags supplied to RegExp constructor.".to_string()),
+            };
+            if seen[slot] {
+                return Err("Invalid flags supplied to RegExp constructor.".to_string());
+            }
+            seen[slot] = true;
+            if ch != 'g' && ch != 'y' && ch != 'd' {
+                compile_flags.push(ch);
+            }
+        }
+        if seen[4] && seen[5] {
+            return Err("Invalid flags supplied to RegExp constructor.".to_string());
+        }
+        Ok((is_global, is_sticky, compile_flags))
+    }
+
+    fn expand_js_replacement(input: &str, m: &regress::Match, replacement: &str) -> String {
+        let bytes = replacement.as_bytes();
+        let len = bytes.len();
+        let has_named_groups = m.named_groups().next().is_some();
+        let mut out = String::with_capacity(replacement.len() + 16);
+        let mut i = 0usize;
+        let n_groups = m.captures.len();
+        while i < len {
+            if bytes[i] == b'$' && i + 1 < len {
+                match bytes[i + 1] {
+                    b'$' => {
+                        out.push('$');
+                        i += 2;
+                        continue;
+                    }
+                    b'&' => {
+                        out.push_str(&input[m.range()]);
+                        i += 2;
+                        continue;
+                    }
+                    b'`' => {
+                        out.push_str(&input[..m.range().start]);
+                        i += 2;
+                        continue;
+                    }
+                    b'\'' => {
+                        out.push_str(&input[m.range().end..]);
+                        i += 2;
+                        continue;
+                    }
+                    b'<' if has_named_groups => {
+                        if let Some(rel_end) = replacement[i + 2..].find('>') {
+                            let name = &replacement[i + 2..i + 2 + rel_end];
+                            if let Some(r) = m.named_group(name) {
+                                out.push_str(&input[r]);
+                            }
+                            i += 2 + rel_end + 1;
+                            continue;
+                        }
+                    }
+                    d if d.is_ascii_digit() => {
+                        let d1 = (d - b'0') as usize;
+                        if i + 2 < len && bytes[i + 2].is_ascii_digit() {
+                            let d2 = (bytes[i + 2] - b'0') as usize;
+                            let two = d1 * 10 + d2;
+                            if two >= 1 && two <= n_groups {
+                                if let Some(r) = m.group(two) {
+                                    out.push_str(&input[r]);
+                                }
+                                i += 3;
+                                continue;
+                            }
+                        }
+                        if d1 >= 1 && d1 <= n_groups {
+                            if let Some(r) = m.group(d1) {
+                                out.push_str(&input[r]);
+                            }
+                            i += 2;
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let ch = replacement[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        out
+    }
+
+    fn shell_regex_replace(
+        input: &str,
+        search: &str,
+        replace: &str,
+        flags: &str,
+    ) -> Result<String, String> {
+        let (is_global, is_sticky, compile_flags) = parse_js_regex_flags(flags)?;
+        let re = regress::Regex::with_flags(search, compile_flags.as_str())
+            .map_err(|e| format!("Invalid regular expression: {e}"))?;
+
+        if is_sticky && is_global {
+            let mut out = String::with_capacity(input.len());
+            let mut pos = 0usize;
+            while pos <= input.len() {
+                let Some(m) = re.find_from(input, pos).next() else { break; };
+                if m.start() != pos {
+                    break;
+                }
+                let r = m.range();
+                out.push_str(&expand_js_replacement(input, &m, replace));
+                if r.end == r.start {
+                    let Some(ch) = input[pos..].chars().next() else { break; };
+                    out.push(ch);
+                    pos += ch.len_utf8();
+                } else {
+                    pos = r.end;
+                }
+            }
+            out.push_str(&input[pos..]);
+            Ok(out)
+        } else if is_sticky {
+            if let Some(m) = re.find_from(input, 0).next().filter(|m| m.start() == 0) {
+                let r = m.range();
+                let mut out = String::with_capacity(input.len());
+                out.push_str(&expand_js_replacement(input, &m, replace));
+                out.push_str(&input[r.end..]);
+                Ok(out)
+            } else {
+                Ok(input.to_string())
+            }
+        } else if is_global {
+            let mut out = String::with_capacity(input.len());
+            let mut last = 0usize;
+            for m in re.find_iter(input) {
+                let r = m.range();
+                out.push_str(&input[last..r.start]);
+                out.push_str(&expand_js_replacement(input, &m, replace));
+                last = r.end;
+            }
+            out.push_str(&input[last..]);
+            Ok(out)
+        } else if let Some(m) = re.find(input) {
+            let r = m.range();
+            let mut out = String::with_capacity(input.len());
+            out.push_str(&input[..r.start]);
+            out.push_str(&expand_js_replacement(input, &m, replace));
+            out.push_str(&input[r.end..]);
+            Ok(out)
+        } else {
+            Ok(input.to_string())
+        }
+    }
+
+    fn shell_regex_is_match(pattern: &str, text: &str) -> Result<bool, String> {
+        let re = regress::Regex::new(pattern)
+            .map_err(|e| format!("Invalid regular expression: {e}"))?;
+        Ok(re.find(text).is_some())
+    }

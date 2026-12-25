@@ -18,6 +18,20 @@ async fn dispatch_shell_expr_object(
         )));
     };
 
+    if IMPLEMENTED_SHELL_PROCESSORS.contains(&proc_name) {
+        return shell_proc::dispatch_builtin(
+            &state,
+            scope,
+            proc_name,
+            stmt,
+            Some(processed_val),
+            Some(original_val),
+            effective_ctx,
+            false,
+        )
+        .await;
+    }
+
     if STEP5B_SHELL_PROCESSORS.contains(&proc_name) {
         return Err(ShellRunErr::from(unsupported_shell_error(
             &state.step_label,
@@ -59,7 +73,9 @@ async fn dispatch_shell_expr_object(
                     .await
                 }
                 Value::Object(_) => {
-                    process_shell_commands(Arc::clone(&state), vec![processed_val], scope.clone()).await
+                    let mut child_scope = scope.clone();
+                    child_scope.filled = true;
+                    process_shell_commands(Arc::clone(&state), vec![processed_val], Some(vec![original_val]), child_scope).await
                 }
                 _ => Err(ShellRunErr::from(unsupported_shell_error(
                     &state.step_label,
@@ -95,7 +111,8 @@ async fn dispatch_shell_expr_object(
                 Value::Object(_) => {
                     let mut child_scope = scope.clone();
                     child_scope.retry = Some(rcfg);
-                    process_shell_commands(Arc::clone(&state), vec![processed_val], child_scope).await
+                    child_scope.filled = true;
+                    process_shell_commands(Arc::clone(&state), vec![processed_val], Some(vec![original_val]), child_scope).await
                 }
                 _ => Err(ShellRunErr::from(unsupported_shell_error(
                     &state.step_label,
@@ -126,20 +143,60 @@ async fn dispatch_shell_expr_object(
             let body_cmds = value_to_cmd_vec(&original_val);
             for item in items {
                 let mut child_scope = scope.clone();
+                child_scope.filled = false;
                 child_scope.loop_ctx.insert(item_name.clone(), item);
-                process_shell_commands(Arc::clone(&state), body_cmds.clone(), child_scope).await?;
+                process_shell_commands(Arc::clone(&state), body_cmds.clone(), None, child_scope).await?;
             }
             Ok(())
         }
         "pipe" => {
-            let pipe_name = stmt.trim().to_string();
-            let pipe_steps = value_to_cmd_vec(&original_val);
-            let mut pipe_val: Value = Value::Null;
+            enum PipeState {
+                Unset,
+                Value(Value),
+                Undefined,
+            }
+            let pipe_name = js_trim(stmt).to_string();
+            let pipe_steps = value_to_cmd_vec(&processed_val);
+            let mut pipe_state = PipeState::Unset;
             for step in pipe_steps {
                 let step_ctx = state.effective_context(&scope.loop_ctx);
-                let processed_step = process_shell_templates(&step, &step_ctx)?;
+                let processed_step = step;
                 if let Some(s) = processed_step.as_str() {
-                    if let Some((p, _)) = parse_shell_expr_head(s) {
+                    if let Some((p, rest)) = parse_shell_expr_head(s) {
+                        if IMPLEMENTED_SHELL_PROCESSORS.contains(&p) {
+                            let Some(colon_idx) = rest.find("::") else {
+                                return Err(ShellRunErr::shell(
+                                    format!(
+                                        "Invalid {p} expression format. Expected: {p}::<operation>::<contextName>"
+                                    ),
+                                    format!("{p}::{rest}"),
+                                    1,
+                                ));
+                            };
+                            let ctx_name = js_trim(&rest[colon_idx + 2..]);
+                            let from_pipe = !matches!(pipe_state, PipeState::Unset);
+                            let builtin_in: Option<Value> = match &pipe_state {
+                                PipeState::Unset => Some(Value::String(s.to_string())),
+                                PipeState::Value(v) => Some(v.clone()),
+                                PipeState::Undefined => None,
+                            };
+                            shell_proc::dispatch_builtin(
+                                &state,
+                                scope,
+                                p,
+                                rest,
+                                builtin_in.clone(),
+                                builtin_in,
+                                &step_ctx,
+                                from_pipe,
+                            )
+                            .await?;
+                            pipe_state = match state.get_runtime(ctx_name) {
+                                Some(v) => PipeState::Value(v),
+                                None => PipeState::Undefined,
+                            };
+                            continue;
+                        }
                         if STEP5B_SHELL_PROCESSORS.contains(&p) {
                             return Err(ShellRunErr::from(unsupported_shell_error(
                                 &state.step_label,
@@ -152,12 +209,16 @@ async fn dispatch_shell_expr_object(
                     let items = cap_vec.into_inner().unwrap_or_else(|e| e.into_inner());
                     if let Some(last) = items.last() {
                         if let Some(stdout) = last.get("stdout").and_then(|v| v.as_str()) {
-                            pipe_val = Value::String(stdout.trim_end().to_string());
+                            pipe_state = PipeState::Value(Value::String(js_trim_end(stdout).to_string()));
                         }
                     }
                 }
             }
-            state.insert_runtime(pipe_name, pipe_val);
+            match pipe_state {
+                PipeState::Value(v) => state.insert_runtime(pipe_name, v),
+                PipeState::Undefined => state.remove_runtime(&pipe_name),
+                PipeState::Unset => state.insert_runtime(pipe_name, Value::Null),
+            }
             Ok(())
         }
         other => Err(ShellRunErr::from(unsupported_shell_error(

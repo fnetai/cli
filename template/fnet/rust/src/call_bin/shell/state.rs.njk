@@ -85,7 +85,7 @@ fn handle_shell_error(
         return Err(err);
     }
     if on_error == "stop" {
-        set_shell_exit_code_if_unset(err.code_i32().unwrap_or(1));
+        state.record_stop_exit_code(err.code_i32().unwrap_or(1));
         return Ok(true);
     }
     Ok(false)
@@ -140,13 +140,14 @@ impl ShellEnding {
 #[derive(Clone)]
 struct ShellExecScope {
     on_error: String,
-    env: HashMap<String, String>,
+    step_env: Arc<Mutex<Map<String, Value>>>,
     wdir: Option<PathBuf>,
     capture_name: Option<String>,
     mirror_capture_to_runtime: bool,
     retry: Option<ShellRetryConfig>,
     loop_ctx: Map<String, Value>,
     timeout_ms: Option<u64>,
+    filled: bool,
     ending: ShellEnding,
 }
 
@@ -154,12 +155,14 @@ struct ShellSharedState {
     step_label: String,
     cancel: Option<crate::core::flow_engine::CancelToken>,
     base_context: Map<String, Value>,
-    runtime_ctx: Mutex<Map<String, Value>>,
+    runtime_ctx: Mutex<Vec<(String, Option<Value>)>>,
     capture_root: Mutex<Map<String, Value>>,
     errors: Mutex<Vec<Value>>,
     fork_handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// The programs of what `fork:` started.
     forks: StepPrograms,
+    run_exit_code: AtomicI32,
+    env_overlay: Mutex<Map<String, Value>>,
 }
 
 impl ShellSharedState {
@@ -167,17 +170,26 @@ impl ShellSharedState {
         step_label: String,
         cancel: Option<crate::core::flow_engine::CancelToken>,
         base_context: Map<String, Value>,
+        initial_env: Map<String, Value>,
     ) -> Self {
         Self {
             step_label,
             cancel,
             base_context,
-            runtime_ctx: Mutex::new(Map::new()),
+            runtime_ctx: Mutex::new(Vec::new()),
             capture_root: Mutex::new(Map::new()),
             errors: Mutex::new(Vec::new()),
             fork_handles: Mutex::new(Vec::new()),
             forks: Arc::default(),
+            run_exit_code: AtomicI32::new(0),
+            env_overlay: Mutex::new(initial_env),
         }
+    }
+
+    fn record_stop_exit_code(&self, code: i32) {
+        let normalized = if code == 0 { 1 } else { code };
+        let _ = self.run_exit_code.compare_exchange(0, normalized, Ordering::SeqCst, Ordering::SeqCst);
+        set_shell_exit_code_if_unset(normalized);
     }
 
     fn register_fork(&self, handle: tokio::task::JoinHandle<()>) {
@@ -207,9 +219,12 @@ impl ShellSharedState {
 
     fn effective_context(&self, loop_ctx: &Map<String, Value>) -> Value {
         let mut ctx = self.base_context.clone();
-        let rt_snapshot = {
+        let rt_snapshot: Map<String, Value> = {
             let guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
-            guard.clone()
+            guard
+                .iter()
+                .filter_map(|(k, v)| v.as_ref().map(|val| (k.clone(), val.clone())))
+                .collect()
         };
         ctx.insert("$".to_string(), Value::Object(rt_snapshot));
         for (k, v) in loop_ctx {
@@ -225,7 +240,28 @@ impl ShellSharedState {
 
     fn insert_runtime(&self, name: String, value: Value) {
         let mut guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
-        guard.insert(name, value);
+        if let Some((_, slot)) = guard.iter_mut().find(|(k, _)| k == &name) {
+            *slot = Some(value);
+        } else {
+            guard.push((name, Some(value)));
+        }
+    }
+
+    fn get_runtime(&self, name: &str) -> Option<Value> {
+        let guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .iter()
+            .find(|(k, _)| k == name)
+            .and_then(|(_, v)| v.clone())
+    }
+
+    fn remove_runtime(&self, name: &str) {
+        let mut guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, slot)) = guard.iter_mut().find(|(k, _)| k == name) {
+            *slot = None;
+        } else {
+            guard.push((name.to_string(), None));
+        }
     }
 
     fn insert_capture_and_runtime(&self, name: String, value: Value) {
@@ -256,12 +292,18 @@ impl ShellSharedState {
         if !errs.is_empty() {
             capture_map.insert("errors".to_string(), Value::Array(errs));
         }
-        let runtime_map = {
+        let runtime_map: Map<String, Value> = {
             let mut guard = self.runtime_ctx.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::take(&mut *guard)
+                .into_iter()
+                .filter_map(|(k, v)| v.map(|val| (k, val)))
+                .collect()
         };
         let mut result_map = Map::new();
-        result_map.insert("exitCode".to_string(), serde_json::json!(get_shell_exit_code()));
+        result_map.insert(
+            "exitCode".to_string(),
+            serde_json::json!(self.run_exit_code.load(Ordering::SeqCst)),
+        );
         for (k, v) in capture_map {
             result_map.insert(k, v);
         }

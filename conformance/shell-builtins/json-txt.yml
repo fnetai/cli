@@ -1,0 +1,494 @@
+# Shared conformance rows for shell: built-in processors (json::, txt::).
+# All rows run on both Rust and Bun (@fnet/shell-flow >= 0.9.0).
+
+cases:
+  # --- json::parse ---
+  - id: json_parse_object
+    commands:
+      - 'json::parse::obj': '  {"a": 1, "b": "hi", "arr": [10, 20]}  '
+    expect_dollar:
+      obj: { a: 1, b: "hi", arr: [10, 20] }
+
+  - id: json_parse_array
+    commands:
+      - 'json::parse::list': '[1, "two", true, null]'
+    expect_dollar:
+      list: [1, "two", true, null]
+
+  - id: json_parse_invalid
+    commands:
+      - 'json::parse::bad': '{not json'
+    expect_error_contains: "JSON parse failed:"
+
+  - id: json_parse_bigint_and_numbers
+    commands:
+      - 'json::parse::o': '{"a":12345678901234567890,"b":1.0,"c":1e21,"d":-0,"e":1e-7}'
+      - 'json::stringify::s': '{{$.o}}'
+      - 'txt::trim::t': '{{$.o.a}}/{{$.o.c}}/{{$.o.e}}/{{$.o.b}}'
+    expect_dollar:
+      t: "12345678901234567000/1e+21/1e-7/1"
+
+  - id: json_parse_non_string_variants
+    onError: continue
+    commands:
+      - 'json::parse::obj': { a: 1 }
+      - 'json::parse::num': 5
+      - 'json::parse::nul': null
+      - 'json::parse::arr': [7]
+      - 'json::parse::emp': ''
+    expect_dollar:
+      num: 5
+      nul: null
+      arr: 7
+    expect_error_contains: "JSON parse failed:"
+
+  - id: json_parse_dupkeys_proto_ctrl_empty
+    commands:
+      - 'json::parse::dup': '{"a":1,"a":2}'
+      - 'json::parse::proto': '{"__proto__":{"x":1}}'
+      - 'json::get::px': '$.proto.x'
+      - 'json::parse::ctrl': '"\u0000\u007f\u2028\b"'
+      - 'json::stringify::cs': '{{$.ctrl}}'
+      - 'json::parse::es': '{"a":[],"b":{},"c":[{}]}'
+      - 'json::stringify::ess': '{{$.es}}'
+    expect_dollar:
+      dup: { a: 2 }
+      ess: "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    {}\n  ]\n}"
+    expect_absent: ["px"]
+
+  # --- json::stringify ---
+  - id: json_stringify_raw_object
+    commands:
+      - 'json::parse::obj': '{"k":"v","n":1.5}'
+      - 'json::stringify::s': '{{$.obj}}'
+    expect_dollar:
+      s: "{\n  \"k\": \"v\",\n  \"n\": 1.5\n}"
+
+  - id: json_stringify_nested_array
+    commands:
+      - 'json::parse::obj': '{"items":[1,2,3]}'
+      - 'json::stringify::s': '{{$.obj.items}}'
+    expect_dollar:
+      s: "[\n  1,\n  2,\n  3\n]"
+
+  - id: json_stringify_literal_template
+    context:
+      who: "Ada"
+    commands:
+      - 'json::stringify::s': 'hi {{who}}'
+      - 'json::stringify::lit': { a: 1.0, b: '{{who}}', c: [null, true] }
+    expect_dollar:
+      s: '"hi Ada"'
+      lit: "{\n  \"a\": 1,\n  \"b\": \"Ada\",\n  \"c\": [\n    null,\n    true\n  ]\n}"
+
+  - id: json_stringify_missing_intermediate
+    commands:
+      - 'json::stringify::s': '{{$.missing.sub}}'
+    expect_error_contains: "JSON stringify failed: Cannot read property 'sub' of undefined"
+
+  - id: json_stringify_length_and_char
+    commands:
+      - 'json::parse::o': '{"s":"héy","l":[1,2]}'
+      - 'json::stringify::a': '{{$.o.s.length}}'
+      - 'json::stringify::b': '{{$.o.l.length}}'
+      - 'json::stringify::c': '{{$.o.s.1}}'
+    expect_dollar:
+      a: "3"
+      b: "2"
+      c: '"é"'
+
+  - id: json_stringify_overwrites_with_undefined
+    commands:
+      - 'txt::trim::x': 'old'
+      - 'json::parse::o': '{}'
+      - 'json::stringify::x': '{{$.o.no}}'
+    expect_absent: ["x"]
+
+  - id: json_stringify_str_method_absent
+    commands:
+      - 'json::parse::o': '{"s":"a"}'
+      - 'json::stringify::g': '{{$.o.s.trim}}'
+    expect_absent: ["g"]
+
+  # --- json::get ---
+  - id: json_get_nested_and_array
+    context:
+      user:
+        name: "Grace"
+    commands:
+      - 'json::parse::data': '{"items":[{"id":7},{"id":9}]}'
+      - 'json::get::uname': 'user.name'
+      - 'json::get::first_id': '$.data.items.0.id'
+      - 'json::get::missing': '$.data.nope'
+    expect_dollar:
+      uname: "Grace"
+      first_id: 7
+    expect_absent: ["missing"]
+
+  - id: json_get_length_and_char
+    commands:
+      - 'json::parse::o': '{"s":"héy","l":[1,2]}'
+      - 'json::get::a': '$.o.s.length'
+      - 'json::get::b': '$.o.l.length'
+      - 'json::get::c': '$.o.s.1'
+    expect_dollar:
+      a: 3
+      b: 2
+      c: "é"
+
+  - id: json_get_overwrites_with_undefined
+    commands:
+      - 'txt::trim::x': 'old'
+      - 'json::parse::o': '{}'
+      - 'json::get::x': '$.o.no'
+      - 'txt::trim::y': '[{{$.x}}]'
+    expect_absent: ["x"]
+    expect_dollar:
+      y: "[]"
+
+  - id: json_get_null_intermediate
+    commands:
+      - 'json::parse::data': '{"a":null}'
+      - 'json::get::x': '$.data.a.b'
+    expect_error_contains: "JSON get failed: Cannot read property 'b' of null"
+
+  - id: json_get_non_string_path
+    commands:
+      - 'json::get::r': 5
+    expect_error_contains: "JSON get failed: Path must be a string"
+
+  - id: json_get_empty_path
+    commands:
+      - 'json::get::r': ''
+    expect_absent: ["r"]
+
+  # --- txt::upper / lower / trim ---
+  - id: txt_case_and_trim
+    commands:
+      - 'txt::upper::u1': 'hello world'
+      - 'txt::uppercase::u2': 'abc'
+      - 'txt::lower::l1': 'HELLO WORLD'
+      - 'txt::lowercase::l2': 'XYZ'
+      - 'txt::trim::t': '  padded  '
+      - 'txt::trim::bom': "\uFEFF a \u0085"
+      - 'txt::trim::nbsp': "\u00A0\u2028x\u3000"
+    expect_dollar:
+      u1: "HELLO WORLD"
+      u2: "ABC"
+      l1: "hello world"
+      l2: "xyz"
+      t: "padded"
+      bom: "a \u0085"
+      nbsp: "x"
+
+  - id: txt_upper_unicode_and_coercion
+    commands:
+      - 'txt::upper::r': 'straße ŉ ﬁ ı İ'
+      - 'txt::lower::l': 'ΑΣ ΣΑΣ. İI'
+      - 'txt::upper::obj': { a: 1 }
+      - 'txt::upper::n': null
+      - 'txt::upper::b': [1, null, 'x']
+    expect_dollar:
+      r: "STRASSE ʼN FI I İ"
+      l: "ας σας. i̇i"
+      obj: "[OBJECT OBJECT]"
+      n: "NULL"
+      b: "1,,X"
+
+  # --- txt::split ---
+  - id: txt_split_default_and_custom
+    commands:
+      - 'txt::split::def':
+          input: 'a,b,c'
+      - 'txt::split::cust':
+          input: 'one::two::three'
+          delimiter: '::'
+      - 'txt::split::chars':
+          input: 'xy'
+          delimiter: ''
+      - 'txt::split::nul':
+          input: 'anullb'
+          delimiter: null
+      - 'txt::split::num':
+          input: 102
+          delimiter: 0
+      - 'txt::split::arr':
+          input: ['a', 'b']
+          delimiter: ''
+    expect_dollar:
+      def: ["a", "b", "c"]
+      cust: ["one", "two", "three"]
+      chars: ["x", "y"]
+      nul: ["a", "b"]
+      num: ["1", "2"]
+      arr: ["a", ",", "b"]
+
+  - id: txt_split_non_object_and_empty
+    onError: continue
+    commands:
+      - 'txt::split::str': 'a,b'
+      - 'txt::split::emp':
+          input: ''
+    expect_error_contains: "Text split failed: Split requires: input"
+
+  # --- txt::replace ---
+  - id: txt_replace_global_and_first
+    commands:
+      - 'txt::replace::rg':
+          input: 'foo bar foo'
+          search: 'foo'
+          replace: 'baz'
+      - 'txt::replace::rf':
+          input: 'foo bar foo'
+          search: 'foo'
+          replace: 'baz'
+          flags: ''
+    expect_dollar:
+      rg: "baz bar baz"
+      rf: "baz bar foo"
+
+  - id: txt_replace_flags_and_edge_cases
+    commands:
+      - 'txt::replace::ri':
+          input: 'Hello HELLO hello'
+          search: 'hello'
+          replace: 'hi'
+          flags: 'gi'
+      - 'txt::replace::rm':
+          input: "a\nb\nc"
+          search: '^'
+          replace: '>'
+          flags: 'gm'
+      - 'txt::replace::sticky':
+          input: 'aabaa'
+          search: 'a'
+          replace: 'x'
+          flags: 'gy'
+      - 'txt::replace::sticky2':
+          input: 'baa'
+          search: 'a'
+          replace: 'x'
+          flags: 'y'
+      - 'txt::replace::emojidot':
+          input: '😀b'
+          search: '^.'
+          replace: 'x'
+          flags: 'gu'
+      - 'txt::replace::emptysearch':
+          input: 'aé'
+          search: ''
+          replace: '-'
+      - 'txt::replace::emptyemoji':
+          input: 'a😀b'
+          search: '(?=b)'
+          replace: '-'
+    expect_dollar:
+      ri: "hi hi hi"
+      rm: ">a\n>b\n>c"
+      sticky: "xxbaa"
+      sticky2: "baa"
+      emojidot: "xb"
+      emptysearch: "-a-é-"
+      emptyemoji: "a😀-b"
+
+  - id: txt_replace_substitutions_and_lookbehind
+    commands:
+      - 'txt::replace::groups':
+          input: '2026-12-25'
+          search: '(\d{4})-(\d{2})-(\d{2})'
+          replace: '$3/$2/$1'
+      - 'txt::replace::special':
+          input: 'abXc'
+          search: 'X'
+          replace: "[$&|$$|$`|$']"
+      - 'txt::replace::named':
+          input: 'Ada Lovelace'
+          search: '(?<first>\w+) (?<last>\w+)'
+          replace: '$<last>, $<first>'
+      - 'txt::replace::lb':
+          input: 'ab cb'
+          search: '(?<=a)b'
+          replace: '$<x>'
+      - 'txt::replace::lb2':
+          input: 'ab cb'
+          search: '(?<!a)b'
+          replace: '[$<x>]'
+      - 'txt::replace::escname':
+          input: 'a(<b'
+          search: '\(?<b'
+          replace: '$<x>'
+    expect_dollar:
+      groups: "25/12/2026"
+      special: "ab[X|$|ab|c]c"
+      named: "Lovelace, Ada"
+      lb: "a$<x> cb"
+      lb2: "ab c[$<x>]"
+      escname: "a$<x>"
+
+  - id: txt_replace_bad_flags_and_uv
+    onError: continue
+    commands:
+      - 'txt::replace::dup':
+          input: 'abc'
+          search: 'a'
+          replace: 'b'
+          flags: 'gg'
+      - 'txt::replace::uv':
+          input: 'a'
+          search: 'a'
+          replace: '-'
+          flags: 'uv'
+    expect_error_contains: "Text replace failed: Invalid flags supplied to RegExp constructor."
+
+  - id: txt_replace_bad_regex_and_missing_input
+    onError: continue
+    commands:
+      - 'txt::replace::badre':
+          input: 'a'
+          search: '('
+          replace: '-'
+      - 'txt::replace::miss':
+          search: 'a'
+          replace: 'b'
+    expect_error_contains: "Text replace failed: Replace requires: input, search, replace"
+
+  # --- txt::join (literal arrays, standard) ---
+  - id: txt_join_literal_and_coercion
+    context:
+      mid: 'B'
+    commands:
+      - 'txt::join::def':
+          input: ['a', 'b', 'c']
+      - 'txt::join::tmpl':
+          input: ['A', '{{mid}}', 'C']
+          delimiter: ':'
+      - 'txt::join::obj':
+          input: [1.5, null, { a: 1 }, [1, [2]], true]
+          delimiter: 0
+    expect_dollar:
+      def: "a,b,c"
+      tmpl: "A:B:C"
+      obj: "1.500[object Object]01,20true"
+
+  - id: txt_join_str_error
+    commands:
+      - 'txt::join::r': 'a'
+    expect_error_contains: "Text join failed: Join requires: input (array)"
+
+  # --- txt::join (post-shell-flow#29 raw {{$.path}}) ---
+  - id: txt_join_from_split
+    commands:
+      - 'txt::split::a':
+          input: 'x,y,z'
+      - 'txt::join::j':
+          input: '{{$.a}}'
+          delimiter: '-'
+    expect_dollar:
+      j: "x-y-z"
+
+  - id: txt_join_nested_and_brackets
+    commands:
+      - 'json::parse::parsed': '{"items":["one","two","three"]}'
+      - 'txt::trim::sep': ' | '
+      - 'txt::join::nested':
+          input: '{{$.parsed.items}}'
+          delimiter: '{{$.sep}}'
+      - 'json::parse::a': '{"x":[["m","n"]]}'
+      - 'txt::join::br':
+          input: '{{ $.a.x[0] }}'
+          delimiter: '{{no}}'
+    expect_dollar:
+      nested: "one|two|three"
+      br: "mn"
+
+  - id: txt_join_non_array_and_missing_error
+    onError: continue
+    commands:
+      - 'txt::trim::s': 'hello'
+      - 'txt::join::j1':
+          input: '{{$.s}}'
+          delimiter: '-'
+      - 'txt::join::j2':
+          input: '{{$.missing}}'
+          delimiter: '-'
+    expect_error_contains: "Text join failed: Join requires: input (array)"
+
+  # --- pipe:: chaining with builtins ---
+  - id: pipe_shell_txt_and_json
+    commands:
+      - 'pipe::out1':
+          - 'printf "  hello world  "'
+          - 'txt::trim::t'
+          - 'txt::upper::u'
+      - 'pipe::out2':
+          - 'printf ''{"x":1}'''
+          - 'json::parse::p'
+          - 'json::stringify::s'
+    expect_dollar:
+      out1: "HELLO WORLD"
+      out2: "{\n  \"x\": 1\n}"
+
+  - id: pipe_null_first_and_zero
+    commands:
+      - 'json::parse::o': '{"a":1}'
+      - 'pipe::pnull':
+          - 'echo null'
+          - 'json::parse::j'
+          - 'txt::upper::u1'
+      - 'pipe::pfirst':
+          - 'txt::upper::u2'
+      - 'pipe::p0':
+          - 'echo 0'
+          - 'json::parse::j0'
+          - 'json::stringify::s0'
+      - 'pipe::pget':
+          - 'echo $.o.no'
+          - 'json::get::g'
+          - 'txt::upper::ug'
+    expect_dollar:
+      pnull: "NULL"
+      pfirst: "TXT::UPPER::U2"
+      p0: "0"
+      pget: "UNDEFINED"
+
+  # --- composition & edge forms ---
+  - id: builtin_composition_and_edge_forms
+    context:
+      items: ['a', 'b']
+    commands:
+      - 'txt::upper::a::b': 'x'
+      - 'json::get::q': '$.a::b'
+      - 'txt::upper:: sp ': 'hi'
+      - 'txt::upper::extra': 'ok'
+        onError: continue
+      - 'retry::2':
+          'txt::upper::rt': 'yes'
+      - 'capture::cap':
+          'txt::upper::cp': 'go'
+      - 'each::i::items':
+          - 'txt::upper::last': '{{i}}'
+    expect_dollar:
+      q: "X"
+      sp: "HI"
+      extra: "OK"
+      rt: "YES"
+      cp: "GO"
+      last: "B"
+
+  # --- unknown operations under onError: stop and continue ---
+  - id: json_unknown_op_stop
+    onError: stop
+    commands:
+      - 'json::bogus::x': 'hi'
+      - 'txt::upper::after': 'should_not_run'
+    expect_error_contains: "Unknown json operation: bogus"
+    expect_absent: ["after"]
+
+  - id: txt_unknown_op_continue
+    onError: continue
+    commands:
+      - 'txt::bogus::x': 'hi'
+      - 'txt::upper::after': 'ok'
+    expect_error_contains: "Unknown txt operation: bogus"
+    expect_dollar:
+      after: "OK"

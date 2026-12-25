@@ -1,0 +1,187 @@
+{# Built-in time::parse shell processor (RFC 2822, ISO-8601, date-only UTC, naive local, numeric ms; gated on jiff crate). #}
+
+    fn parse_date_only_utc_ms(s: &str) -> Option<i64> {
+        let bytes = s.as_bytes();
+        let all_digits = |b: &[u8]| !b.is_empty() && b.iter().all(|c| c.is_ascii_digit());
+        if bytes.len() == 4 && all_digits(bytes) {
+            let y: i16 = s.parse().ok()?;
+            let d = jiff::civil::Date::new(y, 1, 1).ok()?;
+            return Some(d.at(0, 0, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_millisecond());
+        }
+        if bytes.len() == 7 && bytes[4] == b'-' && all_digits(&bytes[..4]) && all_digits(&bytes[5..]) {
+            let y: i16 = s[..4].parse().ok()?;
+            let m: i8 = s[5..].parse().ok()?;
+            let d = jiff::civil::Date::new(y, m, 1).ok()?;
+            return Some(d.at(0, 0, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_millisecond());
+        }
+        if bytes.len() == 10 && bytes[4] == b'-' && bytes[7] == b'-'
+            && all_digits(&bytes[..4]) && all_digits(&bytes[5..7]) && all_digits(&bytes[8..])
+        {
+            let d: jiff::civil::Date = s.parse().ok()?;
+            return Some(d.at(0, 0, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_millisecond());
+        }
+        None
+    }
+
+    fn split_iso_date_time(s: &str) -> Option<(String, String, String)> {
+        if s.len() < 11 {
+            return None;
+        }
+        let b = s.as_bytes();
+        // Match YYYY-MM-DD (or ±YYYYYY-MM-DD) followed by 'T', 't', or ' '.
+        let date_end = if (b[0] == b'+' || b[0] == b'-') && s.len() > 14 && b[7] == b'-' && b[10] == b'-' {
+            13
+        } else if b[4] == b'-' && b[7] == b'-' {
+            10
+        } else {
+            return None;
+        };
+        if date_end >= s.len() {
+            return None;
+        }
+        let sep = s.as_bytes()[date_end];
+        if sep != b'T' && sep != b't' && sep != b' ' {
+            return None;
+        }
+        let date_part = s[..date_end].to_string();
+        let rest = &s[date_end + 1..];
+        let trimmed_rest = rest.trim_end();
+        let mut zone_idx = trimmed_rest.len();
+        for (i, ch) in trimmed_rest.char_indices() {
+            if ch == 'Z' || ch == 'z' || ch == '+' || ch == '-' {
+                zone_idx = i;
+                break;
+            }
+        }
+        let time_part = trimmed_rest[..zone_idx].trim_end().to_string();
+        let zone_raw = &trimmed_rest[zone_idx..];
+        let zone_part = if zone_raw.eq_ignore_ascii_case("z") {
+            "Z".to_string()
+        } else {
+            zone_raw.to_string()
+        };
+        Some((date_part, time_part, zone_part))
+    }
+
+    fn normalize_iso_candidate(s: &str) -> Result<Option<String>, ()> {
+        let Some((date_part, time_part, zone_part)) = split_iso_date_time(s) else {
+            return Ok(None);
+        };
+        // Reject hour-only time with no minutes (e.g. 2026-12-25T10).
+        if !time_part.contains(':') {
+            return Err(());
+        }
+        // Reject leap second :60.
+        let mut parts = time_part.split(':');
+        let hh = parts.next().unwrap_or("");
+        let mm = parts.next().unwrap_or("");
+        let ss_full = parts.next();
+        if let Some(ss_s) = ss_full {
+            let ss_int = ss_s.split('.').next().unwrap_or("");
+            if ss_int == "60" {
+                return Err(());
+            }
+        }
+        // Handle T24:00[:00[.0...]] by advancing date by 1 day.
+        if hh == "24" {
+            let ok_mm = mm == "00";
+            let ok_ss = match ss_full {
+                None => true,
+                Some(ss_s) => {
+                    let mut sp = ss_s.split('.');
+                    sp.next() == Some("00")
+                        && sp.next().is_none_or(|f| !f.is_empty() && f.bytes().all(|c| c == b'0'))
+                }
+            };
+            if !ok_mm || !ok_ss {
+                return Err(());
+            }
+            let d: jiff::civil::Date = date_part.parse().map_err(|_| ())?;
+            let next_d = d.tomorrow().map_err(|_| ())?;
+            return Ok(Some(format!("{next_d}T00:00:00{zone_part}")));
+        }
+        Ok(Some(format!("{date_part}T{time_part}{zone_part}")))
+    }
+
+    fn parse_local_datetime_ms(s: &str) -> Option<i64> {
+        let iso = if s.len() > 10 && s.as_bytes()[10] == b' ' {
+            format!("{}T{}", &s[..10], &s[11..])
+        } else {
+            s.to_string()
+        };
+        if !iso.contains('T') {
+            return None;
+        }
+        let dt: jiff::civil::DateTime = iso.parse().ok()?;
+        let tz = jiff::tz::TimeZone::system();
+        let zdt = dt.to_zoned_datetime(tz).ok()?;
+        Some(zdt.timestamp().as_millisecond())
+    }
+
+    fn op_time_parse(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        match input {
+            Some(Value::Number(n)) => {
+                let f = n.as_f64().unwrap_or(f64::NAN);
+                let t = f.trunc();
+                if !t.is_finite() || t.abs() > 8_640_000_000_000_000.0 {
+                    return Err(format!("Invalid date string: {}", js_value_to_string(input.unwrap())));
+                }
+                let ms = if t == 0.0 { 0i64 } else { t as i64 };
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(ms))));
+            }
+            Some(Value::Null) => {
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(0i64))));
+            }
+            Some(Value::Bool(b)) => {
+                let ms = if *b { 1i64 } else { 0i64 };
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(ms))));
+            }
+            _ => {}
+        }
+        let raw = js_opt_to_string(input);
+        let s = js_trim(&raw);
+        if s.is_empty() {
+            return Err(format!("Invalid date string: {raw}"));
+        }
+        if let Ok(zdt) = jiff::fmt::rfc2822::parse(s) {
+            return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(
+                zdt.timestamp().as_millisecond(),
+            ))));
+        }
+        if s.len() > 5
+            && s.as_bytes()[..3].iter().all(|b| b.is_ascii_alphabetic())
+            && s.as_bytes()[3] == b','
+            && s.as_bytes()[4] == b' '
+        {
+            if let Ok(zdt) = jiff::fmt::rfc2822::parse(&s[5..]) {
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(
+                    zdt.timestamp().as_millisecond(),
+                ))));
+            }
+        }
+        if let Ok(Some(norm)) = normalize_iso_candidate(s) {
+            if let Ok(ts) = norm.parse::<jiff::Timestamp>() {
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(
+                    ts.as_millisecond(),
+                ))));
+            }
+            if let Some(ms) = parse_local_datetime_ms(&norm) {
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(ms))));
+            }
+            return Err(format!("Invalid date string: {raw}"));
+        } else if matches!(normalize_iso_candidate(s), Err(())) {
+            return Err(format!("Invalid date string: {raw}"));
+        }
+        if let Ok(ts) = s.parse::<jiff::Timestamp>() {
+            return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(
+                ts.as_millisecond(),
+            ))));
+        }
+        if let Some(ms) = parse_date_only_utc_ms(s) {
+            return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(ms))));
+        }
+        if let Some(ms) = parse_local_datetime_ms(s) {
+            return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(ms))));
+        }
+        Err(format!("Invalid date string: {raw}"))
+    }

@@ -1,0 +1,229 @@
+{# Native Rust Step 5b shell: built-in processors (per-family and per-crate gated). #}
+
+{%- if rust.shellNeedsProcs %}
+mod shell_proc {
+    use super::*;
+
+    enum ShellProcOut {
+        Value(Value),
+        Undefined,
+        StoreAndErr { value: Value, message: String },
+    }
+
+    fn js_opt_to_string(v: Option<&Value>) -> String {
+        match v {
+            None => "undefined".to_string(),
+            Some(val) => js_value_to_string(val),
+        }
+    }
+
+    fn is_js_falsy(v: Option<&Value>) -> bool {
+        match v {
+            None | Some(Value::Null) => true,
+            Some(Value::Bool(b)) => !*b,
+            Some(Value::String(s)) => s.is_empty(),
+            Some(Value::Number(n)) => n.as_f64().is_none_or(|f| f == 0.0 || f.is_nan()),
+            Some(Value::Array(_)) | Some(Value::Object(_)) => false,
+        }
+    }
+
+    fn match_dollar_simple_path<'a>(raw: &'a str) -> Option<&'a str> {
+        let inner = raw.strip_prefix("\x7b\x7b")?.strip_suffix("\x7d\x7d")?;
+        let inner = js_trim(inner);
+        if inner.is_empty()
+            || inner.contains('}')
+            || inner.contains('|')
+            || inner.contains('?')
+            || inner.contains('!')
+        {
+            return None;
+        }
+        inner.strip_prefix("$.")
+    }
+
+    fn match_dollar_strict_path<'a>(raw: &'a str) -> Option<&'a str> {
+        let inner = raw.strip_prefix("\x7b\x7b$.")?.strip_suffix("\x7d\x7d")?;
+        if inner.is_empty() || inner.contains('}') {
+            return None;
+        }
+        Some(inner)
+    }
+{%- if rust.shellNeedsJson %}
+{%- include "./json.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsTxt %}
+{%- include "./txt.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsEncode %}
+{%- include "./encode.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsSha256 %}
+{%- include "./hash-sha256.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsMd5 %}
+{%- include "./hash-md5.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsHash %}
+
+    fn ops_hash(
+        operation: &str,
+        input: Option<&Value>,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        let s = js_opt_to_string(input);
+        Ok(match operation {
+{%- if rust.shellNeedsSha256 %}
+            "sha256" => (
+                "SHA256 hash failed",
+                "hash::sha256",
+                Ok(ShellProcOut::Value(Value::String(hash_sha256_hex(&s)))),
+            ),
+{%- endif %}
+{%- if rust.shellNeedsMd5 %}
+            "md5" => (
+                "MD5 hash failed",
+                "hash::md5",
+                Ok(ShellProcOut::Value(Value::String(hash_md5_hex(&s)))),
+            ),
+{%- endif %}
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown hash operation: {other}. Supported: sha256, md5"),
+                    format!("hash::{other}"),
+                    1,
+                ));
+            }
+        })
+    }
+{%- endif %}
+{%- if rust.shellNeedsTime %}
+{%- include "./time-parse.rs.njk" %}
+{%- include "./time.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsAssert %}
+{%- include "./assert.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsEnv %}
+{%- include "./env.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsFile %}
+{%- include "./file.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsHttp %}
+{%- include "./http.rs.njk" %}
+{%- endif %}
+{%- if rust.shellNeedsRegress %}
+{%- include "./regex.rs.njk" %}
+{%- elif rust.shellNeedsTxt or rust.shellNeedsEnv %}
+
+    fn shell_regex_replace(
+        _input: &str,
+        _search: &str,
+        _replace: &str,
+        _flags: &str,
+    ) -> Result<String, String> {
+        Err("regex engine not compiled into this binary".to_string())
+    }
+
+    fn shell_regex_is_match(_pattern: &str, _text: &str) -> Result<bool, String> {
+        Err("regex engine not compiled into this binary".to_string())
+    }
+{%- endif %}
+
+    pub(super) async fn dispatch_builtin(
+        state: &Arc<ShellSharedState>,
+        scope: &ShellExecScope,
+        processor: &str,
+        statement: &str,
+        input: Option<Value>,
+        original_input: Option<Value>,
+        effective_ctx: &Value,
+        from_pipe: bool,
+    ) -> Result<(), ShellRunErr> {
+        let _ = (scope, &original_input, effective_ctx, from_pipe);
+        let Some(colon_idx) = statement.find("::") else {
+            return Err(ShellRunErr::shell(
+                format!(
+                    "Invalid {processor} expression format. Expected: {processor}::<operation>::<contextName>"
+                ),
+                format!("{processor}::{statement}"),
+                1,
+            ));
+        };
+        let operation = js_trim(&statement[..colon_idx]);
+        let context_name = js_trim(&statement[colon_idx + 2..]);
+
+        let (prefix, label, res) = match processor {
+{%- if rust.shellNeedsJson %}
+            "json" => ops_json(operation, input.as_ref(), original_input.as_ref(), effective_ctx, from_pipe)?,
+{%- endif %}
+{%- if rust.shellNeedsTxt %}
+            "txt" => ops_txt(operation, input.as_ref(), original_input.as_ref(), effective_ctx, from_pipe)?,
+{%- endif %}
+{%- if rust.shellNeedsEncode %}
+            "encode" => ops_encode(operation, input.as_ref())?,
+            "decode" => ops_decode(operation, input.as_ref())?,
+{%- endif %}
+{%- if rust.shellNeedsHash %}
+            "hash" => ops_hash(operation, input.as_ref())?,
+{%- endif %}
+{%- if rust.shellNeedsTime %}
+            "time" => ops_time(operation, input.as_ref())?,
+{%- endif %}
+{%- if rust.shellNeedsAssert %}
+            "assert" => ops_assert(operation, input.as_ref())?,
+{%- endif %}
+{%- if rust.shellNeedsEnv %}
+            "env" => ops_env(state, scope, operation, input.as_ref())?,
+{%- endif %}
+{%- if rust.shellNeedsFile %}
+            "file" => ops_file(operation, input.as_ref()).await?,
+{%- endif %}
+{%- if rust.shellNeedsHttp %}
+            "http" => ops_http(&state.cancel, operation, input.as_ref()).await?,
+{%- endif %}
+            other => {
+                return Err(ShellRunErr::from(unsupported_shell_error(
+                    &state.step_label,
+                    &format!("{other}::"),
+                )));
+            }
+        };
+
+        match res {
+            Ok(ShellProcOut::Value(val)) => {
+                state.insert_runtime(context_name.to_string(), val);
+                Ok(())
+            }
+            Ok(ShellProcOut::Undefined) => {
+                state.remove_runtime(context_name);
+                Ok(())
+            }
+            Ok(ShellProcOut::StoreAndErr { value, message }) => {
+                state.insert_runtime(context_name.to_string(), value);
+                Err(ShellRunErr::shell(format!("{prefix}: {message}"), label, 1))
+            }
+            Err(msg) => Err(ShellRunErr::shell(format!("{prefix}: {msg}"), label, 1)),
+        }
+    }
+}
+{%- else %}
+mod shell_proc {
+    use super::*;
+
+    pub(super) async fn dispatch_builtin(
+        state: &Arc<ShellSharedState>,
+        _scope: &ShellExecScope,
+        processor: &str,
+        _statement: &str,
+        _input: Option<Value>,
+        _original_input: Option<Value>,
+        _effective_ctx: &Value,
+        _from_pipe: bool,
+    ) -> Result<(), ShellRunErr> {
+        Err(ShellRunErr::from(unsupported_shell_error(
+            &state.step_label,
+            &format!("{processor}::"),
+        )))
+    }
+}
+{%- endif %}

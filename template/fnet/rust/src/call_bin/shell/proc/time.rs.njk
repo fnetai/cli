@@ -1,0 +1,194 @@
+{# Built-in time:: shell processors (now, format, parse, add, diff; gated on jiff crate). #}
+
+    fn parse_finite_time_number(value: &Value, field_name: &str) -> Result<f64, String> {
+        match value {
+            Value::Number(n) => {
+                let f = n.as_f64().unwrap_or(f64::NAN);
+                if !f.is_finite() {
+                    return Err(format!("Invalid {field_name}: must be a finite number"));
+                }
+                Ok(f)
+            }
+            Value::String(s) => {
+                let trimmed = js_trim(s);
+                if trimmed.is_empty() {
+                    return Err(format!("Invalid {field_name}: must be a finite number"));
+                }
+                let num = js_parse_number_str(trimmed);
+                if !num.is_finite() {
+                    return Err(format!("Invalid {field_name}: \"{s}\" is not a valid number"));
+                }
+                Ok(num)
+            }
+            _ => Err(format!("Invalid {field_name}: must be a finite number")),
+        }
+    }
+
+    fn time_unit_ms(unit: &str) -> f64 {
+        match unit {
+            "seconds" => 1000.0,
+            "minutes" => 60_000.0,
+            "hours" => 3_600_000.0,
+            "days" => 86_400_000.0,
+            _ => 1.0,
+        }
+    }
+
+    fn op_time_now() -> Result<ShellProcOut, String> {
+        let ms = op_time_now_ms()?;
+        Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(ms))))
+    }
+
+    fn op_time_format(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let (ts_val, format_str): (Option<&Value>, String) = match input {
+            Some(Value::Object(map)) => {
+                let fmt = match map.get("format") {
+                    None => "iso".to_string(),
+                    Some(Value::String(s)) => s.clone(),
+                    Some(other) => {
+                        return Err(format!(
+                            "Invalid format: expected string, got {}",
+                            value_type_name(other)
+                        ));
+                    }
+                };
+                (map.get("timestamp"), fmt)
+            }
+            Some(Value::Array(_)) => (None, "iso".to_string()),
+            other => (other, "iso".to_string()),
+        };
+
+        if format_str == "locale" {
+            return Err(
+                "format: 'locale' is not supported in Rust flows; use 'iso', 'date', 'time', or an explicit pattern like 'YYYY-MM-DD HH:mm:ss'"
+                    .to_string(),
+            );
+        }
+
+        let ms: i64 = if is_js_falsy(ts_val) {
+            op_time_now_ms()?
+        } else {
+            let num = shell_when_to_number(ts_val.unwrap());
+            let t = num.trunc();
+            if !t.is_finite() || t.abs() > 8_640_000_000_000_000.0 {
+                return Err(format!(
+                    "Invalid timestamp: {}",
+                    js_opt_to_string(ts_val)
+                ));
+            }
+            if t == 0.0 { 0 } else { t as i64 }
+        };
+
+        let ts = jiff::Timestamp::from_millisecond(ms).map_err(|e| e.to_string())?;
+        let out = if format_str == "iso" {
+            let utc = ts.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+            format!(
+                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+                utc.year(),
+                utc.month(),
+                utc.day(),
+                utc.hour(),
+                utc.minute(),
+                utc.second(),
+                utc.subsec_nanosecond() / 1_000_000
+            )
+        } else {
+            let local = ts.to_zoned_datetime(jiff::tz::TimeZone::system());
+            if format_str == "date" {
+                local.strftime("%a %b %d %Y").to_string()
+            } else if format_str == "time" {
+                let off = local.offset().seconds();
+                let sign = if off < 0 { '-' } else { '+' };
+                let abs = off.abs();
+                let hh = abs / 3600;
+                let mm = (abs % 3600) / 60;
+                format!(
+                    "{:02}:{:02}:{:02} GMT{sign}{hh:02}{mm:02} ({})",
+                    local.hour(),
+                    local.minute(),
+                    local.second(),
+                    local.time_zone().iana_name().unwrap_or("UTC")
+                )
+            } else {
+                format_str
+                    .replacen("YYYY", &local.year().to_string(), 1)
+                    .replacen("MM", &format!("{:02}", local.month()), 1)
+                    .replacen("DD", &format!("{:02}", local.day()), 1)
+                    .replacen("HH", &format!("{:02}", local.hour()), 1)
+                    .replacen("mm", &format!("{:02}", local.minute()), 1)
+                    .replacen("ss", &format!("{:02}", local.second()), 1)
+            }
+        };
+        Ok(ShellProcOut::Value(Value::String(out)))
+    }
+
+    fn op_time_now_ms() -> Result<i64, String> {
+        Ok(SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_millis() as i64)
+    }
+
+    fn op_time_add(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Add requires: timestamp, amount".to_string());
+        };
+        let (Some(ts_v), Some(amt_v)) = (cfg.get("timestamp"), cfg.get("amount")) else {
+            return Err("Add requires: timestamp, amount".to_string());
+        };
+        if ts_v.is_null() || amt_v.is_null()
+            || matches!(ts_v, Value::String(s) if s.is_empty())
+            || matches!(amt_v, Value::String(s) if s.is_empty())
+        {
+            return Err("Add requires: timestamp, amount".to_string());
+        }
+        let ts = parse_finite_time_number(ts_v, "timestamp")?;
+        let amt = parse_finite_time_number(amt_v, "amount")?;
+        let unit = cfg
+            .get("unit")
+            .map(js_value_to_string)
+            .unwrap_or_else(|| "milliseconds".to_string());
+        Ok(ShellProcOut::Value(f64_to_json_number(ts + amt * time_unit_ms(&unit))))
+    }
+
+    fn op_time_diff(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Diff requires: from, to".to_string());
+        };
+        let (Some(from_v), Some(to_v)) = (cfg.get("from"), cfg.get("to")) else {
+            return Err("Diff requires: from, to".to_string());
+        };
+        if from_v.is_null() || to_v.is_null()
+            || matches!(from_v, Value::String(s) if s.is_empty())
+            || matches!(to_v, Value::String(s) if s.is_empty())
+        {
+            return Err("Diff requires: from, to".to_string());
+        }
+        let from_ts = parse_finite_time_number(from_v, "from")?;
+        let to_ts = parse_finite_time_number(to_v, "to")?;
+        let unit = cfg
+            .get("unit")
+            .map(js_value_to_string)
+            .unwrap_or_else(|| "milliseconds".to_string());
+        Ok(ShellProcOut::Value(f64_to_json_number((to_ts - from_ts) / time_unit_ms(&unit))))
+    }
+
+    fn ops_time(
+        operation: &str,
+        input: Option<&Value>,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        Ok(match operation {
+            "now" => ("Time now failed", "time::now", op_time_now()),
+            "format" => ("Time format failed", "time::format", op_time_format(input)),
+            "parse" => ("Time parse failed", "time::parse", op_time_parse(input)),
+            "add" => ("Time add failed", "time::add", op_time_add(input)),
+            "diff" => ("Time diff failed", "time::diff", op_time_diff(input)),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown time operation: {other}. Supported: now, format, parse, add, diff"),
+                    format!("time::{other}"),
+                    1,
+                ));
+            }
+        })
+    }

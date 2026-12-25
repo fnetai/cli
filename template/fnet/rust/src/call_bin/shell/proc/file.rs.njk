@@ -1,0 +1,241 @@
+{# Built-in file:: shell processors (read, write, exists, delete, copy, list; async tokio::fs). #}
+
+    fn resolve_cwd_path(raw: &str) -> PathBuf {
+        let p = Path::new(raw);
+        let joined = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join(p)
+        };
+        let mut normalized = PathBuf::new();
+        for comp in joined.components() {
+            match comp {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    normalized.pop();
+                }
+                other => normalized.push(other.as_os_str()),
+            }
+        }
+        if normalized.as_os_str().is_empty() {
+            PathBuf::from("/")
+        } else {
+            normalized
+        }
+    }
+
+    fn require_file_path_str<'a>(input: Option<&'a Value>) -> Result<&'a str, String> {
+        match input {
+            Some(Value::String(s)) => Ok(s.as_str()),
+            other => Err(format!(
+                "The \"path\" argument must be of type string. Received {}",
+                other.map(value_type_name).unwrap_or("undefined")
+            )),
+        }
+    }
+
+    fn same_file_identity(from: &Path, to: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if let (Ok(m1), Ok(m2)) = (std::fs::metadata(from), std::fs::metadata(to)) {
+                return m1.dev() == m2.dev() && m1.ino() == m2.ino();
+            }
+            false
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            #[repr(C)]
+            struct FileTime {
+                dw_low_date_time: u32,
+                dw_high_date_time: u32,
+            }
+            #[repr(C)]
+            struct ByHandleFileInformation {
+                dw_file_attributes: u32,
+                ft_creation_time: FileTime,
+                ft_last_access_time: FileTime,
+                ft_last_write_time: FileTime,
+                dw_volume_serial_number: u32,
+                n_file_size_high: u32,
+                n_file_size_low: u32,
+                n_number_of_links: u32,
+                n_file_index_high: u32,
+                n_file_index_low: u32,
+            }
+            extern "system" {
+                fn GetFileInformationByHandle(
+                    h_file: *mut std::ffi::c_void,
+                    lp_file_information: *mut ByHandleFileInformation,
+                ) -> i32;
+            }
+            fn file_id(p: &Path) -> Option<(u32, u32, u32)> {
+                let f = std::fs::File::open(p).ok()?;
+                let mut info = std::mem::MaybeUninit::<ByHandleFileInformation>::zeroed();
+                let ok = unsafe {
+                    GetFileInformationByHandle(f.as_raw_handle() as *mut _, info.as_mut_ptr())
+                };
+                if ok == 0 {
+                    return None;
+                }
+                let info = unsafe { info.assume_init() };
+                Some((
+                    info.dw_volume_serial_number,
+                    info.n_file_index_high,
+                    info.n_file_index_low,
+                ))
+            }
+            if let (Some(id1), Some(id2)) = (file_id(from), file_id(to)) {
+                return id1 == id2;
+            }
+            if let (Ok(c1), Ok(c2)) = (std::fs::canonicalize(from), std::fs::canonicalize(to)) {
+                return c1 == c2;
+            }
+            false
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            if let (Ok(c1), Ok(c2)) = (std::fs::canonicalize(from), std::fs::canonicalize(to)) {
+                return c1 == c2;
+            }
+            from == to
+        }
+    }
+
+    fn format_node_fs_err(err: &std::io::Error, syscall: &str, path: &Path) -> String {
+        let p = path.to_string_lossy();
+        match err.kind() {
+            std::io::ErrorKind::NotFound => format!("ENOENT: no such file or directory, {syscall} '{p}'"),
+            std::io::ErrorKind::PermissionDenied => {
+                if err.raw_os_error() == Some(1) {
+                    format!("EPERM: operation not permitted, {syscall} '{p}'")
+                } else {
+                    format!("EACCES: permission denied, {syscall} '{p}'")
+                }
+            }
+            std::io::ErrorKind::AlreadyExists => format!("EEXIST: file already exists, {syscall} '{p}'"),
+            std::io::ErrorKind::IsADirectory => format!("EISDIR: illegal operation on a directory, {syscall} '{p}'"),
+            std::io::ErrorKind::NotADirectory => format!("ENOTDIR: not a directory, {syscall} '{p}'"),
+            std::io::ErrorKind::DirectoryNotEmpty => format!("ENOTEMPTY: directory not empty, {syscall} '{p}'"),
+            _ => format!("{err}, {syscall} '{p}'"),
+        }
+    }
+
+    async fn op_file_read(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let resolved = resolve_cwd_path(require_file_path_str(input)?);
+        let bytes = tokio::fs::read(&resolved)
+            .await
+            .map_err(|e| format_node_fs_err(&e, "open", &resolved))?;
+        Ok(ShellProcOut::Value(Value::String(String::from_utf8_lossy(&bytes).to_string())))
+    }
+
+    async fn op_file_write(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Write requires: path, content".to_string());
+        };
+        let (Some(path_v), Some(content_v)) = (cfg.get("path"), cfg.get("content")) else {
+            return Err("Write requires: path, content".to_string());
+        };
+        if is_js_falsy(Some(path_v)) {
+            return Err("Write requires: path, content".to_string());
+        }
+        let resolved = resolve_cwd_path(require_file_path_str(Some(path_v))?);
+        let content = js_value_to_string(content_v);
+        tokio::fs::write(&resolved, content.as_bytes())
+            .await
+            .map_err(|e| format_node_fs_err(&e, "open", &resolved))?;
+        Ok(ShellProcOut::Value(serde_json::json!({
+            "path": resolved.to_string_lossy(),
+            "success": true,
+        })))
+    }
+
+    async fn op_file_exists(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let resolved = resolve_cwd_path(require_file_path_str(input)?);
+        let exists = tokio::fs::metadata(&resolved).await.is_ok();
+        Ok(ShellProcOut::Value(Value::Bool(exists)))
+    }
+
+    async fn op_file_delete(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let resolved = resolve_cwd_path(require_file_path_str(input)?);
+        tokio::fs::remove_file(&resolved)
+            .await
+            .map_err(|e| format_node_fs_err(&e, "unlink", &resolved))?;
+        Ok(ShellProcOut::Value(serde_json::json!({
+            "path": resolved.to_string_lossy(),
+            "deleted": true,
+        })))
+    }
+
+    async fn op_file_copy(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Copy requires: from, to".to_string());
+        };
+        let (Some(from_v), Some(to_v)) = (cfg.get("from"), cfg.get("to")) else {
+            return Err("Copy requires: from, to".to_string());
+        };
+        if is_js_falsy(Some(from_v)) || is_js_falsy(Some(to_v)) {
+            return Err("Copy requires: from, to".to_string());
+        }
+        let from_p = resolve_cwd_path(require_file_path_str(Some(from_v))?);
+        let to_p = resolve_cwd_path(require_file_path_str(Some(to_v))?);
+        let from_meta = tokio::fs::metadata(&from_p)
+            .await
+            .map_err(|e| format_node_fs_err(&e, "copyfile", &from_p))?;
+        if from_meta.is_dir() {
+            return Err(format!("EISDIR: illegal operation on a directory, copyfile '{}'", from_p.to_string_lossy()));
+        }
+        if tokio::fs::metadata(&to_p).await.is_ok() && same_file_identity(&from_p, &to_p) {
+            return Ok(ShellProcOut::Value(serde_json::json!({
+                "from": from_p.to_string_lossy(),
+                "to": to_p.to_string_lossy(),
+                "success": true,
+            })));
+        }
+        tokio::fs::copy(&from_p, &to_p)
+            .await
+            .map_err(|e| format_node_fs_err(&e, "copyfile", &to_p))?;
+        Ok(ShellProcOut::Value(serde_json::json!({
+            "from": from_p.to_string_lossy(),
+            "to": to_p.to_string_lossy(),
+            "success": true,
+        })))
+    }
+
+    async fn op_file_list(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let resolved = resolve_cwd_path(require_file_path_str(input)?);
+        let mut rd = tokio::fs::read_dir(&resolved)
+            .await
+            .map_err(|e| format_node_fs_err(&e, "scandir", &resolved))?;
+        let mut names = Vec::new();
+        while let Some(entry) = rd
+            .next_entry()
+            .await
+            .map_err(|e| format_node_fs_err(&e, "scandir", &resolved))?
+        {
+            names.push(Value::String(entry.file_name().to_string_lossy().to_string()));
+        }
+        Ok(ShellProcOut::Value(Value::Array(names)))
+    }
+
+    async fn ops_file(
+        operation: &str,
+        input: Option<&Value>,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        Ok(match operation {
+            "read" => ("File read failed", "file::read", op_file_read(input).await),
+            "write" => ("File write failed", "file::write", op_file_write(input).await),
+            "exists" => ("File exists check failed", "file::exists", op_file_exists(input).await),
+            "delete" => ("File delete failed", "file::delete", op_file_delete(input).await),
+            "copy" => ("File copy failed", "file::copy", op_file_copy(input).await),
+            "list" => ("File list failed", "file::list", op_file_list(input).await),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown file operation: {other}. Supported: read, write, exists, delete, copy, list"),
+                    format!("file::{other}"),
+                    1,
+                ));
+            }
+        })
+    }

@@ -1,0 +1,205 @@
+# Shared conformance rows for shell: built-in processors (encode::, decode::, hash::, time::, assert::).
+# All rows run on both Rust and Bun (@fnet/shell-flow >= 0.9.0).
+# Time rows assume TZ=America/New_York (set by test/rust-shell-builtins.test.js).
+
+cases:
+  # --- encode:: / decode:: ---
+  - id: encode_decode_base64_empty_and_unicode
+    commands:
+      - 'encode::base64::e0': ''
+      - 'decode::base64::d0': ''
+      - 'encode::base64::eu': 'hello 🌍'
+      - 'decode::base64::du': '{{$.eu}}'
+    expect_dollar:
+      e0: ''
+      d0: ''
+      eu: 'aGVsbG8g8J+MjQ=='
+      du: 'hello 🌍'
+
+  - id: decode_base64_lenient_and_urlsafe
+    commands:
+      - 'decode::base64::a': 'aGVsbG8'
+      - 'decode::base64::b': 'aGVsbG8!!!'
+      - 'decode::base64::c': 'PDw_Pz4-'
+      - 'decode::base64::d': 'aGVsbG8=garbage'
+      - 'decode::base64::e': 'a'
+    expect_dollar:
+      a: 'hello'
+      b: 'hello'
+      c: '<<??>>'
+      d: 'hello'
+      e: ''
+
+  - id: decode_base64_invalid_utf8_lossy
+    commands:
+      - 'decode::base64::u': '//8='
+    expect_dollar:
+      u: "\uFFFD\uFFFD"
+
+  - id: encode_decode_url_roundtrip_and_plus
+    commands:
+      - 'encode::url::e': "a b+c/d?e=f&g=~!*'()_-."
+      - 'decode::url::d': 'a%20b+c%2Fd'
+    expect_dollar:
+      e: "a%20b%2Bc%2Fd%3Fe%3Df%26g%3D~!*'()_-."
+      d: 'a b+c/d'
+
+  - id: decode_url_bad_percent_errors
+    onError: continue
+    commands:
+      - 'decode::url::e1': '%ZZ'
+      - 'decode::url::e2': '%2'
+      - 'decode::url::e3': '%FF'
+    expect_error_contains: 'URL decode failed:'
+
+  # --- hash:: ---
+  - id: hash_sha256_and_md5_empty_and_unicode
+    commands:
+      - 'hash::sha256::s0': ''
+      - 'hash::sha256::su': 'hello 🌍'
+      - 'hash::md5::m0': ''
+      - 'hash::md5::mu': 'hello 🌍'
+    expect_dollar:
+      s0: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+      su: '92de6bbfa52e6cfa0f85916fd8176cb1644b95a4c0148cdda94745ba6c35e5eb'
+      m0: 'd41d8cd98f00b204e9800998ecf8427e'
+      mu: '7d78df32c5b0adb3839b45615fb1486b'
+
+  # --- time:: ---
+  - id: time_parse_winter_summer_and_rfc2822
+    commands:
+      - 'time::parse::d_win': '2025-01-15'
+      - 'time::parse::d_sum': '2025-07-15'
+      - 'time::parse::l_win': '2025-01-15T10:30:00'
+      - 'time::parse::l_sum': '2025-07-15T10:30:00'
+      - 'time::parse::z': '2025-01-15T10:30:00Z'
+      - 'time::parse::off': '2025-01-15T10:30:00+02:00'
+      - 'time::parse::sp': '2025-01-15 10:30:00'
+      - 'time::parse::ms': '2025-01-15T10:30:00.123Z'
+      - 'time::parse::rfc_gmt_bad_dow': 'Mon, 15 Jan 2025 10:30:00 GMT'
+      - 'time::parse::rfc_off': 'Wed, 15 Jan 2025 10:30:00 +0200'
+    expect_dollar:
+      d_win: 1736899200000
+      d_sum: 1752537600000
+      l_win: 1736955000000
+      l_sum: 1752589800000
+      z: 1736937000000
+      off: 1736929800000
+      sp: 1736955000000
+      ms: 1736937000123
+      rfc_gmt_bad_dow: 1736937000000
+      rfc_off: 1736929800000
+
+  - id: time_parse_invalid_error
+    commands:
+      - 'time::parse::p': 'invalid-date'
+    expect_error_contains: 'Invalid date string: invalid-date'
+
+  - id: time_format_dst_winter_and_summer
+    commands:
+      - 'time::format::iso_w': { timestamp: 1736937000000, format: 'iso' }
+      - 'time::format::date_w': { timestamp: 1736937000000, format: 'date' }
+      - 'time::format::pat_w': { timestamp: 1736937000000, format: 'YYYY-MM-DD HH:mm:ss' }
+      - 'time::format::date_s': { timestamp: 1752575400000, format: 'date' }
+      - 'time::format::pat_s': { timestamp: 1752575400000, format: 'YYYY-MM-DD HH:mm:ss' }
+    expect_dollar:
+      iso_w: '2025-01-15T10:30:00.000Z'
+      date_w: 'Wed Jan 15 2025'
+      pat_w: '2025-01-15 05:30:00'
+      date_s: 'Tue Jul 15 2025'
+      pat_s: '2025-07-15 06:30:00'
+
+  - id: time_add_and_diff_numeric_and_string
+    commands:
+      - 'time::parse::t0': '2025-01-15T00:00:00Z'
+      - 'time::add::t1': { timestamp: '{{$.t0}}', amount: '2', unit: 'hours' }
+      - 'time::add::t2': { timestamp: '{{$.t0}}', amount: 30, unit: 'minutes' }
+      - 'time::diff::d1': { from: '{{$.t0}}', to: '{{$.t1}}', unit: 'minutes' }
+      - 'time::diff::d2': { from: '{{$.t0}}', to: '{{$.t2}}', unit: 'seconds' }
+      - 'time::add::z': { timestamp: 0, amount: 5, unit: 'seconds' }
+    expect_dollar:
+      t0: 1736899200000
+      t1: 1736906400000
+      t2: 1736901000000
+      d1: 120
+      d2: 1800
+      z: 5000
+
+  - id: time_add_diff_invalid_errors
+    onError: continue
+    commands:
+      - 'time::add::bad_amt': { timestamp: 1000, amount: 'nope', unit: 'seconds' }
+      - 'time::diff::bad_from': { from: 'nope', to: 5000, unit: 'seconds' }
+    expect_error_contains: 'not a valid number'
+
+  # --- assert:: ---
+  - id: assert_all_ops_pass
+    commands:
+      - 'assert::equal::eq': ['hi', 'hi']
+      - 'assert::not_equal::ne': ['a', 'b']
+      - 'assert::contains::cs': ['hello world', 'world']
+      - 'assert::contains::ca': [['x', 'y'], 'y']
+      - 'assert::truthy::tr': 'yes'
+      - 'assert::gt::gt': [5, 2]
+      - 'assert::gte::ge': [5, 5]
+      - 'assert::lt::lt': [2, 5]
+      - 'assert::lte::le': [5, 5]
+    expect_dollar:
+      eq: { passed: true, actual: 'hi', expected: 'hi' }
+      ne: { passed: true, actual: 'a', unexpected: 'b' }
+      cs: { passed: true, haystack: 'hello world', needle: 'world' }
+      ca: { passed: true, haystack: ['x', 'y'], needle: 'y' }
+      tr: { passed: true, value: 'yes' }
+      gt: { passed: true, actual: 5, expected: 2 }
+      ge: { passed: true, actual: 5, expected: 5 }
+      lt: { passed: true, actual: 2, expected: 5 }
+      le: { passed: true, actual: 5, expected: 5 }
+
+  - id: assert_equal_fail_stores_record
+    onError: stop
+    commands:
+      - 'assert::equal::a': ['got', 'want']
+      - 'txt::upper::after': 'should_not_run'
+    expect_error_contains: 'Assertion failed (equal): Expected "want" but got "got"'
+    expect_dollar:
+      a: { passed: false, actual: 'got', expected: 'want' }
+    expect_absent: ['after']
+
+  - id: assert_not_equal_fail_stores_record
+    onError: continue
+    commands:
+      - 'assert::not_equal::b': ['same', 'same']
+    expect_error_contains: 'Assertion failed (not_equal): Expected value to not equal "same"'
+    expect_dollar:
+      b: { passed: false, actual: 'same', unexpected: 'same' }
+
+  - id: assert_contains_fail_stores_record
+    onError: continue
+    commands:
+      - 'assert::contains::c': ['abc', 'z']
+    expect_error_contains: 'Assertion failed (contains): Expected "abc" to contain "z"'
+    expect_dollar:
+      c: { passed: false, haystack: 'abc', needle: 'z' }
+
+  - id: assert_truthy_fail_stores_record
+    onError: continue
+    commands:
+      - 'assert::truthy::t': 'false'
+    expect_error_contains: 'Assertion failed (truthy): Expected truthy value but got "false"'
+    expect_dollar:
+      t: { passed: false, value: 'false' }
+
+  - id: assert_cmp_fail_and_nan_error
+    onError: continue
+    commands:
+      - 'assert::gt::g': [1, 5]
+      - 'assert::gte::ge': [1, 2]
+      - 'assert::lt::lt': [5, 1]
+      - 'assert::lte::le': [5, 4]
+      - 'assert::gt::nan': ['nope', 1]
+    expect_error_contains: 'Assertion failed (gt): Both values must be numeric. Got: actual="NaN", expected="1"'
+    expect_dollar:
+      g: { passed: false, actual: 1, expected: 5 }
+      ge: { passed: false, actual: 1, expected: 2 }
+      lt: { passed: false, actual: 5, expected: 1 }
+      le: { passed: false, actual: 5, expected: 4 }

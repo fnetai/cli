@@ -1,0 +1,193 @@
+{# Built-in assert:: shell processors (equal, not_equal, contains, exists, truthy, gt, gte, lt, lte). #}
+
+    enum AssertErr {
+        Failed(String),
+        Error(String),
+    }
+
+    fn js_typeof(v: Option<&Value>) -> &'static str {
+        match v {
+            None => "undefined",
+            Some(Value::Null) | Some(Value::Array(_)) | Some(Value::Object(_)) => "object",
+            Some(Value::Bool(_)) => "boolean",
+            Some(Value::Number(_)) => "number",
+            Some(Value::String(_)) => "string",
+        }
+    }
+
+    fn parse_assert_pair(input: Option<&Value>) -> Result<(Value, Value), AssertErr> {
+        match input {
+            Some(Value::Array(arr)) => {
+                if arr.len() != 2 {
+                    return Err(AssertErr::Failed(format!(
+                        "Expected array with exactly 2 elements [actual, expected], got {}",
+                        arr.len()
+                    )));
+                }
+                Ok((arr[0].clone(), arr[1].clone()))
+            }
+            Some(Value::String(s)) => {
+                if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(s) {
+                    if arr.len() == 2 {
+                        return Ok((arr[0].clone(), arr[1].clone()));
+                    }
+                }
+                Err(AssertErr::Failed("Expected [actual, expected] array. Got: string".to_string()))
+            }
+            other => Err(AssertErr::Failed(format!(
+                "Expected [actual, expected] array. Got: {}",
+                js_typeof(other)
+            ))),
+        }
+    }
+
+    fn assert_outcome(
+        passed: bool,
+        record: Value,
+        fail_msg: String,
+    ) -> Result<ShellProcOut, AssertErr> {
+        if passed {
+            Ok(ShellProcOut::Value(record))
+        } else {
+            Ok(ShellProcOut::StoreAndErr {
+                value: record,
+                message: fail_msg,
+            })
+        }
+    }
+
+    fn op_assert_equal(input: Option<&Value>) -> Result<ShellProcOut, AssertErr> {
+        let (actual, expected) = parse_assert_pair(input)?;
+        let sa = js_value_to_string(&actual);
+        let se = js_value_to_string(&expected);
+        let passed = sa == se;
+        let rec = serde_json::json!({ "passed": passed, "actual": actual, "expected": expected });
+        assert_outcome(passed, rec, format!("Expected \"{se}\" but got \"{sa}\""))
+    }
+
+    fn op_assert_not_equal(input: Option<&Value>) -> Result<ShellProcOut, AssertErr> {
+        let (actual, unexpected) = parse_assert_pair(input)?;
+        let sa = js_value_to_string(&actual);
+        let su = js_value_to_string(&unexpected);
+        let passed = sa != su;
+        let rec = serde_json::json!({ "passed": passed, "actual": actual, "unexpected": unexpected });
+        assert_outcome(passed, rec, format!("Expected value to not equal \"{su}\""))
+    }
+
+    fn op_assert_contains(input: Option<&Value>) -> Result<ShellProcOut, AssertErr> {
+        let (haystack, needle) = parse_assert_pair(input)?;
+        let passed = match &haystack {
+            Value::Array(arr) => match &needle {
+                Value::Object(_) | Value::Array(_) => false,
+                Value::Number(nb) => {
+                    let fb = nb.as_f64().unwrap_or(f64::NAN);
+                    arr.iter().any(|item| match item {
+                        Value::Number(na) => na.as_f64().is_some_and(|fa| fa == fb),
+                        _ => false,
+                    })
+                }
+                scalar => arr.contains(scalar),
+            },
+            other => js_value_to_string(other).contains(&js_value_to_string(&needle)),
+        };
+        let sh = js_value_to_string(&haystack);
+        let sn = js_value_to_string(&needle);
+        let rec = serde_json::json!({ "passed": passed, "haystack": haystack, "needle": needle });
+        assert_outcome(passed, rec, format!("Expected \"{sh}\" to contain \"{sn}\""))
+    }
+
+    fn op_assert_exists(input: Option<&Value>) -> Result<ShellProcOut, AssertErr> {
+        let raw = js_opt_to_string(input);
+        let file_path = js_trim(&raw).to_string();
+        let target = if file_path.is_empty() { Path::new(".") } else { Path::new(&file_path) };
+        let passed = target.exists();
+        let rec = serde_json::json!({ "passed": passed, "path": file_path });
+        assert_outcome(passed, rec, format!("File does not exist: \"{file_path}\""))
+    }
+
+    fn op_assert_truthy(input: Option<&Value>) -> Result<ShellProcOut, AssertErr> {
+        let val = input.cloned().unwrap_or(Value::Null);
+        let s = js_opt_to_string(input);
+        let passed = match input {
+            None | Some(Value::Null) => false,
+            Some(_) => !shell_when_is_falsy_string(&s),
+        };
+        let rec = serde_json::json!({ "passed": passed, "value": val });
+        assert_outcome(passed, rec, format!("Expected truthy value but got \"{s}\""))
+    }
+
+    fn op_assert_cmp(input: Option<&Value>, op: &str) -> Result<ShellProcOut, AssertErr> {
+        let (a_raw, b_raw) = parse_assert_pair(input)?;
+        let a = shell_when_to_number(&a_raw);
+        let b = shell_when_to_number(&b_raw);
+        if a.is_nan() || b.is_nan() {
+            let sa = js_f64_to_string(a);
+            let sb = js_f64_to_string(b);
+            return Err(AssertErr::Failed(format!(
+                "Both values must be numeric. Got: actual=\"{sa}\", expected=\"{sb}\""
+            )));
+        }
+        let passed = match op {
+            ">" => a > b,
+            ">=" => a >= b,
+            "<" => a < b,
+            _ => a <= b,
+        };
+        let sa = js_f64_to_string(a);
+        let sb = js_f64_to_string(b);
+        let rec = serde_json::json!({
+            "passed": passed,
+            "actual": f64_to_json_number(a),
+            "expected": f64_to_json_number(b),
+        });
+        assert_outcome(passed, rec, format!("Expected {sa} {op} {sb}"))
+    }
+
+    fn assert_prefix(op: &str, res: Result<ShellProcOut, AssertErr>) -> (&'static str, &'static str, Result<ShellProcOut, String>) {
+        let (failed_p, error_p, label) = match op {
+            "equal" => ("Assertion failed (equal)", "Assertion error (equal)", "assert::equal"),
+            "not_equal" => ("Assertion failed (not_equal)", "Assertion error (not_equal)", "assert::not_equal"),
+            "contains" => ("Assertion failed (contains)", "Assertion error (contains)", "assert::contains"),
+            "exists" => ("Assertion failed (exists)", "Assertion error (exists)", "assert::exists"),
+            "truthy" => ("Assertion failed (truthy)", "Assertion error (truthy)", "assert::truthy"),
+            "gt" => ("Assertion failed (gt)", "Assertion error (gt)", "assert::gt"),
+            "gte" => ("Assertion failed (gte)", "Assertion error (gte)", "assert::gte"),
+            "lt" => ("Assertion failed (lt)", "Assertion error (lt)", "assert::lt"),
+            _ => ("Assertion failed (lte)", "Assertion error (lte)", "assert::lte"),
+        };
+        match res {
+            Ok(ShellProcOut::StoreAndErr { value, message }) => (
+                failed_p,
+                label,
+                Ok(ShellProcOut::StoreAndErr { value, message }),
+            ),
+            Ok(other) => (error_p, label, Ok(other)),
+            Err(AssertErr::Failed(msg)) => (failed_p, label, Err(msg)),
+            Err(AssertErr::Error(msg)) => (error_p, label, Err(msg)),
+        }
+    }
+
+    fn ops_assert(
+        operation: &str,
+        input: Option<&Value>,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        let res = match operation {
+            "equal" => op_assert_equal(input),
+            "not_equal" => op_assert_not_equal(input),
+            "contains" => op_assert_contains(input),
+            "exists" => op_assert_exists(input),
+            "truthy" => op_assert_truthy(input),
+            "gt" => op_assert_cmp(input, ">"),
+            "gte" => op_assert_cmp(input, ">="),
+            "lt" => op_assert_cmp(input, "<"),
+            "lte" => op_assert_cmp(input, "<="),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown assert operation: {other}. Supported: equal, not_equal, contains, exists, truthy, gt, gte, lt, lte"),
+                    format!("assert::{other}"),
+                    1,
+                ));
+            }
+        };
+        Ok(assert_prefix(operation, res))
+    }

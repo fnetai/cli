@@ -98,7 +98,9 @@ fn validate_and_merge_env(
     env: Option<&Value>,
     omit_nullish: bool,
 ) -> Result<HashMap<String, String>, crate::core::flow_engine::FlowStepError> {
-    let mut merged: HashMap<String, String> = std::env::vars().collect();
+    let mut merged: HashMap<String, String> = std::env::vars_os()
+        .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
+        .collect();
     let Some(env_val) = env else {
         return Ok(merged);
     };
@@ -150,7 +152,7 @@ fn validate_and_merge_env(
     Ok(merged)
 }
 
-/// JS `String(val)` semantics for non-string `pipeline:` `args` items (F4):
+/// JS `String(val)` semantics shared by `pipeline:` `args` items (F4) and `shell:`:
 /// arrays join with commas (null -> ""), objects become `[object Object]`.
 fn js_value_to_string(v: &Value) -> String {
     match v {

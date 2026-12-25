@@ -413,6 +413,11 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsShell) {
       this.#atom.doc.features.rust.flowNeedsShell = true;
     }
+    for (const key of ['Json', 'Txt', 'Encode', 'Sha256', 'Md5', 'Time', 'Assert', 'Env', 'File', 'Http', 'Regress']) {
+      if (this.#flowReqs[`needsShell${key}`]) {
+        this.#atom.doc.features.rust[`flowNeedsShell${key}`] = true;
+      }
+    }
     if (this.#flowReqs.needsHttp) {
       this.#atom.doc.features.rust.flowNeedsHttp = true;
       const cliVersion = process.env.FNET_CLI_VERSION || '0.0.0';

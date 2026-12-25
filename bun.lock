@@ -19,7 +19,7 @@
         "@fnet/parse-npm-path": "^0.1.10",
         "@fnet/prompt": "^0.2.17",
         "@fnet/service": "^0.2.0",
-        "@fnet/shell-flow": "^0.8.0",
+        "@fnet/shell-flow": "^0.9.1",
         "@fnet/up-list-files": "^0.1.14",
         "@fnet/yaml": "^0.1.52",
         "ajv": "^8.20.0",
@@ -175,7 +175,7 @@
 
     "@fnet/service": ["@fnet/service@0.2.0", "", {}, "sha512-0rFgP68eTzRUtehNZtoIwwliaLQNp8sJYA02WE509zX+ZzhhhGugsTyiV2TH9OuAd2pLcKBvbiYFFikk8e6mGg=="],
 
-    "@fnet/shell-flow": ["@fnet/shell-flow@0.8.0", "", { "dependencies": { "@fnet/end-tree": "^0.3", "@fnet/expression": "^0.1", "@fnet/filemap": "^0.1", "nanoid": "^6.0", "tree-kill": "^1.2" } }, "sha512-EsuV3J1c0TDj7ifwCMdikOuqEUblUX24jXFlFPXFuAcMuiQoKj6Iz4lt7AAGRj4mr1tMiqSMS2xoRTPUET2BKw=="],
+    "@fnet/shell-flow": ["@fnet/shell-flow@0.9.1", "", { "dependencies": { "@fnet/end-tree": "^0.3", "@fnet/expression": "^0.1", "@fnet/filemap": "^0.1", "nanoid": "^6.0", "tree-kill": "^1.2" } }, "sha512-oYrffpiytxwG8mWG9mBSInpo4DzlHT9AYK1DYBRfIDyqGS9YbzPX3g/lZse0xKnb/AIyGOa8eQDeDQHoT7Z63Q=="],
 
     "@fnet/up-list-files": ["@fnet/up-list-files@0.1.14", "", { "dependencies": { "@fnet/args": "^0.1", "@fnet/list-files": "^0.1" }, "bin": { "fnet-up-list-files": "dist/cli/esm/index.js" } }, "sha512-Y7GrNnY29SkNppZQ7d35zMrtj/8uU7yJJuAGfylqAcabl/L63JEuiaJVUEY/j4IOW1RVpPQ6EDv8NTmVYeVgWg=="],
 

@@ -272,6 +272,17 @@ export function detectRustFlowRequirements(ir) {
   let needsProcess = false;
   let needsCallBin = false;
   let needsShell = false;
+  let needsShellJson = false;
+  let needsShellTxt = false;
+  let needsShellEncode = false;
+  let needsShellSha256 = false;
+  let needsShellMd5 = false;
+  let needsShellTime = false;
+  let needsShellAssert = false;
+  let needsShellEnv = false;
+  let needsShellFile = false;
+  let needsShellHttp = false;
+  let needsShellRegress = false;
   let needsHttp = false;
   let needsSignals = false;
   let needsParallel = false;
@@ -303,6 +314,40 @@ export function detectRustFlowRequirements(ir) {
       if (isShellFlowCall(p)) {
         needsProcess = true;
         needsShell = true;
+        const found = collectShellOps(p.args);
+        if (found.all) {
+          needsShellJson = true;
+          needsShellTxt = true;
+          needsShellEncode = true;
+          needsShellSha256 = true;
+          needsShellMd5 = true;
+          needsShellTime = true;
+          needsShellAssert = true;
+          needsShellEnv = true;
+          needsShellFile = true;
+          needsShellHttp = true;
+          needsHttp = true;
+          needsShellRegress = true;
+        } else {
+          for (const op of found.ops) {
+            if (op.startsWith('json::')) needsShellJson = true;
+            if (op.startsWith('txt::')) needsShellTxt = true;
+            if (op.startsWith('encode::') || op.startsWith('decode::')) needsShellEncode = true;
+            if (op === 'hash::sha256' || op === 'hash::*') needsShellSha256 = true;
+            if (op === 'hash::md5' || op === 'hash::*') needsShellMd5 = true;
+            if (op.startsWith('time::')) needsShellTime = true;
+            if (op.startsWith('assert::')) needsShellAssert = true;
+            if (op.startsWith('env::')) needsShellEnv = true;
+            if (op.startsWith('file::')) needsShellFile = true;
+            if (op.startsWith('http::')) {
+              needsShellHttp = true;
+              needsHttp = true;
+            }
+            if (op === 'txt::replace' || op === 'txt::*' || op === 'env::list' || op === 'env::*') {
+              needsShellRegress = true;
+            }
+          }
+        }
         continue;
       }
       if (p.callKind === 'atom') {
@@ -321,12 +366,134 @@ export function detectRustFlowRequirements(ir) {
     }
   }
 
-  return { needsProcess, needsCallBin, needsShell, needsHttp, needsSignals, needsParallel, srcCalls, crateCalls };
+  return {
+    needsProcess,
+    needsCallBin,
+    needsShell,
+    needsShellJson,
+    needsShellTxt,
+    needsShellEncode,
+    needsShellSha256,
+    needsShellMd5,
+    needsShellTime,
+    needsShellAssert,
+    needsShellEnv,
+    needsShellFile,
+    needsShellHttp,
+    needsShellRegress,
+    needsHttp,
+    needsSignals,
+    needsParallel,
+    srcCalls,
+    crateCalls,
+  };
 }
 
+function collectShellOpsFromString(s, state) {
+  if (typeof s !== 'string') return;
+  const colonIdx = s.indexOf('::');
+  if (colonIdx !== -1 && s.slice(0, colonIdx).includes('{{')) {
+    state.all = true;
+    return;
+  }
+  const m = /^([a-z][a-z0-9_-]*)::([^\s][\s\S]*)$/.exec(s);
+  if (!m) return;
+  const proc = m[1];
+  const rest = m[2];
+  if (proc === 'capture' || proc === 'retry') {
+    const sep = rest.indexOf('::');
+    if (sep !== -1) {
+      collectShellOpsFromString(rest.slice(sep + 2).trim(), state);
+    }
+    return;
+  }
+  if (rest.startsWith('{{')) {
+    state.ops.add(`${proc}::*`);
+    return;
+  }
+  const op = rest.split('::')[0].trim();
+  if (op.includes('{{')) {
+    state.ops.add(`${proc}::*`);
+  } else {
+    state.ops.add(`${proc}::${op}`);
+  }
+}
+
+function collectShellOpsFromEntry(entry, state, inPipe = false) {
+  if (state.all || entry === undefined || entry === null) return;
+  if (isExprIR(entry) && entry.$expr !== 'object') {
+    state.all = true;
+    return;
+  }
+  if (typeof entry === 'string') {
+    if (inPipe && entry.includes('{{') && !entry.includes('::')) {
+      state.all = true;
+      return;
+    }
+    collectShellOpsFromString(entry, state);
+    return;
+  }
+  if (Array.isArray(entry)) {
+    for (const item of entry) collectShellOpsFromEntry(item, state, inPipe);
+    return;
+  }
+  const entries = shellEntriesOf(entry);
+  if (!entries) return;
+  for (const [k, v] of entries) {
+    if (k.includes('::')) {
+      collectShellOpsFromString(k, state);
+      const m = /^([a-z][a-z0-9_-]*)::([^\s][\s\S]*)$/.exec(k);
+      if (m) {
+        const proc = m[1];
+        if (proc === 'capture' || proc === 'retry' || proc === 'each' || proc === 'pipe') {
+          collectShellOpsFromEntry(v, state, proc === 'pipe');
+        }
+      }
+      continue;
+    }
+    if (k === 'command') {
+      if (isExprIR(v) && v.$expr !== 'object') {
+        state.all = true;
+      } else if (typeof v === 'string') {
+        collectShellOpsFromString(v, state);
+      }
+    } else if (k === 'steps' || k === 'parallel' || k === 'fork') {
+      collectShellOpsFromEntry(v, state);
+    }
+  }
+}
+
+function collectShellOps(args) {
+  const state = { all: false, ops: new Set() };
+  if (args === undefined || args === null) return state;
+  if (isExprIR(args) && args.$expr !== 'object') {
+    state.all = true;
+    return state;
+  }
+  if (typeof args === 'string') {
+    collectShellOpsFromString(args, state);
+    return state;
+  }
+  if (Array.isArray(args)) {
+    for (const item of args) collectShellOpsFromEntry(item, state);
+    return state;
+  }
+  const entries = shellEntriesOf(args);
+  if (!entries) return state;
+  for (const [k, v] of entries) {
+    if (k === 'commands' || k === 'parallel' || k === 'fork') {
+      collectShellOpsFromEntry(v, state);
+    }
+  }
+  return state;
+}
+
+const IMPLEMENTED_SHELL_PROCESSORS = new Set([
+  'json', 'txt', 'encode', 'decode', 'hash', 'time', 'assert', 'env', 'file', 'http',
+]);
+
 const STEP5B_SHELL_PROCESSORS = new Set([
-  'json', 'txt', 'file', 'http', 'encode', 'decode',
-  'hash', 'time', 'assert', 'env', 'prompt',
+  'prompt',
 ]);
 
 const STEP5B_SHELL_KEYS = new Set([
@@ -419,6 +586,28 @@ function validateShellEntryList(stepKey, val, warn = true) {
   }
 }
 
+const KNOWN_SHELL_OPS = new Map([
+  ['json', new Set(['parse', 'stringify', 'get'])],
+  ['txt', new Set(['upper', 'uppercase', 'lower', 'lowercase', 'trim', 'replace', 'split', 'join'])],
+  ['encode', new Set(['base64', 'url'])],
+  ['decode', new Set(['base64', 'url'])],
+  ['hash', new Set(['sha256', 'md5'])],
+  ['time', new Set(['now', 'format', 'parse', 'add', 'diff'])],
+  ['assert', new Set(['equal', 'not_equal', 'contains', 'exists', 'truthy', 'gt', 'gte', 'lt', 'lte'])],
+  ['env', new Set(['get', 'set', 'exists', 'list', 'delete'])],
+  ['file', new Set(['read', 'write', 'exists', 'delete', 'copy', 'list'])],
+  ['http', new Set(['get', 'post', 'put', 'delete'])],
+]);
+
+function checkKnownShellOp(stepKey, proc, op) {
+  const allowed = KNOWN_SHELL_OPS.get(proc);
+  if (allowed && !allowed.has(op)) {
+    throw new Error(
+      `Step ${stepKey}: shell: unknown ${proc} operation '${op}'. Supported: ${[...allowed].join(', ')}.`
+    );
+  }
+}
+
 function validateShellPipeSteps(stepKey, val) {
   if (val === undefined || val === null) return;
   if (isExprIR(val) && val.$expr !== 'object') return;
@@ -426,8 +615,16 @@ function validateShellPipeSteps(stepKey, val) {
   for (const s of steps) {
     if (typeof s === 'string') {
       const m = /^([a-z][a-z0-9_-]*)::([^\s][\s\S]*)$/.exec(s);
-      if (m && STEP5B_SHELL_PROCESSORS.has(m[1])) {
-        throw shellUnsupportedError(stepKey, `${m[1]}::`);
+      if (m) {
+        if (STEP5B_SHELL_PROCESSORS.has(m[1])) {
+          throw shellUnsupportedError(stepKey, `${m[1]}::`);
+        }
+        if (IMPLEMENTED_SHELL_PROCESSORS.has(m[1]) && !containsTemplateBraces(m[2])) {
+          const sep = m[2].indexOf('::');
+          if (sep !== -1) {
+            checkKnownShellOp(stepKey, m[1], m[2].slice(0, sep).trim());
+          }
+        }
       }
     }
   }
@@ -546,6 +743,27 @@ function validateShellCommandEntry(stepKey, entry, warn = true) {
       }
       const proc = m[1];
       const stmt = m[2];
+      if (IMPLEMENTED_SHELL_PROCESSORS.has(proc)) {
+        if (!containsTemplateBraces(stmt)) {
+          const sep = stmt.indexOf('::');
+          if (sep === -1 || !stmt.slice(0, sep).trim() || !stmt.slice(sep + 2).trim()) {
+            throw new Error(
+              `Step ${stepKey}: shell: invalid ${proc} expression '${exprKey}'. Expected '${proc}::<operation>::<contextName>'.`
+            );
+          }
+          checkKnownShellOp(stepKey, proc, stmt.slice(0, sep).trim());
+          if (proc === 'time' && stmt.slice(0, sep).trim() === 'format') {
+            const valEntries = shellEntriesOf(exprVal);
+            const fmtEntry = valEntries?.find(([k]) => k === 'format');
+            if (fmtEntry && fmtEntry[1] === 'locale') {
+              throw new Error(
+                `Step ${stepKey}: shell: time::format format: 'locale' is not supported in Rust flows; use 'iso', 'date', 'time', or an explicit pattern like 'YYYY-MM-DD HH:mm:ss'.`
+              );
+            }
+          }
+        }
+        return;
+      }
       if (STEP5B_SHELL_PROCESSORS.has(proc)) {
         throw shellUnsupportedError(stepKey, `${proc}::`);
       }

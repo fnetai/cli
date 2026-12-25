@@ -1,0 +1,125 @@
+{# Built-in txt:: shell processors (upper, lower, trim, replace, split, join). #}
+
+    fn op_txt_upper(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        Ok(ShellProcOut::Value(Value::String(js_opt_to_string(input).to_uppercase())))
+    }
+
+    fn op_txt_lower(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        Ok(ShellProcOut::Value(Value::String(js_opt_to_string(input).to_lowercase())))
+    }
+
+    fn op_txt_trim(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        Ok(ShellProcOut::Value(Value::String(js_trim(&js_opt_to_string(input)).to_string())))
+    }
+
+    fn op_txt_replace(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Replace requires: input, search, replace".to_string());
+        };
+        let input_val = cfg.get("input");
+        let search_val = cfg.get("search");
+        let replace_val = cfg.get("replace");
+        if is_js_falsy(input_val) || search_val.is_none() || replace_val.is_none() {
+            return Err("Replace requires: input, search, replace".to_string());
+        }
+        let input_str = js_value_to_string(input_val.unwrap());
+        let search_str = js_value_to_string(search_val.unwrap());
+        let replace_str = js_value_to_string(replace_val.unwrap());
+        let flags_str = cfg
+            .get("flags")
+            .map(js_value_to_string)
+            .unwrap_or_else(|| "g".to_string());
+        let out = shell_regex_replace(&input_str, &search_str, &replace_str, &flags_str)?;
+        Ok(ShellProcOut::Value(Value::String(out)))
+    }
+
+    fn op_txt_split(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Split requires: input".to_string());
+        };
+        let input_val = cfg.get("input");
+        if is_js_falsy(input_val) {
+            return Err("Split requires: input".to_string());
+        }
+        let input_str = js_value_to_string(input_val.unwrap());
+        let delimiter = cfg
+            .get("delimiter")
+            .map(js_value_to_string)
+            .unwrap_or_else(|| ",".to_string());
+        let items: Vec<Value> = if delimiter.is_empty() {
+            input_str.chars().map(|c| Value::String(c.to_string())).collect()
+        } else {
+            input_str.split(&delimiter).map(|s| Value::String(s.to_string())).collect()
+        };
+        Ok(ShellProcOut::Value(Value::Array(items)))
+    }
+
+    fn op_txt_join(
+        input: Option<&Value>,
+        raw_input: Option<&Value>,
+        effective_ctx: &Value,
+        from_pipe: bool,
+    ) -> Result<ShellProcOut, String> {
+        let Some(cfg) = input.and_then(|v| v.as_object()) else {
+            return Err("Join requires: input (array)".to_string());
+        };
+        let raw_input_field = if from_pipe {
+            None
+        } else {
+            raw_input.and_then(|v| v.as_object()).and_then(|m| m.get("input"))
+        };
+        let input_val: Option<Value> = if let Some(Value::String(raw_s)) = raw_input_field {
+            if let Some(raw_path) = match_dollar_simple_path(raw_s) {
+                effective_ctx
+                    .get("$")
+                    .and_then(|d| walk_shell_path(d, raw_path, true, true, false).ok().flatten())
+            } else {
+                cfg.get("input").cloned()
+            }
+        } else {
+            cfg.get("input").cloned()
+        };
+        let delimiter = cfg
+            .get("delimiter")
+            .map(js_value_to_string)
+            .unwrap_or_else(|| ",".to_string());
+        let Some(Value::Array(arr)) = input_val else {
+            return Err("Join requires: input (array)".to_string());
+        };
+        let joined = arr
+            .iter()
+            .map(|el| {
+                if el.is_null() {
+                    String::new()
+                } else {
+                    js_value_to_string(el)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(&delimiter);
+        Ok(ShellProcOut::Value(Value::String(joined)))
+    }
+
+    fn ops_txt(
+        operation: &str,
+        input: Option<&Value>,
+        original_input: Option<&Value>,
+        effective_ctx: &Value,
+        from_pipe: bool,
+    ) -> Result<(&'static str, &'static str, Result<ShellProcOut, String>), ShellRunErr> {
+        Ok(match operation {
+            "upper" | "uppercase" => ("Text uppercase failed", "txt::uppercase", op_txt_upper(input)),
+            "lower" | "lowercase" => ("Text lowercase failed", "txt::lowercase", op_txt_lower(input)),
+            "trim" => ("Text trim failed", "txt::trim", op_txt_trim(input)),
+            "replace" => ("Text replace failed", "txt::replace", op_txt_replace(input)),
+            "split" => ("Text split failed", "txt::split", op_txt_split(input)),
+            "join" => ("Text join failed", "txt::join", op_txt_join(input, original_input, effective_ctx, from_pipe)),
+            other => {
+                return Err(ShellRunErr::shell(
+                    format!("Unknown txt operation: {other}. Supported: upper, lower, trim, replace, split, join"),
+                    format!("txt::{other}"),
+                    1,
+                ));
+            }
+        })
+    }

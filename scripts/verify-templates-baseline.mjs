@@ -1299,6 +1299,36 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  steps:\n    - p:\n        parallel:\n          - a: { assign: [ { x: 1 } ] }\n          - b: { assign: [ { y: 1 } ] }\n    - s_retry:\n        retry:\n          attempts: 2\n          delay: 10\n        assign:\n          - r: true\n    - d:\n        return: ok\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  addSynth('rf-shell-proc-regress', 'fnet', {
+    'fnet.yml': `name: rf-spr\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - json::parse::obj: '{"a":"hello"}'\n            - txt::replace::out:\n                input: "{{$.obj.a}}"\n                search: "l"\n                replace: "L"\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-shell-proc-json', 'fnet', {
+    'fnet.yml': `name: rf-spj\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - json::parse::obj: '{"a":1}'\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-shell-proc-txt', 'fnet', {
+    'fnet.yml': `name: rf-spt\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - txt::upper::out: 'hi'\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-shell-proc-all', 'fnet', {
+    'fnet.yml': `name: rf-spa\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - encode::base64::e: 'hi'\n            - hash::sha256::h1: 'hi'\n            - hash::md5::h2: 'hi'\n            - time::now::t: ''\n            - assert::truthy::a: 'ok'\n            - env::get::ev: 'HOME'\n            - file::exists::f: 'fnet.yml'\n            - http::get::ht: 'http://127.0.0.1:1'\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-shell-proc-sha-only', 'fnet', {
+    'fnet.yml': `name: rf-spso\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - hash::sha256::h: 'hi'\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-shell-proc-md5-only', 'fnet', {
+    'fnet.yml': `name: rf-spmo\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - hash::md5::h: 'hi'\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('rf-readme-full', 'fnet', {
     'fnet.yml': `name: rf-readme\ndescription: Rust flow readme\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\n`,
