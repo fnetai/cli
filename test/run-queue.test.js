@@ -126,6 +126,28 @@ describe('RunQueue unit tests (#468)', () => {
     expect(q.hasAbortListener).toBe(false);
   });
 
+  test('acquireTurn on a parked turn re-enters and clears parkedCount and abort listener', async () => {
+    const ac = new AbortController();
+    const q = new RunQueue({}, ac.signal);
+    const a = q.createBranch();
+
+    const t1 = await q.acquireTurn(a);
+    q.parkNow(t1);
+    expect(q.parkedCount).toBe(1);
+    expect(q.hasAbortListener).toBe(true);
+
+    const t2 = await q.acquireTurn(a);
+    expect(t2).not.toBe(t1);
+    expect(q.parkedCount).toBe(0);
+    q.releaseTurn(t2, a, false);
+    q.finishBranch(a);
+
+    expect(q.readyCount).toBe(0);
+    expect(q.parkedCount).toBe(0);
+    expect(q.active).toBeNull();
+    expect(q.hasAbortListener).toBe(false);
+  });
+
   test('10,000 short branches drain with zero leaked tickets, parkedCount, or listeners', async () => {
     const ac = new AbortController();
     const q = new RunQueue({}, ac.signal);

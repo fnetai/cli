@@ -50,15 +50,20 @@
     {% endfor %}
 
     // Execute based on strategy
-    result = await runParallel({
-      block: _this,
-      flow,
-      engine,
-      unordered: {{ 'true' if stepView.payload.unordered else 'false' }},
-      strategy: {{ stepView.payload.strategy | dump | safe }},
-      detached: globalThis[Symbol.for('fnet.parallel.detached')],
-      makeRunners,
-    });
+    try {
+      result = await runParallel({
+        block: _this,
+        flow,
+        engine,
+        unordered: {{ 'true' if stepView.payload.unordered else 'false' }},
+        strategy: {{ stepView.payload.strategy | dump | safe }},
+        detached: globalThis[Symbol.for('fnet.parallel.detached')],
+        makeRunners,
+      });
+    } finally {
+      _qBranch = resolveBranch(_this, flow);
+      if (_qBranch) _stepWaited = true;
+    }
   {% endif %}
 
 {% endcall %}

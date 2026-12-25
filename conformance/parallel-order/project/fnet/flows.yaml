@@ -203,6 +203,46 @@ q2_transparent_retry:
               steps:
                 - b1: { assign: [ { _t: 1 } ], print: B1 }
 
+# 9b. Q2 retry: delay only marks the retry step waited, not the first step inside
+q2_retry_multistep_yields:
+  params:
+    - run_id
+  steps:
+    - init:
+        assign:
+          - done_a2: false
+          - b_count: 0
+    - p:
+        parallel:
+          - a:
+              steps:
+                - r:
+                    retry:
+                      attempts: 2
+                      delay: 20
+                    steps:
+                      - t: { assign: [ { _t: 1 } ], print: TRY }
+                      - f:
+                          call: fail-once
+                          args:
+                            run_id: v::run_id
+                - a2: { assign: [ { done_a2: true } ], print: A2 }
+          - b:
+              steps:
+                - b_loop:
+                    switch:
+                      - condition: "e::v::done_a2 || v::b_count >= 20000"
+                        return: done
+                      - default:
+                          steps:
+                            - b_tick:
+                                assign:
+                                  - b_count: "e::v::b_count + 1"
+                                print: B
+                            - b_again:
+                                next: b_loop
+                                print: B
+
 # 10. Q2 transparent subflow
 sub_two_steps:
   steps:

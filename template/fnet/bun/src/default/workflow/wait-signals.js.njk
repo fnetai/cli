@@ -27,7 +27,7 @@
 
   waitForNext(context){
     context.flow=this;
-    if (context.seq === undefined) context.seq = nextWaitSeq(this);
+    if (context.seq === undefined) context.seq = nextWaitSeq();
     if (!context.timeoutId) context.timeoutId = setInterval(() => {}, 0x7FFFFFFF);
     this[WAITS].add(context);
   }
@@ -56,12 +56,7 @@
     }
     now.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
     for (const wait of now) this.stopWaiting(wait);
-    const pending=[];
-    for (const wait of now) {
-      if (typeof wait._onSignal === 'function') wait._onSignal();
-      else pending.push(wait.next?.());
-    }
-    if (pending.length) await Promise.all(pending);
+    await Promise.all(now.map(wait => wait.next?.()));
   }
 
   {# A step that is left before its signal came takes its wait back: nothing then keeps the

@@ -1,0 +1,96 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - parallel
+    - back
+    - m::action
+    - regression
+  queries:
+    - "Form after a parallel step hangs on Next"
+    - "Form inside a parallel branch"
+    - "Back arrow over a parallel step"
+    - "Form control m::action jumping into a parallel step"
+  notes:
+    - |
+      Exercises forms with a parallel: step under the deterministic FIFO
+      queue (fnetai/cli#468): form after parallel:, back arrow over parallel:
+      and re-running parallel:, a form control m::action jumping with next:,
+      and a form rendered inside a parallel: branch.
+
+$play:
+  entry: library
+  steps:
+    - screen: "Start | Begin"
+    - click: Begin
+    - screen: "One | Next | Skip"
+    - click: Back
+    - screen: "Start | Begin"
+    - click: Begin
+    - screen: "One | Next | Skip"
+    - click: Next
+    - screen: "Two | Done"
+    - click: Back
+    - screen: "One | Next | Skip"
+    - click: Skip
+    - screen: "Inside parallel | Finish"
+    - click: Finish
+    - returns:
+        x: 1
+        y: 2
+        bg_done: true
+
+main:
+  features:
+    back: true
+  steps:
+    - start:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Start
+          controls:
+            - title: Begin
+
+    - load:
+        parallel:
+          - a:
+              assign:
+                - x: 1
+          - b:
+              assign:
+                - y: 2
+
+    - one:
+        form: npm:@fnet/form-dialog
+        props:
+          title: One
+          controls:
+            - title: Next
+            - title: Skip
+              m::action:
+                next: in_par
+
+    - two:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Two
+          controls:
+            - title: Done
+
+    - in_par:
+        parallel:
+          - bg:
+              assign:
+                - bg_done: true
+          - ask:
+              form: npm:@fnet/form-dialog
+              props:
+                title: Inside parallel
+                controls:
+                  - title: Finish
+
+    - finish:
+        return:
+          x: v::x
+          y: v::y
+          bg_done: v::bg_done

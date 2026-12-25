@@ -62,6 +62,12 @@ cases:
     uses_run_id: true
     expected_trace: [A_try1, B1, A_try2]
 
+  - id: "9b"
+    flow: q2_retry_multistep_yields
+    kind: retry_multistep_yields
+    repeat: 5
+    uses_run_id: true
+
   - id: "10"
     flow: q2_transparent_subflow
     kind: exact

@@ -10,15 +10,27 @@
 {% if stepView.wait.waitsAtEnd %}
 if(!wait.signalled) {
   flow.waitForNext(wait);
-  {% if flowView.parallelEnabled %}
-  if (_qBranch) {
-    await _qBranch.queue.parkForWait(_qBranch, wait);
-  } else
-  {% endif %}
   await new Promise((release, stop) => {
-    wait.release=release;
+    {% if flowView.parallelEnabled %}
+    if (_qBranch) {
+      wait._endPark = _qBranch.queue.parkWait(_qBranch, () => stop(makeStoppedError()));
+      wait.release = () => {
+        const wake = wait._endPark;
+        wait._endPark = null;
+        const p = wake ? wake({ reenter: true }) : null;
+        if (p) p.then(release, stop);
+        else release();
+      };
+    } else {
+      wait.release = release;
+      if (engine?.signal) attachWaitAbort(wait, engine.signal, () => stop(makeStoppedError()));
+    }
+    {% else %}
+    wait.release = release;
     if (engine?.signal) attachWaitAbort(wait, engine.signal, () => stop(makeStoppedError()));
+    {% endif %}
   });
+  {% if flowView.parallelEnabled %}if (_qBranch) _stepWaited = true;{% endif %}
 }
 {% endif %}
 {%- endmacro %}
@@ -50,7 +62,8 @@ if(!wait.signalled) {
 
         (async () => {
           {% if flowView.parallelEnabled %}
-          const _qBranch = resolveBranch(_this, flow);
+          let _qBranch = resolveBranch(_this, flow);
+          let _stepWaited = false;
           let _inRun = true;
           let _pend = null;
           const _rawResolve = resolve, _rawReject = reject;
@@ -73,14 +86,14 @@ if(!wait.signalled) {
 
               {% if stepView.wait.waitsAtEnd %}
               {# The wait starts with the step, so a signal that comes while its steps run counts. #}
-              const wait={ key:{{ stepView.indexKey | jsSingleString | safe }}, forSignal:true, name: {{ stepView.wait.name | dump | safe }},{% if flowView.parallelEnabled %} _branch: _qBranch,{% endif %} next: () => { wait.signalled=true; wait.release?.(); } };
+              const wait={ key:{{ stepView.indexKey | jsSingleString | safe }}, forSignal:true, name: {{ stepView.wait.name | dump | safe }}, next: () => { wait.signalled=true; wait.release?.(); } };
               flow.waitForNext(wait);
 
               {# A way out that does not pass the end of this step (a return or a jump in its
                  steps, an error) takes the wait back. #}
               const handOn=resolve, fail=reject;
-              resolve=(value) => { flow.stopWaiting(wait); handOn(value); };
-              reject=(reason) => { flow.stopWaiting(wait); fail(reason); };
+              resolve=(value) => { flow.stopWaiting(wait); {% if flowView.parallelEnabled %}const _end=wait._endPark; wait._endPark=null; _end?.({ reenter: false }); {% endif %}handOn(value); };
+              reject=(reason) => { flow.stopWaiting(wait); {% if flowView.parallelEnabled %}const _end=wait._endPark; wait._endPark=null; _end?.({ reenter: false }); {% endif %}fail(reason); };
               {% endif %}
 
               {% if stepView.wait.waits %}
@@ -120,6 +133,11 @@ if(!wait.signalled) {
                     {% endif %}
                   }
                   catch(error){
+                    {% if flowView.parallelEnabled %}
+                    if (!_inRun && _qBranch?.turn && !_qBranch.turn.done && !_qBranch.turn.parked) {
+                      _qBranch.queue.releaseTurn(_qBranch.turn, _qBranch, true);
+                    }
+                    {% endif %}
                     reject(error);
                   }
               };
@@ -127,11 +145,24 @@ if(!wait.signalled) {
                 key:{{ stepView.indexKey | jsSingleString | safe }},
                 forSignal: {{ 'true' if stepView.wait.name else 'false' }},
                 name: {{ (stepView.wait.name or 'next') | dump | safe }},
-                {% if flowView.parallelEnabled %}_branch: _qBranch,{% endif %}
                 next: async () => {
-                  if (wait.signalled) return;
+                  if (wait.signalled || wait.left) return;
                   wait.signalled=true;
-                  if (wait.done) await proceed();
+                  if (wait.done) {
+                    {% if flowView.parallelEnabled %}
+                    const wake = wait._endPark;
+                    wait._endPark = null;
+                    if (wake) {
+                      try {
+                        await wake({ reenter: true });
+                      } catch (err) {
+                        reject(err);
+                        return;
+                      }
+                    }
+                    {% endif %}
+                    await proceed();
+                  }
                 }
               };
               flow.waitForNext(wait);
@@ -141,8 +172,8 @@ if(!wait.signalled) {
                  what comes later is not taken for it, and nothing keeps the process running
                  for it. #}
               const handOn=resolve, fail=reject;
-              resolve=(value) => { wait.left=true; flow.stopWaiting(wait); handOn(value); };
-              reject=(reason) => { wait.left=true; flow.stopWaiting(wait); fail(reason); };
+              resolve=(value) => { wait.left=true; flow.stopWaiting(wait); {% if flowView.parallelEnabled %}const _end=wait._endPark; wait._endPark=null; _end?.({ reenter: false }); {% endif %}handOn(value); };
+              reject=(reason) => { wait.left=true; flow.stopWaiting(wait); {% if flowView.parallelEnabled %}const _end=wait._endPark; wait._endPark=null; _end?.({ reenter: false }); {% endif %}fail(reason); };
               {% endif %}
 
               {{ caller() }}
@@ -152,8 +183,11 @@ if(!wait.signalled) {
               {% if stepView.hasEndModifiers or stepView.after.hasReturn or stepView.wait.waits or (stepView.caps.hasResult and stepView.after.result.length) %}
               if (_qBranch) await _qBranch.queue.acquireTurn(_qBranch);
               {% endif %}
-              {% else %}
-              if (_qBranch?.turn?.parked) await _qBranch.queue.reenter(_qBranch);
+              {% elseif stepView.kind !== 'parallel' %}
+              if (_qBranch?.turn?.parked) {
+                await _qBranch.queue.reenter(_qBranch);
+                _stepWaited = true;
+              }
               {% endif %}
               {% endif %}
 
@@ -180,17 +214,17 @@ if(!wait.signalled) {
                  the work ran, or when it comes. #}
               {% if stepView.wait.waits %}
                 wait.done=true;
-                if (wait.signalled) await proceed();
+                if (wait.left) {}
+                else if (wait.signalled) await proceed();
                 {% if flowView.parallelEnabled %}
                 else if (_qBranch) {
-                  await _qBranch.queue.parkForWait(_qBranch, wait);
-                  await proceed();
+                  wait._endPark = _qBranch.queue.parkWait(_qBranch, () => {
+                    reject(makeStoppedError());
+                  });
                 }
                 {% endif %}
                 else if (engine?.signal) {
                   attachWaitAbort(wait, engine.signal, () => {
-                    wait.left=true;
-                    flow.stopWaiting(wait);
                     reject(makeStoppedError());
                   });
                 }
@@ -236,9 +270,9 @@ if(!wait.signalled) {
             _inRun = false;
             {% if not (stepView.isContainer and not stepView.hasEndModifiers and not stepView.after.hasReturn and not stepView.wait.waits) %}
             const _t = _qBranch?.turn;
-            if (_t && !_t.done) {
-              if (_t.waited && !_qBranch.didSignal) {
-                _t.waited = false;
+            if (_t && !_t.done && !_t.parked) {
+              if (_stepWaited && !_qBranch.didSignal) {
+                // Rule 2: this step waited; keep turn into the next step.
               } else {
                 _qBranch.didSignal = false;
                 _qBranch.queue.releaseTurn(_t, _qBranch, true);

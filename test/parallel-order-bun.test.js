@@ -146,28 +146,33 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
       test(label, async () => {
         const repeat = c.repeat || 20;
         for (let i = 0; i < repeat; i++) {
-          const engine = new Engine();
+          const { ac, counts } = makeCountingAbort();
+          const engine = new Engine({ signal: ac.signal });
           const { trace } = await captureRun(() => engine.flow(c.flow).run(buildParams(c)));
           expect(trace, `${label} (run ${i + 1}/${repeat})`).toEqual(c.expected_trace);
+          expect(counts.removed, `${label} abort listeners leaked (run ${i + 1}/${repeat})`).toBe(counts.added);
         }
       });
     } else if (c.kind === 'result_and_trace') {
       test(label, async () => {
         const repeat = c.repeat || 20;
         for (let i = 0; i < repeat; i++) {
-          const engine = new Engine();
+          const { ac, counts } = makeCountingAbort();
+          const engine = new Engine({ signal: ac.signal });
           const { result, trace } = await captureRun(() => engine.flow(c.flow).run(buildParams(c)));
           expect(trace, `${label} trace (run ${i + 1}/${repeat})`).toEqual(c.expected_trace);
           expect(normalizeResult(result), `${label} result (run ${i + 1}/${repeat})`).toEqual(
             c.expected_result
           );
+          expect(counts.removed, `${label} abort listeners leaked (run ${i + 1}/${repeat})`).toBe(counts.added);
         }
       });
     } else if (c.kind === 'wait_keeps_turn') {
       test(label, async () => {
         const repeat = c.repeat || 5;
         for (let i = 0; i < repeat; i++) {
-          const engine = new Engine();
+          const { ac, counts } = makeCountingAbort();
+          const engine = new Engine({ signal: ac.signal });
           const { trace } = await captureRun(() => engine.flow(c.flow).run(buildParams(c)));
           const iDone = trace.indexOf('A_done');
           const iA2 = trace.indexOf('A2');
@@ -175,11 +180,34 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
           expect(iDone, `${label} (run ${i + 1}/${repeat}): expected B before A_done`).toBeGreaterThan(0);
           expect(iA2, `${label} (run ${i + 1}/${repeat}): expected A2 directly after A_done`).toBe(iDone + 1);
           expect(iA3, `${label} (run ${i + 1}/${repeat}): expected B between A2 and A3`).toBeGreaterThan(iA2 + 1);
+          expect(counts.removed, `${label} abort listeners leaked (run ${i + 1}/${repeat})`).toBe(counts.added);
+        }
+      });
+    } else if (c.kind === 'retry_multistep_yields') {
+      test(label, async () => {
+        const repeat = c.repeat || 5;
+        for (let i = 0; i < repeat; i++) {
+          const { ac, counts } = makeCountingAbort();
+          const engine = new Engine({ signal: ac.signal });
+          const { trace } = await captureRun(() => engine.flow(c.flow).run(buildParams(c)));
+          const tryIndices = trace.reduce((acc, v, idx) => (v === 'TRY' ? [...acc, idx] : acc), []);
+          expect(tryIndices, `${label} (run ${i + 1}/${repeat}): expected 2 TRY`).toHaveLength(2);
+          const iTry2 = tryIndices[1];
+          const iTry2Done = trace.indexOf('A_try2');
+          expect(trace.filter((x) => x === 'A_try1')).toHaveLength(1);
+          expect(trace.filter((x) => x === 'A_try2')).toHaveLength(1);
+          expect(trace.filter((x) => x === 'A2')).toHaveLength(1);
+          expect(iTry2Done, `${label} (run ${i + 1}/${repeat}): expected A_try2 after 2nd TRY`).toBeGreaterThan(iTry2);
+          expect(
+            trace.slice(iTry2 + 1, iTry2Done),
+            `${label} (run ${i + 1}/${repeat}): expected B between 2nd TRY and A_try2 (retry delay must not pass waited to inner step)`
+          ).toContain('B');
+          expect(counts.removed, `${label} abort listeners leaked (run ${i + 1}/${repeat})`).toBe(counts.added);
         }
       });
     } else if (c.kind === 'hang_trace') {
       test(label, async () => {
-        const ac = new AbortController();
+        const { ac, counts } = makeCountingAbort();
         const engine = new Engine({ signal: ac.signal });
         let timedOut = false;
         const trace = [];
@@ -199,12 +227,14 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
         } finally {
           clearTimeout(timer);
         }
+        await runPromise;
         expect(timedOut, `${label}: expected flow to remain waiting`).toBe(true);
         expect(trace, `${label} trace`).toEqual(c.expected_trace);
+        expect(counts.removed, `${label} abort listeners leaked`).toBe(counts.added);
       });
     } else if (c.kind === 'uncaught_reject') {
       test(label, async () => {
-        const ac = new AbortController();
+        const { ac, counts } = makeCountingAbort();
         const engine = new Engine({ signal: ac.signal });
         const trace = [];
         const started = Date.now();
@@ -226,6 +256,7 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
         for (const tag of c.must_not_contain || []) {
           expect(trace).not.toContain(tag);
         }
+        expect(counts.removed, `${label} abort listeners leaked`).toBe(counts.added);
       });
     } else if (c.kind === 'many_short') {
       test(label, async () => {
@@ -244,20 +275,23 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
       test(label, async () => {
         const repeat = c.repeat || 20;
         for (let i = 0; i < repeat; i++) {
-          const engine = new Engine();
+          const { ac, counts } = makeCountingAbort();
+          const engine = new Engine({ signal: ac.signal });
           const { trace } = await captureRun(() => engine.flow(c.flow).run(buildParams(c)));
           expect(trace).toContain(c.outer_tag);
           expect(
             trace.filter((x) => x !== c.outer_tag),
             `${label} inner trace (run ${i + 1}/${repeat})`
           ).toEqual(c.expected_inner_trace);
+          expect(counts.removed, `${label} abort listeners leaked (run ${i + 1}/${repeat})`).toBe(counts.added);
         }
       });
     } else if (c.kind === 'concurrent') {
       test(label, async () => {
         const repeat = c.repeat || 5;
         for (let i = 0; i < repeat; i++) {
-          const engine = new Engine();
+          const { ac, counts } = makeCountingAbort();
+          const engine = new Engine({ signal: ac.signal });
           const [r1, r2] = await Promise.all([
             captureRun(() => engine.flow(c.flow).run({})),
             captureRun(() => engine.flow(c.flow).run({})),
@@ -271,6 +305,7 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
           ]);
           expect(s1.trace, `${label} sig1 (run ${i + 1}/${repeat})`).toEqual(c.expected_signal_trace);
           expect(s2.trace, `${label} sig2 (run ${i + 1}/${repeat})`).toEqual(c.expected_signal_trace);
+          expect(counts.removed, `${label} abort listeners leaked (run ${i + 1}/${repeat})`).toBe(counts.added);
         }
       });
     } else if (c.kind === 'abort') {
@@ -323,5 +358,178 @@ describe('#468 deterministic parallel ordering (Bun conformance)', () => {
         expect(`${built.stdout}\n${built.stderr}`).toContain('/main/p');
       });
     }
+  });
+
+  describe('awaited container expressions & consecutive parallels (Bun)', () => {
+    let EdgeEngine;
+    let edgeDir;
+
+    beforeAll(async () => {
+      edgeDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-468-edge-')));
+      fs.mkdirSync(path.join(edgeDir, 'fnet'), { recursive: true });
+      fs.writeFileSync(
+        path.join(edgeDir, 'fnet.yml'),
+        `name: parallel-order-edge\nfeatures:\n  app: false\n  cli: false\n  print_steps: false\n  runtime:\n    type: bun\n`,
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(edgeDir, 'fnet', 'flows.yaml'),
+        `main:
+  steps:
+    - ok: { return: true }
+
+for_awaited_in:
+  steps:
+    - init: { assign: [ { done_a: false, b_count: 0 } ] }
+    - p:
+        parallel:
+          - a:
+              steps:
+                - loop:
+                    for:
+                      as: item
+                      in: "e::await new Promise(r => setTimeout(() => r(['A1','A2']), 20))"
+                      steps:
+                        - body: { assign: [ { _t: 1 } ], print: for::item }
+                - a_end: { assign: [ { done_a: true } ], print: A_end }
+          - b:
+              steps:
+                - b_loop:
+                    switch:
+                      - condition: "e::v::done_a || v::b_count >= 20000"
+                        return: done
+                      - default:
+                          steps:
+                            - b_tick: { assign: [ { b_count: "e::v::b_count + 1" } ], print: B }
+                            - b_again: { next: b_loop, print: B }
+
+for_awaited_empty:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - loop:
+                    for:
+                      as: item
+                      in: "e::await new Promise(r => setTimeout(() => r([]), 20))"
+                      steps:
+                        - never: { assign: [ { _t: 1 } ], print: NEVER }
+                - a1: { assign: [ { _t: 1 } ], print: A1 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+
+switch_awaited_cond:
+  steps:
+    - init: { assign: [ { done_a: false, b_count: 0 } ] }
+    - p:
+        parallel:
+          - a:
+              steps:
+                - sw:
+                    switch:
+                      - condition: "e::await new Promise(r => setTimeout(() => r(true), 20))"
+                        assign: [ { _t: 1 } ]
+                        print: A1
+                - a2: { assign: [ { done_a: true } ], print: A2 }
+          - b:
+              steps:
+                - b_loop:
+                    switch:
+                      - condition: "e::v::done_a || v::b_count >= 20000"
+                        return: done
+                      - default:
+                          steps:
+                            - b_tick: { assign: [ { b_count: "e::v::b_count + 1" } ], print: B }
+                            - b_again: { next: b_loop, print: B }
+
+two_parallels_same_flow:
+  steps:
+    - p1:
+        strategy: any
+        parallel:
+          - f: { raise: e1, print: F_raise }
+          - w: { return: ok, print: W1 }
+          - l:
+              steps:
+                - l1: { assign: [ { _t: 1 } ], print: L1 }
+                - l2: { assign: [ { _t: 1 } ], print: L2 }
+    - mid: { assign: [ { _t: 1 } ], print: MID }
+    - p2:
+        strategy: all
+        parallel:
+          - x:
+              steps:
+                - x1: { assign: [ { _t: 1 } ], print: X1 }
+                - x2: { assign: [ { _t: 1 } ], print: X2 }
+          - y:
+              steps:
+                - y1: { assign: [ { _t: 1 } ], print: Y1 }
+                - y2: { assign: [ { _t: 1 } ], print: Y2 }
+    - end: { assign: [ { _t: 1 } ], print: END }
+`,
+        'utf8'
+      );
+      const built = spawnSync(process.execPath, [FNET_CLI, 'build'], {
+        cwd: edgeDir,
+        encoding: 'utf8',
+        timeout: 120_000,
+      });
+      if (built.status !== 0) {
+        throw new Error(`edge build failed (${built.status}):\n${built.stdout}\n${built.stderr}`);
+      }
+      const mod = await import(
+        pathToFileURL(path.join(edgeDir, '.workspace', 'bun', 'dist', 'default', 'esm', 'index.js')).href
+      );
+      EdgeEngine = mod.default;
+    }, 120_000);
+
+    afterAll(() => {
+      if (edgeDir && fs.existsSync(edgeDir)) fs.rmSync(edgeDir, { recursive: true, force: true });
+    });
+
+    test('for_awaited_in cleans up parked turn and abort listener', async () => {
+      const { ac, counts } = makeCountingAbort();
+      const engine = new EdgeEngine({ signal: ac.signal });
+      const { trace } = await captureRun(() => engine.flow('for_awaited_in').run({}));
+      const iA1 = trace.indexOf('A1');
+      const iA2 = trace.indexOf('A2');
+      expect(iA1).toBeGreaterThan(0);
+      expect(iA2).toBeGreaterThan(iA1 + 1);
+      expect(counts.added).toBeGreaterThan(0);
+      expect(counts.removed).toBe(counts.added);
+    });
+
+    test('for_awaited_empty cleans up parked turn and abort listener', async () => {
+      const { ac, counts } = makeCountingAbort();
+      const engine = new EdgeEngine({ signal: ac.signal });
+      const { trace } = await captureRun(() => engine.flow('for_awaited_empty').run({}));
+      expect(trace).toEqual(['B1', 'B2', 'A1']);
+      expect(counts.added).toBeGreaterThan(0);
+      expect(counts.removed).toBe(counts.added);
+    });
+
+    test('switch_awaited_cond cleans up parked turn and abort listener', async () => {
+      const { ac, counts } = makeCountingAbort();
+      const engine = new EdgeEngine({ signal: ac.signal });
+      const { trace } = await captureRun(() => engine.flow('switch_awaited_cond').run({}));
+      const iA1 = trace.indexOf('A1');
+      const iA2 = trace.indexOf('A2');
+      expect(iA1).toBeGreaterThan(0);
+      expect(iA2).toBeGreaterThan(iA1 + 1);
+      expect(counts.added).toBeGreaterThan(0);
+      expect(counts.removed).toBe(counts.added);
+    });
+
+    test('two_parallels_same_flow preserves order and cleans up abort listener', async () => {
+      const { ac, counts } = makeCountingAbort();
+      const engine = new EdgeEngine({ signal: ac.signal });
+      const { trace } = await captureRun(() => engine.flow('two_parallels_same_flow').run({}));
+      expect(trace).toEqual(['F_raise', 'W1', 'L1', 'MID', 'L2', 'X1', 'Y1', 'X2', 'Y2', 'END']);
+      expect(counts.added).toBeGreaterThan(0);
+      expect(counts.removed).toBe(counts.added);
+    });
   });
 });

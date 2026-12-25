@@ -33,6 +33,7 @@ export function attachWaitAbort(wait, signal, onAbort) {
   }
   const listener = () => {
     WAIT_ABORT.delete(wait);
+    signal.removeEventListener('abort', listener);
     onAbort();
   };
   WAIT_ABORT.set(wait, { signal, listener });
@@ -87,8 +88,13 @@ export function resolveBranch(block, flow) {
   if (activeQueueCount === 0) return null;
   const owner = findOwner(block, flow);
   if (!owner) return null;
-  if (owner.unorderedScope) return owner.branch;
-  return owner;
+  const branch = owner.unorderedScope ? owner.branch : owner;
+  // A module callback (e.g. a form button's m::action) invoked while its enclosing step is
+  // parked must not steal the parked turn or reserve a dangling ticket.
+  if (block?.context?.module === true && branch?.turn?.parked) {
+    return null;
+  }
+  return branch;
 }
 
 export function bindClosureBranch(c, block, branch) {
@@ -117,19 +123,11 @@ export function finishRootFlow(workflow) {
   }
 }
 
-export function nextWaitSeq(flow) {
-  if (activeQueueCount > 0) {
-    const owner = findOwner(null, flow);
-    const branch = owner?.unorderedScope ? owner.branch : owner;
-    if (branch?.queue) {
-      return ++branch.queue.waitSeq;
-    }
-  }
-  // Fallback monotonic counter when no queue is active
-  return ++globalWaitSeq;
-}
+let waitSeq = 0;
 
-let globalWaitSeq = 0;
+export function nextWaitSeq() {
+  return ++waitSeq;
+}
 
 class RunQueue {
   constructor(engine, signal) {
@@ -141,7 +139,6 @@ class RunQueue {
     this.microStreak = 0;
     this.yieldEvery = 64;
     this.pumpScheduled = false;
-    this.waitSeq = 0;
     this.parkedCleanups = new Set();
     this.aborted = false;
     this.cleaned = false;
@@ -207,7 +204,7 @@ class RunQueue {
     }
   }
 
-  enqueue(branch, waited = false) {
+  enqueue(branch) {
     if (this.aborted) return Promise.reject(makeStoppedError());
     return new Promise((resolve, reject) => {
       const entry = {
@@ -216,7 +213,6 @@ class RunQueue {
         resolve,
         reject,
         cancelled: false,
-        waited,
       };
       this.ready.push(entry);
       this.schedulePump();
@@ -226,9 +222,13 @@ class RunQueue {
   acquireTurn(branch) {
     if (this.aborted) return Promise.reject(makeStoppedError());
 
-    // Already holding an active turn (transparent container handoff or Rule 2 kept turn).
-    if (branch.turn && !branch.turn.done && !branch.turn.parked) {
-      return Promise.resolve(branch.turn);
+    // Already holding a turn: reuse if active, or re-enter cleanly if parked (e.g. a container
+    // whose own expression awaited before entering its first child step).
+    if (branch.turn && !branch.turn.done) {
+      if (!branch.turn.parked) {
+        return Promise.resolve(branch.turn);
+      }
+      return this.reenter(branch);
     }
 
     // Claim a previously reserved ticket placed synchronously on releaseTurn.
@@ -236,7 +236,7 @@ class RunQueue {
       const ticket = branch.ticket;
       branch.ticket = null;
       if (ticket.cancelled) {
-        return this.enqueue(branch, false);
+        return this.enqueue(branch);
       }
       if (ticket.turn) {
         const turn = ticket.turn;
@@ -246,7 +246,7 @@ class RunQueue {
           this.armWatcher(turn);
           return Promise.resolve(turn);
         }
-        return this.enqueue(branch, false);
+        return this.enqueue(branch);
       }
       return new Promise((resolve, reject) => {
         ticket.resolve = resolve;
@@ -254,7 +254,7 @@ class RunQueue {
       });
     }
 
-    return this.enqueue(branch, false);
+    return this.enqueue(branch);
   }
 
   armWatcher(turn) {
@@ -288,7 +288,7 @@ class RunQueue {
     this.schedulePump();
   }
 
-  reenter(branch, { waited = true } = {}) {
+  reenter(branch) {
     if (this.aborted) return Promise.reject(makeStoppedError());
     const oldTurn = branch.turn;
     if (oldTurn) {
@@ -304,7 +304,7 @@ class RunQueue {
       branch.turn = null;
     }
     this.cancelTicket(branch);
-    return this.enqueue(branch, waited);
+    return this.enqueue(branch);
   }
 
   releaseTurn(turn, branch, reserveNext = true) {
@@ -329,7 +329,6 @@ class RunQueue {
         resolve: null,
         reject: null,
         cancelled: false,
-        waited: false,
       };
       this.ready.push(ticket);
       branch.ticket = ticket;
@@ -378,7 +377,6 @@ class RunQueue {
         done: false,
         parked: false,
         reentered: false,
-        waited: entry.waited === true,
         watcher: null,
       };
       this.active = turn;
@@ -438,18 +436,17 @@ class RunQueue {
         }
         // Rule 2: waking from sleep clears didSignal so the step keeps its turn into the next step.
         branch.didSignal = false;
-        this.reenter(branch, { waited: true }).then(resolve, reject);
+        this.reenter(branch).then(resolve, reject);
       }, delay);
 
       this.parkedCleanups.add(cleanup);
     });
   }
 
-  parkForWait(branch, wait) {
+  parkWait(branch, onAbort) {
     if (this.aborted) {
-      wait.left = true;
-      wait.flow?.stopWaiting?.(wait);
-      return Promise.reject(makeStoppedError());
+      onAbort?.();
+      return () => null;
     }
 
     // Rule 2: a step that both signalled and parked on wait clears didSignal so wakeup keeps its turn.
@@ -464,38 +461,40 @@ class RunQueue {
       extraPark = true;
     }
 
-    return new Promise((resolve, reject) => {
-      let done = false;
-      const cleanup = () => {
-        if (done) return;
-        done = true;
-        this.parkedCleanups.delete(cleanup);
-        wait._onSignal = null;
-        wait.left = true;
-        wait.flow?.stopWaiting?.(wait);
-        if (extraPark) {
-          extraPark = false;
-          this.parkedCount = Math.max(0, this.parkedCount - 1);
-        }
-        reject(makeStoppedError());
-      };
+    let ended = false;
+    const cleanup = () => {
+      if (ended) return;
+      ended = true;
+      this.parkedCleanups.delete(cleanup);
+      if (extraPark) {
+        extraPark = false;
+        this.parkedCount = Math.max(0, this.parkedCount - 1);
+      }
+      onAbort?.();
+    };
 
-      wait._onSignal = () => {
-        if (done) return;
-        done = true;
-        this.parkedCleanups.delete(cleanup);
-        wait._onSignal = null;
-        wait.signalled = true;
-        if (extraPark) {
-          extraPark = false;
-          this.parkedCount = Math.max(0, this.parkedCount - 1);
-        }
-        // Synchronously enqueue onto ready in exact waitSeq order ahead of the signaller.
-        this.reenter(branch, { waited: true }).then(resolve, reject);
-      };
+    this.parkedCleanups.add(cleanup);
 
-      this.parkedCleanups.add(cleanup);
-    });
+    // Idempotent release for every way out of a wait: signal, form answer/click, jump, back, error.
+    return ({ reenter = false } = {}) => {
+      if (ended) return null;
+      ended = true;
+      this.parkedCleanups.delete(cleanup);
+      if (extraPark) {
+        extraPark = false;
+        this.parkedCount = Math.max(0, this.parkedCount - 1);
+      }
+      if (reenter && !this.aborted) {
+        // Synchronously decrements parkedCount (if branch.turn.parked) and pushes branch onto ready.
+        return this.reenter(branch);
+      }
+      if (branch.turn && !branch.turn.done) {
+        this.releaseTurn(branch.turn, branch, false);
+      } else {
+        this.maybeCleanup();
+      }
+      return null;
+    };
   }
 
   abort() {
@@ -586,9 +585,8 @@ export async function runParallel({
   const owner = findOwner(block, flow);
   let parentBranch = owner?.unorderedScope ? owner.branch : owner;
   let queue;
-  const isNewQueue = !parentBranch;
 
-  if (isNewQueue) {
+  if (!parentBranch) {
     queue = new RunQueue(engine, engine?.signal);
     parentBranch = queue.createBranch();
     if (owner?.unorderedScope) {
@@ -609,7 +607,7 @@ export async function runParallel({
 
   // Create child branches and enqueue their initial turns in written order before parking parent.
   const childBranches = makeRunners.map(() => queue.createBranch());
-  const childStarts = childBranches.map((childBranch) => queue.enqueue(childBranch, false));
+  const childStarts = childBranches.map((childBranch) => queue.enqueue(childBranch));
 
   // Park parent immediately so siblings behind it in the queue keep their order (Rule 1, Row 3).
   if (parentBranch.turn && !parentBranch.turn.done && !parentBranch.turn.parked) {
@@ -644,11 +642,12 @@ export async function runParallel({
 
   if (!queue.aborted) {
     // Re-enter at back behind remaining siblings (Q3/Q5: Rows 16, 24, 25, 26).
-    // When this call created the queue, the outer block's captured `_qBranch` is null so its
-    // `finally` will not consume `waited`; pass `waited: false` so the next step / except:
-    // yields cleanly after its single turn (Rows 25, 26). For nested parallels, the outer
-    // block's `finally` consumes `waited: true` and hands the turn straight to the next step.
-    await queue.reenter(parentBranch, { waited: !isNewQueue });
+    await queue.reenter(parentBranch);
+  } else if (!failed) {
+    // When aborted during applyStrategy, aborted child promises normally cause applyStrategy
+    // to reject with RUN_STOPPED (failed === true). If children settled right before abort,
+    // reject explicitly here instead of re-entering an aborted queue.
+    throw makeStoppedError();
   }
 
   if (failed) throw err;
