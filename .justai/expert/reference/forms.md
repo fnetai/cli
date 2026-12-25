@@ -58,6 +58,8 @@ queries:
   - "When are the props of a form worked out?"
   - "Can a flow with a form return a value?"
   - "How do I show a flow inside a form?"
+  - "How do I set the title of the browser page from a flow step?"
+  - "How do I change the title of the browser tab in a flow?"
   - "How do I mount a flow in a part of the screen?"
   - "What is the difference between calling a flow and mounting it?"
   - "How do I keep a header on the screen while the questions change?"
@@ -329,6 +331,33 @@ expression there can fail (`e::result.last` when there was no answer). It fails 
 `try` around the step catches it, and without one the flow ends with the error. Until the
 CLI 1.28.0 such an error was not caught and the flow did not end; the same held for any
 step that waits (`wait: next`). Reference: `form/08.yml`.
+
+### The title of the page: `page:`
+
+`page: { title: ... }` on a step sets the title of the document, which a browser shows in the
+tab:
+
+```yaml
+    - pay:
+        page:
+          title: e::`Order ${v::order}`   # the tab
+        form: npm:@fnet/form-dialog
+        props:
+          title: How do you want to pay?  # the screen
+```
+
+- It is set when the step starts, before its action, and it stays until another step sets it.
+  A step without `page:` changes nothing. The title the page opens with is `title:` of the
+  project file, or its `name:`.
+- It can stand on any step, with a form or without. The title, or the whole of `page:`, can be
+  an expression.
+- A screen that is gone back to runs its step again, so its own `page:` is set again. A screen
+  without one keeps the title of the screen the person came from.
+- Where there is no document (`fnet cli`, a server) the step goes on without it. The Rust
+  runtime refuses `page:` when it builds.
+- Up to 1.73.0 `page:` built and did nothing (fnetai/cli#546).
+
+Reference: `form/41.yml`.
 
 ### The forms of Flownet
 
@@ -1284,6 +1313,7 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/38.yml` | back into a group of questions (`@fnet/form-group`): from the screen after it to its last question, to the one before, and out of the group; going on again it starts at its first; the same with the back of the browser |
 | `form/37.yml` | `features: history: true`: the back of the browser leads the way back, with a word typed and not sent kept; forward leads nowhere; after the arrow the browser has one entry less; after `back: false` it leaves the page |
 | `form/36.yml` | a gallery: the transition and the kind of how far are picked on the screen and given to the next steps as expressions; made to be looked at in a browser |
+| `form/41.yml` | `page: { title: ... }`: the title of the browser tab, set by a step with a form and by one without, as text and as an expression |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
 

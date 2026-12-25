@@ -1,0 +1,72 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - page
+    - title
+    - browser
+    - ux
+  queries:
+    - "How do I set the title of the browser page from a flow step?"
+    - "How do I change the title of the browser tab in a flow?"
+    - "Set document.title from a step"
+    - "page: { title: ... }"
+    - "Show the name of the customer in the browser tab"
+  notes:
+    - |
+      page: { title: ... } on a step sets the title of the document, which a
+      browser shows in the tab. It is set when the step starts, before its
+      action, and it stays until another step sets it: a step without page:
+      changes nothing. The title the page opens with is the title: of the
+      project (its name: without one).
+    - |
+      The title can be an expression, and it can stand on any step, with a
+      form or without. Where there is no document (fnet cli, a server) the
+      step goes on without it.
+    - |
+      page.title is the title of the tab. props.title is what the form shows
+      on the screen. Here the forms show the title of the document, so that
+      the play can see it.
+    - |
+      Up to 1.73.0 page: built and did nothing (fnetai/cli#546).
+
+$play:
+  steps:
+    - screen: "The tab says: Your order | Next"
+    - click: Next
+    - screen: "The tab says: Your order | Pay"
+    - click: Pay
+    - screen: "The tab says: Paid, order 7"
+
+main:
+  params:
+    - order: 7
+  steps:
+    - first:
+        page:
+          title: Your order
+        form: npm:@fnet/form-dialog
+        props:
+          title: "e::'The tab says: ' + document.title"
+          controls:
+            - title: Next
+
+    # No page: here, so the title stays.
+    - second:
+        form: npm:@fnet/form-dialog
+        props:
+          title: "e::'The tab says: ' + document.title"
+          controls:
+            - title: Pay
+
+    # A step without a form, and a title that is worked out.
+    - paid:
+        page:
+          title: e::`Paid, order ${v::order}`
+        assign:
+          - done: true
+
+    - last:
+        form: npm:@fnet/form-dialog
+        props:
+          title: "e::'The tab says: ' + document.title"

@@ -1,6 +1,5 @@
 {
   "fnet/bun/src/app/index.js.njk#1:F": "CALLER-GUARDED: src/builder/api/create-app/index.js:6 returns early when app.enabled !== true.",
-  "fnet/bun/src/default/macros/page.js.njk#2": "LATENT DEAD BRANCH: lower-ir.js:68 always lowers page to a JS string via emitJsExpr(), so context.transform.page.title is always undefined.",
   "fnet/bun/src/default/workflow.js.njk#2:F": "FLOW-BLOCK OPTIONAL EDGE: sparse flow-IR/step-modifier shape (e.g., empty own/childs, subtype===workflow, context/new/libExp, print_module_final_next, backEnabled on retry, fargs without default); tracked for #532/#536.",
   "fnet/bun/src/default/workflow/receive-setup.js.njk#11": "FLOW-BLOCK OPTIONAL EDGE: sparse flow-IR/step-modifier shape (e.g., empty own/childs, subtype===workflow, context/new/libExp, print_module_final_next, backEnabled on retry, fargs without default); tracked for #532/#536.",
   "fnet/bun/src/default/workflow/receive-setup.js.njk#4:F": "FLOW-BLOCK OPTIONAL EDGE: sparse flow-IR/step-modifier shape (e.g., empty own/childs, subtype===workflow, context/new/libExp, print_module_final_next, backEnabled on retry, fargs without default); tracked for #532/#536.",
