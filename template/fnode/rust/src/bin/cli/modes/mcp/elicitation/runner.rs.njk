@@ -71,15 +71,13 @@ where
     tokio::select! {
         biased;
         _ = cancel_fut => {
-            cancel.cancel();
-            let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut handle).await;
             handle.abort();
+            cancel.cancel();
             McpReplayRunOutcome::Cancelled
         }
         q_res = question_rx => {
-            cancel.cancel();
-            let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut handle).await;
             handle.abort();
+            cancel.cancel();
             match q_res {
                 Ok(q) => McpReplayRunOutcome::Asked(q),
                 Err(_) => McpReplayRunOutcome::Cancelled,

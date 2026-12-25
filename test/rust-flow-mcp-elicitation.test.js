@@ -48,6 +48,17 @@ async function waitPidDead(pid, timeoutMs = 4000) {
   return !pidAlive(pid);
 }
 
+async function waitFileNonEmpty(filePath, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8').trim().length > 0) {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8').trim().length > 0;
+}
+
 function createStdioClient(cmd, args, { cwd, env }) {
   const proc = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   const inbox = [];
@@ -529,6 +540,82 @@ ${idleLine}flows:
                     message: "After fallback?"
                   result: rn
               - done: { return: { caught: true, y: "v::ry", n: "v::rn" } }
+  trap_only:
+    tool: true
+    params:
+      - pid_file: ""
+      - trap_file: ""
+      - go_file: ""
+      - done_file: ""
+    steps:
+      - sh:
+          shell:
+            env:
+              PID_FILE: v::pid_file
+              TRAP_FILE: v::trap_file
+              GO_FILE: v::go_file
+              DONE_FILE: v::done_file
+            commands:
+              - ${JSON.stringify('trap \'echo TERM >> "$TRAP_FILE"; while [ ! -f "$GO_FILE" ]; do sleep 0.05; done; echo DONE > "$DONE_FILE"; kill "$BG" 2>/dev/null || true; exit 0\' TERM; sleep 47 & BG=$!; echo $$ > "$PID_FILE"; wait "$BG"')}
+      - done: { return: "done" }
+  par_trap:
+    tool: true
+    params:
+      - pid_file: ""
+      - trap_file: ""
+      - go_file: ""
+      - done_file: ""
+    steps:
+      - par:
+          parallel:
+            - bg:
+                shell:
+                  env:
+                    PID_FILE: v::pid_file
+                    TRAP_FILE: v::trap_file
+                    GO_FILE: v::go_file
+                    DONE_FILE: v::done_file
+                  commands:
+                    - ${JSON.stringify('trap \'echo TERM >> "$TRAP_FILE"; while [ ! -f "$GO_FILE" ]; do sleep 0.05; done; echo DONE > "$DONE_FILE"; kill "$BG" 2>/dev/null || true; exit 0\' TERM; sleep 47 & BG=$!; echo $$ > "$PID_FILE"; wait "$BG"')}
+            - waiter:
+                steps:
+                  - ready:
+                      shell:
+                        env:
+                          PID_FILE: v::pid_file
+                        commands:
+                          - ${JSON.stringify('until [ -s "$PID_FILE" ]; do sleep 0.02; done')}
+                  - ask:
+                      prompt:
+                        type: input
+                        name: v
+                        message: "Hold?"
+                      result: out
+      - r: { return: "v::out" }
+  try_side_effect:
+    tool: true
+    params:
+      - catch_file: ""
+    steps:
+      - t:
+          try:
+            steps:
+              - q:
+                  prompt:
+                    type: input
+                    name: x
+                    message: "Try side effect?"
+                  result: out
+              - ok: { return: "v::out" }
+          except:
+            steps:
+              - mark:
+                  shell:
+                    env:
+                      CATCH_FILE: v::catch_file
+                    commands:
+                      - ${JSON.stringify('echo caught > "$CATCH_FILE"')}
+              - done: { return: "caught" }
 `,
           'utf8'
         );
@@ -760,6 +847,114 @@ ${idleLine}flows:
           }
         } finally {
           await r1.close();
+        }
+
+        // 4b. Zero-clock TERM-trap barrier checks (exact TERM count = 1, no double TERM, no 250ms cut)
+        // Check A: question + TERM trap barrier
+        {
+          const pidFile = path.join(rustProj.dir, 'trap-a-pid.txt');
+          const trapFile = path.join(rustProj.dir, 'trap-a.log');
+          const goFile = path.join(rustProj.dir, 'trap-a.go');
+          const doneFile = path.join(rustProj.dir, 'trap-a.done');
+          const rA = createStdioClient(rustProj.cmd, [...rustProj.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], { cwd: rustProj.dir, env: secretEnv });
+          try {
+            rA.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: { form: {} } }, clientInfo: { name: 't', version: '1.0' } } });
+            await rA.recv();
+            rA.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+            rA.send({ jsonrpc: '2.0', id: 901, method: 'tools/call', params: { name: 'par_trap', arguments: { pid_file: pidFile, trap_file: trapFile, go_file: goFile, done_file: doneFile } } });
+            const q = await rA.recv();
+            expect(q?.method).toBe('elicitation/create');
+            expect(q?.params?.message).toBe('Hold?');
+            expect(fs.existsSync(pidFile)).toBe(true);
+            expect(fs.existsSync(doneFile)).toBe(false);
+            expect(await waitFileNonEmpty(trapFile, 5000)).toBe(true);
+            expect(fs.existsSync(doneFile)).toBe(false);
+            fs.writeFileSync(goFile, 'go\n', 'utf8');
+            expect(await waitFileNonEmpty(doneFile, 5000)).toBe(true);
+            const lines = fs.readFileSync(trapFile, 'utf8').split(/\r?\n/).filter(Boolean);
+            expect(lines).toEqual(['TERM']);
+            const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+            expect(await waitPidDead(pid, 5000)).toBe(true);
+          } finally {
+            await rA.close();
+          }
+        }
+
+        // Check B: client notifications/cancelled + TERM trap barrier
+        {
+          const pidFile = path.join(rustProj.dir, 'trap-b-pid.txt');
+          const trapFile = path.join(rustProj.dir, 'trap-b.log');
+          const goFile = path.join(rustProj.dir, 'trap-b.go');
+          const doneFile = path.join(rustProj.dir, 'trap-b.done');
+          const rB = createStdioClient(rustProj.cmd, [...rustProj.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], { cwd: rustProj.dir, env: secretEnv });
+          try {
+            rB.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: { form: {} } }, clientInfo: { name: 't', version: '1.0' } } });
+            await rB.recv();
+            rB.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+            rB.send({ jsonrpc: '2.0', id: 902, method: 'tools/call', params: { name: 'trap_only', arguments: { pid_file: pidFile, trap_file: trapFile, go_file: goFile, done_file: doneFile } } });
+            expect(await waitFileNonEmpty(pidFile, 5000)).toBe(true);
+            rB.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 902, reason: 'stop trap' } });
+            expect(await waitFileNonEmpty(trapFile, 5000)).toBe(true);
+            expect(fs.existsSync(doneFile)).toBe(false);
+            fs.writeFileSync(goFile, 'go\n', 'utf8');
+            expect(await waitFileNonEmpty(doneFile, 5000)).toBe(true);
+            const lines = fs.readFileSync(trapFile, 'utf8').split(/\r?\n/).filter(Boolean);
+            expect(lines).toEqual(['TERM']);
+            const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+            expect(await waitPidDead(pid, 5000)).toBe(true);
+          } finally {
+            await rB.close();
+          }
+        }
+
+        // Check C: client closes stdin right after question + TERM trap barrier
+        {
+          const pidFile = path.join(rustProj.dir, 'trap-c-pid.txt');
+          const trapFile = path.join(rustProj.dir, 'trap-c.log');
+          const goFile = path.join(rustProj.dir, 'trap-c.go');
+          const doneFile = path.join(rustProj.dir, 'trap-c.done');
+          const rC = createStdioClient(rustProj.cmd, [...rustProj.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], { cwd: rustProj.dir, env: secretEnv });
+          try {
+            rC.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: { form: {} } }, clientInfo: { name: 't', version: '1.0' } } });
+            await rC.recv();
+            rC.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+            rC.send({ jsonrpc: '2.0', id: 903, method: 'tools/call', params: { name: 'par_trap', arguments: { pid_file: pidFile, trap_file: trapFile, go_file: goFile, done_file: doneFile } } });
+            const q = await rC.recv();
+            expect(q?.method).toBe('elicitation/create');
+            expect(q?.params?.message).toBe('Hold?');
+            expect(fs.existsSync(pidFile)).toBe(true);
+            expect(fs.existsSync(doneFile)).toBe(false);
+            rC.proc.stdin.end();
+            expect(await waitFileNonEmpty(trapFile, 5000)).toBe(true);
+            expect(fs.existsSync(doneFile)).toBe(false);
+            fs.writeFileSync(goFile, 'go\n', 'utf8');
+            await rC.close();
+            expect(await waitFileNonEmpty(doneFile, 5000)).toBe(true);
+            const lines = fs.readFileSync(trapFile, 'utf8').split(/\r?\n/).filter(Boolean);
+            expect(lines).toEqual(['TERM']);
+            const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+            expect(await waitPidDead(pid, 5000)).toBe(true);
+          } finally {
+            await rC.close();
+          }
+        }
+
+        // Check D: try:/except: around question does NOT execute except: when parked/aborted
+        {
+          const catchFile = path.join(rustProj.dir, 'try-side-effect.caught');
+          const rTry = createStdioClient(rustProj.cmd, [...rustProj.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], { cwd: rustProj.dir, env: secretEnv });
+          try {
+            rTry.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: { form: {} } }, clientInfo: { name: 't', version: '1.0' } } });
+            await rTry.recv();
+            rTry.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+            rTry.send({ jsonrpc: '2.0', id: 904, method: 'tools/call', params: { name: 'try_side_effect', arguments: { catch_file: catchFile } } });
+            const q = await rTry.recv();
+            expect(q?.method).toBe('elicitation/create');
+            expect(q?.params?.message).toBe('Try side effect?');
+          } finally {
+            await rTry.close();
+          }
+          expect(fs.existsSync(catchFile)).toBe(false);
         }
       }
 

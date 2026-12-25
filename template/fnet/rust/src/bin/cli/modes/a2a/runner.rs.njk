@@ -102,8 +102,8 @@ fn a2a_run_task_loop(
             res = &mut flow_handle => res,
             q_res = question_rx => {
                 ended.store(true, std::sync::atomic::Ordering::Release);
-                cancel.cancel();
                 flow_handle.abort();
+                cancel.cancel();
                 if let Ok(q) = q_res {
                     let ans_pairs: Vec<(String, Value)> = q
                         .accepted_answers
