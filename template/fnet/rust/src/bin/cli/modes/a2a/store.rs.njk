@@ -157,6 +157,14 @@ impl A2aTaskStore {
         let Some(entry) = inner.tasks.get(task_id) else {
             return Err(A2aErrorKind::TaskNotFound(task_id.to_string()));
         };
+        if let Some(msg_cid) = raw_reply_msg.get("contextId").and_then(Value::as_str) {
+            if msg_cid != entry.context_id {
+                return Err(A2aErrorKind::InvalidParams(format!(
+                    "contextId mismatch: message contextId '{msg_cid}' does not match task '{task_id}' contextId '{}'",
+                    entry.context_id
+                )));
+            }
+        }
         if inner.running.contains_key(task_id) {
             return Err(A2aErrorKind::UnsupportedOperation(format!(
                 "The task {task_id} is working: its flow takes a message only when it asks for one (input-required)."
@@ -371,10 +379,16 @@ impl A2aTaskStore {
                 entry.status_ts_ms = ts_ms;
                 entry.asking = Some(asking.clone());
                 entry.stored_answers = answers.clone();
-                let answers_json = a2a_answers_json(&answers);
+                let redacted_asking = a2a_redact_str(&asking);
+                let answers_json = a2a_answers_json(
+                    &answers
+                        .iter()
+                        .map(|(q, a)| (a2a_redact_str(q), a2a_redact_value(a.clone())))
+                        .collect::<Vec<_>>(),
+                );
                 let meta_patch = serde_json::json!({
                     "answers": answers_json,
-                    "asking": asking,
+                    "asking": redacted_asking,
                 });
                 if let Some(obj) = entry.task.as_object_mut() {
                     obj.insert("status".to_string(), status.clone());
@@ -389,7 +403,7 @@ impl A2aTaskStore {
                         .or_insert_with(|| Value::Object(Map::new()));
                     if let Some(mobj) = meta.as_object_mut() {
                         mobj.insert("answers".to_string(), answers_json.clone());
-                        mobj.insert("asking".to_string(), Value::String(asking));
+                        mobj.insert("asking".to_string(), Value::String(redacted_asking));
                     }
                 }
                 Self::send_event(&mut entry.subscribers, || {
@@ -433,7 +447,11 @@ impl A2aTaskStore {
                     .filter(|a| !a.is_empty())
                     .map(|a| {
                         entry.stored_answers = a.clone();
-                        serde_json::json!({ "answers": a2a_answers_json(&a) })
+                        let redacted: Vec<(String, Value)> = a
+                            .iter()
+                            .map(|(q, v)| (a2a_redact_str(q), a2a_redact_value(v.clone())))
+                            .collect();
+                        serde_json::json!({ "answers": a2a_answers_json(&redacted) })
                     });
                 if let Some(obj) = entry.task.as_object_mut() {
                     obj.insert("status".to_string(), status.clone());

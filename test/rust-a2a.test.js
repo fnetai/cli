@@ -393,6 +393,13 @@ quiet:
       expect(askBad.json.result.task.status.state).toBe('TASK_STATE_INPUT_REQUIRED');
       expect(askBad.json.result.task.status.message.parts[0].text).toContain('That answer does not fit the question:');
 
+      const wrongCtx = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-ask-ctx', role: 'ROLE_USER', taskId: askTid, contextId: 'other-ctx', parts: [{ text: 'large' }] },
+      });
+      expect(wrongCtx.json.error.code).toBe(-32602);
+      expect(wrongCtx.json.error.data[0].reason).toBe('INVALID_PARAMS');
+      expect(wrongCtx.json.error.message).toBe(`contextId mismatch: message contextId 'other-ctx' does not match task '${askTid}' contextId '${askCid}'`);
+
       const askGood = await srv.rpc('SendMessage', {
         message: { messageId: 'm-ask-good', role: 'ROLE_USER', taskId: askTid, contextId: askCid, parts: [{ text: 'large' }] },
       });
@@ -670,7 +677,7 @@ quiet:
     }
   }, 240_000);
 
-  test('redacts secrets in artifacts (keys & values), raised FlowError message/code, and SSE step paths', async () => {
+  test('redacts secrets in artifacts (keys & values), raised FlowError message/code, SSE step paths, and keeps raw answers/questions for replay', async () => {
     const secretVal = 'A2A-SUPER-SECRET-TOK-9481';
     const dir = writeProject(
       'fnet-rust-a2a-sec-',
@@ -707,6 +714,25 @@ features:
             steps:
               - r:
                   return: 'e::{ let mut m = serde_json::Map::new(); let s = ctx.secret("a2a_tok")?; m.insert(format!("k_{s}"), serde_json::Value::String(format!("v_{s}"))); serde_json::Value::Object(m) }'
+          - condition: 'e::v::mode == "replay_sec"'
+            steps:
+              - q1:
+                  prompt:
+                    type: input
+                    name: a1
+                    message: 'e::format!("Ask1 {}", ctx.secret("a2a_tok")?)'
+                  result: r1
+              - q2:
+                  prompt:
+                    type: input
+                    name: a2
+                    message: "Ask2?"
+                  result: r2
+              - r:
+                  return:
+                    same: 'e::v::r1["a1"].as_str() == ctx.secret("a2a_tok").ok().as_deref()'
+                    len: 'e::v::r1["a1"].as_str().unwrap_or("").len()'
+                    a2: 'e::v::r2["a2"].clone()'
 `
     );
 
@@ -733,6 +759,37 @@ features:
       expect(st.state).toBe('TASK_STATE_FAILED');
       expect(st.message.parts[0].text).toBe('Error: boom [secret a2a_tok]');
       expect(st.message.metadata.error.code).toBe('ERR_[secret a2a_tok]');
+
+      // Replay with secret value in BOTH question text AND user answer:
+      // outbound metadata/status must redact, replay must see raw question (no PROMPT_CHANGED) & raw answer (same: true).
+      const rp1 = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-rp-1', role: 'ROLE_USER', parts: [{ data: { mode: 'replay_sec' } }] },
+      });
+      expect(rp1.json.result.task.status.state).toBe('TASK_STATE_INPUT_REQUIRED');
+      expect(rp1.json.result.task.metadata.asking).toBe('Ask1 [secret a2a_tok]');
+      expect(rp1.json.result.task.status.message.parts[0].text).toBe('Ask1 [secret a2a_tok]');
+      const rpTid = rp1.json.result.task.id;
+
+      const rp2 = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-rp-2', role: 'ROLE_USER', taskId: rpTid, parts: [{ text: secretVal }] },
+      });
+      expect(rp2.json.result.task.status.state).toBe('TASK_STATE_INPUT_REQUIRED');
+      expect(rp2.json.result.task.metadata.answers[0].question).toBe('Ask1 [secret a2a_tok]');
+      expect(rp2.json.result.task.metadata.answers[0].answer).toEqual({ a1: '[secret a2a_tok]' });
+
+      const rp3 = await srv.rpc('SendMessage', {
+        message: { messageId: 'm-rp-3', role: 'ROLE_USER', taskId: rpTid, parts: [{ text: 'done' }] },
+      });
+      expect(rp3.json.result.task.status.state).toBe('TASK_STATE_COMPLETED');
+      expect(rp3.json.result.task.artifacts[0].parts[0].data).toEqual({
+        same: true,
+        len: secretVal.length,
+        a2: 'done',
+      });
+      expect(rp3.json.result.task.metadata.answers[0]).toEqual({
+        question: 'Ask1 [secret a2a_tok]',
+        answer: { a1: '[secret a2a_tok]' },
+      });
     } finally {
       await srv.stop();
     }
