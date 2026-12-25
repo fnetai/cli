@@ -5,7 +5,7 @@ async fn a2a_run_prompt_replay<'a>(
     questions: Vec<PromptQuestionInput<'a>>,
     is_array: bool,
 ) -> Result<Value, FlowStepError> {
-    let (mode, redact_fn) = asker.mode_and_redact();
+    let (mode, redact_fn, fit_validator) = asker.mode_hooks();
     let mut answers = Map::new();
     let dynamic = questions.iter().any(|q| q.skip.is_some());
     let mut normalized: Vec<(String, Map<String, Value>, PromptQuestionInput<'a>)> = Vec::new();
@@ -127,6 +127,18 @@ async fn a2a_run_prompt_replay<'a>(
             }
         }
         if reply.cancelled {
+            let action = reply
+                .action
+                .clone()
+                .unwrap_or_else(|| "cancel".to_string());
+            asker.record_consumed(
+                index,
+                ReplayConsumedReply {
+                    message: reply.message.clone().unwrap_or_else(|| cmp_msg.clone()),
+                    action,
+                    content: reply.content.clone(),
+                },
+            );
             return Err(a2a_question_error(
                 "The question was cancelled.",
                 "PROMPT_CANCELLED",
@@ -137,6 +149,17 @@ async fn a2a_run_prompt_replay<'a>(
             Ok(c) => c,
             Err(problem) => {
                 if mode == ReplayAskerMode::Mcp {
+                    asker.record_consumed(
+                        index,
+                        ReplayConsumedReply {
+                            message: reply.message.clone().unwrap_or_else(|| cmp_msg.clone()),
+                            action: reply
+                                .action
+                                .clone()
+                                .unwrap_or_else(|| "accept".to_string()),
+                            content: reply.content.clone(),
+                        },
+                    );
                     return Err(a2a_question_error(
                         format!("The answer to \"{cmp_msg}\" does not fit the question: {problem}"),
                         "PROMPT_INVALID",
@@ -148,8 +171,28 @@ async fn a2a_run_prompt_replay<'a>(
                 unreachable!();
             }
         };
-        if let Some(wrong) = a2a_fit_of_answer(&requested_schema, &filled) {
+        let fit_err = if mode == ReplayAskerMode::Mcp {
+            if let Some(vf) = fit_validator {
+                vf(&requested_schema, &filled)
+            } else {
+                a2a_fit_of_answer(&requested_schema, &filled)
+            }
+        } else {
+            a2a_fit_of_answer(&requested_schema, &filled)
+        };
+        if let Some(wrong) = fit_err {
             if mode == ReplayAskerMode::Mcp {
+                asker.record_consumed(
+                    index,
+                    ReplayConsumedReply {
+                        message: reply.message.clone().unwrap_or_else(|| cmp_msg.clone()),
+                        action: reply
+                            .action
+                            .clone()
+                            .unwrap_or_else(|| "accept".to_string()),
+                        content: reply.content.clone(),
+                    },
+                );
                 return Err(a2a_question_error(
                     format!("The answer to \"{cmp_msg}\" does not fit the question: {wrong}"),
                     "PROMPT_INVALID",
@@ -182,14 +225,25 @@ async fn a2a_run_prompt_replay<'a>(
 
         {
             let mut st = asker.state.lock().unwrap_or_else(|e| e.into_inner());
+            let kept_msg = reply.message.unwrap_or_else(|| cmp_msg);
             let stored = A2aStoredAnswer {
-                question: reply.message.unwrap_or_else(|| cmp_msg),
-                answer: Value::Object(filled),
+                question: kept_msg.clone(),
+                answer: Value::Object(filled.clone()),
             };
             if index < st.accepted.len() {
                 st.accepted[index] = stored;
             } else {
                 st.accepted.push(stored);
+            }
+            let consumed = ReplayConsumedReply {
+                message: kept_msg,
+                action: "accept".to_string(),
+                content: filled,
+            };
+            if index < st.consumed.len() {
+                st.consumed[index] = consumed;
+            } else {
+                st.consumed.push(consumed);
             }
         }
         for (k, v) in finished {

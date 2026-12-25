@@ -6,9 +6,12 @@ pub enum ReplayAskerMode {
     Mcp,
 }
 
+pub type ReplayFitValidator = fn(&Value, &Map<String, Value>) -> Option<String>;
+
 #[derive(Debug, Clone)]
 pub struct A2aKnownReply {
     pub message: Option<String>,
+    pub action: Option<String>,
     pub content: Map<String, Value>,
     pub text: Option<String>,
     pub cancelled: bool,
@@ -21,19 +24,29 @@ pub struct A2aStoredAnswer {
 }
 
 #[derive(Debug, Clone)]
+pub struct ReplayConsumedReply {
+    pub message: String,
+    pub action: String,
+    pub content: Map<String, Value>,
+}
+
+#[derive(Debug, Clone)]
 pub struct A2aAskQuestion {
     pub message: String,
     pub shown: String,
     pub requested_schema: Value,
     pub accepted_answers: Vec<A2aStoredAnswer>,
+    pub consumed_replies: Vec<ReplayConsumedReply>,
 }
 
 struct A2aAskerState {
     mode: ReplayAskerMode,
     redact_for_compare: Option<fn(&str) -> String>,
+    fit_validator: Option<ReplayFitValidator>,
     known: Vec<A2aKnownReply>,
     asked: usize,
     accepted: Vec<A2aStoredAnswer>,
+    consumed: Vec<ReplayConsumedReply>,
     question_tx: Option<tokio::sync::oneshot::Sender<A2aAskQuestion>>,
 }
 
@@ -47,38 +60,51 @@ tokio::task_local! {
 
 impl A2aReplayAsker {
     pub fn new(known: Vec<A2aKnownReply>) -> (Arc<Self>, tokio::sync::oneshot::Receiver<A2aAskQuestion>) {
-        Self::new_with_mode(known, ReplayAskerMode::A2a, None)
+        Self::new_with_mode(known, ReplayAskerMode::A2a, None, None)
     }
 
     pub fn new_mcp(
         known: Vec<A2aKnownReply>,
         redact_for_compare: Option<fn(&str) -> String>,
+        fit_validator: Option<ReplayFitValidator>,
     ) -> (Arc<Self>, tokio::sync::oneshot::Receiver<A2aAskQuestion>) {
-        Self::new_with_mode(known, ReplayAskerMode::Mcp, redact_for_compare)
+        Self::new_with_mode(known, ReplayAskerMode::Mcp, redact_for_compare, fit_validator)
     }
 
     fn new_with_mode(
         known: Vec<A2aKnownReply>,
         mode: ReplayAskerMode,
         redact_for_compare: Option<fn(&str) -> String>,
+        fit_validator: Option<ReplayFitValidator>,
     ) -> (Arc<Self>, tokio::sync::oneshot::Receiver<A2aAskQuestion>) {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let asker = Arc::new(Self {
             state: Mutex::new(A2aAskerState {
                 mode,
                 redact_for_compare,
+                fit_validator,
                 known,
                 asked: 0,
                 accepted: Vec::new(),
+                consumed: Vec::new(),
                 question_tx: Some(tx),
             }),
         });
         (asker, rx)
     }
 
-    fn mode_and_redact(&self) -> (ReplayAskerMode, Option<fn(&str) -> String>) {
+    fn mode_hooks(&self) -> (ReplayAskerMode, Option<fn(&str) -> String>, Option<ReplayFitValidator>) {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        (st.mode, st.redact_for_compare)
+        (st.mode, st.redact_for_compare, st.fit_validator)
+    }
+
+    fn record_consumed(&self, index: usize, entry: ReplayConsumedReply) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if index < st.consumed.len() {
+            st.consumed[index] = entry;
+        } else {
+            st.consumed.push(entry);
+        }
     }
 
     pub fn accepted_answers(&self) -> Vec<A2aStoredAnswer> {
@@ -90,15 +116,18 @@ impl A2aReplayAsker {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(n) = truncate_to {
             st.accepted.truncate(n);
+            st.consumed.truncate(n);
             st.known.truncate(n);
         }
         let accepted_answers = st.accepted.clone();
+        let consumed_replies = st.consumed.clone();
         if let Some(tx) = st.question_tx.take() {
             let _ = tx.send(A2aAskQuestion {
                 message,
                 shown,
                 requested_schema,
                 accepted_answers,
+                consumed_replies,
             });
         }
     }

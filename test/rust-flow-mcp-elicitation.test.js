@@ -411,6 +411,35 @@ ${idleLine}flows:
                   message: "Hold?"
                 result: out
       - r: { return: "v::out" }
+  tryer:
+    tool: true
+    steps:
+      - t:
+          try:
+            steps:
+              - qx:
+                  prompt:
+                    type: select
+                    name: sx
+                    message: "First try?"
+                    choices: [a, b]
+                  result: rx
+              - ok: { return: { caught: false, x: "v::rx" } }
+          except:
+            steps:
+              - qy:
+                  prompt:
+                    type: input
+                    name: sy
+                    message: "Fallback?"
+                  result: ry
+              - qn:
+                  prompt:
+                    type: input
+                    name: sn
+                    message: "After fallback?"
+                  result: rn
+              - done: { return: { caught: true, y: "v::ry", n: "v::rn" } }
 `,
           'utf8'
         );
@@ -492,6 +521,7 @@ ${idleLine}flows:
             expect(rDone.result?.isError).toBe(bDone.result?.isError);
             if (kind === 'misfit') {
               expect(rDone.result?._meta?.['ai.flownet/error']?.code).toBe('PROMPT_INVALID');
+              expect(rDone.result?.content?.[0]?.text).toBe(bDone.result?.content?.[0]?.text);
             } else {
               expect(normalizeResult(rDone)).toEqual(normalizeResult(bDone));
             }
@@ -548,19 +578,51 @@ ${idleLine}flows:
           r.send({ jsonrpc: '2.0', id: sq.id, result: { action: 'accept', content: { ans: secretVal } } });
           const sDone = await r.recv();
           expect(JSON.parse(sDone.result.content[0].text)).toEqual({ same: true, len: secretVal.length });
+
+          // try:/catch: catching decline, cancel, and misfit must advance from Fallback? to After fallback? (not loop!)
+          for (const firstReply of [{ action: 'decline' }, { action: 'cancel' }, { action: 'accept', content: { sx: 'bad' } }]) {
+            const tid = 450;
+            r.send({ jsonrpc: '2.0', id: tid, method: 'tools/call', params: { name: 'tryer', arguments: {} } });
+            const qx = await r.recv();
+            expect(qx?.params?.message).toBe('First try?');
+            r.send({ jsonrpc: '2.0', id: qx.id, result: firstReply });
+            const qy = await r.recv();
+            expect(qy?.params?.message).toBe('Fallback?');
+            r.send({ jsonrpc: '2.0', id: qy.id, result: { action: 'accept', content: { sy: 'fb' } } });
+            const qn = await r.recv();
+            expect(qn?.params?.message).toBe('After fallback?');
+            r.send({ jsonrpc: '2.0', id: qn.id, result: { action: 'accept', content: { sn: 'done' } } });
+            const td = await r.recv();
+            expect(JSON.parse(td.result.content[0].text)).toEqual({ caught: true, y: { sy: 'fb' }, n: { sn: 'done' } });
+          }
+
+          // 2025 client JSON-RPC error and invalid action return isError tool results (not -32603)
+          r.send({ jsonrpc: '2.0', id: 460, method: 'tools/call', params: { name: 'pick', arguments: {} } });
+          const eq = await r.recv();
+          r.send({ jsonrpc: '2.0', id: eq.id, error: { code: -32603, message: 'client broke' } });
+          const eDone = await r.recv();
+          expect(eDone.result?.isError).toBe(true);
+          expect(eDone.result?.content?.[0]?.text).toBe("Fulfilling input required by 'tools/call' failed: client broke");
+
+          r.send({ jsonrpc: '2.0', id: 461, method: 'tools/call', params: { name: 'pick', arguments: {} } });
+          const aq = await r.recv();
+          r.send({ jsonrpc: '2.0', id: aq.id, result: { action: 'maybe' } });
+          const aDone = await r.recv();
+          expect(aDone.result?.isError).toBe(true);
+          expect(aDone.result?.content?.[0]?.text).toContain('Fulfilling input required');
         } finally {
           await b.close();
           await r.close();
         }
       }
 
-      // 2. 2025 no_cap stdio parity
-      {
+      // 2. 2025 no_cap ({} and { elicitation: { url: {} } }) stdio parity
+      for (const caps of [{}, { elicitation: { url: {} } }]) {
         const b = createStdioClient(bunProj.cmd, [...bunProj.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], { cwd: bunProj.dir, env: secretEnv });
         const r = createStdioClient(rustProj.cmd, [...rustProj.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], { cwd: rustProj.dir, env: secretEnv });
         try {
           for (const c of [b, r]) {
-            c.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1.0' } } });
+            c.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: caps, clientInfo: { name: 't', version: '1.0' } } });
             await c.recv();
             c.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
             c.send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pick', arguments: {} } });
@@ -652,11 +714,32 @@ ${idleLine}flows:
           expect(Object.keys(rr.json.result.inputRequests)).toEqual(['q0']);
         }
 
-        // 2026 no_cap -> 400 -32021
-        const rNoCap = await rPost({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { _meta: META_2026({}), name: 'pick', arguments: {} } });
-        expect(rNoCap.status).toBe(400);
-        expect(rNoCap.json.error?.code).toBe(-32021);
-        expect(rNoCap.json.error?.data?.requiredCapabilities).toEqual({ elicitation: { form: {} } });
+        // 2026 no_cap ({} and { elicitation: { url: {} } }) -> 400 -32021
+        for (const caps of [{}, { elicitation: { url: {} } }]) {
+          const rNoCap = await rPost({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { _meta: META_2026(caps), name: 'pick', arguments: {} } });
+          expect(rNoCap.status).toBe(400);
+          expect(rNoCap.json.error?.code).toBe(-32021);
+          expect(rNoCap.json.error?.data?.requiredCapabilities).toEqual({ elicitation: { form: {} } });
+        }
+
+        // 2026 non-object inputResponses ("str", null) re-ask input_required
+        for (const nonObj of ['str', null]) {
+          const rr = await rPost({ jsonrpc: '2.0', id: 71, method: 'tools/call', params: { _meta: meta, name: 'pick', arguments: { a: 1, b: 2 }, requestState: r1.json.result.requestState, inputResponses: { q0: nonObj } } });
+          expect(rr.json.result?.resultType).toBe('input_required');
+          expect(Object.keys(rr.json.result.inputRequests)).toEqual(['q0']);
+        }
+
+        // 2026 try:/catch: catching decline, cancel, and misfit must advance cleanly (no loop!)
+        for (const firstReply of [{ action: 'decline' }, { action: 'cancel' }, { action: 'accept', content: { sx: 'bad' } }]) {
+          const t0 = await rPost({ jsonrpc: '2.0', id: 72, method: 'tools/call', params: { _meta: meta, name: 'tryer', arguments: {} } });
+          expect(t0.json.result?.inputRequests?.q0?.params?.message).toBe('First try?');
+          const t1 = await rPost({ jsonrpc: '2.0', id: 73, method: 'tools/call', params: { _meta: meta, name: 'tryer', arguments: {}, requestState: t0.json.result.requestState, inputResponses: { q0: firstReply } } });
+          expect(t1.json.result?.inputRequests?.q1?.params?.message).toBe('Fallback?');
+          const t2 = await rPost({ jsonrpc: '2.0', id: 74, method: 'tools/call', params: { _meta: meta, name: 'tryer', arguments: {}, requestState: t1.json.result.requestState, inputResponses: { q1: { action: 'accept', content: { sy: 'fb' } } } } });
+          expect(t2.json.result?.inputRequests?.q2?.params?.message).toBe('After fallback?');
+          const t3 = await rPost({ jsonrpc: '2.0', id: 75, method: 'tools/call', params: { _meta: meta, name: 'tryer', arguments: {}, requestState: t2.json.result.requestState, inputResponses: { q2: { action: 'accept', content: { sn: 'done' } } } } });
+          expect(JSON.parse(t3.json.result.content[0].text)).toEqual({ caught: true, y: { sy: 'fb' }, n: { sn: 'done' } });
+        }
 
         // 2026 secret redaction in BOTH message AND requestState
         const rSec = await rPost({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { _meta: meta, name: 'sec_tool', arguments: {} } });
@@ -803,6 +886,7 @@ ${idleLine}flows:
             if (kind === 'misfit') {
               expect(rEnd.json.result?.isError).toBe(true);
               expect(rEnd.json.result?._meta?.['ai.flownet/error']?.code).toBe('PROMPT_INVALID');
+              expect(rEnd.json.result?.content?.[0]?.text).toBe(bEnd.json.result?.content?.[0]?.text);
             } else {
               expect(normalizeResult(rEnd.json)).toEqual(normalizeResult(bEnd.json));
             }

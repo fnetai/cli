@@ -64,6 +64,7 @@ fn a2a_run_task_loop(
                 let content = a.as_object().cloned().unwrap_or_default();
                 {{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
                     message: Some(q),
+                    action: None,
                     content,
                     text: None,
                     cancelled: false,
@@ -74,6 +75,7 @@ fn a2a_run_task_loop(
             let (content, text) = a2a_reply_of(&reply_msg);
             known_replies.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
                 message: Some(asking),
+                action: None,
                 content,
                 text,
                 cancelled: false,

@@ -64,6 +64,7 @@ fn mcp_fill_os_random(bytes: &mut [u8]) {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct McpStoredAnswer {
     message: String,
+    action: String,
     content: Map<String, Value>,
 }
 

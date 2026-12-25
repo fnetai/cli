@@ -35,7 +35,11 @@ where
     let cancel_for_task = cancel.clone();
     let redact_fn: Option<fn(&str) -> String> = {% if rust.needsRedaction %}Some({{ rust.libIdent }}::redact){% else %}None{% endif %};
     let (asker, question_rx) =
-        {{ rust.libIdent }}::core::flow_engine::A2aReplayAsker::new_mcp(known, redact_fn);
+        {{ rust.libIdent }}::core::flow_engine::A2aReplayAsker::new_mcp(
+            known,
+            redact_fn,
+            Some(mcp_validate_elicit_answer),
+        );
     let asker_for_run = std::sync::Arc::clone(&asker);
     let mut handle = tokio::spawn(async move {
         {{ rust.libIdent }}::core::flow_engine::A2A_ASKER
@@ -162,23 +166,28 @@ async fn run_mcp_eliciting_tool(
         if let Some(ref token) = request_state {
             let state = server.state_codec.open(entry.name, &input, token)?;
             for ans in state.answers {
+                let cancelled = ans.action != "accept";
                 known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
                     message: Some(ans.message),
+                    action: Some(ans.action),
                     content: ans.content,
                     text: None,
-                    cancelled: false,
+                    cancelled,
                 });
             }
             if let Some(ref responses) = input_responses {
                 let expected_key = format!("q{}", known.len());
                 if let Some(raw_resp) = responses.get(&expected_key) {
-                    let (cancelled, content) = mcp_parse_elicit_response(raw_resp);
-                    known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
-                        message: Some(state.asking),
-                        content,
-                        text: None,
-                        cancelled,
-                    });
+                    if let Some((action, content)) = mcp_parse_elicit_response(raw_resp) {
+                        let cancelled = action != "accept";
+                        known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                            message: Some(state.asking),
+                            action: Some(action),
+                            content,
+                            text: None,
+                            cancelled,
+                        });
+                    }
                 }
             }
         }
@@ -201,7 +210,7 @@ async fn run_mcp_eliciting_tool(
                 .await
             }
             McpReplayRunOutcome::Asked(q) => {
-                let q_key = format!("q{}", q.accepted_answers.len());
+                let q_key = format!("q{}", q.consumed_replies.len());
                 if !mcp_client_supports_elicitation(&context, true) {
                     return mcp_missing_cap_response(&q_key, true);
                 }
@@ -211,11 +220,12 @@ async fn run_mcp_eliciting_tool(
                 let requested_schema = mcp_json_to_elicitation_schema(&schema_redacted)
                     .map_err(|e| rmcp::ErrorData::internal_error(e, None))?;
                 let stored_answers: Vec<McpStoredAnswer> = q
-                    .accepted_answers
+                    .consumed_replies
                     .into_iter()
                     .map(|a| McpStoredAnswer {
-                        message: mcp_redact_str(&a.question),
-                        content: a.answer.as_object().cloned().unwrap_or_default(),
+                        message: mcp_redact_str(&a.message),
+                        action: a.action,
+                        content: a.content,
                     })
                     .collect();
                 let payload = McpRequestStatePayload {
@@ -262,7 +272,7 @@ async fn run_mcp_eliciting_tool(
                 .await;
             }
             McpReplayRunOutcome::Asked(q) => {
-                let q_index = q.accepted_answers.len();
+                let q_index = q.consumed_replies.len();
                 let q_key = format!("q{q_index}");
                 if !mcp_client_supports_elicitation(&context, false) {
                     return mcp_missing_cap_response(&q_key, false);
@@ -338,23 +348,54 @@ async fn run_mcp_eliciting_tool(
                 match elicit_resp {
                     Ok(rmcp::model::ClientResult::ElicitResult(elicit_res)) => {
                         known.truncate(q_index);
-                        let cancelled = elicit_res.action != rmcp::model::ElicitationAction::Accept;
+                        let (action_str, cancelled) = match elicit_res.action {
+                            rmcp::model::ElicitationAction::Accept => ("accept", false),
+                            rmcp::model::ElicitationAction::Decline => ("decline", true),
+                            rmcp::model::ElicitationAction::Cancel => ("cancel", true),
+                            _ => {
+                                let res = rmcp::model::CallToolResult::error(vec![
+                                    rmcp::model::ContentBlock::text(
+                                        "Fulfilling input required by 'tools/call' failed: invalid elicitation action",
+                                    ),
+                                ]);
+                                return Ok(rmcp::model::CallToolResponse::from(res));
+                            }
+                        };
                         let content = elicit_res
                             .content
                             .and_then(|v| v.as_object().cloned())
                             .unwrap_or_default();
                         known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
                             message: Some(msg_redacted),
+                            action: Some(action_str.to_string()),
                             content,
                             text: None,
                             cancelled,
                         });
                     }
                     Ok(_) => {
-                        return Err(rmcp::ErrorData::internal_error(
-                            "Unexpected response to elicitation/create",
-                            None,
-                        ));
+                        let res = rmcp::model::CallToolResult::error(vec![
+                            rmcp::model::ContentBlock::text(
+                                "Fulfilling input required by 'tools/call' failed: invalid elicitation response",
+                            ),
+                        ]);
+                        return Ok(rmcp::model::CallToolResponse::from(res));
+                    }
+                    Err(rmcp::ServiceError::McpError(err_data)) => {
+                        if context.ct.is_cancelled() {
+                            return Err(rmcp::ErrorData::new(
+                                rmcp::model::ErrorCode(-32800),
+                                "Request cancelled",
+                                None,
+                            ));
+                        }
+                        let res = rmcp::model::CallToolResult::error(vec![
+                            rmcp::model::ContentBlock::text(format!(
+                                "Fulfilling input required by 'tools/call' failed: {}",
+                                err_data.message
+                            )),
+                        ]);
+                        return Ok(rmcp::model::CallToolResponse::from(res));
                     }
                     Err(err) => {
                         if context.ct.is_cancelled() {

@@ -5,17 +5,34 @@ fn mcp_json_to_elicitation_schema(raw: &Value) -> Result<rmcp::model::Elicitatio
         .map_err(|e| format!("Invalid elicitation schema: {e}"))
 }
 
-fn mcp_parse_elicit_response(raw: &Value) -> (bool, Map<String, Value>) {
-    let action = raw.get("action").and_then(Value::as_str).unwrap_or("");
-    if action != "accept" {
-        return (true, Map::new());
-    }
-    let content = raw
+fn mcp_parse_elicit_response(raw: &Value) -> Option<(String, Map<String, Value>)> {
+    let obj = raw.as_object()?;
+    let action = obj
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let content = obj
         .get("content")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    (false, content)
+    Some((action, content))
+}
+
+fn mcp_validate_elicit_answer(schema: &Value, content: &Map<String, Value>) -> Option<String> {
+    let schema_json = serde_json::to_string(schema).ok()?;
+    let validator = compile_mcp_schema_validator(&schema_json, "elicitation schema").ok()?;
+    let instance = Value::Object(content.clone());
+    let errors: Vec<String> = validator
+        .iter_errors(&instance)
+        .map(|e| format_mcp_validation_error(&e))
+        .collect();
+    if errors.is_empty() {
+        None
+    } else {
+        Some(errors.join(", "))
+    }
 }
 
 fn mcp_is_2026_request(context: &rmcp::service::RequestContext<rmcp::RoleServer>) -> bool {
@@ -28,18 +45,15 @@ fn mcp_client_supports_elicitation(
     context: &rmcp::service::RequestContext<rmcp::RoleServer>,
     is_2026: bool,
 ) -> bool {
-    if is_2026 {
-        context
-            .meta
-            .client_capabilities()
-            .and_then(|c| c.elicitation)
-            .is_some()
+    let cap = if is_2026 {
+        context.meta.client_capabilities().and_then(|c| c.elicitation)
     } else {
         context
             .peer
             .peer_info()
-            .is_some_and(|p| p.capabilities.elicitation.is_some())
-    }
+            .and_then(|p| p.capabilities.elicitation.clone())
+    };
+    cap.is_some_and(|c| c.form.is_some() || c.url.is_none())
 }
 
 fn mcp_missing_cap_response(
