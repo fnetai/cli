@@ -1,0 +1,280 @@
+{# Tag-free A2A user message normalizer, params_of, and pagination/history parsers; included by modes/a2a/index.rs.njk. #}
+
+fn a2a_stringify_scalar(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn a2a_normalize_part(raw_part: &Value) -> Result<Value, String> {
+    if raw_part.is_null() {
+        return Err("Invalid message part.".to_string());
+    }
+    let Some(pobj) = raw_part.as_object() else {
+        return Ok(Value::Object(Map::new()));
+    };
+    let mut out = Map::new();
+    if let Some(tv) = pobj.get("text") {
+        if let Some(s) = a2a_stringify_scalar(tv) {
+            out.insert("text".to_string(), Value::String(s));
+        }
+    } else if let Some(rv) = pobj.get("raw") {
+        let canonical = match rv {
+            Value::String(s) => Some(a2a_base64_encode(&a2a_base64_decode_lenient(s))),
+            Value::Array(arr) => {
+                let bytes: Vec<u8> = arr
+                    .iter()
+                    .filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                    .collect();
+                Some(a2a_base64_encode(&bytes))
+            }
+            _ => None,
+        };
+        if let Some(b64) = canonical {
+            out.insert("raw".to_string(), Value::String(b64));
+        }
+    } else if let Some(uv) = pobj.get("url") {
+        if let Some(s) = uv.as_str() {
+            out.insert("url".to_string(), Value::String(s.to_string()));
+        }
+    } else if let Some(dv) = pobj.get("data") {
+        if !dv.is_null() {
+            out.insert("data".to_string(), dv.clone());
+        }
+    }
+
+    if let Some(meta) = pobj.get("metadata").and_then(Value::as_object) {
+        out.insert("metadata".to_string(), Value::Object(meta.clone()));
+    }
+    if let Some(mt) = pobj.get("mediaType").and_then(Value::as_str) {
+        out.insert("mediaType".to_string(), Value::String(mt.to_string()));
+    }
+    if let Some(fname) = pobj.get("filename").and_then(Value::as_str) {
+        out.insert("filename".to_string(), Value::String(fname.to_string()));
+    }
+    Ok(Value::Object(out))
+}
+
+fn a2a_parse_user_message(
+    raw_msg: &Value,
+    streaming: bool,
+) -> Result<Value, String> {
+    let required_msg = if streaming {
+        "message.messageId is required for streaming."
+    } else {
+        "message.messageId is required."
+    };
+    let Some(raw_obj) = raw_msg.as_object() else {
+        return Err(required_msg.to_string());
+    };
+    let Some(mid) = raw_obj
+        .get("messageId")
+        .or_else(|| raw_obj.get("message_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err(required_msg.to_string());
+    };
+
+    let mut out = Map::new();
+    out.insert("messageId".to_string(), Value::String(mid.to_string()));
+    if let Some(rv) = raw_obj.get("role") {
+        let role = match rv.as_str() {
+            None => "ROLE_USER",
+            Some("ROLE_USER") => "ROLE_USER",
+            Some("ROLE_AGENT") => "ROLE_AGENT",
+            Some("UNRECOGNIZED") => "UNRECOGNIZED",
+            Some(_) => "UNRECOGNIZED",
+        };
+        out.insert("role".to_string(), Value::String(role.to_string()));
+    }
+
+    if let Some(cid) = raw_obj
+        .get("contextId")
+        .or_else(|| raw_obj.get("context_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        out.insert("contextId".to_string(), Value::String(cid.to_string()));
+    }
+    if let Some(tid) = raw_obj
+        .get("taskId")
+        .or_else(|| raw_obj.get("task_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        out.insert("taskId".to_string(), Value::String(tid.to_string()));
+    }
+
+    if let Some(parts_val) = raw_obj.get("parts") {
+        let Some(parts_arr) = parts_val.as_array() else {
+            return Err("Invalid message parts.".to_string());
+        };
+        if !parts_arr.is_empty() {
+            let mut norm_parts = Vec::with_capacity(parts_arr.len());
+            for p in parts_arr {
+                norm_parts.push(a2a_normalize_part(p)?);
+            }
+            out.insert("parts".to_string(), Value::Array(norm_parts));
+        }
+    }
+
+    if let Some(meta) = raw_obj.get("metadata").and_then(Value::as_object) {
+        out.insert("metadata".to_string(), Value::Object(meta.clone()));
+    }
+    if let Some(exts) = raw_obj.get("extensions").and_then(Value::as_array) {
+        let strs: Vec<Value> = exts
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| Value::String(s.to_string())))
+            .collect();
+        if !strs.is_empty() {
+            out.insert("extensions".to_string(), Value::Array(strs));
+        }
+    }
+    if let Some(refs) = raw_obj
+        .get("referenceTaskIds")
+        .or_else(|| raw_obj.get("reference_task_ids"))
+        .and_then(Value::as_array)
+    {
+        let strs: Vec<Value> = refs
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| Value::String(s.to_string())))
+            .collect();
+        if !strs.is_empty() {
+            out.insert("referenceTaskIds".to_string(), Value::Array(strs));
+        }
+    }
+
+    Ok(Value::Object(out))
+}
+
+fn a2a_attach_ids(mut msg: Value, task_id: &str, context_id: &str) -> Value {
+    if let Some(obj) = msg.as_object_mut() {
+        obj.insert("contextId".to_string(), Value::String(context_id.to_string()));
+        obj.insert("taskId".to_string(), Value::String(task_id.to_string()));
+    }
+    msg
+}
+
+fn a2a_params_of(normalized_message: &Value) -> Value {
+    let mut params = Map::new();
+    let mut texts: Vec<String> = Vec::new();
+    let mut files: Vec<Value> = Vec::new();
+    let mut values: Vec<Value> = Vec::new();
+
+    if let Some(parts) = normalized_message.get("parts").and_then(Value::as_array) {
+        for part in parts {
+            let Some(pobj) = part.as_object() else { continue };
+            if let Some(t) = pobj.get("text").and_then(Value::as_str) {
+                texts.push(t.to_string());
+            } else if let Some(d) = pobj.get("data") {
+                if let Some(dobj) = d.as_object() {
+                    for (k, v) in dobj {
+                        params.insert(k.clone(), v.clone());
+                    }
+                } else {
+                    values.push(d.clone());
+                }
+            } else if let Some(u) = pobj.get("url").and_then(Value::as_str) {
+                let mut fobj = Map::new();
+                if let Some(name) = pobj.get("filename").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    fobj.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(mt) = pobj.get("mediaType").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    fobj.insert("mediaType".to_string(), Value::String(mt.to_string()));
+                }
+                fobj.insert("url".to_string(), Value::String(u.to_string()));
+                files.push(Value::Object(fobj));
+            } else if let Some(b64) = pobj.get("raw").and_then(Value::as_str) {
+                let mut fobj = Map::new();
+                if let Some(name) = pobj.get("filename").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    fobj.insert("name".to_string(), Value::String(name.to_string()));
+                }
+                if let Some(mt) = pobj.get("mediaType").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    fobj.insert("mediaType".to_string(), Value::String(mt.to_string()));
+                }
+                fobj.insert("bytes".to_string(), Value::String(b64.to_string()));
+                files.push(Value::Object(fobj));
+            }
+        }
+    }
+
+    if !texts.is_empty() {
+        params.insert("text".to_string(), Value::String(texts.join("\n")));
+    }
+    if !files.is_empty() {
+        params.insert("files".to_string(), Value::Array(files));
+    }
+    if !values.is_empty() {
+        params.insert("data".to_string(), Value::Array(values));
+    }
+    Value::Object(params)
+}
+
+fn a2a_parse_history_length(val: Option<&Value>) -> Option<usize> {
+    let v = val?;
+    match v {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(if i < 0 { 0 } else { i as usize })
+            } else if let Some(f) = n.as_f64() {
+                if !f.is_finite() || f < 0.0 {
+                    Some(0)
+                } else {
+                    Some(f.trunc() as usize)
+                }
+            } else {
+                None
+            }
+        }
+        Value::String(s) => {
+            let t = s.trim();
+            if let Ok(i) = t.parse::<i64>() {
+                Some(if i < 0 { 0 } else { i as usize })
+            } else if let Ok(f) = t.parse::<f64>() {
+                if !f.is_finite() || f < 0.0 {
+                    Some(0)
+                } else {
+                    Some(f.trunc() as usize)
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn a2a_parse_page_size(val: Option<&Value>) -> Result<usize, String> {
+    let Some(v) = val else {
+        return Ok(50);
+    };
+    let parsed: Option<i64> = match v {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    match parsed {
+        Some(n) if (1..=100).contains(&n) => Ok(n as usize),
+        _ => Err("pageSize must be between 1 and 100".to_string()),
+    }
+}
+
+fn a2a_apply_history_length(task_val: &Value, history_length: Option<usize>) -> Value {
+    let Some(limit) = history_length else {
+        return task_val.clone();
+    };
+    let mut obj = task_val.as_object().cloned().unwrap_or_default();
+    if limit == 0 {
+        obj.remove("history");
+    } else if let Some(Value::Array(mut hist)) = obj.remove("history") {
+        if hist.len() > limit {
+            hist = hist.split_off(hist.len() - limit);
+        }
+        obj.insert("history".to_string(), Value::Array(hist));
+    }
+    Value::Object(obj)
+}

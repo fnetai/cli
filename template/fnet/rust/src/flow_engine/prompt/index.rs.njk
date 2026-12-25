@@ -18,6 +18,8 @@
 {%- include "./widget-choice.rs.njk" %}
 {%- include "./step-runner.rs.njk" %}
 {%- if rust.a2aEnabled %}
-{%- include "./a2a-replay.rs.njk" %}
+{%- include "./replay/asker.rs.njk" %}
+{%- include "./replay/schema.rs.njk" %}
+{%- include "./replay/runner.rs.njk" %}
 {%- endif %}
 {%- endif %}

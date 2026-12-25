@@ -1,0 +1,74 @@
+{# Tag-free shared prompt replay asker state & task-local hook; included by prompt/index.rs.njk when rust.flowNeedsPromptStep and rust.a2aEnabled. #}
+
+#[derive(Debug, Clone)]
+pub struct A2aKnownReply {
+    pub message: Option<String>,
+    pub content: Map<String, Value>,
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct A2aStoredAnswer {
+    pub question: String,
+    pub answer: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct A2aAskQuestion {
+    pub message: String,
+    pub shown: String,
+    pub requested_schema: Value,
+    pub accepted_answers: Vec<A2aStoredAnswer>,
+}
+
+struct A2aAskerState {
+    known: Vec<A2aKnownReply>,
+    asked: usize,
+    accepted: Vec<A2aStoredAnswer>,
+    question_tx: Option<tokio::sync::oneshot::Sender<A2aAskQuestion>>,
+}
+
+pub struct A2aReplayAsker {
+    state: Mutex<A2aAskerState>,
+}
+
+tokio::task_local! {
+    pub static A2A_ASKER: Arc<A2aReplayAsker>;
+}
+
+impl A2aReplayAsker {
+    pub fn new(known: Vec<A2aKnownReply>) -> (Arc<Self>, tokio::sync::oneshot::Receiver<A2aAskQuestion>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let asker = Arc::new(Self {
+            state: Mutex::new(A2aAskerState {
+                known,
+                asked: 0,
+                accepted: Vec::new(),
+                question_tx: Some(tx),
+            }),
+        });
+        (asker, rx)
+    }
+
+    pub fn accepted_answers(&self) -> Vec<A2aStoredAnswer> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.accepted.clone()
+    }
+
+    fn leave(&self, message: String, shown: String, requested_schema: Value, truncate_to: Option<usize>) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = truncate_to {
+            st.accepted.truncate(n);
+            st.known.truncate(n);
+        }
+        let accepted_answers = st.accepted.clone();
+        if let Some(tx) = st.question_tx.take() {
+            let _ = tx.send(A2aAskQuestion {
+                message,
+                shown,
+                requested_schema,
+                accepted_answers,
+            });
+        }
+    }
+}
