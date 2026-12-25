@@ -17,5 +17,8 @@
 {%- if rust.mcpEnabled %}
 {%- include "../../modes/mcp/args.rs.njk" %}
 {%- endif %}
+{%- if rust.mcpEnabled or rust.a2aEnabled %}
+{%- include "./bool-flag.rs.njk" %}
+{%- endif %}
 {%- include "../../modes/pipeline/args.rs.njk" %}
 {%- include "./parse-cli.rs.njk" %}

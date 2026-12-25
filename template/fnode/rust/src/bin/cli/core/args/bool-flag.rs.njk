@@ -1,0 +1,21 @@
+{# Shared boolean CLI flag extractor; included by cli/core/args/index.rs.njk when rust.mcpEnabled or rust.a2aEnabled #}
+
+fn extract_bool_flag(raw_map: &Map<String, Value>, hyphen_key: &str, underscore_key: &str) -> bool {
+    for key in [hyphen_key, underscore_key] {
+        if let Some(val) = raw_map.get(key) {
+            return match val {
+                Value::Bool(b) => *b,
+                Value::String(s) => !s.is_empty() && s != "false" && s != "0",
+                Value::Array(arr) => arr.last().is_some_and(|v| match v {
+                    Value::Bool(b) => *b,
+                    Value::String(s) => !s.is_empty() && s != "false" && s != "0",
+                    Value::Null => false,
+                    _ => true,
+                }),
+                Value::Null => false,
+                _ => true,
+            };
+        }
+    }
+    false
+}

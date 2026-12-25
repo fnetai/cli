@@ -23,7 +23,7 @@ struct StrictHttp1Stream {
 }
 
 impl StrictHttp1Stream {
-{%- if rust.httpServerEnabled or not rust.mcpWsEndpointEnabled %}
+{%- if rust.httpServerEnabled or rust.a2aEnabled or not rust.mcpWsEndpointEnabled %}
     fn new(inner: tokio::net::TcpStream) -> Self {
         Self {
             inner,
