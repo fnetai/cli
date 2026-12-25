@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { writeProgram } from './helpers/program.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
@@ -198,11 +199,7 @@ if (mode === 'exit') {
     fs.mkdirSync(binsDir, { recursive: true });
     fs.mkdirSync(metaDir, { recursive: true });
 
-    const calleeBin = path.join(binsDir, 'secret-callee');
-    fs.writeFileSync(
-      calleeBin,
-      `#!${process.execPath}
-const raw = await new Response(Bun.stdin.stream()).text();
+    const calleeBin = writeProgram(binsDir, 'secret-callee', `const raw = await new Response(Bun.stdin.stream()).text();
 const req = JSON.parse(raw.trim() || '{}');
 const tok = process.env.API_TOKEN || '';
 if (req.mode === 'crash') {
@@ -221,9 +218,7 @@ if (req.mode === 'crash') {
   process.exit(1);
 }
 process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
-`,
-      { mode: 0o755 },
-    );
+`);
 
     fs.writeFileSync(
       path.join(metaDir, 'binaries.json'),
@@ -356,11 +351,7 @@ if (mode === 'boundary') {
       'utf8',
     );
 
-    const calleeBin = path.join(binsDir, 'b123-callee');
-    fs.writeFileSync(
-      calleeBin,
-      `#!${process.execPath}
-const raw = await new Response(Bun.stdin.stream()).text();
+    const calleeBin = writeProgram(binsDir, 'b123-callee', `const raw = await new Response(Bun.stdin.stream()).text();
 const req = JSON.parse(raw.trim() || '{}');
 const tok = process.env.API_TOKEN || '';
 const pem = process.env.PEM_KEY || '';
@@ -384,9 +375,7 @@ if (req.mode === 'boundary') {
   process.stderr.write('ov=' + ${JSON.stringify(OVERLAP_COMBINED)} + '\\n');
   process.exit(2);
 }
-`,
-      { mode: 0o755 },
-    );
+`);
     fs.writeFileSync(
       path.join(metaDir, 'binaries.json'),
       JSON.stringify({

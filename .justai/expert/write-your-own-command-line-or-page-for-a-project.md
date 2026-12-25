@@ -103,7 +103,8 @@ features:
 `test/fixtures/own-entries/` in this repository holds a node and a flow project with both files and
 each of these settings. They are built on every compare of the generated code.
 
-This is for the Bun runtime. The Rust runtime does not read these files.
+This is for the Bun runtime. The Rust runtime does not read these files: with `cli.extend: true` its
+build stops, with `app.extend: true` it warns.
 
 ## Related
 

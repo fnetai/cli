@@ -152,7 +152,7 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
       // Warn-only keys build with warnings
       fs.writeFileSync(
         path.join(tmp, 'fnode.yml'),
-        'name: wtest\nfeatures:\n  s::runtime.type: rust\n  iife: true\n  symlinks: true\n  print_runners: true\n  cli:\n    mcp:\n      sdk: 1\n',
+        'name: wtest\nfeatures:\n  s::runtime.type: rust\n  iife: true\n  symlinks: true\n  print_runners: true\n  app:\n    extend: true\n  cli:\n    node_options: --smol\n    node:\n      options: --smol\n    mcp:\n      sdk: 1\n',
         'utf8'
       );
       const rWarn = await runCli(FNODE_ENTRY, tmp, ['build', '--mode', 'file']);
@@ -161,6 +161,9 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
       expect(rWarn.stderr).toContain('features.symlinks');
       expect(rWarn.stderr).toContain('features.print_runners');
       expect(rWarn.stderr).toContain('features.cli.mcp.sdk');
+      expect(rWarn.stderr).toContain('features.app.extend has no effect');
+      expect(rWarn.stderr).toContain('features.cli.node_options has no effect');
+      expect(rWarn.stderr).toContain('features.cli.node.options has no effect');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -312,9 +315,13 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
         return { atom, project, cli, host, flow };
       };
 
+      // As with print_runners: an empty or switched-off map is no option, so the table does not warn for it.
+      const nodeOptionsRead = (val, { atom }) =>
+        Boolean(atom.doc.features.cli.node_options) && !(typeof val === 'object' && Object.values(val).every((v) => v === false));
+
       const probes = {
         // Note: on Bun, `cli.a2a: true` is normalized only by `initA2aRuntime` when a skill:/agent: trigger exists;
-        // without triggers, `buildCliView` checks `cli.a2a?.enabled === true` (known `silentGap` on `cli-mode-a2a`).
+        // without triggers, `buildCliView` checks `cli.a2a?.enabled === true`.
         'cli-mode-a2a': async (val) => {
           const { cli } = await runBun({ cli: { a2a: val } });
           if (val === true) {
@@ -335,6 +342,9 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
           return atom.doc.features.play === true || atom.doc.features.play?.enabled === true;
         },
         'feature-symlinks': async (val) => (await runBun({ symlinks: val })).atom.doc.features.symlinks === true,
+        'feature-app-extend': async (val) => (await runBun({ app: { extend: val } })).atom.doc.features.app.extend === true,
+        'feature-cli-node-options': async (val) => nodeOptionsRead(val, await runBun({ cli: { node_options: val } })),
+        'feature-cli-node-map-options': async (val) => nodeOptionsRead(val, await runBun({ cli: { node: { options: val } } })),
         'feature-cli-mcp-sdk': async (val) => {
           const f = val;
           return Boolean(f) && !(f === false || f === null || f === undefined || (typeof f === 'object' && Object.values(f).every((x) => x === false || x === null || x === undefined)));

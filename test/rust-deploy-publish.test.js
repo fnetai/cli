@@ -740,11 +740,12 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
     expect(r.stdout).toContain('Dry run: crate fnet-e2e-sample-crate 0.1.1 verified');
     expect(r.stdout).toContain('Packaged files');
     expect(r.stdout).toContain('Cargo.toml');
-    expect(r.stdout).toContain('src/lib.rs');
-    expect(r.stdout).toContain('src/core/mod.rs');
-    expect(r.stdout).toContain('src/core/helper.rs');
-    expect(r.stdout).toContain('src/bin/cli.rs');
-    expect(r.stdout).toContain('assets/info.txt');
+    const listed = r.stdout.replaceAll('\\', '/'); // cargo names files as the system does
+    expect(listed).toContain('src/lib.rs');
+    expect(listed).toContain('src/core/mod.rs');
+    expect(listed).toContain('src/core/helper.rs');
+    expect(listed).toContain('src/bin/cli.rs');
+    expect(listed).toContain('assets/info.txt');
     expect(r.stdout).not.toContain('.fnet');
     expect(r.stdout).not.toContain('.env');
     expect(r.stdout).not.toContain('.npmrc');

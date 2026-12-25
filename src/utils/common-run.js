@@ -5,6 +5,16 @@ import { withSystemTags } from './auto-tags.js';
 import { detectProjectFile } from './project-file.js';
 
 /**
+ * What of a command group is run. `description` and `usage` say what the group is, for the list of
+ * `frun` (listCommandGroups); they are no keys of a step, and shell-flow would warn about them.
+ */
+function stepsOfCommandGroup(commandGroup) {
+  if (typeof commandGroup !== 'object' || Array.isArray(commandGroup)) return commandGroup;
+  const { description, usage, ...steps } = commandGroup;
+  return steps;
+}
+
+/**
  * Run a command group from a project file
  *
  * @param {Object} options - Options for running the command
@@ -42,7 +52,7 @@ export async function runCommandGroup({ projectType, group, tags, args, argv, pr
 
     // Run command group with centralized process management
     await fnetShellFlow({
-      commands: commandGroup,
+      commands: stepsOfCommandGroup(commandGroup),
       context: {
         args,
         argv,

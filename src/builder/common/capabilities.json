@@ -227,8 +227,7 @@
         "rust": {
           "node": "yes"
         }
-      },
-      "silentGap": "Bun pipeline mode does not validate input: or fill defaults yet (#269)."
+      }
     },
     {
       "id": "cli-mode-pipeline-full",
@@ -242,8 +241,7 @@
         "rust": {
           "node": "yes"
         }
-      },
-      "silentGap": "Bun pipeline mode does not validate input: or fill defaults yet (#269)."
+      }
     },
     {
       "id": "cli-mode-pipeline-text",
@@ -347,15 +345,18 @@
       "configPath": "cli.a2a",
       "on": "enabled",
       "whenUnsupported": {
+        "bun": {
+          "node": "warn"
+        },
         "rust": {
           "node": "refuse",
           "flow": "refuse"
         }
       },
       "message": {
+        "bun": "Warning: features.cli.a2a has no effect on a node project: an A2A agent is built from the skill: and agent: of a flow.",
         "rust": "Feature 'cli.a2a' (A2A agent mode) is not supported in the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.a2a: false"
-      },
-      "silentGap": "Bun node silently ignores cli.a2a: true today (belongs in Part IV)."
+      }
     },
     {
       "id": "secrets",
@@ -887,6 +888,57 @@
       }
     },
     {
+      "id": "feature-app-extend",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "app.extend",
+      "on": "true",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "warn", "flow": "warn" }
+      },
+      "message": {
+        "rust": "Warning: features.app.extend has no effect on the Rust runtime, which builds no page."
+      }
+    },
+    {
+      "id": "feature-cli-node-options",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "cli.node_options",
+      "on": "truthy",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "warn", "flow": "warn" }
+      },
+      "message": {
+        "rust": "Warning: features.cli.node_options has no effect on the Rust runtime."
+      }
+    },
+    {
+      "id": "feature-cli-node-map-options",
+      "kind": "feature",
+      "inMatrix": false,
+      "configPath": "cli.node.options",
+      "on": "truthy",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "no", "flow": "no" }
+      },
+      "whenUnsupported": {
+        "rust": { "node": "warn", "flow": "warn" }
+      },
+      "message": {
+        "rust": "Warning: features.cli.node.options has no effect on the Rust runtime."
+      }
+    },
+    {
       "id": "feature-cli-mcp-sdk",
       "kind": "feature",
       "inMatrix": false,
@@ -987,8 +1039,8 @@
           "flow": "no"
         },
         "rust": {
-          "node": "no",
-          "flow": "no"
+          "node": "n/a",
+          "flow": "n/a"
         }
       },
       "whenUnsupported": {
@@ -999,8 +1051,7 @@
       },
       "message": {
         "bun": "Warning: copy: \"{option}\" of a target is not applied by the bun runtime (target {target})."
-      },
-      "silentGap": "Rust silently ignores features.copy today (belongs in Part IV)."
+      }
     },
     {
       "id": "ir-skill",

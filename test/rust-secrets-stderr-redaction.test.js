@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { writeProgram } from './helpers/program.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
@@ -155,11 +156,7 @@ if (mode === 'exit') {
       'utf8',
     );
 
-    const calleeBin = path.join(binsDir, 'twin-leaker');
-    fs.writeFileSync(
-      calleeBin,
-      `#!${process.execPath}
-const raw = await new Response(Bun.stdin.stream()).text();
+    const calleeBin = writeProgram(binsDir, 'twin-leaker', `const raw = await new Response(Bun.stdin.stream()).text();
 const req = JSON.parse(raw.trim() || '{}');
 const tok = process.env.API_TOKEN || '';
 const pem = process.env.PEM_KEY || '';
@@ -195,9 +192,7 @@ if (req.mode === 'crash') {
   process.exit(1);
 }
 process.stdout.write(JSON.stringify({ ok: true }) + '\\n');
-`,
-      { mode: 0o755 },
-    );
+`);
 
     fs.writeFileSync(
       path.join(metaDir, 'binaries.json'),

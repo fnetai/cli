@@ -2,6 +2,7 @@ import { test, expect, afterAll, beforeAll, describe } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 // secrets: in the project file (fnetai/cli#215). What the build refuses of it, that a project
 // without it is built without any of it, and, built in full, the order a run reads a secret in
@@ -367,7 +368,7 @@ await out(() => new Host({ secret: async () => 'sk-host-zyxw9876' }).flow('fails
   test('a form whose props hold it is refused', () => {
     const at = folders('forms');
     const reader = path.join(built, 'src', 'default', 'secrets.js');
-    const said = run(`const { Secrets } = await import(${JSON.stringify(reader)});
+    const said = run(`const { Secrets } = await import(${JSON.stringify(pathToFileURL(reader).href)});
 const secrets = new Secrets(async () => 'sk-form-secret-42');
 await secrets.read('payment_key');
 await out(() => secrets.guardShown({ title: 'Pay', input: { value: 'sk-form-secret-42' } }, '/main/ask'));
@@ -384,7 +385,7 @@ describe('what JSON writes is what is guarded', () => {
 
   test('keep and tell are looked at as JSON writes them: a URL, a class, toJSON, a $$typeof key, a JSON text', () => {
     const at = folders('json-guards');
-    const said = run(`const { Secrets } = await import(${JSON.stringify(reader())});
+    const said = run(`const { Secrets } = await import(${JSON.stringify(pathToFileURL(reader()).href)});
 const secrets = new Secrets(async () => 'sk-live-SECRET-1234');
 const key = await secrets.read('payment_key');
 const quoted = new Secrets(async () => 'pa"ss\\\\word-9');
@@ -416,7 +417,7 @@ await out(async () => { const all = []; for (const [, f] of tries) try { f(); } 
 
   test('a form: an element of React in its props is passed over, a URL that holds it is not', () => {
     const at = folders('form-json');
-    const said = run(`const { Secrets } = await import(${JSON.stringify(reader())});
+    const said = run(`const { Secrets } = await import(${JSON.stringify(pathToFileURL(reader()).href)});
 const secrets = new Secrets(async () => 'sk-form-secret-42');
 const key = await secrets.read('payment_key');
 const element = { $$typeof: Symbol.for('react.element'), props: { children: 'Pay' } };
@@ -431,7 +432,7 @@ await out(() => secrets.guardShown({ title: 'Pay', link: new URL('https://pay.ex
 
   test('an error is redacted in its own texts, plain values, the errors of an AggregateError, and as JSON writes the value', () => {
     const at = folders('redact-more');
-    const said = run(`const { Secrets, redactError } = await import(${JSON.stringify(reader())});
+    const said = run(`const { Secrets, redactError } = await import(${JSON.stringify(pathToFileURL(reader()).href)});
 // Made at run time, so that the source a printed error quotes does not hold them.
 const secrets = new Secrets(async (name) => (name === 'payment_key' ? ['sk-live', 'SECRET-1234'].join('-') : ['pa"ss', 'word-77'].join('-')));
 const key = await secrets.read('payment_key');
@@ -456,7 +457,7 @@ await out(() => Bun.inspect(one).includes(key) || Bun.inspect(any).includes(key)
     const at = folders('yaml-types', { d: 'payment_key: 012345\nmail_password: "012345"\nnowhere: 1\n' });
     const file = path.join(at.d, '.fnet', 'secrets.fnet');
     const script = path.join(ROOT, 'yaml-types.mjs');
-    fs.writeFileSync(script, `const { Secrets } = await import(${JSON.stringify(reader())});
+    fs.writeFileSync(script, `const { Secrets } = await import(${JSON.stringify(pathToFileURL(reader()).href)});
 for (const name of ['payment_key', 'mail_password']) { try { console.log(JSON.stringify(await new Secrets().read(name))); } catch (error) { console.log(JSON.stringify(error.message)); } }`);
     const refused = `The secret payment_key in ${file} is not text: YAML reads it as `;
     for (const [runtime, as] of [['bun', 'a number'], ['node', 'a number or true or false']]) {
@@ -483,7 +484,7 @@ describe('the reader without YAML reads as Bun does', () => {
   test.each(lines)('%s', (line, expected) => {
     const at = folders(`plain-${Math.random().toString(36).slice(2)}`, { d: `${line}\n` });
     const script = path.join(ROOT, `plain-${Math.random().toString(36).slice(2)}.mjs`);
-    fs.writeFileSync(script, `const { Secrets } = await import(${JSON.stringify(path.join(built, 'src', 'default', 'secrets.js'))});
+    fs.writeFileSync(script, `const { Secrets } = await import(${JSON.stringify(pathToFileURL(path.join(built, 'src', 'default', 'secrets.js')).href)});
 try { console.log(JSON.stringify({ value: await new Secrets().read('payment_key') })); } catch { console.log(JSON.stringify({ refused: true })); }`);
     const said = ['bun', 'node'].map((runtime) => {
       const child = Bun.spawnSync([runtime, script], { cwd: at.d, env: { ...ENV, HOME: at.home }, stdout: 'pipe', stderr: 'pipe' });
@@ -496,7 +497,7 @@ try { console.log(JSON.stringify({ value: await new Secrets().read('payment_key'
 describe('an error is redacted in its keys, URLs and what cannot be set', () => {
   test('a key that holds the value, a URL, a property that is not writable', () => {
     const at = folders('redact-keys');
-    const said = run(`const { Secrets, redactError } = await import(${JSON.stringify(path.join(built, 'src', 'default', 'secrets.js'))});
+    const said = run(`const { Secrets, redactError } = await import(${JSON.stringify(pathToFileURL(path.join(built, 'src', 'default', 'secrets.js')).href)});
 const secrets = new Secrets(async () => ['sk-live', 'KEY-9876'].join('-'));
 const key = await secrets.read('payment_key');
 const one = Object.assign(new Error('failed'), { headers: { [key]: '1' }, url: new URL('https://api.example/x?key=' + key) });
@@ -528,7 +529,7 @@ describe('a node', () => {
   test('with host: true asks the host; its program reads the environment', () => {
     const at = folders('node-runs');
     const script = path.join(ROOT, 'node-host.mjs');
-    fs.writeFileSync(script, `const { default: Host } = await import(${JSON.stringify(path.join(node, 'dist', 'host', 'esm', 'index.js'))});
+    fs.writeFileSync(script, `const { default: Host } = await import(${JSON.stringify(pathToFileURL(path.join(node, 'dist', 'host', 'esm', 'index.js')).href)});
 console.log(JSON.stringify(Host.secrets));
 console.log(JSON.stringify(await new Host({ secret: async () => 'sk-node-host-7777' }).flow('main').run({})));
 try { await new Host({ secret: async () => undefined }).flow('main').run({}); } catch (error) { console.log(error.message); }`);

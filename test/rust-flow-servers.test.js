@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
+import { writeProgram } from './helpers/program.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
@@ -555,17 +556,10 @@ describe('Phase 8c: Rust flow CLI, untyped params, MCP tool: triggers, server mo
     const metaDir = path.join(fakeHome, '.fnet', 'metadata');
     fs.mkdirSync(binsDir, { recursive: true });
     fs.mkdirSync(metaDir, { recursive: true });
-    const calleePath = path.join(binsDir, 'echo-callee');
-    fs.writeFileSync(
-      calleePath,
-      `#!${process.execPath}
-const raw = await new Response(Bun.stdin.stream()).text();
+    const calleePath = writeProgram(binsDir, 'echo-callee', `const raw = await new Response(Bun.stdin.stream()).text();
 const input = JSON.parse(raw || '{}');
 process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
-`,
-      'utf8'
-    );
-    fs.chmodSync(calleePath, 0o755);
+`);
     fs.writeFileSync(
       path.join(metaDir, 'binaries.json'),
       JSON.stringify({
@@ -1243,7 +1237,7 @@ split:
     const metaPath = path.join(fakeHome, '.fnet', 'metadata', 'binaries.json');
     expect(fs.existsSync(metaPath)).toBe(true);
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-    const rec = meta.binaries['e2e-rs-flow'];
+    const rec = meta.binaries[process.platform === 'win32' ? 'e2e-rs-flow.exe' : 'e2e-rs-flow'];
     expect(rec).toBeTruthy();
     expect(rec.protocols).toEqual(['call/1']);
     expect(fs.existsSync(rec.path)).toBe(true);
