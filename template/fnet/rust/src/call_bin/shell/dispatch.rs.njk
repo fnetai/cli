@@ -84,9 +84,9 @@ async fn execute_shell_string_with_options(
 }
 
 fn merge_step_env_entries(
-    base: &HashMap<String, Option<String>>,
+    base: &Map<String, Value>,
     env_val: &Value,
-) -> Result<HashMap<String, Option<String>>, crate::core::flow_engine::FlowStepError> {
+) -> Result<Map<String, Value>, crate::core::flow_engine::FlowStepError> {
     if env_val.is_null() {
         return Ok(base.clone());
     }
@@ -95,9 +95,9 @@ fn merge_step_env_entries(
     if let Some(map) = env_val.as_object() {
         for (k, v) in map {
             if v.is_null() {
-                env_set_key(&mut merged, k, None);
+                env_set_key(&mut merged, k, Value::Null);
             } else if let Some(val) = validated.get(k) {
-                env_set_key(&mut merged, k, Some(val.clone()));
+                env_set_key(&mut merged, k, Value::String(val.clone()));
             }
         }
     }
@@ -117,13 +117,10 @@ fn child_scope_from_obj(
     if let Some(oe) = obj.get("onError").and_then(|v| v.as_str()) {
         next.on_error = oe.to_string();
     }
-    if let Some(ev) = obj.get("env") {
+    if let Some(ev) = obj.get("env").filter(|v| !v.is_null()) {
         let base_map = base.step_env.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let merged = merge_step_env_entries(&base_map, ev)?;
         next.step_env = Arc::new(Mutex::new(merged));
-    } else {
-        let base_map = base.step_env.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        next.step_env = Arc::new(Mutex::new(base_map));
     }
     if let Some(w) = obj
         .get("wdir")

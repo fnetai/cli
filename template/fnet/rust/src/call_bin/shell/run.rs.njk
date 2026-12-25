@@ -34,7 +34,20 @@ pub async fn run_shell(
         .unwrap_or("stop")
         .to_string();
 
-    let base_env = validate_and_merge_env("shell", config.get("env"), true)?;
+    let validated_env = validate_and_merge_env("shell", config.get("env"), true)?;
+    let mut base_env = Map::new();
+    for (k, v) in std::env::vars() {
+        env_set_key(&mut base_env, &k, Value::String(v));
+    }
+    if let Some(Value::Object(map)) = config.get("env") {
+        for (k, v) in map {
+            if v.is_null() {
+                let _ = env_remove_key(&mut base_env, k);
+            } else if let Some(val) = validated_env.get(k) {
+                env_set_key(&mut base_env, k, Value::String(val.clone()));
+            }
+        }
+    }
     let base_wdir: Option<PathBuf> = config
         .get("wdir")
         .or_else(|| config.get("cwd"))
@@ -69,7 +82,7 @@ pub async fn run_shell(
     let root_group = GroupScope::new();
     let root_scope = ShellExecScope {
         on_error: on_error.clone(),
-        step_env: Arc::new(Mutex::new(HashMap::new())),
+        step_env: Arc::new(Mutex::new(Map::new())),
         wdir: base_wdir,
         capture_name: top_capture_name,
         mirror_capture_to_runtime: false,

@@ -62,7 +62,17 @@
     fn op_assert_contains(input: Option<&Value>) -> Result<ShellProcOut, String> {
         let (haystack, needle) = parse_assert_pair(input)?;
         let passed = match &haystack {
-            Value::Array(arr) => arr.contains(&needle),
+            Value::Array(arr) => match &needle {
+                Value::Object(_) | Value::Array(_) => false,
+                Value::Number(nb) => {
+                    let fb = nb.as_f64().unwrap_or(f64::NAN);
+                    arr.iter().any(|item| match item {
+                        Value::Number(na) => na.as_f64().is_some_and(|fa| fa == fb),
+                        _ => false,
+                    })
+                }
+                scalar => arr.contains(scalar),
+            },
             other => js_value_to_string(other).contains(&js_value_to_string(&needle)),
         };
         let sh = js_value_to_string(&haystack);

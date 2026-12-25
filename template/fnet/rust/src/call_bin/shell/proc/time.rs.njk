@@ -82,13 +82,13 @@
         let all_digits = |b: &[u8]| !b.is_empty() && b.iter().all(|c| c.is_ascii_digit());
         if bytes.len() == 4 && all_digits(bytes) {
             let y: i16 = s.parse().ok()?;
-            let d = jiff::civil::date(y, 1, 1);
+            let d = jiff::civil::Date::new(y, 1, 1).ok()?;
             return Some(d.at(0, 0, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_millisecond());
         }
         if bytes.len() == 7 && bytes[4] == b'-' && all_digits(&bytes[..4]) && all_digits(&bytes[5..]) {
             let y: i16 = s[..4].parse().ok()?;
             let m: i8 = s[5..].parse().ok()?;
-            let d = jiff::civil::date(y, m, 1);
+            let d = jiff::civil::Date::new(y, m, 1).ok()?;
             return Some(d.at(0, 0, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.timestamp().as_millisecond());
         }
         if bytes.len() == 10 && bytes[4] == b'-' && bytes[7] == b'-'
@@ -121,6 +121,25 @@
     }
 
     fn op_time_parse(input: Option<&Value>) -> Result<ShellProcOut, String> {
+        match input {
+            Some(Value::Number(n)) => {
+                let f = n.as_f64().unwrap_or(f64::NAN);
+                let t = f.trunc();
+                if !t.is_finite() || t.abs() > 8_640_000_000_000_000.0 {
+                    return Err(format!("Invalid date string: {}", js_value_to_string(input.unwrap())));
+                }
+                let ms = if t == 0.0 { 0i64 } else { t as i64 };
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(ms))));
+            }
+            Some(Value::Null) => {
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(0i64))));
+            }
+            Some(Value::Bool(b)) => {
+                let ms = if *b { 1i64 } else { 0i64 };
+                return Ok(ShellProcOut::Value(Value::Number(serde_json::Number::from(ms))));
+            }
+            _ => {}
+        }
         let raw = js_opt_to_string(input);
         let s = js_trim(&raw);
         if s.is_empty() {

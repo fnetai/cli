@@ -140,7 +140,7 @@ impl ShellEnding {
 #[derive(Clone)]
 struct ShellExecScope {
     on_error: String,
-    step_env: Arc<Mutex<HashMap<String, Option<String>>>>,
+    step_env: Arc<Mutex<Map<String, Value>>>,
     wdir: Option<PathBuf>,
     capture_name: Option<String>,
     mirror_capture_to_runtime: bool,
@@ -150,7 +150,7 @@ struct ShellExecScope {
     ending: ShellEnding,
 }
 
-fn env_find_key<'a, V>(map: &'a HashMap<String, V>, name: &str) -> Option<&'a String> {
+fn env_find_key<'a>(map: &'a Map<String, Value>, name: &str) -> Option<&'a String> {
     if map.contains_key(name) {
         return map.get_key_value(name).map(|(k, _)| k);
     }
@@ -166,21 +166,28 @@ fn env_find_key<'a, V>(map: &'a HashMap<String, V>, name: &str) -> Option<&'a St
     None
 }
 
-fn env_remove_key<V>(map: &mut HashMap<String, V>, name: &str) -> bool {
+fn env_remove_key(map: &mut Map<String, Value>, name: &str) -> bool {
     #[cfg(windows)]
     {
         let lower = name.to_ascii_lowercase();
-        let before = map.len();
-        map.retain(|k, _| k.to_ascii_lowercase() != lower);
-        return map.len() != before;
+        let keys: Vec<String> = map
+            .keys()
+            .filter(|k| k.to_ascii_lowercase() == lower)
+            .cloned()
+            .collect();
+        let removed = !keys.is_empty();
+        for k in keys {
+            map.shift_remove(&k);
+        }
+        return removed;
     }
     #[cfg(not(windows))]
     {
-        map.remove(name).is_some()
+        map.shift_remove(name).is_some()
     }
 }
 
-fn env_set_key<V>(map: &mut HashMap<String, V>, name: &str, value: V) {
+fn env_set_key(map: &mut Map<String, Value>, name: &str, value: Value) {
     #[cfg(windows)]
     {
         if let Some(existing) = env_find_key(map, name).cloned() {
@@ -202,7 +209,7 @@ struct ShellSharedState {
     /// The programs of what `fork:` started.
     forks: StepPrograms,
     run_exit_code: AtomicI32,
-    env_overlay: Mutex<HashMap<String, String>>,
+    env_overlay: Mutex<Map<String, Value>>,
 }
 
 impl ShellSharedState {
@@ -210,7 +217,7 @@ impl ShellSharedState {
         step_label: String,
         cancel: Option<crate::core::flow_engine::CancelToken>,
         base_context: Map<String, Value>,
-        initial_env: HashMap<String, String>,
+        initial_env: Map<String, Value>,
     ) -> Self {
         Self {
             step_label,
@@ -232,13 +239,13 @@ impl ShellSharedState {
         set_shell_exit_code_if_unset(normalized);
     }
 
-    fn merged_env(&self, step_env: &Mutex<HashMap<String, Option<String>>>) -> HashMap<String, String> {
+    fn merged_env_ordered(&self, step_env: &Mutex<Map<String, Value>>) -> Map<String, Value> {
         let mut out = self.env_overlay.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let step_guard = step_env.lock().unwrap_or_else(|e| e.into_inner());
         for (k, v) in step_guard.iter() {
             match v {
-                Some(s) => env_set_key(&mut out, k, s.clone()),
-                None => {
+                Value::String(_) => env_set_key(&mut out, k, v.clone()),
+                _ => {
                     let _ = env_remove_key(&mut out, k);
                 }
             }
@@ -246,10 +253,21 @@ impl ShellSharedState {
         out
     }
 
-    fn set_env_overlay(&self, step_env: &Mutex<HashMap<String, Option<String>>>, name: &str, value: String) {
+    fn merged_env(&self, step_env: &Mutex<Map<String, Value>>) -> HashMap<String, String> {
+        let ordered = self.merged_env_ordered(step_env);
+        let mut out = HashMap::with_capacity(ordered.len());
+        for (k, v) in ordered {
+            if let Value::String(s) = v {
+                out.insert(k, s);
+            }
+        }
+        out
+    }
+
+    fn set_env_overlay(&self, step_env: &Mutex<Map<String, Value>>, name: &str, value: String) {
         {
             let mut overlay = self.env_overlay.lock().unwrap_or_else(|e| e.into_inner());
-            env_set_key(&mut overlay, name, value);
+            env_set_key(&mut overlay, name, Value::String(value));
         }
         {
             let mut step = step_env.lock().unwrap_or_else(|e| e.into_inner());
@@ -257,9 +275,9 @@ impl ShellSharedState {
         }
     }
 
-    fn delete_env_overlay(&self, step_env: &Mutex<HashMap<String, Option<String>>>, name: &str) -> bool {
+    fn delete_env_overlay(&self, step_env: &Mutex<Map<String, Value>>, name: &str) -> bool {
         let existed = {
-            let merged = self.merged_env(step_env);
+            let merged = self.merged_env_ordered(step_env);
             env_find_key(&merged, name).is_some()
         };
         {
