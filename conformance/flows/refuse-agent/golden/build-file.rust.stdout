@@ -1,5 +1,0 @@
-{
-  "ok": false,
-  "status": 1,
-  "stderr": "Building workflow failed! Flow 'main' uses 'agent:' (A2A front desk), which is not supported in the Rust flow runtime yet.\n"
-}

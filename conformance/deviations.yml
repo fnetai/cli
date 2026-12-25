@@ -95,33 +95,12 @@ deviations:
       regex: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z (/[^\\n]+)$"
       replace: "<ISO_UTC_MS> $1"
 
-  - target: flows/refuse-skill/build-file
-    runtime: rust
-    stream: stdout
-    ref: "fnetai/cli#460"
-    reason: "Flow-level skill: is refused fast at fnet build time on Rust until #460 step 9 implements Rust A2A mode"
-    golden_override: flows/refuse-skill/golden/build-file.rust.stdout
-
-  - target: flows/refuse-agent/build-file
-    runtime: rust
-    stream: stdout
-    ref: "fnetai/cli#460"
-    reason: "Flow-level agent: is refused fast at fnet build time on Rust until #460 step 9 implements Rust A2A mode"
-    golden_override: flows/refuse-agent/golden/build-file.rust.stdout
-
   - target: flows/refuse-page/build-file
     runtime: rust
     stream: stdout
     ref: "fnetai/cli#423 (P0 #2: Browser / UI layer)"
     reason: "Step-level page: requires a browser UI (document.title) and is refused fast at fnet build time on Rust"
     golden_override: flows/refuse-page/golden/build-file.rust.stdout
-
-  - target: flows/refuse-cli-a2a/build-file
-    runtime: rust
-    stream: stdout
-    ref: "fnetai/cli#460"
-    reason: "Project-level cli.a2a is refused fast at fnet build time on Rust until #460 step 9 implements Rust A2A mode"
-    golden_override: flows/refuse-cli-a2a/golden/build-file.rust.stdout
 
   - target: flows/http-step/conn-refused-call1
     runtime: rust
