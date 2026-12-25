@@ -1274,6 +1274,21 @@ prompt_plain:
     'fnet/output.yaml': `type: object\nproperties:\n  b:\n    type: string\n`,
   }, { expectedRuntime: 'bun', mustExist: ['package.json'] });
 
+  addSynth('bf-no-parallel-wait-signal', 'fnet', {
+    'fnet.yml': `name: bf-npws\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        signal: go\n        assign:\n          - y: 1\n    - g:\n        wait: go\n        steps:\n          - inner:\n              assign:\n                - z: 1\n    - after:\n        return: ok\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['package.json'] });
+
+  addSynth('rf-parallel-unordered-signals', 'fnet', {
+    'fnet.yml': `name: rf-pus\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - p_all:\n        unordered: true\n        parallel:\n          - a: { assign: [ { x: 1 } ], signal: go }\n          - b: { assign: [ { y: 1 } ], wait: go }\n    - p_race:\n        unordered: true\n        strategy: race\n        parallel:\n          - a: { return: 1 }\n          - b: { return: 2 }\n    - p_any:\n        unordered: true\n        strategy: any\n        parallel:\n          - a: { return: 1 }\n          - b: { return: 2 }\n    - p_settled:\n        unordered: true\n        strategy: allsettled\n        parallel:\n          - a: { return: 1 }\n          - b: { return: 2 }\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-parallel-unordered-nosig', 'fnet', {
+    'fnet.yml': `name: rf-pun\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - p_all:\n        unordered: true\n        parallel:\n          - a: { assign: [ { x: 1 } ] }\n          - b: { assign: [ { y: 1 } ] }\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('rf-readme-full', 'fnet', {
     'fnet.yml': `name: rf-readme\ndescription: Rust flow readme\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\n`,

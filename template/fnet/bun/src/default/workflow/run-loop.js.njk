@@ -7,6 +7,9 @@
     }
     finally {
       this[CALLED_BY]?.[RUNNING]?.delete(this);
+      {% if flowView.parallelEnabled %}
+      if (!this[CALLED_BY]) finishRootFlow(this);
+      {% endif %}
     }
   }
 

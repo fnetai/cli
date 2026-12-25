@@ -1,0 +1,117 @@
+$meta:
+  subject: form
+  tags:
+    - form
+    - parallel
+    - back
+    - m::action
+    - regression
+  queries:
+    - "Form after a parallel step hangs on Next"
+    - "Form inside a parallel branch"
+    - "Back arrow over a parallel step"
+    - "Form control m::action running parallel before next"
+  notes:
+    - |
+      Exercises forms with a parallel: step under the deterministic FIFO
+      queue (fnetai/cli#468): form after parallel:, back arrow over parallel:
+      and re-running parallel:, a form control m::action running a parallel:
+      step and jumping with next:, and a form rendered inside a parallel:
+      branch.
+
+$play:
+  entry: library
+  steps:
+    - screen: "Start | Begin"
+    - click: Begin
+    - screen: "One | Next | Skip"
+    - click: Back
+    - screen: "Start | Begin"
+    - click: Begin
+    - screen: "One | Next | Skip"
+    - click: Next
+    - screen: "Two | Done"
+    - click: Back
+    - screen: "One | Next | Skip"
+    - click: Skip
+    - screen: "Inside parallel | Finish"
+    - click: Finish
+    - returns:
+        x: 1
+        y: 2
+        bg_done: true
+        z: 3
+        w: 1
+
+main:
+  features:
+    back: true
+  steps:
+    - start:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Start
+          controls:
+            - title: Begin
+
+    - load:
+        parallel:
+          - a:
+              assign:
+                - x: 1
+          - b:
+              assign:
+                - y: 2
+
+    - one:
+        form: npm:@fnet/form-dialog
+        props:
+          title: One
+          controls:
+            - title: Next
+            - title: Skip
+              m::action:
+                steps:
+                  - p:
+                      parallel:
+                        - c:
+                            assign:
+                              - z: 1
+                        - d:
+                            assign:
+                              - w: 1
+                  - q:
+                      assign:
+                        - z: "e::v::z + 1"
+                  - r:
+                      assign:
+                        - z: "e::v::z + 1"
+                  - go:
+                      next: in_par
+
+    - two:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Two
+          controls:
+            - title: Done
+
+    - in_par:
+        parallel:
+          - bg:
+              assign:
+                - bg_done: true
+          - ask:
+              form: npm:@fnet/form-dialog
+              props:
+                title: Inside parallel
+                controls:
+                  - title: Finish
+
+    - finish:
+        return:
+          x: v::x
+          y: v::y
+          bg_done: v::bg_done
+          z: v::z
+          w: v::w

@@ -2,7 +2,7 @@
 
 struct WaitSlot {
     signalled: std::sync::atomic::AtomicBool,
-    notify: tokio::sync::Notify,
+    waker: Mutex<Option<std::task::Waker>>,
 }
 
 struct WaitEntry {
@@ -17,6 +17,7 @@ struct FlowSignalNode {
     children: Vec<u64>,
     waits: Vec<WaitEntry>,
     exited: bool,
+    refs: usize,
 }
 
 struct SignalHubInner {
@@ -53,6 +54,7 @@ impl SignalHub {
                 children: Vec::new(),
                 waits: Vec::new(),
                 exited: false,
+                refs: 0,
             },
         );
         if let Some(pid) = parent {
@@ -71,7 +73,7 @@ impl SignalHub {
     fn prune_if_empty(inner: &mut SignalHubInner, mut flow_id: u64) {
         loop {
             let can_remove = inner.nodes.get(&flow_id).is_some_and(|n| {
-                n.exited && n.waits.is_empty() && n.children.is_empty()
+                n.exited && n.refs == 0 && n.waits.is_empty() && n.children.is_empty()
             });
             if !can_remove {
                 break;
@@ -103,6 +105,25 @@ impl SignalHub {
         Self::prune_if_empty(&mut guard, flow_id);
     }
 
+    pub fn acquire_lease(self: &Arc<Self>, flow_id: u64) -> FlowSignalLease {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(node) = guard.nodes.get_mut(&flow_id) {
+            node.refs += 1;
+        }
+        FlowSignalLease {
+            hub: Arc::clone(self),
+            flow_id,
+        }
+    }
+
+    fn release_lease(&self, flow_id: u64) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(node) = guard.nodes.get_mut(&flow_id) {
+            node.refs = node.refs.saturating_sub(1);
+        }
+        Self::prune_if_empty(&mut guard, flow_id);
+    }
+
     pub fn register_wait(
         self: &Arc<Self>,
         flow_id: u64,
@@ -111,7 +132,7 @@ impl SignalHub {
     ) -> WaitGuard {
         let slot = Arc::new(WaitSlot {
             signalled: std::sync::atomic::AtomicBool::new(false),
-            notify: tokio::sync::Notify::new(),
+            waker: Mutex::new(None),
         });
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let wait_id = guard.next_wait_id;
@@ -141,7 +162,7 @@ impl SignalHub {
     }
 
     pub fn emit_signal(&self, emitter_flow_id: u64, emitter_step_key: &'static str, name: &'static str) {
-        let to_wake: Vec<Arc<WaitSlot>> = {
+        let mut to_wake: Vec<WaitEntry> = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let mut reachable: Vec<u64> = Vec::new();
             let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
@@ -176,8 +197,8 @@ impl SignalHub {
                 }
             }
 
-            // Remove all matched waiters BEFORE waking so newly registered waits wait for the next signal
-            let mut woke: Vec<Arc<WaitSlot>> = Vec::new();
+            // Remove all matched waiters BEFORE waking so newly registered waits wait for the next signal.
+            let mut woke: Vec<WaitEntry> = Vec::new();
             for &fid in &reachable {
                 if let Some(node) = guard.nodes.get_mut(&fid) {
                     let mut i = 0;
@@ -185,7 +206,7 @@ impl SignalHub {
                         let is_self = fid == emitter_flow_id && node.waits[i].step_key == emitter_step_key;
                         if !is_self && node.waits[i].name == name {
                             let entry = node.waits.remove(i);
-                            woke.push(entry.slot);
+                            woke.push(entry);
                         } else {
                             i += 1;
                         }
@@ -196,9 +217,17 @@ impl SignalHub {
             woke
         };
 
-        for slot in to_wake {
-            slot.signalled.store(true, std::sync::atomic::Ordering::Release);
-            slot.notify.notify_one();
+        // Q4: release matched waiters in strict global wait registration order across all flows.
+        to_wake.sort_by_key(|e| e.id);
+        for entry in to_wake {
+            let waker = {
+                let mut w = entry.slot.waker.lock().unwrap_or_else(|e| e.into_inner());
+                entry.slot.signalled.store(true, std::sync::atomic::Ordering::Release);
+                w.take()
+            };
+            if let Some(w) = waker {
+                w.wake();
+            }
         }
     }
 }
@@ -221,6 +250,19 @@ impl Drop for FlowInstanceGuard {
     }
 }
 
+/// RAII lease keeping a flow's signal node alive while a spawned branch of that flow still runs
+/// (e.g. after an early settle in `race`/`any`/`all` error), without re-exposing it to callers.
+pub struct FlowSignalLease {
+    hub: Arc<SignalHub>,
+    flow_id: u64,
+}
+
+impl Drop for FlowSignalLease {
+    fn drop(&mut self) {
+        self.hub.release_lease(self.flow_id);
+    }
+}
+
 /// RAII guard unregistering a step's wait if the step exits early (error, panic, jump, dead end).
 pub struct WaitGuard {
     hub: Arc<SignalHub>,
@@ -231,12 +273,18 @@ pub struct WaitGuard {
 
 impl WaitGuard {
     pub async fn wait(self) {
-        loop {
+        std::future::poll_fn(|cx| {
             if self.slot.signalled.load(std::sync::atomic::Ordering::Acquire) {
-                return;
+                return Poll::Ready(());
             }
-            self.slot.notify.notified().await;
-        }
+            let mut w = self.slot.waker.lock().unwrap_or_else(|e| e.into_inner());
+            if self.slot.signalled.load(std::sync::atomic::Ordering::Acquire) {
+                return Poll::Ready(());
+            }
+            *w = Some(cx.waker().clone());
+            Poll::Pending
+        })
+        .await;
     }
 }
 

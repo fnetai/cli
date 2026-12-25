@@ -1,6 +1,13 @@
 {# Included by `flow.rs.njk` for every module helper body (`mod_*_body`) and step function (`step_*`). #}
 {%- import "../macros/step.rs.njk" as stepMacros %}
     let error = flow.current_error();
+{%- if flow.flowNeedsParallel %}
+{%- if step.isContainer %}
+    ctx.begin_container().await;
+{%- else %}
+    ctx.begin_leaf().await;
+{%- endif %}
+{%- endif %}
 {{- stepMacros.modifiers_before(step) }}
 {{- stepMacros.wait_register(step) }}
 {%- if step.block == 'simple' %}

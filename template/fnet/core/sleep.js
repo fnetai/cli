@@ -1,5 +1,3 @@
-export default (delay) => {
-    return new Promise(function (resolve) {
-        setTimeout(resolve, delay);
-    });
-}
+import { sleep } from './run-queue.js';
+
+export default sleep;

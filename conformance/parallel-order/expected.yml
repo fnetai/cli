@@ -1,0 +1,306 @@
+# Shared #468 parallel ordering conformance expectations (derived by hand from Q1-Q6).
+# Both Bun and Rust runners read this file and conformance/parallel-order/project/.
+cases:
+  - id: "1"
+    flow: q1_round_robin
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A2, B2, A3, B3]
+
+  - id: "2"
+    flow: q1_three_branches
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, C1, A2, B2, C2]
+
+  - id: "3"
+    flow: q1_nested_parallel
+    kind: exact
+    repeat: 20
+    expected_trace: [A0, B1, B2, I1, J1, B3, I2, A_end]
+
+  - id: "3b"
+    flow: q2_switch_sees_sibling_assign
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A_yes, B2]
+
+  - id: "4"
+    flow: q2_transparent_steps
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A2, B2, A3, B3]
+
+  - id: "5"
+    flow: q2_transparent_for_empty
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, B2]
+
+  - id: "6"
+    flow: q2_transparent_for_items
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A2, B2, A_end, B3]
+
+  - id: "6b"
+    flow: q2_for_end_modifier
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A2, B2, A_for_end, B3, A3, B4]
+
+  - id: "7"
+    flow: q2_transparent_try_except
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A_raise, B2, A_catch, B3, A_end, B4]
+
+  - id: "7b"
+    flow: q2_raise_silent_turn
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, B2, E1, B3, A2, B4]
+
+  - id: "8"
+    flow: q2_transparent_switch
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A2, B2]
+
+  - id: "9"
+    flow: q2_transparent_retry
+    kind: exact
+    repeat: 20
+    uses_run_id: true
+    expected_trace: [A_try1, B1, A_try2]
+
+  - id: "9b"
+    flow: q2_retry_multistep_yields
+    kind: retry_multistep_yields
+    repeat: 5
+    uses_run_id: true
+
+  - id: "9c"
+    flow: q3_retry_delay_zero_five_steps
+    kind: exact
+    repeat: 20
+    uses_run_id: true
+    expected_trace: [A_try1, B1, A_try2, B2, B3, B4, B5]
+
+  - id: "10"
+    flow: q2_transparent_subflow
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A2, B2, A3, B3]
+
+  - id: "10b"
+    flow: q2_subflow_end_modifier
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A2, B2, A_call_end, B3, A3, B4]
+
+  - id: "11"
+    flow: q2_container_end_modifier
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, A_mod, B2, A2, B3]
+
+  - id: "11b"
+    flow: q2_container_sleep_zero_end_modifier
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, B2, A2, B3, E_end, B4, A3, B5]
+
+  - id: "12"
+    flow: q2_return_turn
+    kind: result_and_trace
+    repeat: 20
+    expected_trace: [A1, B1, A_ret, B2, B3]
+    expected_result: [7, null]
+
+  - id: "12b"
+    flow: q2_return_reads_before_yield
+    kind: result_and_trace
+    repeat: 20
+    expected_trace: []
+    expected_result: [0, null]
+
+  - id: "13"
+    flow: q3_sleep_zero
+    kind: exact
+    repeat: 20
+    expected_trace: [A_pre, B1, B2, A_post]
+
+  - id: "13b"
+    flow: q3_sleep_zero_five_steps
+    kind: exact
+    repeat: 20
+    expected_trace: [A_pre, B1, B2, A_post, B3, B4, B5]
+
+  - id: "14"
+    flow: q3_empty_parallel
+    kind: result_and_trace
+    repeat: 20
+    expected_trace: [after]
+    expected_result: []
+
+  - id: "15"
+    flow: q3_pending_io
+    kind: exact
+    repeat: 20
+    http_ms: 50
+    expected_trace: [A_start, B1, B2, A_done, A_after]
+
+  - id: "16"
+    flow: q3_parent_waits_for_last
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, B2, B3, P_after]
+
+  - id: "16b"
+    flow: q3_wait_keeps_turn_request
+    kind: wait_keeps_turn
+    repeat: 5
+    http_ms: 20
+
+  - id: "16c"
+    flow: q3_wait_keeps_turn_sleep
+    kind: wait_keeps_turn
+    repeat: 5
+
+  - id: "17"
+    flow: q4_signal_basic_order
+    kind: exact
+    repeat: 20
+    expected_trace: [A_wait, B_wait, S_sig, A_after, B_after, S_after]
+
+  - id: "18"
+    flow: q4_cross_flow_wait_order
+    kind: exact
+    repeat: 20
+    expected_trace: [W1_wait, W2_wait, S_sig, W1_after, W2_after, S_after]
+
+  - id: "19"
+    flow: q4_no_short_way_back
+    kind: exact
+    repeat: 20
+    expected_trace: [W1_wait, W2_wait, S_sig, W1_ans, W2_after, S_after]
+
+  - id: "20"
+    flow: q4_ping_pong_same_step
+    kind: exact
+    repeat: 20
+    expected_trace: [P_wait, Q_sig, P_reply, Q_after]
+
+  - id: "20b"
+    flow: q4_ping_pong_with_a_third
+    kind: exact
+    repeat: 20
+    expected_trace: [P_wait, Q_sig, X1, P_reply, X2, Q_after, X3]
+
+  - id: "21"
+    flow: q4_signal_trap_next_step
+    kind: hang_trace
+    timeout_ms: 200
+    expected_trace: [P_wait, Q_sig, P_reply]
+
+  - id: "22"
+    flow: q4_unheard_signal_lost
+    kind: hang_trace
+    timeout_ms: 200
+    expected_trace: [S_emitted]
+
+  - id: "23"
+    flow: q4_wait_at_start_modifier
+    kind: exact
+    repeat: 20
+    expected_trace: [C_wait, A_work, S_sig, C_after, A_after, S_after]
+
+  - id: "24"
+    flow: q5_race_early_settle
+    kind: result_and_trace
+    repeat: 20
+    expected_trace: [L1, W1, L2, P_after]
+    expected_result: [win]
+
+  - id: "24b"
+    flow: q5_race_parent_interleaves_loser
+    kind: result_and_trace
+    repeat: 20
+    expected_trace: [L1, W1, L2, P1, L3, P2, L4]
+    expected_result: [win]
+
+  - id: "24c"
+    flow: q5_race_leftover_wait_signal
+    kind: exact_drained
+    repeat: 20
+    expected_trace: [P47, P88, P111, P49, P94, P51, P116, P121]
+
+  - id: "25"
+    flow: q5_any_early_settle
+    kind: result_and_trace
+    repeat: 20
+    expected_trace: [F_raise, W1, L1, P_after, L2, P_end]
+    expected_result: [ok]
+
+  - id: "26"
+    flow: q5_all_error_caught
+    kind: exact
+    repeat: 20
+    expected_trace: [A_raise, B1, E, B2, P_end]
+
+  - id: "26b"
+    flow: q5_all_uncaught
+    kind: uncaught_reject
+    max_ms: 4000
+    error_pattern: boom
+    must_contain: [A_raise]
+    must_not_contain: [B_after]
+
+  - id: "27"
+    flow: q5_allsettled_order
+    kind: result_and_trace
+    repeat: 20
+    expected_trace: [A1, B_raise, C1]
+    expected_result: [1, null, 3]
+
+  - id: "28"
+    flow: q6_in_process_compute
+    kind: exact
+    repeat: 20
+    expected_trace: [A_start, A_end, B1, A2, B2]
+
+  - id: "29"
+    flow: double_park_sleep_then_io
+    kind: exact
+    repeat: 5
+    http_ms: 50
+    expected_trace: [A_sleep_start, B1, B2, A_req_start, A_req_done, A_after]
+
+  - id: "30"
+    flow: many_short_nested_branches
+    kind: many_short
+    repeat: 5
+    count: 50
+
+  - id: "31"
+    flow: unordered_nested_ordered
+    kind: unordered_inner
+    repeat: 20
+    outer_tag: O2
+    expected_inner_trace: [A1, B1, A2, B2]
+
+  - id: "32"
+    flow: q1_round_robin
+    kind: concurrent
+    repeat: 5
+    signal_flow: q4_signal_basic_order
+    expected_trace: [A1, B1, A2, B2, A3, B3]
+    expected_signal_trace: [A_wait, B_wait, S_sig, A_after, B_after, S_after]
+
+  - id: "33"
+    flow: abort_stops_waiters
+    kind: abort
+    abort_ms: 50
+    max_ms: 4000
+    expected_trace: []

@@ -42,7 +42,11 @@ describe('Rust flow views & Nunjucks flow templates (#356 Step 8)', () => {
     expect(modRs).toContain('pub async fn run_main(');
     expect(modRs).toContain('    Ok(None)');
     expect(modRs).toContain('other => Err(FlowStepError::new(format!("Unknown flow \'{other}\'")))');
-    expect(buildModView([], new Map())).toEqual({ flows: [], mainMod: null });
+    expect(buildModView([], new Map())).toEqual({
+      rust: { flowNeedsParallel: false },
+      flows: [],
+      mainMod: null,
+    });
   });
 
   test('0-step flow omits wrap_step, uses underscore dispatch params, and sets cursor = None', async () => {
@@ -258,9 +262,10 @@ describe('Rust flow views & Nunjucks flow templates (#356 Step 8)', () => {
     const { flowFiles } = await generateRustFlowsFromIR(ir);
     const rs = flowFiles[0].content;
     expect(rs).not.toContain('WrapValueFallback');
-    expect(rs).toContain('AggregateError');
-    expect(rs).toContain('let __par_res:');
-    expect(rs).toContain('let mut __first_err: Option<FlowStepError> = None;');
+    expect(rs).toContain('ParallelStrategy::Race');
+    expect(rs).toContain('ParallelStrategy::Any');
+    expect(rs).toContain('ParallelStrategy::AllSettled');
+    expect(rs).toContain('ParallelStrategy::All');
     expect(rs).toContain('INVALID_BINARY');
     expect(rs).toContain('stderr_forward: true,');
     expect(rs).toContain('flow.set_var(&("out"), __step_result.clone())?;');

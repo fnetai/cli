@@ -421,6 +421,9 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsSignals) {
       this.#atom.doc.features.rust.flowNeedsSignals = true;
     }
+    if (this.#flowReqs.needsParallel) {
+      this.#atom.doc.features.rust.flowNeedsParallel = true;
+    }
     if (this.#referencedSrcModules.size > 0) {
       this.#atom.doc.features.rust.flowHasUserSrc = true;
     }
@@ -574,6 +577,7 @@ class RustFlowBuilder {
         pathCrates: this.#pathCrates,
         secretsEnabled: Boolean(this.#atom.doc.features.rust.secretsEnabled),
         flowNeedsSignals: Boolean(this.#flowReqs?.needsSignals),
+        flowNeedsParallel: Boolean(this.#flowReqs?.needsParallel),
         warn: false,
       });
       const flowsDir = path.join(this.#context.projectDir, 'src', 'flows');

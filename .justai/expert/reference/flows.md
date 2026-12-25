@@ -362,7 +362,7 @@ The action is the key that says what the step is. A step has one action.
 | `switch` | the same, as a list of `condition:` branches with an optional `default` | `switch/` |
 | `for` | runs its steps once for each item of `in`. `as` names the item, which the steps read as `for::<name>`; it is required, and the build stops with `requires 'as'` without it | `for/` |
 | `steps` | a group of steps | `steps/` |
-| `parallel` | runs its branches at the same time (`all`, `race`, `any`, `allSettled`); on early error or win, remaining siblings run detached (fire-and-forget — see "`parallel` sibling lifecycle" below) | `parallel/` |
+| `parallel` | runs its branches on one deterministic FIFO queue per run on both Bun and Rust (one leaf step per turn, written order at start; `all`, `race`, `any`, `allSettled`). Use `unordered: true` to take branches out of the queue (on Rust, this also lets them run across cores). See "`parallel` ordering and sibling lifecycle" below | `parallel/` |
 | `next` | jumps to another step | `next/` |
 | `try`, `except` | runs `except` when a step in `try` fails | `try/` |
 | `raise` | throws an error: a text is its message; an object gives `message` and what the error is called and carries (`name`, `code`, `status`) | `try/`, `try/11.yml` |
@@ -715,23 +715,58 @@ or a regular expression, gives a different value.
   the step after it. This holds for a `steps` group, the branches of `if` and `switch`, a
   `for` body, `try`/`except` and `parallel`.
 
-**`parallel` sibling lifecycle.**
+**`parallel` ordering and sibling lifecycle.**
 
-- **Branch order:** the results keep the order you wrote; when the branches start and what they write on the way has no order.
-- When a `parallel` step settles early — because a branch fails under `strategy: all` (the
-  default) or `race`, or because a branch wins under `strategy: race` or `any` — the step
-  settles at once with that first error or winner.
-- **Fire-and-forget siblings (contract on both Bun and Rust):** the remaining branches are
-  neither awaited nor cancelled. They keep running detached, may still mutate shared flow
-  variables (`assign`) and run side effects (`call`, `pipeline`, `call: bin:`, `print`), and
-  their own subsequent rejections are swallowed. Do not rely on shared flow variables written
-  by branches that can lose a `race`/`any` or run alongside a failing branch.
-- **Process drain:** in `--cli-mode call`, still-running detached siblings drain before the
-  process exits on both success and error (both Bun and Rust; see
-  `call-a-node-binary-from-a-flow.md`). In default CLI mode, both Bun and Rust drain detached
-  siblings on success, and both exit immediately without draining on error.
+> **Runtime status (`fnetai/cli#468`):** The single-FIFO-queue order below is implemented on
+> both **Bun** and **Rust**.
+
+- **One queue per run (default):** branches share a single FIFO queue for the run and start in
+  the order you wrote them. Each turn runs **one leaf step**. Containers (`steps`, `for`,
+  `switch`, `try`/`except`, `retry`, called flows) claim the turn before evaluating their own
+  conditions/expressions and take zero extra turns of their own; nothing of a branch runs between
+  its turns. The end work of a container is a step of its own in the order.
+- **Waiting and returning to the back:** a branch that waits (`sleep`, `wait`, `retry` delay, a
+  pending HTTP request or `call: bin:`, or an inner `parallel`) leaves the queue and re-enters
+  at the **back** when ready. A step that waited keeps its turn into the branch's next step
+  (unless it emitted a non-parking `signal`).
+- **Signals:** `signal` wakes every step waiting for that name in the flow line in **global wait
+  order across all flows**, placed at the back of the queue ahead of the signaller's next step
+  with no short way back.
+- **Two-phase trap (`signal` then `wait`):** putting `signal` on one step and `wait` on the
+  *next* step can miss an immediate reply. Put `wait` on the **same step** as `signal`.
+- **Branch results:** the `result` list keeps the order you wrote.
+- **Early settle (`all` error, `race`, `any`):** the step settles at once with the first error
+  or winner. The remaining branches are neither cancelled nor awaited; they stay in the
+  **same** queue until they finish, may still mutate shared flow variables (`assign`) and run
+  side effects (`call`, `pipeline`, `call: bin:`, `print`), and their own subsequent rejections
+  are swallowed. Do not rely on shared flow variables written by branches that can lose a
+  `race`/`any` or run alongside a failing branch.
+- **Uncaught `all` failure:** rejects immediately even if a sibling waits on a signal that never
+  comes.
+- **`unordered: true`:** optional boolean sibling key next to `parallel:` (accepts only `true`
+  or `false`; any other value stops the build with the step path). Takes the branches out of
+  the shared queue (an ordered `parallel:` inside an unordered branch gets its own isolated
+  queue) and gives up deterministic interleaving order. On Bun a run is still one JavaScript
+  thread, so `unordered: true` only removes the queue; on Rust it lets Tokio run branches across
+  multiple CPU cores.
+- **Process drain:** in `--cli-mode call`, still-running siblings drain before the process
+  exits on both success and error (both Bun and Rust; see `call-a-node-binary-from-a-flow.md`).
+  In default CLI mode, both Bun and Rust drain remaining siblings on success, and both exit
+  immediately without draining on error.
 - Opt-in sibling cancellation (`cancel: true`) is tracked separately in `fnetai/cli#439`; the
   default fire-and-forget behaviour is unchanged.
+
+**Common `parallel` questions.**
+
+- *In which order do the branches of a `parallel` step run?* — On Bun, in written order on one
+  FIFO queue per run, one leaf step per turn; a branch that waits leaves the queue and
+  re-enters at the back, on both Bun and Rust.
+- *How do I run branches without order (or across cores on Rust)?* — Add `unordered: true` next
+  to `parallel:`. On Bun it takes the branches out of the queue (one JS thread, not extra
+  cores); on Rust it lets Tokio run them across cores.
+- *Can I rely on the order of a `parallel` step?* — Yes on both Bun and Rust with the default queue
+  (deterministic step turns and global signal wait order); never with
+  `unordered: true` or races between two external timers.
 
 **`next`.**
 

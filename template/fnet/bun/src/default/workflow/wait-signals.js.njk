@@ -27,6 +27,7 @@
 
   waitForNext(context){
     context.flow=this;
+    if (context.seq === undefined) context.seq = nextWaitSeq();
     if (!context.timeoutId) context.timeoutId = setInterval(() => {}, 0x7FFFFFFF);
     this[WAITS].add(context);
   }
@@ -53,6 +54,7 @@
         if (wait.forSignal ? wait.name===name : (wait.flow===this && name==='next')) now.push(wait);
       }
     }
+    now.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
     for (const wait of now) this.stopWaiting(wait);
     await Promise.all(now.map(wait => wait.next?.()));
   }
@@ -60,6 +62,7 @@
   {# A step that is left before its signal came takes its wait back: nothing then keeps the
      process running for it. The context is the one the step gave to waitForNext. #}
   stopWaiting(context){
+    detachWaitAbort(context);
     if(context.timeoutId) { clearInterval(context.timeoutId); context.timeoutId=undefined; }
     (context.flow || this)[WAITS]?.delete(context);
   }

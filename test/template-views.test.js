@@ -560,6 +560,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
         formEnabled: true,
         backEnabled: true,
         historyEnabled: true,
+        parallelEnabled: false,
         secretsEnabled: true,
         receiveAskEnabled: true,
         printSteps: true,
@@ -1077,7 +1078,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       step_modules: 2,
       step_library_header: 1,
       defaultOf: 2,
-      hold_for_signal: 1,
+      hold_for_signal: 2,
     };
 
     const withContextViolations = [];

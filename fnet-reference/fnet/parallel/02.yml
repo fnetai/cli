@@ -8,7 +8,21 @@ $meta:
   queries:
     - Do parallel branches really run at the same time?
     - In which order do parallel branches finish?
+    - In which order do the branches of a parallel step run?
+    - Can I rely on the order of a parallel step?
+    - How do I run branches without order (or across cores on Rust)?
     - Can a parallel branch have several steps?
+  notes:
+    - |
+      On both Bun and Rust, parallel: runs its branches on one deterministic FIFO
+      queue per run (one leaf step per turn, written order at start; a waiting
+      branch leaves the queue and re-enters at the back). Here fast-task sleeps
+      100 ms and slow-task sleeps 300 ms, so fast finishes first and both waits
+      overlap.
+    - |
+      Add `unordered: true` next to `parallel:` to take branches out of the
+      queue without ordering guarantees. On Bun a run is still one JS thread
+      (no extra cores); running across cores applies to Rust.
 
 main:
   steps:

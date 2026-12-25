@@ -65,5 +65,6 @@ debugger;
 {% endif %}
 
 {% if stepView.hasSleep %}
-await sleep({{ stepView.sleep | safe }});
+await sleep({{ stepView.sleep | safe }}, engine?.signal{% if flowView.parallelEnabled %}, _qBranch{% endif %});
+{% if flowView.parallelEnabled %}if (_qBranch) _stepWaited = true;{% endif %}
 {% endif %}
