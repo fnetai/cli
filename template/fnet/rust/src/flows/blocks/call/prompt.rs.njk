@@ -5,6 +5,7 @@
     let __step_result: Option<serde_json::Value> = Some(
         crate::core::flow_engine::run_prompt_step_dynamic(
             __prompt_args,
+            {{ 'true' if step.callPrompt.isArgList else 'false' }},
             Some(&ctx.cancel),
             __prompt_register_secret,
         )

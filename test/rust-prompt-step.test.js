@@ -400,6 +400,27 @@ describe('Rust prompt: flow step (#460 PR 2)', () => {
                   stderr: forward
                   env:
                     MY_TOK: "e::v::ans.get(\\"tok\\").and_then(|x| x.as_str()).unwrap_or(\\"\\")"
+          - condition: e::v::mode == "dyn_two_refused"
+            steps:
+              - p:
+                  call: npm:@fnet/prompt
+                  args: 'e::serde_json::json!([{"name":"a","message":"A?"},{"name":"b","message":"B?"}])'
+                  result: ans
+              - r: { return: v::ans }
+          - condition: e::v::mode == "dyn_one_ok"
+            steps:
+              - p:
+                  call: npm:@fnet/prompt
+                  args: 'e::serde_json::json!([{"name":"a","message":"A?"}])'
+                  result: ans
+              - r: { return: v::ans }
+          - condition: e::v::mode == "dyn_wrapped_two_ok"
+            steps:
+              - p:
+                  prompt:
+                    - 'e::serde_json::json!([{"name":"a","message":"A?"},{"name":"b","message":"B?"}])'
+                  result: ans
+              - r: { return: v::ans }
           - condition: e::v::mode == "ok_line"
             steps:
               - r: { return: "ok2" }
@@ -483,6 +504,29 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
       s2: 'two',
       m1: ['x', 'z'],
     });
+
+    // Dynamic prompt arg-list parity: 2+ top-level items refused, 1 allowed, [v::qs] allowed
+    const rDynTwo = spawnSync(bin, ['--mode', 'dyn_two_refused', '--stdout-format', 'json'], {
+      input: 'one\ntwo\n',
+      encoding: 'utf8',
+    });
+    expect(rDynTwo.status).not.toBe(0);
+    expect(rDynTwo.stdout + rDynTwo.stderr).toContain('[[q1, q2');
+    expect(rDynTwo.stdout + rDynTwo.stderr).toContain('prompt: [v::questions]');
+
+    const rDynOne = spawnSync(bin, ['--mode', 'dyn_one_ok', '--stdout-format', 'json'], {
+      input: 'only\n',
+      encoding: 'utf8',
+    });
+    expect(rDynOne.status).toBe(0);
+    expect(JSON.parse(rDynOne.stdout.slice(rDynOne.stdout.indexOf('{')))).toEqual({ a: 'only' });
+
+    const rDynWrap = spawnSync(bin, ['--mode', 'dyn_wrapped_two_ok', '--stdout-format', 'json'], {
+      input: 'one\ntwo\n',
+      encoding: 'utf8',
+    });
+    expect(rDynWrap.status).toBe(0);
+    expect(JSON.parse(rDynWrap.stdout.slice(rDynWrap.stdout.indexOf('{')))).toEqual({ a: 'one', b: 'two' });
 
     // Pipe EOF -> PROMPT_INPUT_ENDED
     const rEof = spawnSync(bin, ['--mode', 'all', '--stdout-format', 'json'], {
@@ -646,6 +690,21 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
                       SELF_BIN: v::self_bin
                     commands:
                       - '"$SELF_BIN" --mode sel_open'
+          - condition: e::v::mode == "num_unfinished"
+            steps:
+              - p:
+                  prompt:
+                    -
+                      - type: number
+                        name: minus_up
+                        message: "MU?"
+                        initial: 18
+                      - type: number
+                        name: dot_down
+                        message: "DD?"
+                        initial: 18
+                  result: ans
+              - r: { return: v::ans }
           - condition: e::v::mode == "cancel_uncaught"
             steps:
               - p:
@@ -700,6 +759,19 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
       sel: 'green',
       msel: ['a', 'c'],
       lst: ['p', 'q'],
+    });
+
+    const numUnf = runPtySeq(bin, ['--mode', 'num_unfinished', '--stdout-format', 'json'], [
+      ['MU?', ['-', '\x1b[A', '\r']],
+      ['DD?', ['.', '\x1b[B', '\r']],
+    ]);
+    expect(numUnf.timed_out).toBe(false);
+    expect(numUnf.rc).toBe(0);
+    expect(numUnf.stty_equal).toBe(true);
+    expect(numUnf.out).not.toContain('NaN');
+    expect(JSON.parse(numUnf.out.slice(numUnf.out.indexOf('{')))).toEqual({
+      minus_up: 1,
+      dot_down: -1,
     });
 
     const escUncaught = runPtySeq(bin, ['--mode', 'cancel_uncaught'], [['X?', ['\x1b']]]);

@@ -227,15 +227,15 @@ fn apply_number_step(
 ) {
     *edited = true;
     let cur_str: String = state.chars.iter().collect();
-    let raw_num = if cur_str.trim().is_empty() {
+    let cur_num = if cur_str.trim().is_empty() {
         0.0
     } else {
-        cur_str.parse::<f64>().unwrap_or(f64::NAN)
+        cur_str.parse::<f64>().unwrap_or(0.0)
     };
-    let cur_num = if !is_float && raw_num.is_finite() {
-        (raw_num + 0.5).floor()
+    let cur_num = if !is_float {
+        (cur_num + 0.5).floor()
     } else {
-        raw_num
+        cur_num
     };
     let next_num = cur_num + step;
     if step > 0.0 && cur_num > max + step {
@@ -244,9 +244,7 @@ fn apply_number_step(
     if step < 0.0 && cur_num < min + step {
         return;
     }
-    let formatted = if next_num.is_nan() {
-        "NaN".to_string()
-    } else if next_num.is_finite() && next_num.fract() == 0.0 && next_num.abs() < 1e15 {
+    let formatted = if next_num.is_finite() && next_num.fract() == 0.0 && next_num.abs() < 1e15 {
         format!("{}", next_num as i64)
     } else {
         format!("{next_num}")

@@ -629,6 +629,7 @@ function buildCallPromptView(p, ctx) {
     return {
       isDynamic: false,
       isArray: false,
+      isArgList: false,
       questions: [buildSinglePromptQuestionView(args, ctx)],
       argsExpr: null,
     };
@@ -636,7 +637,7 @@ function buildCallPromptView(p, ctx) {
   const topItems = getPromptArrayItems(args);
   if (topItems !== null) {
     if (topItems.length === 0) {
-      return { isDynamic: false, isArray: true, questions: [], argsExpr: null };
+      return { isDynamic: false, isArray: true, isArgList: false, questions: [], argsExpr: null };
     }
     const first = topItems[0];
     const innerItems = getPromptArrayItems(first);
@@ -645,6 +646,7 @@ function buildCallPromptView(p, ctx) {
         return {
           isDynamic: false,
           isArray: true,
+          isArgList: false,
           questions: innerItems.map((it) => buildSinglePromptQuestionView(it, ctx)),
           argsExpr: null,
         };
@@ -652,6 +654,7 @@ function buildCallPromptView(p, ctx) {
       return {
         isDynamic: true,
         isArray: false,
+        isArgList: false,
         questions: [],
         argsExpr: helpers.expr(first, opts),
       };
@@ -660,6 +663,7 @@ function buildCallPromptView(p, ctx) {
       return {
         isDynamic: false,
         isArray: false,
+        isArgList: false,
         questions: [buildSinglePromptQuestionView(first, ctx)],
         argsExpr: null,
       };
@@ -667,6 +671,7 @@ function buildCallPromptView(p, ctx) {
     return {
       isDynamic: true,
       isArray: false,
+      isArgList: false,
       questions: [],
       argsExpr: helpers.expr(first, opts),
     };
@@ -674,6 +679,7 @@ function buildCallPromptView(p, ctx) {
   return {
     isDynamic: true,
     isArray: false,
+    isArgList: true,
     questions: [],
     argsExpr: args !== undefined ? helpers.expr(args, opts) : 'serde_json::Value::Null',
   };

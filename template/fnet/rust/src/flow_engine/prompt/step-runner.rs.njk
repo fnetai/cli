@@ -166,10 +166,24 @@ pub async fn run_prompt_step<'a>(
 
 pub async fn run_prompt_step_dynamic(
     raw: Value,
+    is_arg_list: bool,
     cancel: Option<&CancelToken>,
     register_secret: fn(&str, &str),
 ) -> Result<Value, FlowStepError> {
     let (items, is_array) = match raw {
+        Value::Array(arr) if is_arg_list && arr.len() >= 2 => {
+            return Err(FlowStepError::new(format!(
+                "prompt: received {} top-level list items ([q1, q2, ...]). A list under 'prompt:' is the call argument list — to ask more than one question, write the list inside a list ('prompt: [[q1, q2, ...]]' or 'prompt: [v::questions]').",
+                arr.len()
+            ))
+            .with_name("InputError"));
+        }
+        Value::Array(arr) if is_arg_list && arr.len() == 1 => {
+            match arr.into_iter().next().unwrap() {
+                Value::Array(inner) => (inner, true),
+                other => (vec![other], false),
+            }
+        }
         Value::Array(arr) => (arr, true),
         other => (vec![other], false),
     };
