@@ -188,10 +188,10 @@ describe('shell: plain YAML list lowers to commands: (#351)', () => {
   steps:
     - s:
         shell:
-          - json::parse::out: "{}"
+          - prompt::confirm::ok: "Proceed?"
 `;
     const { res: badRes } = buildFileProject('rust-list-bad', badYaml, 'rust');
     expect(badRes.status).not.toBe(0);
-    expect(`${badRes.stderr}\n${badRes.stdout}`).toContain('json::');
+    expect(`${badRes.stderr}\n${badRes.stdout}`).toContain('prompt::');
   }, 60_000);
 });

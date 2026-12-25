@@ -657,7 +657,13 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
         if (url.pathname === '/404') return new Response('nope', { status: 404, statusText: 'Not Found' });
         if (url.pathname === '/500') return new Response('boom', { status: 500, statusText: 'Internal Server Error' });
         if (url.pathname === '/slow') {
-          await Bun.sleep(2500);
+          await new Promise((resolve) => {
+            const t = setTimeout(resolve, 2500);
+            req.signal?.addEventListener('abort', () => {
+              clearTimeout(t);
+              resolve();
+            }, { once: true });
+          });
           return new Response('late');
         }
         return new Response('ok');
