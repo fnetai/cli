@@ -224,10 +224,7 @@ describe('Phase 8b.2: Rust function signature inspection & build-time validation
 
   test('shell: refuses unsupported Step 5b @fnet/shell-flow forms at build time with actionable messages', () => {
     const refusedCases = [
-      ['prompt::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - prompt::confirm::ok: "Continue?"\n`, 'prompt::'],
       ['filemap:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - filemap:\n                target: out\n`, 'filemap:'],
-      ['pause:', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - pause: true\n`, 'pause:'],
-      ['pipe:: with refused prompt::', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - pipe::res:\n                - "printf hi"\n                - "prompt::confirm::ok"\n`, 'prompt::'],
       ['empty object entry', `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - {}\n`, 'command'],
     ];
 

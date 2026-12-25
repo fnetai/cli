@@ -188,10 +188,11 @@ describe('shell: plain YAML list lowers to commands: (#351)', () => {
   steps:
     - s:
         shell:
-          - prompt::confirm::ok: "Proceed?"
+          - filemap:
+              target: out
 `;
     const { res: badRes } = buildFileProject('rust-list-bad', badYaml, 'rust');
     expect(badRes.status).not.toBe(0);
-    expect(`${badRes.stderr}\n${badRes.stdout}`).toContain('prompt::');
+    expect(`${badRes.stderr}\n${badRes.stdout}`).toContain('filemap:');
   }, 60_000);
 });

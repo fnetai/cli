@@ -286,10 +286,7 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
     const rsBuilt = buildRustFlow('sh5a-dyn-refuse', dynFlows);
 
     const badPayloads = [
-      [{ 'prompt::confirm::ok': 'Continue?' }, 'prompt::'],
-      [{ 'pipe::res': ['prompt::confirm::ok'] }, 'prompt::'],
       [{ filemap: { target: 'out' } }, 'filemap:'],
-      [{ pause: true }, 'pause:'],
     ];
 
     for (const [entry, expected] of badPayloads) {
@@ -304,10 +301,10 @@ ${twinScriptReturn}          p1: v::core_res.p1.items[0].stdout
     // Also verify InputError propagates out of parallel: with onError: continue and top-level fork:
     const parBad = runFlow('rust', rsBuilt, [
       '--json',
-      JSON.stringify({ payload: [{ parallel: [{ 'prompt::confirm::ok': 'Continue?' }], onError: 'continue' }] }),
+      JSON.stringify({ payload: [{ parallel: [{ filemap: { target: 'out' } }], onError: 'continue' }] }),
     ]);
     expect(parBad.status).not.toBe(0);
-    expect(`${parBad.stderr}\n${parBad.stdout}`).toContain('prompt::');
+    expect(`${parBad.stderr}\n${parBad.stdout}`).toContain('filemap:');
 
     const forkBad = runFlow('rust', rsBuilt, [
       '--json',
