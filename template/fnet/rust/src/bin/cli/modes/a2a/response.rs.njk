@@ -1,6 +1,65 @@
-{# A2A HTTP/JSON-RPC response builders and zero-crate SSE streaming body; included by modes/a2a/index.rs.njk #}
+{# A2A HTTP/JSON-RPC response builders, SDK ErrorInfo mapping, and zero-crate SSE streaming body; included by modes/a2a/index.rs.njk #}
 
 type A2aBoxBody = http_body_util::combinators::BoxBody<hyper::body::Bytes, std::convert::Infallible>;
+
+enum A2aErrorKind {
+    ParseError,
+    MethodNotFound,
+    InvalidParams(String),
+    TaskNotFound(String),
+    TaskNotCancelable(String),
+    PushNotSupported,
+    UnsupportedOperation(String),
+    VersionNotSupported(String),
+}
+
+fn a2a_error_info(reason: &str) -> Value {
+    serde_json::json!([{
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        "reason": reason,
+        "domain": "a2a-protocol.org",
+    }])
+}
+
+fn a2a_sdk_error_response(id: Value, kind: A2aErrorKind) -> hyper::Response<A2aBoxBody> {
+    match kind {
+        A2aErrorKind::ParseError => a2a_rpc_error_response(id, -32700, "Parse error", None),
+        A2aErrorKind::MethodNotFound => a2a_rpc_error_response(id, -32601, "Invalid method.", None),
+        A2aErrorKind::InvalidParams(msg) => {
+            a2a_rpc_error_response(id, -32602, &msg, Some(a2a_error_info("INVALID_PARAMS")))
+        }
+        A2aErrorKind::TaskNotFound(tid) => a2a_rpc_error_response(
+            id,
+            -32001,
+            &format!("Task not found: {tid}"),
+            Some(a2a_error_info("TASK_NOT_FOUND")),
+        ),
+        A2aErrorKind::TaskNotCancelable(tid) => a2a_rpc_error_response(
+            id,
+            -32002,
+            &format!("Task not cancelable: {tid}"),
+            Some(a2a_error_info("TASK_NOT_CANCELABLE")),
+        ),
+        A2aErrorKind::PushNotSupported => a2a_rpc_error_response(
+            id,
+            -32003,
+            "Push Notification is not supported",
+            Some(a2a_error_info("PUSH_NOTIFICATION_NOT_SUPPORTED")),
+        ),
+        A2aErrorKind::UnsupportedOperation(msg) => a2a_rpc_error_response(
+            id,
+            -32004,
+            &msg,
+            Some(a2a_error_info("UNSUPPORTED_OPERATION")),
+        ),
+        A2aErrorKind::VersionNotSupported(ver) => a2a_rpc_error_response(
+            id,
+            -32009,
+            &format!("The requested A2A protocol version '{ver}' is not supported. Supported versions: 1.0"),
+            Some(a2a_error_info("VERSION_NOT_SUPPORTED")),
+        ),
+    }
+}
 
 fn a2a_box_response(
     status: hyper::StatusCode,

@@ -1,4 +1,4 @@
-{# In-memory A2A task store, subscriber fan-out, and running-task registry; included by modes/a2a/index.rs.njk #}
+{# In-memory A2A task store, subscriber fan-out, watch completion channel, and running-task registry; included by modes/a2a/index.rs.njk #}
 
 struct A2aSubscriber {
     rpc_id: Value,
@@ -8,20 +8,33 @@ struct A2aSubscriber {
 struct A2aRunningTask {
     cancel: A2aCancelToken,
     context_id: String,
-    done: std::sync::Arc<tokio::sync::Notify>,
+    done_tx: tokio::sync::watch::Sender<bool>,
     handle: Option<tokio::task::JoinHandle<()>>,
 }
 
 struct A2aTaskEntry {
+    id: String,
+    context_id: String,
+    state: String,
+    status_ts_str: String,
+    status_ts_ms: i64,
     task: Value,
-    updated_seq: u64,
     subscribers: Vec<A2aSubscriber>,
+}
+
+struct A2aListQuery {
+    context_id: Option<String>,
+    status_filter: Option<String>,
+    page_size: usize,
+    page_cursor: Option<(i64, String)>,
+    status_timestamp_after_ms: Option<i64>,
+    history_length: Option<usize>,
+    include_artifacts: bool,
 }
 
 struct A2aStoreInner {
     tasks: std::collections::HashMap<String, A2aTaskEntry>,
     running: std::collections::HashMap<String, A2aRunningTask>,
-    next_seq: u64,
 }
 
 struct A2aTaskStore {
@@ -34,15 +47,8 @@ impl A2aTaskStore {
             inner: std::sync::Mutex::new(A2aStoreInner {
                 tasks: std::collections::HashMap::new(),
                 running: std::collections::HashMap::new(),
-                next_seq: 1,
             }),
         }
-    }
-
-    fn bump_seq(inner: &mut A2aStoreInner) -> u64 {
-        let s = inner.next_seq;
-        inner.next_seq += 1;
-        s
     }
 
     fn send_event(subs: &mut Vec<A2aSubscriber>, make_result: impl Fn() -> Value) {
@@ -65,21 +71,28 @@ impl A2aTaskStore {
     fn insert_new_task(
         &self,
         task_id: String,
+        context_id: String,
+        state: &str,
+        status_ts_str: String,
+        status_ts_ms: i64,
         task: Value,
         initial_sub: Option<A2aSubscriber>,
     ) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let seq = Self::bump_seq(&mut inner);
         let mut subscribers = Vec::new();
         if let Some(sub) = initial_sub {
             subscribers.push(sub);
             Self::send_event(&mut subscribers, || serde_json::json!({ "task": task }));
         }
         inner.tasks.insert(
-            task_id,
+            task_id.clone(),
             A2aTaskEntry {
+                id: task_id,
+                context_id,
+                state: state.to_string(),
+                status_ts_str,
+                status_ts_ms,
                 task,
-                updated_seq: seq,
                 subscribers,
             },
         );
@@ -90,7 +103,7 @@ impl A2aTaskStore {
         task_id: String,
         context_id: String,
         cancel: A2aCancelToken,
-        done: std::sync::Arc<tokio::sync::Notify>,
+        done_tx: tokio::sync::watch::Sender<bool>,
     ) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.running.insert(
@@ -98,7 +111,7 @@ impl A2aTaskStore {
             A2aRunningTask {
                 cancel,
                 context_id,
-                done,
+                done_tx,
                 handle: None,
             },
         );
@@ -111,20 +124,23 @@ impl A2aTaskStore {
         }
     }
 
-    fn is_running(&self, task_id: &str) -> bool {
+    fn check_existing_task(&self, task_id: &str) -> Result<(), A2aErrorKind> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.running.contains_key(task_id)
-    }
-
-    fn task_state(&self, task_id: &str) -> Option<String> {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner
-            .tasks
-            .get(task_id)
-            .and_then(|e| e.task.get("status"))
-            .and_then(|s| s.get("state"))
-            .and_then(Value::as_str)
-            .map(String::from)
+        let Some(entry) = inner.tasks.get(task_id) else {
+            return Err(A2aErrorKind::TaskNotFound(task_id.to_string()));
+        };
+        if inner.running.contains_key(task_id) {
+            return Err(A2aErrorKind::UnsupportedOperation(format!(
+                "The task {task_id} is working: its flow takes a message only when it asks for one (input-required)."
+            )));
+        }
+        if a2a_is_terminal_state(&entry.state) {
+            return Err(A2aErrorKind::UnsupportedOperation(format!(
+                "Task {task_id} is in a terminal state ({}) and cannot be modified.",
+                a2a_state_num(&entry.state)
+            )));
+        }
+        Ok(())
     }
 
     fn get_task(&self, task_id: &str, history_length: Option<usize>) -> Option<Value> {
@@ -135,18 +151,62 @@ impl A2aTaskStore {
             .map(|e| a2a_apply_history_length(&e.task, history_length))
     }
 
-    fn list_tasks(&self, history_length: Option<usize>, include_artifacts: bool) -> Value {
+    fn list_tasks(&self, q: &A2aListQuery) -> Value {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut entries: Vec<&A2aTaskEntry> = inner.tasks.values().collect();
-        entries.sort_by(|a, b| b.updated_seq.cmp(&a.updated_seq));
-        let total = entries.len();
-        let page_size = 50usize;
-        let tasks: Vec<Value> = entries
+        let mut filtered: Vec<&A2aTaskEntry> = inner
+            .tasks
+            .values()
+            .filter(|e| {
+                if let Some(ref cid) = q.context_id {
+                    if &e.context_id != cid {
+                        return false;
+                    }
+                }
+                if let Some(ref st) = q.status_filter {
+                    if &e.state != st {
+                        return false;
+                    }
+                }
+                if let Some(after_ms) = q.status_timestamp_after_ms {
+                    if e.status_ts_ms <= after_ms {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+        filtered.sort_by(|a, b| {
+            b.status_ts_ms
+                .cmp(&a.status_ts_ms)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        let total_size = filtered.len();
+
+        let after_cursor: Vec<&A2aTaskEntry> = if let Some((cur_ms, ref cur_id)) = q.page_cursor {
+            filtered
+                .into_iter()
+                .filter(|e| (e.status_ts_ms, e.id.as_str()) < (cur_ms, cur_id.as_str()))
+                .collect()
+        } else {
+            filtered
+        };
+
+        let has_more = after_cursor.len() > q.page_size;
+        let page_entries: Vec<&A2aTaskEntry> = after_cursor.into_iter().take(q.page_size).collect();
+        let next_page_token = if has_more {
+            page_entries
+                .last()
+                .map(|last| a2a_base64_encode(format!("{}|{}", last.status_ts_str, last.id).as_bytes()))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let tasks: Vec<Value> = page_entries
             .into_iter()
-            .take(page_size)
             .map(|e| {
-                let mut t = a2a_apply_history_length(&e.task, history_length);
-                if !include_artifacts {
+                let mut t = a2a_apply_history_length(&e.task, q.history_length);
+                if !q.include_artifacts {
                     if let Some(obj) = t.as_object_mut() {
                         obj.remove("artifacts");
                     }
@@ -156,30 +216,25 @@ impl A2aTaskStore {
             .collect();
         serde_json::json!({
             "tasks": tasks,
-            "nextPageToken": "",
-            "pageSize": page_size,
-            "totalSize": total,
+            "nextPageToken": next_page_token,
+            "pageSize": q.page_size,
+            "totalSize": total_size,
         })
     }
 
     fn publish_working(&self, task_id: &str, context_id: &str, message: Option<Value>) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let seq = Self::bump_seq(&mut inner);
         let Some(entry) = inner.tasks.get_mut(task_id) else { return };
-        let cur_state = entry
-            .task
-            .get("status")
-            .and_then(|s| s.get("state"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if a2a_is_terminal_state(cur_state) {
+        if a2a_is_terminal_state(&entry.state) {
             return;
         }
-        let status = a2a_status_value(A2A_STATE_WORKING, message);
+        let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_WORKING, message);
+        entry.state = A2A_STATE_WORKING.to_string();
+        entry.status_ts_str = ts_str;
+        entry.status_ts_ms = ts_ms;
         if let Some(obj) = entry.task.as_object_mut() {
             obj.insert("status".to_string(), status.clone());
         }
-        entry.updated_seq = seq;
         Self::send_event(&mut entry.subscribers, || {
             serde_json::json!({
                 "statusUpdate": {
@@ -196,15 +251,8 @@ impl A2aTaskStore {
             return;
         }
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let seq = Self::bump_seq(&mut inner);
         let Some(entry) = inner.tasks.get_mut(task_id) else { return };
-        let cur_state = entry
-            .task
-            .get("status")
-            .and_then(|s| s.get("state"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if a2a_is_terminal_state(cur_state) {
+        if a2a_is_terminal_state(&entry.state) {
             return;
         }
         let artifact = serde_json::json!({
@@ -213,9 +261,13 @@ impl A2aTaskStore {
             "parts": parts,
         });
         if let Some(obj) = entry.task.as_object_mut() {
-            obj.insert("artifacts".to_string(), Value::Array(vec![artifact.clone()]));
+            let list = obj
+                .entry("artifacts".to_string())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(arr) = list.as_array_mut() {
+                arr.push(artifact.clone());
+            }
         }
-        entry.updated_seq = seq;
         Self::send_event(&mut entry.subscribers, || {
             serde_json::json!({
                 "artifactUpdate": {
@@ -234,19 +286,16 @@ impl A2aTaskStore {
         context_id: &str,
         state: &str,
         message: Option<Value>,
+        close_subs: bool,
     ) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let done_notify = inner.running.remove(task_id).map(|r| r.done);
-        let seq = Self::bump_seq(&mut inner);
+        let done_tx = inner.running.remove(task_id).map(|r| r.done_tx);
         if let Some(entry) = inner.tasks.get_mut(task_id) {
-            let cur_state = entry
-                .task
-                .get("status")
-                .and_then(|s| s.get("state"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if !a2a_is_terminal_state(cur_state) {
-                let status = a2a_status_value(state, message.clone());
+            if !a2a_is_terminal_state(&entry.state) {
+                let (status, ts_str, ts_ms) = a2a_status_value(state, message.clone());
+                entry.state = state.to_string();
+                entry.status_ts_str = ts_str;
+                entry.status_ts_ms = ts_ms;
                 if let Some(obj) = entry.task.as_object_mut() {
                     obj.insert("status".to_string(), status.clone());
                     if let Some(msg) = message {
@@ -258,7 +307,6 @@ impl A2aTaskStore {
                         }
                     }
                 }
-                entry.updated_seq = seq;
                 Self::send_event(&mut entry.subscribers, || {
                     serde_json::json!({
                         "statusUpdate": {
@@ -269,49 +317,41 @@ impl A2aTaskStore {
                     })
                 });
             }
-            entry.subscribers.clear();
+            if close_subs {
+                entry.subscribers.clear();
+            }
         }
         drop(inner);
-        if let Some(n) = done_notify {
-            n.notify_waiters();
+        if let Some(tx) = done_tx {
+            tx.send_replace(true);
         }
     }
 
-    fn cancel_task(&self, task_id: &str) -> Result<Value, (i32, String)> {
+    fn cancel_task(&self, task_id: &str) -> Result<Value, A2aErrorKind> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = inner.tasks.get(task_id) else {
-            return Err((-32001, format!("Task not found: {task_id}")));
+            return Err(A2aErrorKind::TaskNotFound(task_id.to_string()));
         };
-        let cur_state = entry
-            .task
-            .get("status")
-            .and_then(|s| s.get("state"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if a2a_is_terminal_state(&cur_state) {
-            return Err((-32002, format!("Task cannot be canceled: {task_id}")));
+        if entry.state == A2A_STATE_CANCELED {
+            return Ok(entry.task.clone());
+        }
+        if a2a_is_terminal_state(&entry.state) {
+            return Err(A2aErrorKind::TaskNotCancelable(task_id.to_string()));
         }
         let run = inner.running.remove(task_id);
         let context_id = run
             .as_ref()
             .map(|r| r.context_id.clone())
-            .or_else(|| {
-                inner
-                    .tasks
-                    .get(task_id)
-                    .and_then(|e| e.task.get("contextId"))
-                    .and_then(Value::as_str)
-                    .map(String::from)
-            })
+            .or_else(|| inner.tasks.get(task_id).map(|e| e.context_id.clone()))
             .unwrap_or_default();
-        let seq = Self::bump_seq(&mut inner);
-        let status = a2a_status_value(A2A_STATE_CANCELED, None);
+        let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_CANCELED, None);
         let snapshot = if let Some(entry) = inner.tasks.get_mut(task_id) {
+            entry.state = A2A_STATE_CANCELED.to_string();
+            entry.status_ts_str = ts_str;
+            entry.status_ts_ms = ts_ms;
             if let Some(obj) = entry.task.as_object_mut() {
                 obj.insert("status".to_string(), status.clone());
             }
-            entry.updated_seq = seq;
             Self::send_event(&mut entry.subscribers, || {
                 serde_json::json!({
                     "statusUpdate": {
@@ -324,12 +364,12 @@ impl A2aTaskStore {
             entry.subscribers.clear();
             entry.task.clone()
         } else {
-            return Err((-32001, format!("Task not found: {task_id}")));
+            return Err(A2aErrorKind::TaskNotFound(task_id.to_string()));
         };
         drop(inner);
         if let Some(r) = run {
             r.cancel.cancel();
-            r.done.notify_waiters();
+            r.done_tx.send_replace(true);
         }
         Ok(snapshot)
     }
@@ -338,11 +378,17 @@ impl A2aTaskStore {
         &self,
         task_id: &str,
         rpc_id: Value,
-    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<hyper::body::Bytes>, (i32, String)> {
+    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<hyper::body::Bytes>, A2aErrorKind> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = inner.tasks.get_mut(task_id) else {
-            return Err((-32001, format!("Task not found: {task_id}")));
+            return Err(A2aErrorKind::TaskNotFound(task_id.to_string()));
         };
+        if a2a_is_terminal_state(&entry.state) {
+            return Err(A2aErrorKind::UnsupportedOperation(format!(
+                "Task {task_id} is in a terminal state ({}) and cannot be subscribed to.",
+                a2a_state_num(&entry.state)
+            )));
+        }
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let snap = serde_json::json!({
             "jsonrpc": "2.0",
@@ -351,15 +397,7 @@ impl A2aTaskStore {
         })
         .to_string();
         let _ = tx.send(hyper::body::Bytes::from(format_sse_data(&snap)));
-        let cur_state = entry
-            .task
-            .get("status")
-            .and_then(|s| s.get("state"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if !a2a_is_terminal_state(cur_state) {
-            entry.subscribers.push(A2aSubscriber { rpc_id, tx });
-        }
+        entry.subscribers.push(A2aSubscriber { rpc_id, tx });
         Ok(rx)
     }
 
@@ -369,19 +407,16 @@ impl A2aTaskStore {
         let mut handles = Vec::new();
         for (tid, run) in running {
             run.cancel.cancel();
-            run.done.notify_waiters();
+            run.done_tx.send_replace(true);
             if let Some(h) = run.handle {
                 handles.push(h);
             }
             if let Some(entry) = inner.tasks.get_mut(&tid) {
-                let cur_state = entry
-                    .task
-                    .get("status")
-                    .and_then(|s| s.get("state"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if !a2a_is_terminal_state(cur_state) {
-                    let status = a2a_status_value(A2A_STATE_CANCELED, None);
+                if !a2a_is_terminal_state(&entry.state) {
+                    let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_CANCELED, None);
+                    entry.state = A2A_STATE_CANCELED.to_string();
+                    entry.status_ts_str = ts_str;
+                    entry.status_ts_ms = ts_ms;
                     if let Some(obj) = entry.task.as_object_mut() {
                         obj.insert("status".to_string(), status);
                     }

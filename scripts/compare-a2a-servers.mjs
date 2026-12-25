@@ -30,6 +30,7 @@ function parseArgs(argv) {
     unknownSkill: '__no_such_skill__',
     sdkDir: null,
     checkSdk: false,
+    matrix: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -49,6 +50,7 @@ function parseArgs(argv) {
     else if (arg === '--unknown-skill') out.unknownSkill = next();
     else if (arg === '--sdk-dir') { out.sdkDir = next(); out.checkSdk = true; }
     else if (arg === '--check-sdk') out.checkSdk = true;
+    else if (arg === '--matrix') out.matrix = true;
     else throw new Error(`Unknown argument: ${arg}`);
   }
   if (!out.a || !out.b) {
@@ -68,6 +70,7 @@ function mulberry32(seed) {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_GLOBAL_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
 function createNormalizer(baseUrl) {
@@ -75,15 +78,17 @@ function createNormalizer(baseUrl) {
   let nextUuid = 0;
   const escapedBase = baseUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const baseRe = new RegExp(escapedBase, 'g');
+  const mapUuid = (u) => {
+    const key = u.toLowerCase();
+    if (!uuids.has(key)) uuids.set(key, `<uuid-${++nextUuid}>`);
+    return uuids.get(key);
+  };
 
   const norm = (val) => {
     if (typeof val === 'string') {
-      if (UUID_RE.test(val)) {
-        if (!uuids.has(val)) uuids.set(val, `<uuid-${++nextUuid}>`);
-        return uuids.get(val);
-      }
+      if (UUID_RE.test(val)) return mapUuid(val);
       if (ISO_TS_RE.test(val)) return '<ts>';
-      return val.replace(baseRe, '<base>');
+      return val.replace(UUID_GLOBAL_RE, mapUuid).replace(baseRe, '<base>');
     }
     if (Array.isArray(val)) return val.map(norm);
     if (val && typeof val === 'object') {
@@ -414,6 +419,191 @@ async function runSequence(base, opts) {
       },
     });
     record('sdk_client_send', sdkRes);
+  }
+
+  // 10. Full edge, JSON-RPC 2.0, message-normalization, ListTasks filter/pagination,
+  //     version header, and HTTP route/Origin/Host matrix.
+  if (opts.matrix) {
+    const mRaw = async (body, headers = { 'a2a-version': '1.0' }) => {
+      const res = await rawPost(base, opts.rpcPath, body, headers);
+      let parsed;
+      if (res.contentType === 'text/event-stream') parsed = parseSse(res.text);
+      else {
+        try { parsed = JSON.parse(res.text); } catch { parsed = res.text; }
+      }
+      return { status: res.status, contentType: res.contentType, body: parsed };
+    };
+    const mSend = (msg, conf) => rpc('SendMessage', { message: msg, ...(conf ? { configuration: conf } : {}) });
+    const baseMsg = (over = {}) => ({ messageId: msgId('mx'), role: 'ROLE_USER', parts: [{ text: 'hi' }], ...metaSkill, ...over });
+
+    // Message normalization & validation
+    record('mx_empty_parts', await mSend(baseMsg({ parts: [] })));
+    record('mx_no_message_id', await mSend({ role: 'ROLE_USER', parts: [{ text: 'a' }], ...metaSkill }));
+    record('mx_empty_message_id', await mSend(baseMsg({ messageId: '' })));
+    record('mx_no_role', await mSend({ messageId: msgId('nr'), parts: [{ text: 'a' }], ...metaSkill }));
+    record('mx_role_lower', await mSend(baseMsg({ role: 'user' })));
+    record('mx_role_num', await mSend(baseMsg({ role: 1 })));
+    record('mx_role_bogus', await mSend(baseMsg({ role: 'XX' })));
+    record('mx_unknown_field', await mSend(baseMsg({ foo: 1 })));
+    record('mx_empty_ext', await mSend(baseMsg({ extensions: [], referenceTaskIds: [] })));
+    record('mx_unknown_task_id', await mSend(baseMsg({ taskId: 'nope' })));
+    record('mx_stream_unknown_task_id', await rpc('SendStreamingMessage', { message: baseMsg({ taskId: 'nope' }) }));
+    record('mx_stream_no_msg', await rpc('SendStreamingMessage', {}));
+    record('mx_skill_num', await mSend(baseMsg({ metadata: { skill: 5 } })));
+    record('mx_skill_null', await mSend(baseMsg({ metadata: { skill: null } })));
+    record('mx_skill_obj', await mSend(baseMsg({ metadata: { skill: { a: 1 } } })));
+    record('mx_skill_quote', await mSend(baseMsg({ metadata: { skill: 'a"b\u0001é\u2028' } })));
+    record('mx_conf_hl0', await mSend(baseMsg(), { historyLength: 0 }));
+    record('mx_conf_hl1', await mSend(baseMsg(), { historyLength: 1 }));
+    for (const [i, p] of [
+      { text: null },
+      { text: 5 },
+      { data: null },
+      { raw: 'aGk' },
+      { raw: '_-8=' },
+      { raw: '!!' },
+      { raw: [1, 2] },
+      { text: 'a', data: { z: 1 } },
+      { foo: 1 },
+      { kind: 'text', text: 'k' },
+    ].entries()) {
+      record(`mx_part_${i}`, await mSend(baseMsg({ parts: [p] })));
+    }
+    record('mx_stream_reject_two_events', await rpc('SendStreamingMessage', { message: baseMsg({ metadata: { skill: '__bad__' } }) }));
+
+    // JSON-RPC 2.0 envelope & method errors
+    record('mx_no_message', await rpc('SendMessage', {}));
+    record('mx_message_null', await rpc('SendMessage', { message: null }));
+    record('mx_get_none', await rpc('GetTask', {}));
+    record('mx_get_unknown', await rpc('GetTask', { id: 'zz' }));
+    record('mx_cancel_none', await rpc('CancelTask', {}));
+    record('mx_cancel_unknown', await rpc('CancelTask', { id: 'zz' }));
+    record('mx_sub_unknown', await rpc('SubscribeToTask', { id: 'zz' }));
+    record('mx_unknown_method', await rpc('Foo', {}));
+    record('mx_ext_card', await rpc('GetExtendedAgentCard', {}));
+    for (const pm of [
+      'CreateTaskPushNotificationConfig',
+      'GetTaskPushNotificationConfig',
+      'ListTaskPushNotificationConfigs',
+      'DeleteTaskPushNotificationConfig',
+    ]) {
+      record(`mx_push_${pm}`, await rpc(pm, { taskId: 'x', id: 'y' }));
+    }
+    for (const [label, body] of [
+      ['array', '[]'],
+      ['batch', '[{"jsonrpc":"2.0","id":1,"method":"ListTasks"}]'],
+      ['null', 'null'],
+      ['num', '5'],
+      ['no_jsonrpc', '{"id":1,"method":"GetTask","params":{"id":"z"}}'],
+      ['jsonrpc_1', '{"jsonrpc":"1.0","id":1,"method":"GetTask","params":{"id":"z"}}'],
+      ['no_method', '{"jsonrpc":"2.0","id":1}'],
+      ['method_num', '{"jsonrpc":"2.0","id":1,"method":5}'],
+      ['id_str', '{"jsonrpc":"2.0","id":"s","method":"GetTask","params":{"id":"z"}}'],
+      ['id_null', '{"jsonrpc":"2.0","id":null,"method":"GetTask","params":{"id":"z"}}'],
+      ['id_float', '{"jsonrpc":"2.0","id":1.5,"method":"GetTask","params":{"id":"z"}}'],
+      ['id_obj', '{"jsonrpc":"2.0","id":{},"method":"GetTask","params":{"id":"z"}}'],
+      ['id_arr', '{"jsonrpc":"2.0","id":[],"method":"GetTask","params":{"id":"z"}}'],
+      ['id_bool', '{"jsonrpc":"2.0","id":true,"method":"GetTask","params":{"id":"z"}}'],
+      ['id_neg0', '{"jsonrpc":"2.0","id":-0,"method":"GetTask","params":{"id":"z"}}'],
+      ['params_arr', '{"jsonrpc":"2.0","id":1,"method":"GetTask","params":[]}'],
+      ['params_null', '{"jsonrpc":"2.0","id":1,"method":"GetTask","params":null}'],
+      ['params_str', '{"jsonrpc":"2.0","id":1,"method":"ListTasks","params":"x"}'],
+    ]) {
+      record(`mx_rpc_${label}`, await mRaw(body));
+    }
+
+    // Terminal task state checks (CancelTask, SubscribeToTask, SendMessage to done)
+    if (sentTaskId) {
+      record('mx_cancel_done', await rpc('CancelTask', { id: sentTaskId }));
+      record('mx_sub_done', await rpc('SubscribeToTask', { id: sentTaskId }));
+      record('mx_send_to_done', await mSend(baseMsg({ taskId: sentTaskId })));
+      record('mx_stream_to_done', await rpc('SendStreamingMessage', { message: baseMsg({ taskId: sentTaskId }) }));
+      for (const h of [-1, 0, 1, '1', 1.5]) {
+        record(`mx_get_hl_${String(h)}`, await rpc('GetTask', { id: sentTaskId, historyLength: h }));
+      }
+    }
+
+    // ListTasks validation, filtering & multi-page pagination walk
+    const mxCtx = 'mtx-page-ctx';
+    for (let i = 0; i < 6; i++) {
+      await mSend(baseMsg({ contextId: mxCtx, parts: [{ data: { mode: 'echo', tag: `p${i}`, text: `p${i}` } }] }));
+    }
+    const listSummary = (res) => (res?.body?.result
+      ? { n: res.body.result.tasks.length, ps: res.body.result.pageSize, t: res.body.result.totalSize, next: Boolean(res.body.result.nextPageToken) }
+      : res);
+    for (const [label, params] of [
+      ['ps0', { pageSize: 0 }],
+      ['psneg', { pageSize: -1 }],
+      ['ps101', { pageSize: 101 }],
+      ['psstr', { contextId: mxCtx, pageSize: '2' }],
+      ['ctx_miss', { contextId: '__none__' }],
+      ['ctx_hit', { contextId: mxCtx }],
+      ['status_unspec', { contextId: mxCtx, status: 'TASK_STATE_UNSPECIFIED' }],
+      ['status_bad', { status: 'BOGUS' }],
+      ['tok_bad', { pageToken: 'xx' }],
+      ['ts_past', { contextId: mxCtx, statusTimestampAfter: '2020-01-01T00:00:00Z', pageSize: 2 }],
+      ['ts_future', { contextId: mxCtx, statusTimestampAfter: '2030-01-01T00:00:00Z' }],
+      ['ts_bad', { statusTimestampAfter: 'bad' }],
+      ['hl_neg', { contextId: mxCtx, historyLength: -1, pageSize: 1 }],
+      ['inc_art', { contextId: mxCtx, includeArtifacts: true, pageSize: 1 }],
+    ]) {
+      record(`mx_list_${label}`, listSummary(await rpc('ListTasks', params)));
+    }
+    const pageLens = [];
+    let tok = '';
+    for (let i = 0; i < 6; i++) {
+      const pr = await rpc('ListTasks', { contextId: mxCtx, pageSize: 2, ...(tok ? { pageToken: tok } : {}) });
+      pageLens.push(pr?.body?.result?.tasks?.length ?? -1);
+      tok = pr?.body?.result?.nextPageToken || '';
+      if (!tok) break;
+    }
+    record('mx_list_pages', pageLens);
+
+    // CancelTask idempotency on slow task
+    if (opts.slowSkill) {
+      const started = await mSend({
+        messageId: msgId('mx-slow'),
+        role: 'ROLE_USER',
+        metadata: { skill: opts.slowSkill },
+        parts: [{ data: { mode: 'slow', tag: 'c2' } }],
+      }, { returnImmediately: true });
+      const slowTid = started?.body?.result?.task?.id;
+      if (slowTid) {
+        record('mx_to_working', await mSend(baseMsg({ taskId: slowTid })));
+        record('mx_cancel_once', await rpc('CancelTask', { id: slowTid }));
+        record('mx_cancel_twice', await rpc('CancelTask', { id: slowTid }));
+      }
+    }
+
+    // a2a-version header checks
+    for (const v of ['1.0.0', '1', '2.0', '0.3', '1.1', '']) {
+      record(`mx_ver_${v || 'empty'}`, await mRaw(
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ListTasks', params: { contextId: 'none' } }),
+        v ? { 'a2a-version': v } : {},
+      ));
+    }
+
+    // HTTP routes, Origin & Host checks
+    for (const [me, p, h] of [
+      ['GET', '/a2a', {}],
+      ['POST', '/.well-known/agent-card.json', {}],
+      ['HEAD', '/.well-known/agent-card.json', {}],
+      ['POST', '/a2a/', {}],
+      ['OPTIONS', '/a2a', {}],
+      ['GET', '/.well-known/agent-card.json', { origin: 'null' }],
+      ['GET', '/.well-known/agent-card.json', { origin: 'http://localhost:9' }],
+      ['GET', '/.well-known/agent-card.json', { origin: 'http://evil' }],
+      ['GET', '/.well-known/agent-card.json', { host: 'LOCALHOST' }],
+      ['GET', '/.well-known/agent-card.json', { host: '[::1]:80' }],
+      ['GET', '/.well-known/agent-card.json', { host: 'evil' }],
+    ]) {
+      const r = await fetch(`${base}${p}`, { method: me, headers: h });
+      record(`mx_http_${me}_${p}_${JSON.stringify(h)}`, {
+        status: r.status,
+        contentType: r.headers.get('content-type'),
+        body: (await r.text()).replaceAll(base, '<base>'),
+      });
+    }
   }
 
   return results;

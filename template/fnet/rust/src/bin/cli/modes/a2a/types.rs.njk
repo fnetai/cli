@@ -1,11 +1,13 @@
-{# A2A v1.0 wire types, UUID v4, ISO-8601 UTC ms timestamp, params_of, and parts_of; included by modes/a2a/index.rs.njk #}
+{# A2A v1.0 wire types, CSPRNG UUID v4, ISO-8601 parsing/formatting, base64, message normalization, and params_of; included by modes/a2a/index.rs.njk #}
 
 const A2A_STATE_SUBMITTED: &str = "TASK_STATE_SUBMITTED";
 const A2A_STATE_WORKING: &str = "TASK_STATE_WORKING";
 const A2A_STATE_COMPLETED: &str = "TASK_STATE_COMPLETED";
 const A2A_STATE_FAILED: &str = "TASK_STATE_FAILED";
 const A2A_STATE_CANCELED: &str = "TASK_STATE_CANCELED";
+const A2A_STATE_INPUT_REQUIRED: &str = "TASK_STATE_INPUT_REQUIRED";
 const A2A_STATE_REJECTED: &str = "TASK_STATE_REJECTED";
+const A2A_STATE_AUTH_REQUIRED: &str = "TASK_STATE_AUTH_REQUIRED";
 
 fn a2a_is_terminal_state(state: &str) -> bool {
     matches!(
@@ -14,39 +16,73 @@ fn a2a_is_terminal_state(state: &str) -> bool {
     )
 }
 
+fn a2a_state_num(state: &str) -> i32 {
+    match state {
+        A2A_STATE_SUBMITTED => 1,
+        A2A_STATE_WORKING => 2,
+        A2A_STATE_COMPLETED => 3,
+        A2A_STATE_FAILED => 4,
+        A2A_STATE_CANCELED => 5,
+        A2A_STATE_INPUT_REQUIRED => 6,
+        A2A_STATE_REJECTED => 7,
+        A2A_STATE_AUTH_REQUIRED => 8,
+        _ => 0,
+    }
+}
+
+fn a2a_is_valid_state_name(state: &str) -> bool {
+    matches!(
+        state,
+        A2A_STATE_SUBMITTED
+            | A2A_STATE_WORKING
+            | A2A_STATE_COMPLETED
+            | A2A_STATE_FAILED
+            | A2A_STATE_CANCELED
+            | A2A_STATE_INPUT_REQUIRED
+            | A2A_STATE_REJECTED
+            | A2A_STATE_AUTH_REQUIRED
+    )
+}
+
+fn a2a_fill_os_random(bytes: &mut [u8]) {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(bytes))
+            .expect("OS CSPRNG (/dev/urandom) failed for A2A task id");
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                h_algorithm: *mut std::ffi::c_void,
+                pb_buffer: *mut u8,
+                cb_buffer: u32,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        assert!(status == 0, "OS CSPRNG (BCryptGenRandom) failed: {status}");
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        panic!("No OS CSPRNG available for A2A task id generation");
+    }
+}
+
 fn a2a_uuid_v4() -> String {
     let mut bytes = [0u8; 16];
-    let filled = {
-        #[cfg(unix)]
-        {
-            use std::io::Read;
-            std::fs::File::open("/dev/urandom")
-                .and_then(|mut f| f.read_exact(&mut bytes))
-                .is_ok()
-        }
-        #[cfg(not(unix))]
-        {
-            false
-        }
-    };
-    if !filled {
-        use std::collections::hash_map::RandomState;
-        use std::hash::{BuildHasher, Hasher};
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let c = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0);
-        let mut h1 = RandomState::new().build_hasher();
-        h1.write_u64(nanos);
-        h1.write_u64(c);
-        let mut h2 = RandomState::new().build_hasher();
-        h2.write_u64(c.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        h2.write_u64(nanos.rotate_left(17));
-        bytes[..8].copy_from_slice(&h1.finish().to_le_bytes());
-        bytes[8..].copy_from_slice(&h2.finish().to_le_bytes());
-    }
+    a2a_fill_os_random(&mut bytes);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     format!(
@@ -59,12 +95,13 @@ fn a2a_uuid_v4() -> String {
     )
 }
 
-fn a2a_now_iso8601_ms() -> String {
+fn a2a_now_iso8601_ms_pair() -> (String, i64) {
     let dur = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let total_secs = dur.as_secs() as i64;
     let millis = dur.subsec_millis();
+    let ts_ms = total_secs.saturating_mul(1_000).saturating_add(millis as i64);
     let days = total_secs.div_euclid(86_400);
     let secs_of_day = total_secs.rem_euclid(86_400);
     let hour = secs_of_day / 3_600;
@@ -83,7 +120,90 @@ fn a2a_now_iso8601_ms() -> String {
     if m <= 2 {
         y += 1;
     }
-    format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}.{millis:03}Z")
+    (format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}.{millis:03}Z"), ts_ms)
+}
+
+fn a2a_days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as u64;
+    let doy = (153 * mp + 2) / 5 + d as u64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+fn a2a_is_leap_year(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn a2a_parse_iso8601_ms(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    if bytes.len() < 20 {
+        return None;
+    }
+    if bytes[4] != b'-' || bytes[7] != b'-' || (bytes[10] != b'T' && bytes[10] != b't') {
+        return None;
+    }
+    if bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let parse_u = |slice: &str| -> Option<u32> {
+        if slice.is_empty() || !slice.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        slice.parse::<u32>().ok()
+    };
+    let year = parse_u(&s[0..4])? as i64;
+    let month = parse_u(&s[5..7])?;
+    let day = parse_u(&s[8..10])?;
+    let hour = parse_u(&s[11..13])?;
+    let min = parse_u(&s[14..16])?;
+    let sec = parse_u(&s[17..19])?;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => if a2a_is_leap_year(year) { 29 } else { 28 },
+        _ => return None,
+    };
+    if day < 1 || day > max_day || hour > 23 || min > 59 || sec > 59 {
+        return None;
+    }
+    let mut idx = 19usize;
+    let mut ms: i64 = 0;
+    if idx < bytes.len() && bytes[idx] == b'.' {
+        idx += 1;
+        let frac_start = idx;
+        while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+            idx += 1;
+        }
+        if idx == frac_start {
+            return None;
+        }
+        let frac = &s[frac_start..idx];
+        let mut mul = 100i64;
+        for b in frac.bytes().take(3) {
+            ms += (b - b'0') as i64 * mul;
+            mul /= 10;
+        }
+    }
+    let rest = &s[idx..];
+    let offset_secs: i64 = if rest == "Z" || rest == "z" {
+        0
+    } else if rest.len() == 6 && (rest.starts_with('+') || rest.starts_with('-')) && rest.as_bytes()[3] == b':' {
+        let sign = if rest.starts_with('-') { -1i64 } else { 1i64 };
+        let oh = parse_u(&rest[1..3])? as i64;
+        let om = parse_u(&rest[4..6])? as i64;
+        if oh > 23 || om > 59 {
+            return None;
+        }
+        sign * (oh * 3600 + om * 60)
+    } else {
+        return None;
+    };
+    let days = a2a_days_from_civil(year, month, day);
+    let secs = days * 86_400 + hour as i64 * 3_600 + min as i64 * 60 + sec as i64 - offset_secs;
+    Some(secs.saturating_mul(1_000).saturating_add(ms))
 }
 
 fn a2a_text_part(text: &str) -> Value {
@@ -102,14 +222,15 @@ fn a2a_parts_of(value: Option<Value>) -> Vec<Value> {
     }
 }
 
-fn a2a_status_value(state: &str, message: Option<Value>) -> Value {
+fn a2a_status_value(state: &str, message: Option<Value>) -> (Value, String, i64) {
+    let (ts_str, ts_ms) = a2a_now_iso8601_ms_pair();
     let mut m = Map::new();
     m.insert("state".to_string(), Value::String(state.to_string()));
     if let Some(msg) = message {
         m.insert("message".to_string(), msg);
     }
-    m.insert("timestamp".to_string(), Value::String(a2a_now_iso8601_ms()));
-    Value::Object(m)
+    m.insert("timestamp".to_string(), Value::String(ts_str.clone()));
+    (Value::Object(m), ts_str, ts_ms)
 }
 
 fn a2a_agent_message(
@@ -126,19 +247,6 @@ fn a2a_agent_message(
     m.insert("parts".to_string(), Value::Array(parts));
     if let Some(meta) = metadata {
         m.insert("metadata".to_string(), meta);
-    }
-    Value::Object(m)
-}
-
-fn a2a_normalize_user_message(raw: &Value, task_id: &str, context_id: &str) -> Value {
-    let mut m = raw.as_object().cloned().unwrap_or_default();
-    if !m.get("messageId").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
-        m.insert("messageId".to_string(), Value::String(a2a_uuid_v4()));
-    }
-    m.insert("contextId".to_string(), Value::String(context_id.to_string()));
-    m.insert("taskId".to_string(), Value::String(task_id.to_string()));
-    if !m.contains_key("role") {
-        m.insert("role".to_string(), Value::String("ROLE_USER".to_string()));
     }
     Value::Object(m)
 }
@@ -161,13 +269,232 @@ fn a2a_base64_encode(bytes: &[u8]) -> String {
     out
 }
 
-fn a2a_params_of(message: &Value) -> Value {
+fn a2a_b64_val(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' | b'-' => Some(62),
+        b'/' | b'_' => Some(63),
+        _ => None,
+    }
+}
+
+fn a2a_base64_decode_strict(s: &str) -> Option<Vec<u8>> {
+    let cleaned: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if cleaned.is_empty() || cleaned.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    for chunk in cleaned.chunks_exact(4) {
+        let a = a2a_b64_val(chunk[0])?;
+        let b = a2a_b64_val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = a2a_b64_val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = a2a_b64_val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        } else if chunk[3] != b'=' {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+fn a2a_base64_decode_lenient(s: &str) -> Vec<u8> {
+    let mut vals: Vec<u8> = Vec::with_capacity(s.len());
+    for b in s.bytes() {
+        if b == b'=' {
+            break;
+        }
+        if let Some(v) = a2a_b64_val(b) {
+            vals.push(v);
+        }
+    }
+    let mut out = Vec::with_capacity((vals.len() * 3) / 4);
+    let mut i = 0usize;
+    while i + 1 < vals.len() {
+        out.push((vals[i] << 2) | (vals[i + 1] >> 4));
+        if i + 2 < vals.len() {
+            out.push((vals[i + 1] << 4) | (vals[i + 2] >> 2));
+            if i + 3 < vals.len() {
+                out.push((vals[i + 2] << 6) | vals[i + 3]);
+            }
+        }
+        i += 4;
+    }
+    out
+}
+
+fn a2a_stringify_scalar(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn a2a_normalize_part(raw_part: &Value) -> Result<Value, String> {
+    if raw_part.is_null() {
+        return Err("Invalid message part.".to_string());
+    }
+    let Some(pobj) = raw_part.as_object() else {
+        return Ok(Value::Object(Map::new()));
+    };
+    let mut out = Map::new();
+    if let Some(tv) = pobj.get("text") {
+        if let Some(s) = a2a_stringify_scalar(tv) {
+            out.insert("text".to_string(), Value::String(s));
+        }
+    } else if let Some(rv) = pobj.get("raw") {
+        let canonical = match rv {
+            Value::String(s) => Some(a2a_base64_encode(&a2a_base64_decode_lenient(s))),
+            Value::Array(arr) => {
+                let bytes: Vec<u8> = arr
+                    .iter()
+                    .filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                    .collect();
+                Some(a2a_base64_encode(&bytes))
+            }
+            _ => None,
+        };
+        if let Some(b64) = canonical {
+            out.insert("raw".to_string(), Value::String(b64));
+        }
+    } else if let Some(uv) = pobj.get("url") {
+        if let Some(s) = uv.as_str() {
+            out.insert("url".to_string(), Value::String(s.to_string()));
+        }
+    } else if let Some(dv) = pobj.get("data") {
+        if !dv.is_null() {
+            out.insert("data".to_string(), dv.clone());
+        }
+    }
+
+    if let Some(meta) = pobj.get("metadata").and_then(Value::as_object) {
+        out.insert("metadata".to_string(), Value::Object(meta.clone()));
+    }
+    if let Some(mt) = pobj.get("mediaType").and_then(Value::as_str) {
+        out.insert("mediaType".to_string(), Value::String(mt.to_string()));
+    }
+    if let Some(fname) = pobj.get("filename").and_then(Value::as_str) {
+        out.insert("filename".to_string(), Value::String(fname.to_string()));
+    }
+    Ok(Value::Object(out))
+}
+
+fn a2a_parse_user_message(
+    raw_msg: &Value,
+    streaming: bool,
+) -> Result<Value, String> {
+    let required_msg = if streaming {
+        "message.messageId is required for streaming."
+    } else {
+        "message.messageId is required."
+    };
+    let Some(raw_obj) = raw_msg.as_object() else {
+        return Err(required_msg.to_string());
+    };
+    let Some(mid) = raw_obj
+        .get("messageId")
+        .or_else(|| raw_obj.get("message_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err(required_msg.to_string());
+    };
+
+    let mut out = Map::new();
+    out.insert("messageId".to_string(), Value::String(mid.to_string()));
+    if let Some(rv) = raw_obj.get("role") {
+        let role = match rv.as_str() {
+            None => "ROLE_USER",
+            Some("ROLE_USER") => "ROLE_USER",
+            Some("ROLE_AGENT") => "ROLE_AGENT",
+            Some("UNRECOGNIZED") => "UNRECOGNIZED",
+            Some(_) => "UNRECOGNIZED",
+        };
+        out.insert("role".to_string(), Value::String(role.to_string()));
+    }
+
+    if let Some(cid) = raw_obj
+        .get("contextId")
+        .or_else(|| raw_obj.get("context_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        out.insert("contextId".to_string(), Value::String(cid.to_string()));
+    }
+    if let Some(tid) = raw_obj
+        .get("taskId")
+        .or_else(|| raw_obj.get("task_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        out.insert("taskId".to_string(), Value::String(tid.to_string()));
+    }
+
+    if let Some(parts_val) = raw_obj.get("parts") {
+        let Some(parts_arr) = parts_val.as_array() else {
+            return Err("Invalid message parts.".to_string());
+        };
+        if !parts_arr.is_empty() {
+            let mut norm_parts = Vec::with_capacity(parts_arr.len());
+            for p in parts_arr {
+                norm_parts.push(a2a_normalize_part(p)?);
+            }
+            out.insert("parts".to_string(), Value::Array(norm_parts));
+        }
+    }
+
+    if let Some(meta) = raw_obj.get("metadata").and_then(Value::as_object) {
+        out.insert("metadata".to_string(), Value::Object(meta.clone()));
+    }
+    if let Some(exts) = raw_obj.get("extensions").and_then(Value::as_array) {
+        let strs: Vec<Value> = exts
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| Value::String(s.to_string())))
+            .collect();
+        if !strs.is_empty() {
+            out.insert("extensions".to_string(), Value::Array(strs));
+        }
+    }
+    if let Some(refs) = raw_obj
+        .get("referenceTaskIds")
+        .or_else(|| raw_obj.get("reference_task_ids"))
+        .and_then(Value::as_array)
+    {
+        let strs: Vec<Value> = refs
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| Value::String(s.to_string())))
+            .collect();
+        if !strs.is_empty() {
+            out.insert("referenceTaskIds".to_string(), Value::Array(strs));
+        }
+    }
+
+    Ok(Value::Object(out))
+}
+
+fn a2a_attach_ids(mut msg: Value, task_id: &str, context_id: &str) -> Value {
+    if let Some(obj) = msg.as_object_mut() {
+        obj.insert("contextId".to_string(), Value::String(context_id.to_string()));
+        obj.insert("taskId".to_string(), Value::String(task_id.to_string()));
+    }
+    msg
+}
+
+fn a2a_params_of(normalized_message: &Value) -> Value {
     let mut params = Map::new();
     let mut texts: Vec<String> = Vec::new();
     let mut files: Vec<Value> = Vec::new();
     let mut values: Vec<Value> = Vec::new();
 
-    if let Some(parts) = message.get("parts").and_then(Value::as_array) {
+    if let Some(parts) = normalized_message.get("parts").and_then(Value::as_array) {
         for part in parts {
             let Some(pobj) = part.as_object() else { continue };
             if let Some(t) = pobj.get("text").and_then(Value::as_str) {
@@ -190,18 +517,7 @@ fn a2a_params_of(message: &Value) -> Value {
                 }
                 fobj.insert("url".to_string(), Value::String(u.to_string()));
                 files.push(Value::Object(fobj));
-            } else if let Some(raw) = pobj.get("raw") {
-                let b64 = match raw {
-                    Value::String(s) => s.clone(),
-                    Value::Array(arr) => {
-                        let bytes: Vec<u8> = arr
-                            .iter()
-                            .filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
-                            .collect();
-                        a2a_base64_encode(&bytes)
-                    }
-                    _ => continue,
-                };
+            } else if let Some(b64) = pobj.get("raw").and_then(Value::as_str) {
                 let mut fobj = Map::new();
                 if let Some(name) = pobj.get("filename").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     fobj.insert("name".to_string(), Value::String(name.to_string()));
@@ -209,7 +525,7 @@ fn a2a_params_of(message: &Value) -> Value {
                 if let Some(mt) = pobj.get("mediaType").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     fobj.insert("mediaType".to_string(), Value::String(mt.to_string()));
                 }
-                fobj.insert("bytes".to_string(), Value::String(b64));
+                fobj.insert("bytes".to_string(), Value::String(b64.to_string()));
                 files.push(Value::Object(fobj));
             }
         }
@@ -225,6 +541,55 @@ fn a2a_params_of(message: &Value) -> Value {
         params.insert("data".to_string(), Value::Array(values));
     }
     Value::Object(params)
+}
+
+fn a2a_parse_history_length(val: Option<&Value>) -> Option<usize> {
+    let v = val?;
+    match v {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(if i < 0 { 0 } else { i as usize })
+            } else if let Some(f) = n.as_f64() {
+                if !f.is_finite() || f < 0.0 {
+                    Some(0)
+                } else {
+                    Some(f.trunc() as usize)
+                }
+            } else {
+                None
+            }
+        }
+        Value::String(s) => {
+            let t = s.trim();
+            if let Ok(i) = t.parse::<i64>() {
+                Some(if i < 0 { 0 } else { i as usize })
+            } else if let Ok(f) = t.parse::<f64>() {
+                if !f.is_finite() || f < 0.0 {
+                    Some(0)
+                } else {
+                    Some(f.trunc() as usize)
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn a2a_parse_page_size(val: Option<&Value>) -> Result<usize, String> {
+    let Some(v) = val else {
+        return Ok(50);
+    };
+    let parsed: Option<i64> = match v {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    match parsed {
+        Some(n) if (1..=100).contains(&n) => Ok(n as usize),
+        _ => Err("pageSize must be between 1 and 100".to_string()),
+    }
 }
 
 fn a2a_apply_history_length(task_val: &Value, history_length: Option<usize>) -> Value {

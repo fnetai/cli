@@ -6,31 +6,31 @@ struct A2aTarget {
 }
 
 fn a2a_resolve_target(user_message: &Value) -> Result<A2aTarget, String> {
-    let said = user_message
-        .get("metadata")
-        .and_then(|m| m.get("skill"))
-        .and_then(Value::as_str);
+    let said_val = user_message.get("metadata").and_then(|m| m.get("skill"));
 
-    if let Some(id) = said {
-        if let Some(skill) = A2A_SKILLS.iter().find(|s| s.id == id) {
-            return Ok(A2aTarget {
-                flow_name: skill.flow_name,
-                skill_id: Some(skill.id),
-            });
+    if let Some(sv) = said_val {
+        if let Some(id) = sv.as_str() {
+            if let Some(skill) = A2A_SKILLS.iter().find(|s| s.id == id) {
+                return Ok(A2aTarget {
+                    flow_name: skill.flow_name,
+                    skill_id: Some(skill.id),
+                });
+            }
         }
+        let shown = serde_json::to_string(sv).unwrap_or_else(|_| "null".to_string());
         if !A2A_SKILLS.is_empty() {
             let names: Vec<&str> = A2A_SKILLS.iter().map(|s| s.id).collect();
             return Err(format!(
-                "The agent has no skill {id:?}; its skills: {}.",
+                "The agent has no skill {shown}; its skills: {}.",
                 names.join(", ")
             ));
         }
         if A2A_DESK_FLOW.is_some() {
             return Err(format!(
-                "The agent has no skill {id:?}; it has no skills: send the message without one (its front desk takes it)."
+                "The agent has no skill {shown}; it has no skills: send the message without one (its front desk takes it)."
             ));
         }
-        return Err(format!("The agent has no skill {id:?}; it has no skills."));
+        return Err(format!("The agent has no skill {shown}; it has no skills."));
     }
 
     if let Some(desk_flow) = A2A_DESK_FLOW {

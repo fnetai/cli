@@ -1,4 +1,4 @@
-{# A2A v1.0 HTTP/JSON-RPC request handler (card, guards, SendMessage/Stream/Get/List/Cancel/Subscribe); included by modes/a2a/index.rs.njk #}
+{# A2A v1.0 HTTP/JSON-RPC request handler (card, guards, strict JSON-RPC 2.0, SendMessage/Stream/Get/List/Cancel/Subscribe); included by modes/a2a/index.rs.njk #}
 
 struct A2aServerState {
     store: std::sync::Arc<A2aTaskStore>,
@@ -69,22 +69,43 @@ fn a2a_build_card(state: &A2aServerState, headers: &hyper::HeaderMap) -> Value {
     Value::Object(card)
 }
 
-fn a2a_check_origin_exact(
+fn a2a_check_origin(
     headers: &hyper::HeaderMap,
     exact_origins: Option<&[String]>,
+    origin_hosts: Option<&[String]>,
 ) -> Option<hyper::Response<A2aBoxBody>> {
-    let Some(allowed) = exact_origins else {
+    let Some(origin_val) = headers.get(hyper::header::ORIGIN) else {
         return None;
     };
-    if let Some(origin_val) = headers.get(hyper::header::ORIGIN) {
-        let Ok(origin_str) = origin_val.to_str() else {
+    let Ok(origin_str) = origin_val.to_str() else {
+        return Some(a2a_host_origin_error_response(
+            hyper::StatusCode::FORBIDDEN,
+            -32000,
+            "Invalid Origin header",
+        ));
+    };
+    if origin_str.is_empty() {
+        return None;
+    }
+    if let Some(allowed) = exact_origins {
+        if !allowed.iter().any(|o| o == origin_str) {
             return Some(a2a_host_origin_error_response(
                 hyper::StatusCode::FORBIDDEN,
                 -32000,
-                "Invalid Origin header",
+                &format!("Invalid Origin: {origin_str}"),
+            ));
+        }
+        return None;
+    }
+    if let Some(allowed_hosts) = origin_hosts {
+        let Some((_scheme, host)) = parse_a2a_origin_header(origin_str) else {
+            return Some(a2a_host_origin_error_response(
+                hyper::StatusCode::FORBIDDEN,
+                -32000,
+                &format!("Invalid Origin: {origin_str}"),
             ));
         };
-        if !origin_str.is_empty() && !allowed.iter().any(|o| o == origin_str) {
+        if !allowed_hosts.iter().any(|h| h == &host) {
             return Some(a2a_host_origin_error_response(
                 hyper::StatusCode::FORBIDDEN,
                 -32000,
@@ -93,6 +114,95 @@ fn a2a_check_origin_exact(
         }
     }
     None
+}
+
+fn a2a_normalize_rpc_id(val: &Value) -> Option<Value> {
+    match val {
+        Value::Null | Value::String(_) => Some(val.clone()),
+        Value::Number(n) => {
+            if n.is_i64() || n.is_u64() {
+                Some(val.clone())
+            } else if n.as_f64().is_some_and(|f| f == 0.0) {
+                Some(Value::from(0))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn a2a_parse_list_query(params: &Map<String, Value>) -> Result<A2aListQuery, String> {
+    let context_id = params
+        .get("contextId")
+        .or_else(|| params.get("context_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    let status_filter = match params.get("status").and_then(Value::as_str) {
+        None | Some("") | Some("TASK_STATE_UNSPECIFIED") => None,
+        Some(st) if a2a_is_valid_state_name(st) => Some(st.to_string()),
+        Some(_) => return Err("Invalid status filter: -1".to_string()),
+    };
+
+    let page_size = a2a_parse_page_size(params.get("pageSize").or_else(|| params.get("page_size")))?;
+
+    let page_cursor = match params
+        .get("pageToken")
+        .or_else(|| params.get("page_token"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        None => None,
+        Some(tok) => {
+            let decoded = a2a_base64_decode_strict(tok)
+                .ok_or_else(|| "Invalid page token format.".to_string())?;
+            let text = std::str::from_utf8(&decoded)
+                .map_err(|_| "Invalid page token format.".to_string())?;
+            let (ts_str, tid) = text
+                .split_once('|')
+                .ok_or_else(|| "Invalid page token format.".to_string())?;
+            if tid.is_empty() {
+                return Err("Invalid page token format.".to_string());
+            }
+            let ts_ms = a2a_parse_iso8601_ms(ts_str)
+                .ok_or_else(|| "Invalid page token format.".to_string())?;
+            Some((ts_ms, tid.to_string()))
+        }
+    };
+
+    let status_timestamp_after_ms = match params
+        .get("statusTimestampAfter")
+        .or_else(|| params.get("status_timestamp_after"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        None => None,
+        Some(s) => Some(
+            a2a_parse_iso8601_ms(s)
+                .ok_or_else(|| "statusTimestampAfter must be a valid ISO 8601 date string".to_string())?,
+        ),
+    };
+
+    let history_length = a2a_parse_history_length(
+        params.get("historyLength").or_else(|| params.get("history_length")),
+    );
+    let include_artifacts = params
+        .get("includeArtifacts")
+        .or_else(|| params.get("include_artifacts"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    Ok(A2aListQuery {
+        context_id,
+        status_filter,
+        page_size,
+        page_cursor,
+        status_timestamp_after_ms,
+        history_length,
+        include_artifacts,
+    })
 }
 
 async fn a2a_handle_request(
@@ -109,13 +219,14 @@ async fn a2a_handle_request(
     if let Some(blocked) = validate_a2a_host_and_origin(
         req.headers(),
         state.allowed_hosts.as_deref(),
-        state.allowed_origin_hosts.as_deref(),
+        None,
     ) {
         return Ok(blocked);
     }
-    if let Some(blocked) = a2a_check_origin_exact(
+    if let Some(blocked) = a2a_check_origin(
         req.headers(),
         state.allowed_origins_exact.as_deref(),
+        state.allowed_origin_hosts.as_deref(),
     ) {
         return Ok(blocked);
     }
@@ -126,10 +237,11 @@ async fn a2a_handle_request(
     }
 
     if path != A2A_PATH || method != hyper::Method::POST {
+        let body = if method == hyper::Method::HEAD { "" } else { "Not found" };
         return Ok(a2a_box_response(
             hyper::StatusCode::NOT_FOUND,
-            Some("text/plain; charset=utf-8"),
-            "Not found",
+            Some("text/plain;charset=utf-8"),
+            body,
         ));
     }
 
@@ -144,101 +256,136 @@ async fn a2a_handle_request(
     let collected = match req.into_body().collect().await {
         Ok(c) => c.to_bytes(),
         Err(_) => {
-            return Ok(a2a_rpc_error_response(Value::Null, -32700, "Parse error", None));
+            return Ok(a2a_sdk_error_response(Value::Null, A2aErrorKind::ParseError));
         }
     };
     let Ok(raw_text) = std::str::from_utf8(&collected) else {
-        return Ok(a2a_rpc_error_response(Value::Null, -32700, "Parse error", None));
+        return Ok(a2a_sdk_error_response(Value::Null, A2aErrorKind::ParseError));
     };
     if check_json_depth(raw_text, 127).is_some() {
-        return Ok(a2a_rpc_error_response(Value::Null, -32700, "Parse error", None));
+        return Ok(a2a_sdk_error_response(Value::Null, A2aErrorKind::ParseError));
     }
     let body: Value = match serde_json::from_str(raw_text) {
         Ok(v) => v,
         Err(_) => {
-            return Ok(a2a_rpc_error_response(Value::Null, -32700, "Parse error", None));
+            return Ok(a2a_sdk_error_response(Value::Null, A2aErrorKind::ParseError));
         }
     };
-    let id = body.get("id").cloned().unwrap_or(Value::Null);
 
-    if version != "1.0" {
-        return Ok(a2a_rpc_error_response(
+    let Some(body_obj) = body.as_object() else {
+        let msg = if body.is_array() {
+            "Invalid JSON-RPC Request."
+        } else {
+            "Invalid request body type."
+        };
+        return Ok(a2a_sdk_error_response(
+            Value::Null,
+            A2aErrorKind::InvalidParams(msg.to_string()),
+        ));
+    };
+
+    let raw_id = body_obj.get("id").cloned().unwrap_or(Value::Null);
+    let Some(id) = a2a_normalize_rpc_id(&raw_id) else {
+        return Ok(a2a_sdk_error_response(
+            raw_id,
+            A2aErrorKind::InvalidParams("Invalid JSON-RPC Request.".to_string()),
+        ));
+    };
+    if body_obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Ok(a2a_sdk_error_response(
             id,
-            -32009,
-            &format!("The requested A2A protocol version '{version}' is not supported. Supported versions: 1.0"),
-            Some(serde_json::json!([{
-                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-                "reason": "VERSION_NOT_SUPPORTED",
-                "domain": "a2a-protocol.org",
-            }])),
+            A2aErrorKind::InvalidParams("Invalid JSON-RPC Request.".to_string()),
         ));
     }
+    let Some(rpc_method) = body_obj
+        .get("method")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(a2a_sdk_error_response(
+            id,
+            A2aErrorKind::InvalidParams("Invalid JSON-RPC Request.".to_string()),
+        ));
+    };
 
-    let rpc_method = body.get("method").and_then(Value::as_str).unwrap_or("");
-    let params = body.get("params").cloned().unwrap_or_else(|| Value::Object(Map::new()));
+    if version != "1.0" {
+        return Ok(a2a_sdk_error_response(id, A2aErrorKind::VersionNotSupported(version)));
+    }
+
+    let params_map = match body_obj.get("params") {
+        None => Map::new(),
+        Some(Value::Object(m)) => m.clone(),
+        Some(_) => {
+            return Ok(a2a_sdk_error_response(
+                id,
+                A2aErrorKind::InvalidParams("Invalid method parameters.".to_string()),
+            ));
+        }
+    };
 
     match rpc_method {
         "SendMessage" | "SendStreamingMessage" => {
             let streaming = rpc_method == "SendStreamingMessage";
-            let raw_msg = params.get("message").cloned().unwrap_or(Value::Null);
-            if !raw_msg.is_object() {
-                return Ok(a2a_rpc_error_response(id, -32602, "Invalid params: missing message", None));
-            }
-            let sent_to = raw_msg
-                .get("taskId")
-                .or_else(|| raw_msg.get("task_id"))
-                .and_then(Value::as_str);
-            if let Some(existing_tid) = sent_to {
-                if state.store.is_running(existing_tid) {
-                    return Ok(a2a_rpc_error_response(
-                        id,
-                        -32004,
-                        &format!("The task {existing_tid} is working: its flow takes a message only when it asks for one (input-required)."),
-                        None,
-                    ));
+            let raw_msg = params_map.get("message").cloned().unwrap_or(Value::Null);
+            let parsed_msg = match a2a_parse_user_message(&raw_msg, streaming) {
+                Ok(m) => m,
+                Err(msg) => {
+                    return Ok(a2a_sdk_error_response(id, A2aErrorKind::InvalidParams(msg)));
                 }
-                if let Some(st) = state.store.task_state(existing_tid) {
-                    if a2a_is_terminal_state(&st) {
-                        return Ok(a2a_rpc_error_response(
-                            id,
-                            -32004,
-                            &format!("Task {existing_tid} is in terminal state {st}"),
-                            None,
-                        ));
-                    }
+            };
+
+            if let Some(existing_tid) = parsed_msg.get("taskId").and_then(Value::as_str) {
+                if let Err(err_kind) = state.store.check_existing_task(existing_tid) {
+                    return Ok(a2a_sdk_error_response(id, err_kind));
                 }
             }
 
             let task_id = a2a_uuid_v4();
-            let context_id = raw_msg
+            let context_id = parsed_msg
                 .get("contextId")
-                .or_else(|| raw_msg.get("context_id"))
                 .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
                 .map(String::from)
                 .unwrap_or_else(a2a_uuid_v4);
-            let user_msg = a2a_normalize_user_message(&raw_msg, &task_id, &context_id);
+            let user_msg = a2a_attach_ids(parsed_msg, &task_id, &context_id);
 
             let target = match a2a_resolve_target(&user_msg) {
                 Ok(t) => t,
                 Err(why) => {
-                    let rej_msg = a2a_agent_message(&task_id, &context_id, vec![a2a_text_part(&why)], None);
-                    let status = a2a_status_value(A2A_STATE_REJECTED, Some(rej_msg.clone()));
-                    let task = serde_json::json!({
+                    let (sub_status, sub_ts_str, sub_ts_ms) = a2a_status_value(A2A_STATE_SUBMITTED, None);
+                    let submitted_task = serde_json::json!({
                         "id": task_id,
                         "contextId": context_id,
-                        "status": status,
-                        "history": [user_msg, rej_msg],
+                        "status": sub_status,
+                        "history": [user_msg],
                         "metadata": {},
                     });
-                    state.store.insert_new_task(task_id.clone(), task.clone(), None);
+                    let rej_msg = a2a_agent_message(&task_id, &context_id, vec![a2a_text_part(&why)], None);
                     if streaming {
                         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-                        let frame = serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": { "task": task } }).to_string();
-                        let _ = tx.send(hyper::body::Bytes::from(format_sse_data(&frame)));
-                        drop(tx);
+                        let sub = A2aSubscriber { rpc_id: id, tx };
+                        state.store.insert_new_task(
+                            task_id.clone(),
+                            context_id.clone(),
+                            A2A_STATE_SUBMITTED,
+                            sub_ts_str,
+                            sub_ts_ms,
+                            submitted_task,
+                            Some(sub),
+                        );
+                        state.store.finish_task(&task_id, &context_id, A2A_STATE_REJECTED, Some(rej_msg), true);
                         return Ok(a2a_sse_response(rx));
                     }
+                    state.store.insert_new_task(
+                        task_id.clone(),
+                        context_id.clone(),
+                        A2A_STATE_SUBMITTED,
+                        sub_ts_str,
+                        sub_ts_ms,
+                        submitted_task,
+                        None,
+                    );
+                    state.store.finish_task(&task_id, &context_id, A2A_STATE_REJECTED, Some(rej_msg), true);
+                    let task = state.store.get_task(&task_id, None).unwrap_or(Value::Null);
                     return Ok(a2a_rpc_ok_response(id, serde_json::json!({ "task": task })));
                 }
             };
@@ -258,12 +405,15 @@ async fn a2a_handle_request(
                 return Ok(a2a_sse_response(rx));
             }
 
-            let return_immediately = params
-                .get("configuration")
+            let config = params_map.get("configuration");
+            let return_immediately = config
                 .and_then(|c| c.get("returnImmediately").or_else(|| c.get("return_immediately")))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let done = a2a_spawn_task(
+            let conf_hl = a2a_parse_history_length(
+                config.and_then(|c| c.get("historyLength").or_else(|| c.get("history_length"))),
+            );
+            let mut done_rx = a2a_spawn_task(
                 std::sync::Arc::clone(&state.store),
                 task_id.clone(),
                 context_id,
@@ -273,61 +423,66 @@ async fn a2a_handle_request(
                 state.verbose,
             );
             if !return_immediately {
-                done.notified().await;
+                let _ = done_rx.wait_for(|&done| done).await;
             }
-            let task = state.store.get_task(&task_id, None).unwrap_or(Value::Null);
+            let task = state.store.get_task(&task_id, conf_hl).unwrap_or(Value::Null);
             Ok(a2a_rpc_ok_response(id, serde_json::json!({ "task": task })))
         }
         "GetTask" => {
-            let Some(tid) = params.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-                return Ok(a2a_rpc_error_response(id, -32602, "Invalid params: missing id", None));
+            let Some(tid) = params_map.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                return Ok(a2a_sdk_error_response(
+                    id,
+                    A2aErrorKind::InvalidParams("Task ID is required".to_string()),
+                ));
             };
-            let hl = params
-                .get("historyLength")
-                .or_else(|| params.get("history_length"))
-                .and_then(Value::as_u64)
-                .map(|n| n as usize);
+            let hl = a2a_parse_history_length(
+                params_map.get("historyLength").or_else(|| params_map.get("history_length")),
+            );
             match state.store.get_task(tid, hl) {
                 Some(task) => Ok(a2a_rpc_ok_response(id, task)),
-                None => Ok(a2a_rpc_error_response(id, -32001, &format!("Task not found: {tid}"), None)),
+                None => Ok(a2a_sdk_error_response(id, A2aErrorKind::TaskNotFound(tid.to_string()))),
             }
         }
-        "ListTasks" => {
-            let hl = params
-                .get("historyLength")
-                .or_else(|| params.get("history_length"))
-                .and_then(Value::as_u64)
-                .map(|n| n as usize);
-            let include_artifacts = params
-                .get("includeArtifacts")
-                .or_else(|| params.get("include_artifacts"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            Ok(a2a_rpc_ok_response(id, state.store.list_tasks(hl, include_artifacts)))
-        }
+        "ListTasks" => match a2a_parse_list_query(&params_map) {
+            Ok(q) => Ok(a2a_rpc_ok_response(id, state.store.list_tasks(&q))),
+            Err(msg) => Ok(a2a_sdk_error_response(id, A2aErrorKind::InvalidParams(msg))),
+        },
         "CancelTask" => {
-            let Some(tid) = params.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-                return Ok(a2a_rpc_error_response(id, -32602, "Invalid params: missing id", None));
+            let Some(tid) = params_map.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                return Ok(a2a_sdk_error_response(
+                    id,
+                    A2aErrorKind::InvalidParams("Task ID is required".to_string()),
+                ));
             };
             match state.store.cancel_task(tid) {
                 Ok(task) => Ok(a2a_rpc_ok_response(id, task)),
-                Err((code, msg)) => Ok(a2a_rpc_error_response(id, code, &msg, None)),
+                Err(err_kind) => Ok(a2a_sdk_error_response(id, err_kind)),
             }
         }
         "SubscribeToTask" => {
-            let Some(tid) = params.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
-                return Ok(a2a_rpc_error_response(id, -32602, "Invalid params: missing id", None));
+            let Some(tid) = params_map.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                return Ok(a2a_sdk_error_response(
+                    id,
+                    A2aErrorKind::InvalidParams("Task ID is required".to_string()),
+                ));
             };
             match state.store.subscribe(tid, id.clone()) {
                 Ok(rx) => Ok(a2a_sse_response(rx)),
-                Err((code, msg)) => Ok(a2a_rpc_error_response(id, code, &msg, None)),
+                Err(err_kind) => Ok(a2a_sdk_error_response(id, err_kind)),
             }
         }
-        other => Ok(a2a_rpc_error_response(
+        "GetExtendedAgentCard" => Ok(a2a_sdk_error_response(
             id,
-            -32601,
-            &format!("Method not found: {other}"),
-            None,
+            A2aErrorKind::UnsupportedOperation(
+                "Agent does not support authenticated extended card.".to_string(),
+            ),
         )),
+        "CreateTaskPushNotificationConfig"
+        | "GetTaskPushNotificationConfig"
+        | "ListTaskPushNotificationConfigs"
+        | "DeleteTaskPushNotificationConfig" => {
+            Ok(a2a_sdk_error_response(id, A2aErrorKind::PushNotSupported))
+        }
+        _ => Ok(a2a_sdk_error_response(id, A2aErrorKind::MethodNotFound)),
     }
 }
