@@ -137,7 +137,9 @@ until its forks are done.
 - A program started with `detached: true` or a session of its own (`setsid`). A program that your
   code starts and leaves behind ends with yours; give it `detached: true` if it is to stay.
 - On macOS, a program of the system (`sleep 60 &`, `ssh -N … &`) whose shell ends in the moment in which it starts
-  it, when the flow itself runs inside a script. Typed in a terminal or run by a service, the flow ends it.
+  it, when the flow itself runs inside a script: a **Rust flow has no such gap** (it tracks inherited unit pipe
+  descriptors via `FNET_RUN_FDS`); a **Bun flow** keeps this gap until `@fnet/end-tree` `0.4.0` is in the CLI.
+  Typed in a terminal or run by a service, the flow ends it.
 - In Bun, started with `Bun.spawn`, `Bun.$` or a sync call: ends with the program at every end but a
   signal that nobody hears. Outside the program, `frun` and the CLI above, a cgroup of systemd, a
   container, or an avioos takes care then.

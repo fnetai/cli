@@ -159,6 +159,7 @@ mod kernel {
     const PROC_PIDUNIQIDENTIFIERINFO: i32 = 17;
     const PROX_FDTYPE_PIPE: u32 = 6;
     const PIPE_FDINFO_SIZE: i32 = 184;
+    const F_GETFD: i32 = 1;
     const F_SETFD: i32 = 2;
     const FD_CLOEXEC: i32 = 1;
     const F_DUPFD_CLOEXEC: i32 = 67;
@@ -311,8 +312,16 @@ mod kernel {
         false
     }
 
-    /// Creates a unit pipe `(rfd, wfd, handle)` with `FD_CLOEXEC` on `wfd` and `rfd` moved to >= 10.
-    pub fn create_unit_pipe() -> Option<(i32, i32, u64)> {
+    /// True iff `fd` is open in this process without `FD_CLOEXEC` (so child processes inherit it).
+    pub fn is_inheritable_fd(fd: i32) -> bool {
+        let flags = unsafe { fcntl(fd, F_GETFD) };
+        flags >= 0 && (flags & FD_CLOEXEC) == 0
+    }
+
+    /// Creates a unit pipe `(rfd, wfd, handle)` with `FD_CLOEXEC` on `wfd`.
+    /// Uses `min_fd` as the `F_DUPFD_CLOEXEC` minimum (keeping `rfd` in place if `pipe()` already
+    /// returned `min_fd`) so `std`'s internal exec-error pipe inside `spawn()` cannot claim `min_fd`.
+    pub fn create_unit_pipe(min_fd: i32) -> Option<(i32, i32, u64)> {
         let mut fds = [0i32; 2];
         if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
             return None;
@@ -323,12 +332,20 @@ mod kernel {
             close_fd(wfd);
             return None;
         }
-        let hi = unsafe { fcntl(rfd, F_DUPFD_CLOEXEC, 10) };
-        if hi != -1 {
-            close_fd(rfd);
-            rfd = hi;
+        if rfd == min_fd {
+            if unsafe { fcntl(rfd, F_SETFD, FD_CLOEXEC) } == -1 {
+                close_fd(rfd);
+                close_fd(wfd);
+                return None;
+            }
         } else {
-            let _ = unsafe { fcntl(rfd, F_SETFD, FD_CLOEXEC) };
+            let hi = unsafe { fcntl(rfd, F_DUPFD_CLOEXEC, min_fd) };
+            if hi != -1 {
+                close_fd(rfd);
+                rfd = hi;
+            } else {
+                let _ = unsafe { fcntl(rfd, F_SETFD, FD_CLOEXEC) };
+            }
         }
         let Some(handle) = pipe_handle(std::process::id(), rfd) else {
             close_fd(rfd);

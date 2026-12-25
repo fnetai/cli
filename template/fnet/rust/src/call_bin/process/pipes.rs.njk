@@ -103,7 +103,7 @@ mod mac_pipes {
 
     fn allocate_target_fd(inherited: &[(i32, u64)]) -> i32 {
         let mut fd = 3i32;
-        while inherited.iter().any(|(used, _)| *used == fd) {
+        while inherited.iter().any(|(used, _)| *used == fd) || kernel::is_inheritable_fd(fd) {
             fd += 1;
         }
         fd
@@ -118,8 +118,8 @@ mod mac_pipes {
     ) -> std::io::Result<tokio::process::Child> {
         prune_pipes();
         let inherited = verified_inherited_fds();
-        let unit_pipe = kernel::create_unit_pipe();
         let target_fd = allocate_target_fd(&inherited);
+        let unit_pipe = kernel::create_unit_pipe(target_fd);
 
         let mut pairs: Vec<String> = inherited
             .iter()

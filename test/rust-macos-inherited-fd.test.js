@@ -390,7 +390,7 @@ setTimeout(() => {}, 30000);
       const seen = fs.readFileSync(staleOutFile, 'utf8').trim();
       const pairs = seen.split(',').filter(Boolean);
       expect(pairs.length).toBe(1);
-      expect(pairs[0].startsWith('3=')).toBe(true);
+      expect(pairs[0].startsWith('4=')).toBe(true);
       expect(pairs[0]).not.toBe('3=deadbeef');
     } finally {
       fs.closeSync(fileFd);
@@ -435,5 +435,94 @@ sleep 25
     } finally {
       killSafe(orphanPid);
     }
+  }, 180_000);
+
+  test('preserves caller-supplied inheritable descriptors (3>log, 3>a 4>b) and reports ENOENT on missing pipeline binary', () => {
+    const dir = makeTempDir('fnet-rs-et7-userfd-');
+    const log3 = path.join(dir, 'log3.txt');
+    const log34a = path.join(dir, 'log34a.txt');
+    const log34b = path.join(dir, 'log34b.txt');
+    const pipeErrLog = path.join(dir, 'pipe-err.txt');
+    const missingBin = path.join(dir, 'does-not-exist-pipeline-bin');
+
+    const fd3Bin = buildRustFlow(
+      'rs-et7-fd3',
+      `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - "echo hello >&3"
+`
+    );
+    const fd34Bin = buildRustFlow(
+      'rs-et7-fd34',
+      `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - "echo alpha >&3; echo beta >&4"
+`
+    );
+    const enoentBin = buildRustFlow(
+      'rs-et7-enoent',
+      `main:
+  steps:
+    - p:
+        pipeline: ${JSON.stringify(missingBin)}
+        format: text
+`
+    );
+
+    const fd3 = fs.openSync(log3, 'w');
+    try {
+      const res = spawnSync(fd3Bin, [], {
+        stdio: ['ignore', 'pipe', 'pipe', fd3],
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      expect(res.status, res.stderr).toBe(0);
+    } finally {
+      fs.closeSync(fd3);
+    }
+    expect(fs.readFileSync(log3, 'utf8').trim()).toBe('hello');
+
+    const fda = fs.openSync(log34a, 'w');
+    const fdb = fs.openSync(log34b, 'w');
+    try {
+      const res = spawnSync(fd34Bin, [], {
+        stdio: ['ignore', 'pipe', 'pipe', fda, fdb],
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      expect(res.status, res.stderr).toBe(0);
+    } finally {
+      fs.closeSync(fda);
+      fs.closeSync(fdb);
+    }
+    expect(fs.readFileSync(log34a, 'utf8').trim()).toBe('alpha');
+    expect(fs.readFileSync(log34b, 'utf8').trim()).toBe('beta');
+
+    const fdp = fs.openSync(pipeErrLog, 'w');
+    try {
+      const res = spawnSync(enoentBin, [], {
+        stdio: ['ignore', 'pipe', 'pipe', fdp],
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      expect(res.status).not.toBe(0);
+      expect(`${res.stdout}\n${res.stderr}`).toMatch(/ENOENT|not found|No such file/i);
+    } finally {
+      fs.closeSync(fdp);
+    }
+    // Also verify when fd 3 is NOT open at all in parent (std exec-error pipe safety).
+    const resPlain = spawnSync(enoentBin, [], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    expect(resPlain.status).not.toBe(0);
+    expect(`${resPlain.stdout}\n${resPlain.stderr}`).toMatch(/ENOENT|not found|No such file/i);
   }, 180_000);
 });
