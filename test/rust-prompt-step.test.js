@@ -706,6 +706,28 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
                         initial: 18
                   result: ans
               - r: { return: v::ans }
+          - condition: e::v::mode == "max_sel_digit"
+            steps:
+              - p:
+                  prompt:
+                    type: multiselect
+                    name: ms
+                    message: "MSD?"
+                    maxSelected: 3
+                    choices:
+                      - name: red
+                        enabled: true
+                      - name: green
+                      - name: blue
+                        disabled: true
+                      - name: cyan
+                        enabled: true
+                      - name: pink
+                      - name: "9"
+                  result: ans
+              - r:
+                  return:
+                    ms: v::ans
           - condition: e::v::mode == "cancel_uncaught"
             steps:
               - p:
@@ -773,6 +795,17 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
     expect(JSON.parse(numUnf.out.slice(numUnf.out.indexOf('{')))).toEqual({
       minus_up: 1,
       dot_down: -1,
+    });
+
+    // Digit key pointing to an off choice when maxSelected is reached leaves cursor where it is.
+    const maxSelDigit = runPtySeq(bin, ['--mode', 'max_sel_digit', '--stdout-format', 'json'], [
+      ['MSD?', ['\x1b[B', ' ', '5', ' ', '\x1b[B', '\r']],
+    ]);
+    expect(maxSelDigit.timed_out).toBe(false);
+    expect(maxSelDigit.rc).toBe(0);
+    expect(maxSelDigit.stty_equal).toBe(true);
+    expect(JSON.parse(maxSelDigit.out.slice(maxSelDigit.out.indexOf('{')))).toEqual({
+      ms: ['red', 'cyan'],
     });
 
     const escUncaught = runPtySeq(bin, ['--mode', 'cancel_uncaught'], [['X?', ['\x1b']]]);

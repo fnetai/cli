@@ -268,10 +268,11 @@ async fn prompt_choice_pipe(
                 if i < choices.len() && choices[i].is_selectable() {
                     if choices[i].enabled {
                         choices[i].enabled = false;
+                        *focused = i;
                     } else if choices.iter().filter(|c| c.enabled).count() < max_selected {
                         choices[i].enabled = true;
+                        *focused = i;
                     }
-                    *focused = i;
                 }
             }
             return Ok(selected_choice_value(choices, *focused, true));
@@ -464,16 +465,24 @@ async fn prompt_choice_widget(
             LineEditKey::Char(d) if d.is_ascii_digit() => {
                 let i = (d as u8 - b'0') as usize;
                 if i < choices.len() && choices[i].is_selectable() {
-                    focused = i;
-                    if multiple {
+                    let can_move = if multiple {
                         if choices[i].enabled {
                             choices[i].enabled = false;
+                            true
                         } else if choices.iter().filter(|c| c.enabled).count() < max_selected {
                             choices[i].enabled = true;
+                            true
+                        } else {
+                            false
                         }
+                    } else {
+                        true
+                    };
+                    if can_move {
+                        focused = i;
+                        adjust_choice_offset(&choices, message, focused, multiple, limit, term_cols, term_rows, &mut offset);
+                        draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, None, &mut prev_rows);
                     }
-                    adjust_choice_offset(&choices, message, focused, multiple, limit, term_cols, term_rows, &mut offset);
-                    draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, None, &mut prev_rows);
                 }
             }
             _ => {}
