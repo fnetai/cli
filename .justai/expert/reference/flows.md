@@ -478,7 +478,8 @@ Reference: `schedule/01.yml`.
   the class the package gives by default, and `new:` (`call/09.yml`, which also plays the
   three ways of calling a package in the CommonJS library of a project).
 - The numbers of `retry` (`attempts`, `delay`, `maxDelay`) and of `sleep` can be `e::`
-  expressions (`retry/03.yml`).
+  expressions (`retry/03.yml`). Without them, `retry` tries 3 times and waits 1000 ms before
+  the second try. `delay: 0` tries again at once; `attempts: 0` stops the build.
 - Before 1.28.0 (fnetai/cli#37) these expressions were written into the program as HTML:
   with `=>`, `<`, `>`, `&` or a quote in them, a `call` or a `sleep` stopped the build with a
   `SyntaxError`, and a `retry` built and then failed with `gt is not defined`.
