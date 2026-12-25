@@ -1,0 +1,362 @@
+{# Tag-free static cron parser & validator compatible with node-cron@4.6.2 rules (with strict wrap-around bounds). #}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CronDomToken {
+    Day(u8),
+    LastDay,
+    LastWeekday,
+    NearestWeekday(u8),
+    LastDayOffset(u8),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CronDowToken {
+    Day(u8),
+    Nth { weekday: u8, nth: u8 },
+    LastWeekday(u8),
+}
+
+#[derive(Debug, Clone)]
+pub struct CronSchedule {
+    pub seconds: Vec<u8>,
+    pub minutes: Vec<u8>,
+    pub hours: Vec<u8>,
+    pub days_of_month: Vec<CronDomToken>,
+    pub months: Vec<u8>,
+    pub days_of_week: Vec<CronDowToken>,
+}
+
+const CRON_MAX_DAYS_IN_MONTH: [u8; 13] = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+const CRON_LONG_MONTHS: [(&str, &str); 12] = [
+    ("january", "1"), ("february", "2"), ("march", "3"), ("april", "4"),
+    ("may", "5"), ("june", "6"), ("july", "7"), ("august", "8"),
+    ("september", "9"), ("october", "10"), ("november", "11"), ("december", "12"),
+];
+const CRON_SHORT_MONTHS: [(&str, &str); 12] = [
+    ("jan", "1"), ("feb", "2"), ("mar", "3"), ("apr", "4"),
+    ("may", "5"), ("jun", "6"), ("jul", "7"), ("aug", "8"),
+    ("sep", "9"), ("oct", "10"), ("nov", "11"), ("dec", "12"),
+];
+const CRON_LONG_WEEKDAYS: [(&str, &str); 7] = [
+    ("sunday", "0"), ("monday", "1"), ("tuesday", "2"), ("wednesday", "3"),
+    ("thursday", "4"), ("friday", "5"), ("saturday", "6"),
+];
+const CRON_SHORT_WEEKDAYS: [(&str, &str); 7] = [
+    ("sun", "0"), ("mon", "1"), ("tue", "2"), ("wed", "3"),
+    ("thu", "4"), ("fri", "5"), ("sat", "6"),
+];
+
+fn cron_resolve_nickname(pattern: &str) -> &str {
+    let trimmed = pattern.trim();
+    if trimmed.eq_ignore_ascii_case("@yearly") || trimmed.eq_ignore_ascii_case("@annually") {
+        "0 0 1 1 *"
+    } else if trimmed.eq_ignore_ascii_case("@monthly") {
+        "0 0 1 * *"
+    } else if trimmed.eq_ignore_ascii_case("@weekly") {
+        "0 0 * * 0"
+    } else if trimmed.eq_ignore_ascii_case("@daily") || trimmed.eq_ignore_ascii_case("@midnight") {
+        "0 0 * * *"
+    } else if trimmed.eq_ignore_ascii_case("@hourly") {
+        "0 * * * *"
+    } else {
+        pattern
+    }
+}
+
+fn cron_replace_ci(input: &str, needle: &str, replacement: &str) -> String {
+    let nlen = needle.len();
+    let bytes = input.as_bytes();
+    let nbytes = needle.as_bytes();
+    if nlen == 0 || bytes.len() < nlen {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i <= bytes.len() - nlen {
+        if bytes[i..i + nlen].eq_ignore_ascii_case(nbytes) {
+            out.push_str(replacement);
+            i += nlen;
+        } else {
+            let ch = input[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    if i < bytes.len() {
+        out.push_str(&input[i..]);
+    }
+    out
+}
+
+fn cron_replace_names(input: &str, table: &[(&str, &str)]) -> String {
+    let mut out = input.to_string();
+    for (name, num) in table {
+        out = cron_replace_ci(&out, name, num);
+    }
+    out
+}
+
+fn cron_expand_asterisks(field: &str, range: &str) -> String {
+    field
+        .split(',')
+        .map(|tok| {
+            if let Some(pos) = tok.find('*') {
+                let mut s = String::with_capacity(tok.len() + range.len());
+                s.push_str(&tok[..pos]);
+                s.push_str(range);
+                s.push_str(&tok[pos + 1..]);
+                s
+            } else {
+                tok.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn cron_parse_range_token(tok: &str) -> Option<(u64, u64, u64)> {
+    let (range_part, step) = match tok.split_once('/') {
+        Some((r, s)) => {
+            if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let st: u64 = s.parse().ok()?;
+            (r, st)
+        }
+        None => (tok, 1u64),
+    };
+    let (a, b) = range_part.split_once('-')?;
+    if a.is_empty() || b.is_empty()
+        || !a.bytes().all(|c| c.is_ascii_digit())
+        || !b.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((a.parse().ok()?, b.parse().ok()?, step))
+}
+
+fn cron_expand_ranges(field: &str, min: u64, max: u64, input_max: u64) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw_tok in field.split(',') {
+        let tok = raw_tok.trim();
+        if let Some((first, last, step)) = cron_parse_range_token(tok) {
+            if step >= 1 && first >= min && first <= input_max && last >= min && last <= input_max {
+                if first <= last {
+                    let mut v = first;
+                    while v <= last {
+                        out.push(v.to_string());
+                        match v.checked_add(step) {
+                            Some(next) => v = next,
+                            None => break,
+                        }
+                    }
+                } else {
+                    let size = max - min + 1;
+                    let span = ((last as i128 - first as i128).rem_euclid(size as i128)) as u64;
+                    let mut offset = 0u64;
+                    while offset <= span {
+                        let mut val = first + offset;
+                        if val > max {
+                            val -= size;
+                        }
+                        out.push(val.to_string());
+                        match offset.checked_add(step) {
+                            Some(next) => offset = next,
+                            None => break,
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+        out.push(tok.to_string());
+    }
+    out
+}
+
+fn cron_is_plain_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn cron_is_valid_w_token(s: &str) -> bool {
+    let upper = s.to_ascii_uppercase();
+    let Some(prefix) = upper.strip_suffix('W') else {
+        return false;
+    };
+    if prefix == "L" {
+        return true;
+    }
+    if prefix.len() == 1 || prefix.len() == 2 {
+        return prefix.bytes().all(|b| b.is_ascii_digit());
+    }
+    false
+}
+
+fn cron_has_invalid_w_modifier(raw_dom: &str) -> bool {
+    if !raw_dom.bytes().any(|b| b == b'w' || b == b'W') {
+        return false;
+    }
+    raw_dom.split(',').any(|raw| {
+        let v = raw.trim();
+        v.bytes().any(|b| b == b'w' || b == b'W') && !cron_is_valid_w_token(v)
+    })
+}
+
+fn cron_parse_u8_in(tok: &str, min: u8, max: u8) -> Option<u8> {
+    if !cron_is_plain_digits(tok) {
+        return None;
+    }
+    let val: u8 = tok.parse().ok()?;
+    if val >= min && val <= max { Some(val) } else { None }
+}
+
+fn cron_parse_numeric_field(tokens: &[String], min: u8, max: u8, raw: &str, label: &str) -> Result<Vec<u8>, String> {
+    let mut vals = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        let Some(v) = cron_parse_u8_in(tok, min, max) else {
+            return Err(format!("{raw} is an invalid expression for {label}"));
+        };
+        vals.push(v);
+    }
+    vals.sort_unstable();
+    vals.dedup();
+    Ok(vals)
+}
+
+pub fn validate_cron(pattern: &str) -> Result<(), String> {
+    CronSchedule::parse(pattern).map(|_| ())
+}
+
+impl CronSchedule {
+    pub fn parse(pattern: &str) -> Result<Self, String> {
+        let resolved = cron_resolve_nickname(pattern);
+        if resolved.is_empty()
+            || !resolved
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'*' | b'/' | b',' | b'#' | b'?' | b' '))
+        {
+            return Err(format!("pattern '{pattern}' includes illegal characters"));
+        }
+        let raw_fields: Vec<&str> = resolved.split(' ').filter(|s| !s.is_empty()).collect();
+        if raw_fields.len() != 5 && raw_fields.len() != 6 {
+            return Err(format!("expected 5 or 6 fields but got {}", raw_fields.len()));
+        }
+        let patterns: [&str; 6] = if raw_fields.len() == 5 {
+            ["0", raw_fields[0], raw_fields[1], raw_fields[2], raw_fields[3], raw_fields[4]]
+        } else {
+            [raw_fields[0], raw_fields[1], raw_fields[2], raw_fields[3], raw_fields[4], raw_fields[5]]
+        };
+
+        let f_sec = cron_expand_ranges(&cron_expand_asterisks(patterns[0], "0-59"), 0, 59, 59);
+        let f_min = cron_expand_ranges(&cron_expand_asterisks(patterns[1], "0-59"), 0, 59, 59);
+        let f_hour = cron_expand_ranges(&cron_expand_asterisks(patterns[2], "0-23"), 0, 23, 23);
+
+        let dom_q = if patterns[3] == "?" { "*" } else { patterns[3] };
+        let f_dom = cron_expand_ranges(&cron_expand_asterisks(dom_q, "1-31"), 1, 31, 31);
+
+        let mon_named = cron_replace_names(&cron_replace_names(patterns[4], &CRON_LONG_MONTHS), &CRON_SHORT_MONTHS);
+        let f_mon = cron_expand_ranges(&cron_expand_asterisks(&mon_named, "1-12"), 1, 12, 12);
+
+        let dow_q = if patterns[5] == "?" { "*" } else { patterns[5] };
+        let dow_named = cron_replace_names(&cron_replace_names(dow_q, &CRON_LONG_WEEKDAYS), &CRON_SHORT_WEEKDAYS);
+        let f_dow = cron_expand_ranges(&cron_expand_asterisks(&dow_named, "0-6"), 0, 6, 7);
+
+        let seconds = cron_parse_numeric_field(&f_sec, 0, 59, patterns[0], "second")?;
+        let minutes = cron_parse_numeric_field(&f_min, 0, 59, patterns[1], "minute")?;
+        let hours = cron_parse_numeric_field(&f_hour, 0, 23, patterns[2], "hour")?;
+        let months = cron_parse_numeric_field(&f_mon, 1, 12, patterns[4], "month")?;
+
+        if cron_has_invalid_w_modifier(patterns[3]) {
+            return Err(format!("{} is an invalid expression for day of month", patterns[3]));
+        }
+        let mut days_of_month = Vec::with_capacity(f_dom.len());
+        for tok in &f_dom {
+            let upper = tok.to_ascii_uppercase();
+            if upper == "L" {
+                days_of_month.push(CronDomToken::LastDay);
+            } else if upper == "LW" {
+                days_of_month.push(CronDomToken::LastWeekday);
+            } else if let Some(prefix) = upper.strip_suffix('W') {
+                if prefix.len() == 1 || prefix.len() == 2 {
+                    if let Some(n) = cron_parse_u8_in(prefix, 1, 31) {
+                        days_of_month.push(CronDomToken::NearestWeekday(n));
+                        continue;
+                    }
+                }
+                return Err(format!("{} is an invalid expression for day of month", patterns[3]));
+            } else if let Some(rest) = upper.strip_prefix("L-") {
+                if rest.len() == 1 || rest.len() == 2 {
+                    if let Some(n) = cron_parse_u8_in(rest, 1, 30) {
+                        days_of_month.push(CronDomToken::LastDayOffset(n));
+                        continue;
+                    }
+                }
+                return Err(format!("{} is an invalid expression for day of month", patterns[3]));
+            } else if let Some(d) = cron_parse_u8_in(tok, 1, 31) {
+                days_of_month.push(CronDomToken::Day(d));
+            } else {
+                return Err(format!("{} is an invalid expression for day of month", patterns[3]));
+            }
+        }
+
+        let mut days_of_week = Vec::with_capacity(f_dow.len());
+        for tok in &f_dow {
+            if let Some((d_s, n_s)) = tok.split_once('#') {
+                if d_s.len() == 1 && n_s.len() == 1 {
+                    if let (Some(d), Some(nth)) = (cron_parse_u8_in(d_s, 0, 7), cron_parse_u8_in(n_s, 1, 5)) {
+                        let t = CronDowToken::Nth { weekday: d % 7, nth };
+                        if !days_of_week.contains(&t) {
+                            days_of_week.push(t);
+                        }
+                        continue;
+                    }
+                }
+                return Err(format!("{} is an invalid expression for week day", patterns[5]));
+            }
+            let upper = tok.to_ascii_uppercase();
+            if let Some(d_s) = upper.strip_suffix('L') {
+                if d_s.len() == 1 {
+                    if let Some(d) = cron_parse_u8_in(d_s, 0, 7) {
+                        let t = CronDowToken::LastWeekday(d % 7);
+                        if !days_of_week.contains(&t) {
+                            days_of_week.push(t);
+                        }
+                        continue;
+                    }
+                }
+                return Err(format!("{} is an invalid expression for week day", patterns[5]));
+            }
+            if let Some(d) = cron_parse_u8_in(tok, 0, 7) {
+                let t = CronDowToken::Day(d % 7);
+                if !days_of_week.contains(&t) {
+                    days_of_week.push(t);
+                }
+            } else {
+                return Err(format!("{} is an invalid expression for week day", patterns[5]));
+            }
+        }
+
+        if days_of_month.iter().all(|t| matches!(t, CronDomToken::Day(_))) {
+            let possible = months.iter().any(|&m| {
+                let max_d = CRON_MAX_DAYS_IN_MONTH[m as usize];
+                days_of_month.iter().any(|t| matches!(t, CronDomToken::Day(d) if *d <= max_d))
+            });
+            if !possible {
+                return Err(format!(
+                    "{} {} is an impossible day of month for the given month",
+                    patterns[3], patterns[4]
+                ));
+            }
+        }
+
+        Ok(Self {
+            seconds,
+            minutes,
+            hours,
+            days_of_month,
+            months,
+            days_of_week,
+        })
+    }
+}

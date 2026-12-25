@@ -31,7 +31,7 @@ pub async fn call_checked_opt(input: serde_json::Value) -> Result<Option<serde_j
         .await
         .map_err(|e| CallError::Core(e.into()))
 }
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
 
 /// Checked JSON entry point for Rust flows carrying a cooperative cancellation token.
 pub async fn call_checked_with_cancel(
@@ -54,7 +54,7 @@ pub async fn call_flow_checked(
         .await
         .map_err(|e| CallError::Core(e.into()))
 }
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
 
 /// Checked JSON entry point invoking a named flow with a cooperative cancellation token.
 pub async fn call_flow_checked_with_cancel(

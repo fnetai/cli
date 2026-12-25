@@ -178,8 +178,13 @@ async fn run_mcp_stdio_server() {
     }
 {%- endif %}
     let _ = stdout_mux_handle.await;
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsSchedule %}
+    {{ rust.libIdent }}::core::flow_engine::stop_all_schedules();
+{%- endif %}
+{%- if rust.flowNeedsCancel %}
     {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- endif %}
+{%- if rust.flowNeedsProcess %}
     {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
 {%- endif %}
     if exit_code != 0 {

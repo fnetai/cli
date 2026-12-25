@@ -120,7 +120,7 @@ export default async function initDependenciesRust(apiContext) {
     if (views.shellNeedsMd5) {
       depMap.set('md-5', '0.11');
     }
-    if (views.shellNeedsTime) {
+    if (views.flowNeedsJiff) {
       depMap.set('jiff', '1');
     }
     if (rust.flowNeedsHttp) {

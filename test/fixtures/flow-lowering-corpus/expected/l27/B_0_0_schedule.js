@@ -54,61 +54,57 @@ export default function Block(context) {
 
           engine?.step?.("/main/s");
 
-          // Import node-cron for scheduling
-          const cron = await import("node-cron");
-
           // Schedule configuration
           const cronExpression = v.cron;
-          const timezone = "v.tz";
+          const timezone = v.tz;
           const enabled = true;
 
           // Check if schedule is enabled
-          if (!enabled) {
-            // Schedule is disabled, skip to next block
+          if (enabled) {
+            // Import node-cron for scheduling
+            const cron = await import("node-cron");
 
-            return;
+            // Validate cron expression
+            if (!cron.validate(cronExpression)) {
+              reject(new Error(`Invalid cron expression: ${cronExpression}`));
+              return;
+            }
+
+            // Get child block (the scheduled task)
+
+            const scheduledTask = new B_0_0_0_assign({
+              parent: _this,
+              engine: engine,
+              flow: flow,
+            });
+
+            // Schedule the task with optional timezone
+            const scheduleOptions = timezone ? { timezone } : {};
+            const task = cron.schedule(
+              cronExpression,
+              async () => {
+                if (engine?.signal?.aborted) {
+                  task.stop();
+                  return;
+                }
+                try {
+                  await scheduledTask.run();
+                } catch (error) {
+                  console.error(`Scheduled task '/main/s' failed:`, error);
+                }
+              },
+              scheduleOptions,
+            );
+
+            // Start the scheduled task
+            task.start();
+            engine?.signal?.addEventListener?.("abort", () => task.stop(), {
+              once: true,
+            });
+
+            // Store task reference for potential cleanup
+            flow.set("/main/s_task", task);
           }
-
-          // Validate cron expression
-          if (!cron.validate(cronExpression)) {
-            reject(new Error(`Invalid cron expression: ${cronExpression}`));
-            return;
-          }
-
-          // Get child block (the scheduled task)
-
-          const scheduledTask = new B_0_0_0_assign({
-            parent: _this,
-            engine: engine,
-            flow: flow,
-          });
-
-          // Schedule the task with optional timezone
-          const scheduleOptions = timezone ? { timezone } : {};
-          const task = cron.schedule(
-            cronExpression,
-            async () => {
-              if (engine?.signal?.aborted) {
-                task.stop();
-                return;
-              }
-              try {
-                await scheduledTask.run();
-              } catch (error) {
-                console.error(`Scheduled task '/main/s' failed:`, error);
-              }
-            },
-            scheduleOptions,
-          );
-
-          // Start the scheduled task
-          task.start();
-          engine?.signal?.addEventListener?.("abort", () => task.stop(), {
-            once: true,
-          });
-
-          // Store task reference for potential cleanup
-          flow.set("/main/s_task", task);
 
           resolve();
         } catch (error) {

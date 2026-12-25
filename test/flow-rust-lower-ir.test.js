@@ -141,7 +141,7 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
 });
 
 describe('Phase 8b.1: RustFlowBuilder file generation, refusals & BPMN/IR parity', () => {
-  test('refuses npm:, node:, misspelled subflows, non-exported modules, form:, new:, receive:, and schedule: with clear build-time errors', () => {
+  test('refuses npm:, node:, misspelled subflows, non-exported modules, form:, new:, and receive: with clear build-time errors', () => {
     const cases = [
       ['npm:lodash', `main:\n  steps:\n    - c:\n        call: npm:lodash\n`, 'cannot call npm packages'],
       ['node:fs', `main:\n  steps:\n    - c:\n        call: node:fs\n`, 'cannot call Node.js built-ins'],
@@ -150,7 +150,6 @@ describe('Phase 8b.1: RustFlowBuilder file generation, refusals & BPMN/IR parity
       ['form:', `main:\n  steps:\n    - f:\n        form: login\n`, "uses 'form:'"],
       ['new:', `main:\n  steps:\n    - n:\n        new: []\n        from: widget\n        import: Widget\n`, "uses 'new:'"],
       ['receive:', `main:\n  steps:\n    - w:\n        receive:\n          message: paid\n`, "uses 'receive:'"],
-      ['schedule:', `main:\n  steps:\n    - s:\n        schedule: "*/5 * * * *"\n        return: 1\n`, "uses 'schedule:'"],
     ];
 
     for (const [label, flowsYaml, expectedMsg] of cases) {

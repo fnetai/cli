@@ -1502,10 +1502,61 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  steps:\n    - r:\n        receive:\n          message: ping\n          as: p\n`,
   }, { expectedExit: 'nonzero' });
 
-  addSynth('rust-refuse-schedule', 'fnet', {
-    'fnet.yml': `name: r-sched\nfeatures:\n  s::runtime.type: rust\n`,
+  addSynth('rust-schedule', 'fnet', {
+    'fnet.yml': `name: r-sched\nsecrets:\n  sched_key:\n    description: test secret\nfeatures:\n  s::runtime.type: rust\n  s::cli.enabled: true\n  s::cli.mcp.enabled: true\n  s::cli.mcp.transport: stdio\n`,
+    'fnet/flows.yaml': [
+      `main:`,
+      `  params:`,
+      `    - tz: UTC`,
+      `  steps:`,
+      `    - s_simple:`,
+      `        schedule: "* * * * * *"`,
+      `        assign:`,
+      `          - x: 1`,
+      `    - s_full:`,
+      `        schedule:`,
+      `          cron: "0 * * * *"`,
+      `          timezone: v::tz`,
+      `          enabled: e::true`,
+      `        parallel:`,
+      `          - a:`,
+      `              assign: [{ pa: 1 }]`,
+      `          - b:`,
+      `              assign: [{ pb: 2 }]`,
+      `    - s_wait:`,
+      `        schedule: "0 0 * * *"`,
+      `        wait: go`,
+      `        signal: go`,
+      `        return: scheduled`,
+      `    - done:`,
+      `        return: ok`,
+      ``,
+    ].join('\n'),
+  }, { expectedRuntime: 'rust', expectedExit: 0, mustExist: ['src/flows/mod.rs'] });
+
+  addSynth('bun-schedule-tz', 'fnet', {
+    'fnet.yml': `name: b-sched-tz\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': [
+      `main:`,
+      `  params:`,
+      `    - tz: UTC`,
+      `  steps:`,
+      `    - s_tz:`,
+      `        schedule:`,
+      `          cron: "0 9 * * *"`,
+      `          timezone: v::tz`,
+      `          enabled: false`,
+      `        assign: [{ x: 1 }]`,
+      `    - done:`,
+      `        return: ok`,
+      ``,
+    ].join('\n'),
+  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/index.js'] });
+
+  addSynth('rust-schedule-plain', 'fnet', {
+    'fnet.yml': `name: r-sched-plain\nfeatures:\n  s::runtime.type: rust\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        schedule: "* * * * * *"\n        assign:\n          - x: 1\n`,
-  }, { expectedExit: 'nonzero' });
+  }, { expectedRuntime: 'rust', expectedExit: 0, mustExist: ['src/flows/mod.rs'] });
 
   addSynth('rust-refuse-page', 'fnet', {
     'fnet.yml': `name: r-page\nfeatures:\n  s::runtime.type: rust\n`,

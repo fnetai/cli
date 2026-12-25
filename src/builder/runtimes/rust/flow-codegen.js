@@ -286,6 +286,7 @@ export function detectRustFlowRequirements(ir) {
   let needsHttp = false;
   let needsSignals = false;
   let needsParallel = false;
+  let needsSchedule = false;
   const srcCalls = [];
   const crateCalls = [];
 
@@ -295,6 +296,9 @@ export function detectRustFlowRequirements(ir) {
     }
     if (node.kind === 'parallel' && (node.children || []).length > 0) {
       needsParallel = true;
+    }
+    if (node.kind === 'schedule') {
+      needsSchedule = true;
     }
     if (node.kind === 'pipeline') {
       needsProcess = true;
@@ -384,6 +388,7 @@ export function detectRustFlowRequirements(ir) {
     needsHttp,
     needsSignals,
     needsParallel,
+    needsSchedule,
     srcCalls,
     crateCalls,
   };
@@ -1027,6 +1032,7 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
       case 'http':
       case 'signal':
       case 'wait':
+      case 'schedule':
         break;
       case 'pipeline':
         break;

@@ -208,6 +208,9 @@ function lowerNodeToBun(node) {
         if (t.schedule.timezone && typeof node.definition?.schedule?.timezone === 'string') {
           t.schedule.timezone = emitJsExpr(t.schedule.timezone);
         }
+        if (typeof node.definition?.schedule?.enabled === 'string') {
+          t.schedule.enabled = emitJsExpr(t.schedule.enabled);
+        }
       }
       lowerCommonFields(t, { includeTypeCommon: false });
       break;

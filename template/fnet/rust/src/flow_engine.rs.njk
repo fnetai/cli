@@ -13,7 +13,7 @@ static NULL_VALUE: Value = Value::Null;
 {%- include "./flow_engine/unwind.rs.njk" %}
 {%- include "./flow_engine/outcome-and-errors.rs.njk" %}
 {%- include "./flow_engine/detached.rs.njk" %}
-{%- if rust.flowNeedsProcess %}
+{%- if rust.flowNeedsCancel %}
 {%- include "./flow_engine/cancel-token.rs.njk" %}
 {%- endif %}
 {%- if rust.flowNeedsSignals %}
@@ -27,6 +27,11 @@ static NULL_VALUE: Value = Value::Null;
 {%- include "./flow_engine/path.rs.njk" %}
 {%- include "./flow_engine/rust-adapters.rs.njk" %}
 {%- include "./flow_engine/step-ops.rs.njk" %}
+{%- if rust.flowNeedsSchedule %}
+{%- include "./flow_engine/schedule/cron-parse.rs.njk" %}
+{%- include "./flow_engine/schedule/cron-next.rs.njk" %}
+{%- include "./flow_engine/schedule/runner.rs.njk" %}
+{%- endif %}
 {%- if rust.printStepsTimestamp %}
 {%- include "./flow_engine/print-step-timestamp.rs.njk" %}
 {%- endif %}

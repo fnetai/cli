@@ -37,4 +37,6 @@
 {%- include "./http.rs.njk" %}
 {%- elif step.block == 'call' %}
 {%- include "./call/index.rs.njk" %}
+{%- elif step.block == 'schedule' %}
+{%- include "./schedule.rs.njk" %}
 {%- endif %}

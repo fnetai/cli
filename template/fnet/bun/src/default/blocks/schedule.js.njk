@@ -1,5 +1,4 @@
 {% import "src/default/types/block.js.njk" as block %}
-{% from "src/default/macros/block-next.js.njk" import step_next %}
 
 {% call block.header(stepView, flowView) %}
   {% for child in stepView.ownChildren %}
@@ -11,53 +10,49 @@
 {% endcall %}
 
 {% call block.definition(stepView, flowView) %}
-  // Import node-cron for scheduling
-  const cron = await import('node-cron');
-
   // Schedule configuration
   const cronExpression = {{ stepView.payload.cron | safe }};
-  const timezone = {{ stepView.payload.timezone | dump | safe }};
-  const enabled = {{ stepView.payload.enabled | dump | safe }};
+  const timezone = {% if stepView.payload.hasTimezone %}{{ stepView.payload.timezone | safe }}{% else %}null{% endif %};
+  const enabled = {{ stepView.payload.enabled | safe }};
 
   // Check if schedule is enabled
-  if (!enabled) {
-    // Schedule is disabled, skip to next block
-    {{ step_next(stepView) }}
-    return;
-  }
+  if (enabled) {
+    // Import node-cron for scheduling
+    const cron = await import('node-cron');
 
-  // Validate cron expression
-  if (!cron.validate(cronExpression)) {
-    reject(new Error(`Invalid cron expression: ${cronExpression}`));
-    return;
-  }
-
-  // Get child block (the scheduled task)
-
-  const scheduledTask = new {{ stepView.payload.child.codeKey }}({
-    parent: _this,
-    engine: engine,
-    flow: flow
-  });
-
-  // Schedule the task with optional timezone
-  const scheduleOptions = timezone ? { timezone } : {};
-  const task = cron.schedule(cronExpression, async () => {
-    {# A run that was stopped starts nothing more, a task of a schedule neither. #}
-    if (engine?.signal?.aborted) { task.stop(); return; }
-    try {
-      await scheduledTask.run();
-    } catch (error) {
-      console.error({{ ("Scheduled task '" + stepView.indexKey + "' failed:") | jsTemplateString | safe }}, {% if flowView.secretsEnabled %}globalThis[Symbol.for('fnet.secrets.redact')]?.(error) ?? {% endif %}error);
+    // Validate cron expression
+    if (!cron.validate(cronExpression)) {
+      reject(new Error(`Invalid cron expression: ${cronExpression}`));
+      return;
     }
-  }, scheduleOptions);
 
-  // Start the scheduled task
-  task.start();
-  engine?.signal?.addEventListener?.('abort', () => task.stop(), { once: true });
+    // Get child block (the scheduled task)
 
-  // Store task reference for potential cleanup
-  flow.set({{ (stepView.indexKey + '_task') | jsSingleString | safe }}, task);
+    const scheduledTask = new {{ stepView.payload.child.codeKey }}({
+      parent: _this,
+      engine: engine,
+      flow: flow
+    });
+
+    // Schedule the task with optional timezone
+    const scheduleOptions = timezone ? { timezone } : {};
+    const task = cron.schedule(cronExpression, async () => {
+      {# A run that was stopped starts nothing more, a task of a schedule neither. #}
+      if (engine?.signal?.aborted) { task.stop(); return; }
+      try {
+        await scheduledTask.run();
+      } catch (error) {
+        console.error({{ ("Scheduled task '" + stepView.indexKey + "' failed:") | jsTemplateString | safe }}, {% if flowView.secretsEnabled %}globalThis[Symbol.for('fnet.secrets.redact')]?.(error) ?? {% endif %}error);
+      }
+    }, scheduleOptions);
+
+    // Start the scheduled task
+    task.start();
+    engine?.signal?.addEventListener?.('abort', () => task.stop(), { once: true });
+
+    // Store task reference for potential cleanup
+    flow.set({{ (stepView.indexKey + '_task') | jsSingleString | safe }}, task);
+  }
 
 {% endcall %}
 

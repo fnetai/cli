@@ -429,6 +429,9 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsParallel) {
       this.#atom.doc.features.rust.flowNeedsParallel = true;
     }
+    if (this.#flowReqs.needsSchedule) {
+      this.#atom.doc.features.rust.flowNeedsSchedule = true;
+    }
     if (this.#referencedSrcModules.size > 0) {
       this.#atom.doc.features.rust.flowHasUserSrc = true;
     }

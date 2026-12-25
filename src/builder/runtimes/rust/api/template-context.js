@@ -111,6 +111,8 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     shellNeedsTime || shellNeedsAssert || shellNeedsEnv || shellNeedsFile || shellNeedsHttp
   );
   const flowNeedsSha2 = Boolean(base.flowNeedsCallBin || shellNeedsSha256);
+  const flowNeedsCancel = Boolean(base.flowNeedsProcess || base.flowNeedsSchedule);
+  const flowNeedsJiff = Boolean(shellNeedsTime || base.flowNeedsSchedule);
 
   return {
     anyServerEnabled,
@@ -140,6 +142,8 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     needsInvokeServerCore,
     callBinSha2Crate,
     flowNeedsSha2,
+    flowNeedsCancel,
+    flowNeedsJiff,
     shellNeedsJson,
     shellNeedsTxt,
     shellNeedsEncode,
