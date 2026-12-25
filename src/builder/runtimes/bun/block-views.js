@@ -585,6 +585,10 @@ export function buildStepView(node, { flowView } = {}) {
   const t = ctx.transform || {};
   const childs = Array.isArray(node.childs) ? node.childs : [];
   const modules = markStrictArray(childs.filter((c) => c.module === true).map(buildModuleRef));
+  // The children that are the step's own (its try and except, its body, its branches): not its
+  // modules, which block.header imports and block.definition sets up. A module among them was
+  // imported a second time, or taken for the body or a branch, and the step could not be built
+  // (fnetai/cli#160).
   const ownChildren = markStrictArray(childs.filter((c) => c.module !== true).map(buildChildRef));
   const { wait, handsOn } = buildWaitView(t, node, caps);
 

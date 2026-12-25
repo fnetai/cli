@@ -24,6 +24,8 @@ queries:
   - "How does a flow template reuse a node template?"
   - "My template stops with 'attempted to output null or undefined value', what do I do?"
   - "How do I prove that a template change alters nothing?"
+  - "How do I change what a Bun flow step generates?"
+  - "Where are Bun flow block templates and stepView defined?"
   - "Where does the CLI look for a template?"
   - "Where do CLI and flow block partials live under template/?"
   - "How should a template partial be included in Flownet CLI?"
