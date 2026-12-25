@@ -1274,6 +1274,11 @@ prompt_plain:
     'fnet/output.yaml': `type: object\nproperties:\n  b:\n    type: string\n`,
   }, { expectedRuntime: 'bun', mustExist: ['package.json'] });
 
+  addSynth('bf-no-parallel-wait-signal', 'fnet', {
+    'fnet.yml': `name: bf-npws\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        signal: go\n        assign:\n          - y: 1\n    - g:\n        wait: go\n        steps:\n          - inner:\n              assign:\n                - z: 1\n    - after:\n        return: ok\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['package.json'] });
+
   addSynth('rf-readme-full', 'fnet', {
     'fnet.yml': `name: rf-readme\ndescription: Rust flow readme\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - d:\n        return: ok\n`,

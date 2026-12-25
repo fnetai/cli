@@ -167,6 +167,29 @@ q2_transparent_try_except:
                 - b3: { assign: [ { _t: 1 } ], print: B3 }
                 - b4: { assign: [ { _t: 1 } ], print: B4 }
 
+# 7b. Q2 silent raise (no print:) still takes its own turn before except runs
+q2_raise_silent_turn:
+  steps:
+    - p:
+        parallel:
+          - a:
+              steps:
+                - te:
+                    try:
+                      steps:
+                        - a1: { assign: [ { _t: 1 } ], print: A1 }
+                        - r: { raise: boom }
+                    except:
+                      steps:
+                        - e1: { assign: [ { _t: 1 } ], print: E1 }
+                - a2: { assign: [ { _t: 1 } ], print: A2 }
+          - b:
+              steps:
+                - b1: { assign: [ { _t: 1 } ], print: B1 }
+                - b2: { assign: [ { _t: 1 } ], print: B2 }
+                - b3: { assign: [ { _t: 1 } ], print: B3 }
+                - b4: { assign: [ { _t: 1 } ], print: B4 }
+
 # 8. Q2 transparent switch:
 q2_transparent_switch:
   steps:
@@ -298,6 +321,24 @@ q2_return_turn:
                 - b1: { assign: [ { _t: 1 } ], print: B1 }
                 - b2: { assign: [ { _t: 1 } ], print: B2 }
                 - b3: { assign: [ { _t: 1 } ], print: B3 }
+        result: res
+    - done:
+        return: v::res
+
+# 12b. Q2 return reads expression in its own turn before yielding
+q2_return_reads_before_yield:
+  steps:
+    - init:
+        assign:
+          - n: 0
+    - p:
+        parallel:
+          - a:
+              return: v::n
+          - b:
+              steps:
+                - b1: { assign: [ { n: 1 } ] }
+                - b2: { assign: [ { n: 2 } ] }
         result: res
     - done:
         return: v::res
@@ -673,6 +714,31 @@ q5_race_early_settle:
     - p_after:
         assign: [ { _t: 1 } ]
         print: P_after
+    - done:
+        return: v::res
+
+# 24b. Q5 race parent re-enters right after winning branch finishes without extra yield
+q5_race_parent_interleaves_loser:
+  steps:
+    - p:
+        strategy: race
+        parallel:
+          - l:
+              steps:
+                - l1: { assign: [ { _t: 1 } ], print: L1 }
+                - l2: { assign: [ { _t: 1 } ], print: L2 }
+                - l3: { assign: [ { _t: 1 } ], print: L3 }
+                - l4: { assign: [ { _t: 1 } ], print: L4 }
+          - w:
+              return: win
+              print: W1
+        result: res
+    - p1:
+        assign: [ { _t: 1 } ]
+        print: P1
+    - p2:
+        assign: [ { _t: 1 } ]
+        print: P2
     - done:
         return: v::res
 

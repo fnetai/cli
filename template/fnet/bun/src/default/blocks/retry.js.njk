@@ -1,9 +1,7 @@
 {% import "src/default/types/block.js.njk" as block %}
 
 {% call block.header(stepView, flowView) %}
-  {% if not stepView.hasSleep %}
-    import sleep from "../../core/sleep.js";
-  {% endif %}
+  import sleep from "../../core/sleep.js";
   {% for child in stepView.ownChildren %}
     {% if not child.dynamic %}
       // RETRYABLE CHILD: {{ child.indexKey | jsComment | safe }}

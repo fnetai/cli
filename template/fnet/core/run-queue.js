@@ -165,6 +165,9 @@ class RunQueue {
     return this.onAbort !== null;
   }
 
+  /**
+   * @returns {{ queue: RunQueue, turn: any, ticket: any, didSignal: boolean, done: boolean }}
+   */
   createBranch() {
     this.liveBranches++;
     return {

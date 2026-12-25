@@ -49,6 +49,12 @@ cases:
     repeat: 20
     expected_trace: [A1, B1, A_raise, B2, A_catch, B3, A_end, B4]
 
+  - id: "7b"
+    flow: q2_raise_silent_turn
+    kind: exact
+    repeat: 20
+    expected_trace: [A1, B1, B2, E1, B3, A2, B4]
+
   - id: "8"
     flow: q2_transparent_switch
     kind: exact
@@ -86,6 +92,13 @@ cases:
     repeat: 20
     expected_trace: [A1, B1, A_ret, B2, B3]
     expected_result: [7, null]
+
+  - id: "12b"
+    flow: q2_return_reads_before_yield
+    kind: result_and_trace
+    repeat: 20
+    expected_trace: []
+    expected_result: [0, null]
 
   - id: "13"
     flow: q3_sleep_zero
@@ -177,6 +190,13 @@ cases:
     kind: result_and_trace
     repeat: 20
     expected_trace: [L1, W1, L2, P_after]
+    expected_result: [win]
+
+  - id: "24b"
+    flow: q5_race_parent_interleaves_loser
+    kind: result_and_trace
+    repeat: 20
+    expected_trace: [L1, W1, L2, P1, L3, P2, L4]
     expected_result: [win]
 
   - id: "25"
