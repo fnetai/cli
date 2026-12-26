@@ -5,12 +5,22 @@ const createProtocolStdoutMux = (rawStdout) => {
   let broken = false;
   let sdkBuf = [];
   let flushWaiters = [];
+  let brokenCb = null;
 
   const resolveFlushers = () => {
     if (flushWaiters.length === 0) return;
     const waiters = flushWaiters;
     flushWaiters = [];
     for (const fn of waiters) fn();
+  };
+
+  const markBroken = () => {
+    if (broken) return;
+    broken = true;
+    queue.length = 0;
+    sdkBuf = [];
+    resolveFlushers();
+    try { brokenCb?.(); } catch {}
   };
 
   const pump = () => {
@@ -25,18 +35,14 @@ const createProtocolStdoutMux = (rawStdout) => {
       rawStdout.write(item, (err) => {
         writing = false;
         if (err) {
-          broken = true;
-          queue.length = 0;
-          resolveFlushers();
+          markBroken();
           return;
         }
         pump();
       });
     } catch {
       writing = false;
-      broken = true;
-      queue.length = 0;
-      resolveFlushers();
+      markBroken();
     }
   };
 
@@ -75,21 +81,19 @@ const createProtocolStdoutMux = (rawStdout) => {
     },
   });
 
-  sdkStdout.on('error', () => {
-    broken = true;
-    queue.length = 0;
-    resolveFlushers();
-  });
+  sdkStdout.on('error', markBroken);
 
-  rawStdout.on?.('error', () => {
-    broken = true;
-    queue.length = 0;
-    resolveFlushers();
-  });
+  rawStdout.on?.('error', markBroken);
 
   return {
     sdkStdout,
     writeLine,
+    onBroken(fn) {
+      brokenCb = fn;
+      if (broken) {
+        try { fn(); } catch {}
+      }
+    },
     flush() {
       if (sdkBuf.length > 0) {
         writeLine(Buffer.concat(sdkBuf));
@@ -150,6 +154,16 @@ const createDrainingStdioTransport = (baseTransport, input, guardedInput, stdout
   baseTransport.onerror = (err) => {
     userOnError?.(err);
   };
+
+  stdoutMux.onBroken?.(() => {
+    draining = true;
+    try {
+      input.unpipe(guardedInput);
+      input.pause();
+      guardedInput.destroy();
+    } catch {}
+    baseTransport.close?.().catch?.(() => {});
+  });
 
   const onOversized = (scan) => {
     try {

@@ -25,9 +25,25 @@ function followStep(proc, { mark, stepLabel, group }) {
       }
     },
   });
+  const end = () => (proc?.pid ? endChildren([proc], { mark, silent: false }).catch(() => {}) : Promise.resolve());
+  const tracked = (globalThis[Symbol.for('fnet.endTree.tracked')] ||= new Set());
+  if (!globalThis[Symbol.for('fnet.endTree.endAll')]) {
+    globalThis[Symbol.for('fnet.endTree.endAll')] = async () => {
+      const fns = Array.from(tracked);
+      tracked.clear();
+      await Promise.allSettled(fns.map((fn) => fn()));
+    };
+  }
+  tracked.add(end);
   return {
-    release,
+    release: () => {
+      tracked.delete(end);
+      return release();
+    },
     /** Ends it, and what it left behind. Resolves when nothing of it is left. */
-    end: () => (proc?.pid ? endChildren([proc], { mark, silent: false }).catch(() => {}) : Promise.resolve()),
+    end: () => {
+      tracked.delete(end);
+      return end();
+    },
   };
 }

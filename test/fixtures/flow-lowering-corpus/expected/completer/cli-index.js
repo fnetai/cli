@@ -38,7 +38,7 @@ import {
   serveStdio,
   StdioServerTransport,
 } from "@modelcontextprotocol/server/stdio";
-import { Transform } from "node:stream";
+import { Transform, Writable } from "node:stream";
 
 const parseArgs = () => {
   return argsParser(process.argv.slice(2));
@@ -1356,8 +1356,193 @@ const run = async () => {
       // (print_steps, console.log, or direct process.stdout.write) goes to standard error instead (#286).
       const protocolStdout = divertStdoutToStderr();
 
-      const createDepthGuardedStdioInput = (input) => {
-        const MAX_LINE_BYTES = 10 * 1024 * 1024;
+      const createOversizedIdScanner = () => {
+        const BEFORE_ROOT = 0;
+        const EXPECT_KEY_OR_END = 1;
+        const KEY = 2;
+        const EXPECT_COLON = 3;
+        const VALUE = 4;
+        const CLOSED = 5;
+        const INVALID = 6;
+        const SAFE_INT_RE = /^-?(?:0|[1-9]\d*)$/;
+        const utf8 = new TextDecoder("utf-8", { fatal: false });
+        const isWs = (b) =>
+          b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d;
+
+        let phase = BEFORE_ROOT;
+        let depth = 0;
+        let inString = false;
+        let escaped = false;
+        let keyBuf = [];
+        let keyOverflow = false;
+        let readingId = false;
+        let idBuf = [];
+        let idOverflow = false;
+        let hasId = false;
+        let lastId = undefined;
+
+        const finishId = () => {
+          readingId = false;
+          if (idOverflow || idBuf.length === 0) return;
+          const trimmed = utf8.decode(Uint8Array.from(idBuf)).trim();
+          if (!trimmed) return;
+          let val;
+          try {
+            val = JSON.parse(trimmed);
+          } catch {
+            return;
+          }
+          if (typeof val === "string") {
+            hasId = true;
+            lastId = val;
+          } else if (
+            typeof val === "number" &&
+            Number.isSafeInteger(val) &&
+            Math.abs(val) < 9007199254740992 &&
+            SAFE_INT_RE.test(trimmed)
+          ) {
+            hasId = true;
+            lastId = val;
+          }
+        };
+
+        const pushByte = (b) => {
+          if (inString) {
+            if (phase === KEY && depth === 1) {
+              if (keyBuf.length < 16) keyBuf.push(b);
+              else keyOverflow = true;
+            } else if (phase === VALUE && depth === 1 && readingId) {
+              if (idBuf.length < 256) idBuf.push(b);
+              else idOverflow = true;
+            }
+            if (escaped) {
+              escaped = false;
+            } else if (b === 0x5c) {
+              escaped = true;
+            } else if (b === 0x22) {
+              inString = false;
+            }
+            return;
+          }
+
+          if (phase === BEFORE_ROOT) {
+            if (isWs(b)) return;
+            if (b === 0x7b) {
+              depth = 1;
+              phase = EXPECT_KEY_OR_END;
+            } else {
+              phase = INVALID;
+            }
+            return;
+          }
+
+          if (phase === EXPECT_KEY_OR_END) {
+            if (isWs(b)) return;
+            if (b === 0x22) {
+              keyBuf = [];
+              keyOverflow = false;
+              readingId = false;
+              inString = true;
+              phase = KEY;
+            } else if (b === 0x7d) {
+              depth = 0;
+              phase = CLOSED;
+            } else {
+              phase = INVALID;
+            }
+            return;
+          }
+
+          if (phase === EXPECT_COLON) {
+            if (isWs(b)) return;
+            if (b === 0x3a) {
+              idBuf = [];
+              idOverflow = false;
+              phase = VALUE;
+            } else {
+              phase = INVALID;
+            }
+            return;
+          }
+
+          if (phase === VALUE) {
+            if (depth === 1) {
+              if (b === 0x2c) {
+                if (readingId) finishId();
+                phase = EXPECT_KEY_OR_END;
+              } else if (b === 0x7d) {
+                if (readingId) finishId();
+                depth = 0;
+                phase = CLOSED;
+              } else if (b === 0x22) {
+                inString = true;
+                if (readingId) {
+                  if (idBuf.length < 256) idBuf.push(b);
+                  else idOverflow = true;
+                }
+              } else if (b === 0x7b || b === 0x5b) {
+                depth += 1;
+                readingId = false;
+                idBuf = [];
+              } else if (readingId) {
+                if (!isWs(b) || idBuf.length > 0) {
+                  if (idBuf.length < 256) idBuf.push(b);
+                  else idOverflow = true;
+                }
+              }
+            } else {
+              if (b === 0x22) inString = true;
+              else if (b === 0x7b || b === 0x5b) depth += 1;
+              else if (b === 0x7d || b === 0x5d) depth -= 1;
+            }
+          }
+        };
+
+        // Correct closing quote capture in KEY phase cleanly using slice before quote.
+        const feed = (chunk) => {
+          if (phase === CLOSED || phase === INVALID) return;
+          const len = chunk.length;
+          for (let i = 0; i < len; i += 1) {
+            const b = chunk[i];
+            if (
+              inString &&
+              phase === KEY &&
+              depth === 1 &&
+              !escaped &&
+              b === 0x22
+            ) {
+              inString = false;
+              if (!keyOverflow) {
+                try {
+                  const rawKey = utf8.decode(Uint8Array.from(keyBuf));
+                  readingId = JSON.parse(`"${rawKey}"`) === "id";
+                } catch {
+                  readingId = false;
+                }
+              } else {
+                readingId = false;
+              }
+              phase = EXPECT_COLON;
+              continue;
+            }
+            pushByte(b);
+            if (phase === CLOSED || phase === INVALID) break;
+          }
+        };
+
+        return {
+          feed,
+          takeId() {
+            return hasId ? { found: true, id: lastId } : { found: false };
+          },
+        };
+      };
+
+      const createDepthGuardedStdioInput = (
+        input,
+        { createScanner, onOversized, onEof } = {},
+      ) => {
+        const MAX_LINE_BYTES = 16 * 1024 * 1024;
         let lineChunks = [];
         let lineBytes = 0;
         let depth = 0;
@@ -1365,6 +1550,10 @@ const run = async () => {
         let escaped = false;
         let tooDeep = false;
         let overflowed = false;
+        let scanner = null;
+        let pendingCr = false;
+        let eofHandled = false;
+
         const resetLine = () => {
           lineChunks = [];
           lineBytes = 0;
@@ -1373,7 +1562,71 @@ const run = async () => {
           escaped = false;
           tooDeep = false;
           overflowed = false;
+          scanner = null;
+          pendingCr = false;
         };
+
+        const ensureScanner = () => {
+          if (!scanner && createScanner) {
+            scanner = createScanner();
+            for (const prev of lineChunks) scanner.feed(prev);
+          }
+          lineChunks = [];
+        };
+
+        const feedScannerWithoutTrailingCr = (buf) => {
+          if (!scanner || buf.length === 0) return;
+          if (pendingCr) {
+            scanner.feed(Uint8Array.of(0x0d));
+            pendingCr = false;
+          }
+          if (buf[buf.length - 1] === 0x0d) {
+            if (buf.length > 1) scanner.feed(buf.subarray(0, buf.length - 1));
+            pendingCr = true;
+          } else {
+            scanner.feed(buf);
+          }
+        };
+
+        const finalizeLine = (stream, sliceWithNewline) => {
+          const content = sliceWithNewline.subarray(
+            0,
+            sliceWithNewline.length - 1,
+          );
+          const effectiveLen =
+            lineBytes +
+            content.length -
+            (content.length > 0 && content[content.length - 1] === 0x0d
+              ? 1
+              : 0);
+          if (!overflowed && effectiveLen > MAX_LINE_BYTES) {
+            overflowed = true;
+            ensureScanner();
+          }
+          if (overflowed) {
+            if (content.length > 0) feedScannerWithoutTrailingCr(content);
+            pendingCr = false;
+            const scan = scanner ? scanner.takeId() : { found: false };
+            if (onOversized) onOversized(scan);
+          } else if (!tooDeep && (lineBytes > 0 || content.length > 0)) {
+            for (const prev of lineChunks) stream.push(prev);
+            stream.push(sliceWithNewline);
+          }
+          resetLine();
+        };
+
+        const flushPending = (stream) => {
+          if (overflowed) {
+            pendingCr = false;
+            const scan = scanner ? scanner.takeId() : { found: false };
+            if (onOversized) onOversized(scan);
+          } else if (!tooDeep && lineChunks.length > 0) {
+            for (const prev of lineChunks) stream.push(prev);
+            stream.push(Buffer.from("\n"));
+          }
+          resetLine();
+        };
+
         const guarded = new Transform({
           transform(chunk, _enc, cb) {
             const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -1381,14 +1634,7 @@ const run = async () => {
             for (let i = 0; i < buf.length; i += 1) {
               const b = buf[i];
               if (b === 10) {
-                const slice = buf.subarray(segStart, i + 1);
-                if (overflowed) {
-                  this.push(slice);
-                } else if (!tooDeep && (lineBytes > 0 || slice.length > 1)) {
-                  for (const prev of lineChunks) this.push(prev);
-                  this.push(slice);
-                }
-                resetLine();
+                finalizeLine(this, buf.subarray(segStart, i + 1));
                 segStart = i + 1;
                 continue;
               }
@@ -1403,7 +1649,7 @@ const run = async () => {
                   depth += 1;
                   if (depth > 127) {
                     tooDeep = true;
-                    lineChunks = [];
+                    ensureScanner();
                   }
                 } else if (b === 125 || b === 93) {
                   if (depth > 0) depth -= 1;
@@ -1413,20 +1659,17 @@ const run = async () => {
             if (segStart < buf.length) {
               const tail = buf.subarray(segStart);
               if (overflowed) {
-                this.push(tail);
+                feedScannerWithoutTrailingCr(tail);
               } else if (tooDeep) {
                 lineBytes += tail.length;
-                if (lineBytes > MAX_LINE_BYTES) {
-                  overflowed = true;
-                  this.push(Buffer.alloc(MAX_LINE_BYTES + 1, 0x20));
-                }
+                feedScannerWithoutTrailingCr(tail);
+                if (lineBytes > MAX_LINE_BYTES) overflowed = true;
               } else {
                 lineBytes += tail.length;
                 if (lineBytes > MAX_LINE_BYTES) {
                   overflowed = true;
-                  for (const prev of lineChunks) this.push(prev);
-                  lineChunks = [];
-                  this.push(tail);
+                  ensureScanner();
+                  feedScannerWithoutTrailingCr(tail);
                 } else {
                   lineChunks.push(tail);
                 }
@@ -1435,13 +1678,28 @@ const run = async () => {
             cb();
           },
           flush(cb) {
-            if (!overflowed && !tooDeep && lineChunks.length > 0) {
-              for (const prev of lineChunks) this.push(prev);
-            }
-            resetLine();
+            flushPending(this);
             cb();
           },
         });
+
+        const handleInputEnd = () => {
+          if (eofHandled) return;
+          eofHandled = true;
+          try {
+            input.unpipe(guarded);
+            input.pause();
+          } catch {}
+          // Flush any unterminated trailing line without calling guarded.end() so StdioServerTransport stays open during the 5 s drain.
+          flushPending(guarded);
+          setImmediate(() => {
+            if (onEof) onEof();
+          });
+        };
+
+        input.once("end", handleInputEnd);
+        input.once("close", handleInputEnd);
+
         const origPause = guarded.pause.bind(guarded);
         guarded.pause = () => {
           input.unpipe(guarded);
@@ -1449,27 +1707,418 @@ const run = async () => {
           return origPause();
         };
         guarded.on("close", () => {
+          input.off("end", handleInputEnd);
+          input.off("close", handleInputEnd);
           input.unpipe(guarded);
           input.pause();
         });
         input.on("error", (err) => guarded.destroy(err));
-        input.pipe(guarded);
+        input.pipe(guarded, { end: false });
         return guarded;
       };
-      const guardedStdin = createDepthGuardedStdioInput(process.stdin);
-      serveStdio(createMcpServer, {
-        transport: new StdioServerTransport(guardedStdin, protocolStdout),
+
+      const createProtocolStdoutMux = (rawStdout) => {
+        const queue = [];
+        let writing = false;
+        let broken = false;
+        let sdkBuf = [];
+        let flushWaiters = [];
+        let brokenCb = null;
+
+        const resolveFlushers = () => {
+          if (flushWaiters.length === 0) return;
+          const waiters = flushWaiters;
+          flushWaiters = [];
+          for (const fn of waiters) fn();
+        };
+
+        const markBroken = () => {
+          if (broken) return;
+          broken = true;
+          queue.length = 0;
+          sdkBuf = [];
+          resolveFlushers();
+          try {
+            brokenCb?.();
+          } catch {}
+        };
+
+        const pump = () => {
+          if (writing || broken) return;
+          if (queue.length === 0) {
+            resolveFlushers();
+            return;
+          }
+          writing = true;
+          const item = queue.shift();
+          try {
+            rawStdout.write(item, (err) => {
+              writing = false;
+              if (err) {
+                markBroken();
+                return;
+              }
+              pump();
+            });
+          } catch {
+            writing = false;
+            markBroken();
+          }
+        };
+
+        const writeLine = (line) => {
+          if (broken) return;
+          queue.push(Buffer.isBuffer(line) ? line : Buffer.from(line, "utf8"));
+          pump();
+        };
+
+        const sdkStdout = new Writable({
+          write(chunk, _enc, cb) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            let start = 0;
+            for (let i = 0; i < buf.length; i += 1) {
+              if (buf[i] === 0x0a) {
+                const piece = buf.subarray(start, i + 1);
+                if (sdkBuf.length > 0) {
+                  sdkBuf.push(piece);
+                  writeLine(Buffer.concat(sdkBuf));
+                  sdkBuf = [];
+                } else {
+                  writeLine(piece);
+                }
+                start = i + 1;
+              }
+            }
+            if (start < buf.length)
+              sdkBuf.push(Buffer.from(buf.subarray(start)));
+            cb();
+          },
+          final(cb) {
+            if (sdkBuf.length > 0) {
+              writeLine(Buffer.concat(sdkBuf));
+              sdkBuf = [];
+            }
+            cb();
+          },
+        });
+
+        sdkStdout.on("error", markBroken);
+
+        rawStdout.on?.("error", markBroken);
+
+        return {
+          sdkStdout,
+          writeLine,
+          onBroken(fn) {
+            brokenCb = fn;
+            if (broken) {
+              try {
+                fn();
+              } catch {}
+            }
+          },
+          flush() {
+            if (sdkBuf.length > 0) {
+              writeLine(Buffer.concat(sdkBuf));
+              sdkBuf = [];
+            }
+            if (broken || (!writing && queue.length === 0))
+              return Promise.resolve();
+            return new Promise((resolve) => flushWaiters.push(resolve));
+          },
+        };
+      };
+
+      const createDrainingStdioTransport = (
+        baseTransport,
+        input,
+        guardedInput,
+        stdoutMux,
+        { drainMs = 5000 } = {},
+      ) => {
+        const inFlightClientReqs = new Set();
+        const pendingElicitations = new Map();
+        let drainWaiters = [];
+        let draining = false;
+        let userOnMessage;
+        let userOnClose;
+        let userOnError;
+        let suppressClose = false;
+
+        const eachMsg = (msg, fn) => {
+          if (Array.isArray(msg)) {
+            for (const item of msg) {
+              if (item && typeof item === "object") fn(item);
+            }
+          } else if (msg && typeof msg === "object") {
+            fn(msg);
+          }
+        };
+
+        const hasId = (m) => m.id !== undefined && m.id !== null;
+        const keyOf = (id) => JSON.stringify(id);
+
+        const checkDrained = () => {
+          if (inFlightClientReqs.size > 0 || drainWaiters.length === 0) return;
+          const waiters = drainWaiters;
+          drainWaiters = [];
+          for (const fn of waiters) fn();
+        };
+
+        baseTransport.onmessage = (message, extra) => {
+          eachMsg(message, (m) => {
+            if (hasId(m) && typeof m.method === "string") {
+              inFlightClientReqs.add(keyOf(m.id));
+            } else if (hasId(m) && !("method" in m)) {
+              pendingElicitations.delete(keyOf(m.id));
+            }
+          });
+          userOnMessage?.(message, extra);
+        };
+
+        baseTransport.onclose = () => {
+          if (suppressClose) return;
+          userOnClose?.();
+        };
+
+        baseTransport.onerror = (err) => {
+          userOnError?.(err);
+        };
+
+        stdoutMux.onBroken?.(() => {
+          draining = true;
+          try {
+            input.unpipe(guardedInput);
+            input.pause();
+            guardedInput.destroy();
+          } catch {}
+          baseTransport.close?.().catch?.(() => {});
+        });
+
+        const onOversized = (scan) => {
+          try {
+            process.stderr.write(
+              "MCP stdio message exceeded 16 MiB limit; discarding\n",
+            );
+          } catch {}
+          if (scan?.found) {
+            stdoutMux.writeLine(
+              `${JSON.stringify({ jsonrpc: "2.0", id: scan.id, error: { code: -32600, message: "Request too large" } })}\n`,
+            );
+          }
+        };
+
+        const stopSchedules = () => {
+          const tasks = globalThis[Symbol.for("fnet.schedules")];
+          if (!tasks) return;
+          for (const task of Array.from(tasks)) {
+            tasks.delete(task);
+            try {
+              task.stop?.();
+            } catch {}
+          }
+        };
+
+        const onEof = async () => {
+          if (draining) return;
+          draining = true;
+          try {
+            input.unpipe(guardedInput);
+            input.pause();
+          } catch {}
+
+          // Fail pending server->client elicitations immediately so waiting tools do not hang 5 s.
+          if (pendingElicitations.size > 0) {
+            const pending = Array.from(pendingElicitations.values());
+            pendingElicitations.clear();
+            for (const rawId of pending) {
+              try {
+                userOnMessage?.({
+                  jsonrpc: "2.0",
+                  id: rawId,
+                  error: {
+                    code: -32000,
+                    message: "Client disconnected (stdin EOF)",
+                  },
+                });
+              } catch {}
+            }
+          }
+
+          if (inFlightClientReqs.size > 0) {
+            // Keep the 5 s deadline timer ref'd during active drain so an unref'd promise cannot stall exit.
+            await new Promise((resolve) => {
+              let settled = false;
+              const done = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                drainWaiters = drainWaiters.filter((fn) => fn !== done);
+                resolve();
+              };
+              const timer = setTimeout(done, drainMs);
+              drainWaiters.push(done);
+              checkDrained();
+            });
+          }
+
+          stopSchedules();
+          const endAll = globalThis[Symbol.for("fnet.endTree.endAll")];
+          if (typeof endAll === "function") {
+            try {
+              await endAll();
+            } catch {}
+          }
+          try {
+            await stdoutMux.flush();
+          } catch {}
+          suppressClose = true;
+          try {
+            await baseTransport.close?.();
+          } catch {}
+          process.exit(0);
+        };
+
+        const transport = {
+          get onmessage() {
+            return userOnMessage;
+          },
+          set onmessage(fn) {
+            userOnMessage = fn;
+          },
+          get onclose() {
+            return userOnClose;
+          },
+          set onclose(fn) {
+            userOnClose = fn;
+          },
+          get onerror() {
+            return userOnError;
+          },
+          set onerror(fn) {
+            userOnError = fn;
+          },
+          setProtocolVersion(version) {
+            baseTransport.setProtocolVersion?.(version);
+          },
+          start() {
+            return baseTransport.start();
+          },
+          async send(message, options) {
+            eachMsg(message, (m) => {
+              if (m.method === "elicitation/create" && hasId(m)) {
+                pendingElicitations.set(keyOf(m.id), m.id);
+              }
+            });
+            try {
+              return await baseTransport.send(message, options);
+            } finally {
+              eachMsg(message, (m) => {
+                if (hasId(m) && !("method" in m)) {
+                  inFlightClientReqs.delete(keyOf(m.id));
+                }
+              });
+              checkDrained();
+            }
+          },
+          close() {
+            if (draining) return Promise.resolve();
+            return baseTransport.close();
+          },
+        };
+
+        return { transport, onOversized, onEof };
+      };
+      const stdoutMux = createProtocolStdoutMux(protocolStdout);
+      let onOversizedRef = () => {};
+      let onEofRef = () => {};
+      const guardedStdin = createDepthGuardedStdioInput(process.stdin, {
+        createScanner: createOversizedIdScanner,
+        onOversized: (scan) => onOversizedRef(scan),
+        onEof: () => onEofRef(),
       });
+      const baseTransport = new StdioServerTransport(
+        guardedStdin,
+        stdoutMux.sdkStdout,
+        {
+          maxBufferSize: 16 * 1024 * 1024,
+        },
+      );
+      const draining = createDrainingStdioTransport(
+        baseTransport,
+        process.stdin,
+        guardedStdin,
+        stdoutMux,
+      );
+      onOversizedRef = draining.onOversized;
+      onEofRef = draining.onEof;
+      serveStdio(createMcpServer, { transport: draining.transport });
 
       return;
     }
 
     if (transportType === "http") {
-      const port = Number(
-        [args["cli-port"], args.cli_port, 3000].find(
-          (v) => v !== undefined && v !== null && v !== "" && v !== false,
-        ),
-      );
+      const port = (() => {
+        const argv = process.argv.slice(2);
+        let rawArg;
+        let argFound = false;
+        for (let i = 0; i < argv.length; i += 1) {
+          const a = argv[i];
+          if (a === "--") break;
+          if (a === "--cli-port" || a === "--cli_port") {
+            if (i + 1 >= argv.length || argv[i + 1].startsWith("--")) {
+              console.error(`Error: Missing value for ${a}`);
+              process.exit(1);
+            }
+            rawArg = argv[++i];
+            argFound = true;
+          } else if (
+            a.startsWith("--cli-port=") ||
+            a.startsWith("--cli_port=")
+          ) {
+            rawArg = a.slice(a.indexOf("=") + 1);
+            argFound = true;
+          }
+        }
+        const checkInt = (raw, label, max) => {
+          const trimmed = String(raw).trim();
+          if (!/^\d+$/.test(trimmed)) {
+            console.error(`Error: ${label}: ${raw}`);
+            process.exit(1);
+          }
+          const n = Number(trimmed);
+          if (
+            !Number.isSafeInteger(n) ||
+            n < 0 ||
+            (max !== undefined && n > max)
+          ) {
+            console.error(`Error: ${label}: ${raw}`);
+            process.exit(1);
+          }
+          return n;
+        };
+        if (argFound && String(rawArg).trim() !== "")
+          return checkInt(rawArg, "Invalid value for --cli-port", 65535);
+        for (const key of ["cli-port", "cli_port"]) {
+          if (!Object.prototype.hasOwnProperty.call(args, key)) continue;
+          let val = args[key];
+          if (Array.isArray(val)) val = val[val.length - 1];
+          if (val === true) {
+            console.error(`Error: Missing value for --${key}`);
+            process.exit(1);
+          }
+          if (
+            val !== undefined &&
+            val !== null &&
+            val !== false &&
+            val !== ""
+          ) {
+            return checkInt(val, "Invalid value for --cli-port", 65535);
+          }
+        }
+
+        return 3000;
+      })();
       const configuredHost = args["cli-host"] || args.cli_host;
       const host = String(configuredHost || "0.0.0.0");
       const basePath = "mcp";
@@ -1501,18 +2150,121 @@ const run = async () => {
       // such as the questions of a tool (elicitation/create).
       const handler = createMcpHandler(createMcpServer, { legacy: "reject" });
 
+      const trackSessionActivity = async (
+        getSessionId,
+        request,
+        run,
+        activeCounts,
+        lastSeen,
+        legacySessions,
+      ) => {
+        const startId =
+          typeof getSessionId === "function" ? getSessionId() : getSessionId;
+        if (startId)
+          activeCounts.set(startId, (activeCounts.get(startId) || 0) + 1);
+        let trackedId = startId || null;
+        let released = false;
+        let onAbort;
+        const resolveId = () =>
+          trackedId ||
+          (typeof getSessionId === "function"
+            ? getSessionId()
+            : getSessionId) ||
+          null;
+        const ensureCounted = () => {
+          if (trackedId) return;
+          const sid = resolveId();
+          if (!sid) return;
+          trackedId = sid;
+          activeCounts.set(sid, (activeCounts.get(sid) || 0) + 1);
+        };
+        const release = () => {
+          if (released) return;
+          released = true;
+          if (onAbort) request.signal?.removeEventListener?.("abort", onAbort);
+          const sid = resolveId();
+          if (!sid) return;
+          if (trackedId) {
+            const next = (activeCounts.get(sid) || 0) - 1;
+            if (next > 0) activeCounts.set(sid, next);
+            else activeCounts.delete(sid);
+          }
+          if (legacySessions.has(sid)) lastSeen.set(sid, Date.now());
+        };
+
+        let res;
+        try {
+          res = await run();
+        } catch (err) {
+          ensureCounted();
+          release();
+          throw err;
+        }
+
+        ensureCounted();
+        const ct = (res?.headers?.get?.("content-type") || "").toLowerCase();
+        if (res?.body && !res.body.locked && ct.includes("text/event-stream")) {
+          const reader = res.body.getReader();
+          onAbort = () => {
+            release();
+            reader.cancel().catch(() => {});
+          };
+          if (request.signal?.aborted) {
+            onAbort();
+          } else {
+            request.signal?.addEventListener?.("abort", onAbort, {
+              once: true,
+            });
+          }
+          const body = new ReadableStream({
+            async pull(controller) {
+              try {
+                const { done, value } = await reader.read();
+                if (done) {
+                  release();
+                  controller.close();
+                } else {
+                  controller.enqueue(value);
+                }
+              } catch (err) {
+                release();
+                controller.error(err);
+              }
+            },
+            cancel(reason) {
+              release();
+              return reader.cancel(reason).catch(() => {});
+            },
+          });
+          return new Response(body, {
+            status: res.status,
+            statusText: res.statusText,
+            headers: res.headers,
+          });
+        }
+
+        release();
+        return res;
+      };
       const legacySessions = new Map();
       // A session nobody has asked for a while is closed (cli.mcp.session_idle, in seconds; 1800):
       // a client that never ends its session does not keep it for the life of the server.
       const sessionIdle = Number(1800) * 1000;
       const lastSeen = new Map();
+      const activeCounts = new Map();
+      const dropSession = (id) => {
+        legacySessions.delete(id);
+        lastSeen.delete(id);
+        activeCounts.delete(id);
+      };
       setInterval(
         () => {
           const now = Date.now();
           for (const [id, transport] of legacySessions) {
+            if ((activeCounts.get(id) || 0) > 0) continue;
+
             if (now - (lastSeen.get(id) || 0) > sessionIdle) {
-              legacySessions.delete(id);
-              lastSeen.delete(id);
+              dropSession(id);
               transport.close().catch(() => {});
               log("session idle, closed", id);
             }
@@ -1526,7 +2278,14 @@ const run = async () => {
           const session = legacySessions.get(sessionId);
           if (session) {
             lastSeen.set(sessionId, Date.now());
-            return session.handleRequest(request);
+            return trackSessionActivity(
+              sessionId,
+              request,
+              () => session.handleRequest(request),
+              activeCounts,
+              lastSeen,
+              legacySessions,
+            );
           }
           return Response.json(
             {
@@ -1537,26 +2296,34 @@ const run = async () => {
             { status: 404 },
           );
         }
+        let initSessionId = null;
 
         const transport = new WebStandardStreamableHTTPServerTransport({
           sessionIdGenerator: () => crypto.randomUUID(),
           onsessioninitialized: (id) => {
+            initSessionId = id;
             legacySessions.set(id, transport);
             lastSeen.set(id, Date.now());
             log("session", id);
           },
           onsessionclosed: (id) => {
-            legacySessions.delete(id);
-            lastSeen.delete(id);
+            dropSession(id);
             log("session closed", id);
           },
         });
         transport.onclose = () => {
-          if (transport.sessionId) legacySessions.delete(transport.sessionId);
+          if (transport.sessionId) dropSession(transport.sessionId);
         };
         await createMcpServer().connect(transport);
 
-        return transport.handleRequest(request);
+        return trackSessionActivity(
+          () => initSessionId,
+          request,
+          () => transport.handleRequest(request),
+          activeCounts,
+          lastSeen,
+          legacySessions,
+        );
       };
 
       const httpServer = Bun.serve({

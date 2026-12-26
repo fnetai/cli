@@ -319,20 +319,41 @@ features:
             capChild.stdin.write(initReq + '\n');
             await gotInit;
 
-            const exitP = new Promise((resolve, reject) => {
-              const t = setTimeout(() => reject(new Error(`MCP stdio did not exit after >10 MiB (${fillByte}) line`)), 10_000);
-              capChild.once('exit', (code, signal) => {
-                clearTimeout(t);
-                resolve({ code, signal });
-              });
+            let capErr = '';
+            capChild.stderr.on('data', (d) => {
+              capErr += d.toString('utf8');
             });
             const oneMiB = Buffer.alloc(1024 * 1024, fillByte);
             capChild.stdin.on('error', () => {});
-            for (let i = 0; i < 12; i += 1) {
+            const gotDiscard = new Promise((resolve, reject) => {
+              const t = setTimeout(() => reject(new Error(`MCP stdio did not discard >16 MiB (${fillByte}) line\nerr=${capErr}`)), 10_000);
+              capChild.stderr.on('data', () => {
+                if (capErr.includes('MCP stdio message exceeded 16 MiB limit; discarding')) {
+                  clearTimeout(t);
+                  resolve();
+                }
+              });
+            });
+            for (let i = 0; i < 17; i += 1) {
               if (capChild.exitCode !== null || capChild.stdin.destroyed) break;
               capChild.stdin.write(oneMiB);
             }
-            const res = await exitP;
+            capChild.stdin.write('\n');
+            await gotDiscard;
+            // Server stays alive after discarding the oversized line and still answers requests.
+            const gotPing = new Promise((resolve, reject) => {
+              const t = setTimeout(() => reject(new Error(`MCP stdio did not stay alive after >16 MiB (${fillByte}) line`)), 10_000);
+              capChild.stdout.on('data', () => {
+                if (capOut.includes('"id":901')) {
+                  clearTimeout(t);
+                  resolve();
+                }
+              });
+            });
+            capChild.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 901, method: 'ping' }) + '\n');
+            await gotPing;
+            capChild.stdin.end();
+            const res = await new Promise((resolve) => capChild.once('exit', (code) => resolve({ code })));
             expect(res.code).toBe(0);
           } finally {
             if (capChild.exitCode === null) {

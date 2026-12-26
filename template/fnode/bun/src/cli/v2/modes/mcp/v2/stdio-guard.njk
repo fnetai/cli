@@ -1,6 +1,6 @@
-{# Line-buffered stdin filter dropping JSON-RPC lines deeper than 128 levels before StdioServerTransport parses them, while preserving the SDK 10 MiB line cap and clean pause/exit propagation (fnetai/cli#278); included by modes/mcp/v2/index.njk. #}
-const createDepthGuardedStdioInput = (input) => {
-  const MAX_LINE_BYTES = 10 * 1024 * 1024;
+{# Line-buffered stdin filter enforcing the 16 MiB cap with O(1) oversized-id scanning and dropping JSON-RPC lines deeper than 128 levels before StdioServerTransport parses them, flushing trailing lines before EOF drain without closing StdioServerTransport early; included by modes/mcp/v2/index.njk. #}
+const createDepthGuardedStdioInput = (input, { createScanner, onOversized, onEof } = {}) => {
+  const MAX_LINE_BYTES = 16 * 1024 * 1024;
   let lineChunks = [];
   let lineBytes = 0;
   let depth = 0;
@@ -8,6 +8,10 @@ const createDepthGuardedStdioInput = (input) => {
   let escaped = false;
   let tooDeep = false;
   let overflowed = false;
+  let scanner = null;
+  let pendingCr = false;
+  let eofHandled = false;
+
   const resetLine = () => {
     lineChunks = [];
     lineBytes = 0;
@@ -16,7 +20,63 @@ const createDepthGuardedStdioInput = (input) => {
     escaped = false;
     tooDeep = false;
     overflowed = false;
+    scanner = null;
+    pendingCr = false;
   };
+
+  const ensureScanner = () => {
+    if (!scanner && createScanner) {
+      scanner = createScanner();
+      for (const prev of lineChunks) scanner.feed(prev);
+    }
+    lineChunks = [];
+  };
+
+  const feedScannerWithoutTrailingCr = (buf) => {
+    if (!scanner || buf.length === 0) return;
+    if (pendingCr) {
+      scanner.feed(Uint8Array.of(0x0d));
+      pendingCr = false;
+    }
+    if (buf[buf.length - 1] === 0x0d) {
+      if (buf.length > 1) scanner.feed(buf.subarray(0, buf.length - 1));
+      pendingCr = true;
+    } else {
+      scanner.feed(buf);
+    }
+  };
+
+  const finalizeLine = (stream, sliceWithNewline) => {
+    const content = sliceWithNewline.subarray(0, sliceWithNewline.length - 1);
+    const effectiveLen = lineBytes + content.length - (content.length > 0 && content[content.length - 1] === 0x0d ? 1 : 0);
+    if (!overflowed && effectiveLen > MAX_LINE_BYTES) {
+      overflowed = true;
+      ensureScanner();
+    }
+    if (overflowed) {
+      if (content.length > 0) feedScannerWithoutTrailingCr(content);
+      pendingCr = false;
+      const scan = scanner ? scanner.takeId() : { found: false };
+      if (onOversized) onOversized(scan);
+    } else if (!tooDeep && (lineBytes > 0 || content.length > 0)) {
+      for (const prev of lineChunks) stream.push(prev);
+      stream.push(sliceWithNewline);
+    }
+    resetLine();
+  };
+
+  const flushPending = (stream) => {
+    if (overflowed) {
+      pendingCr = false;
+      const scan = scanner ? scanner.takeId() : { found: false };
+      if (onOversized) onOversized(scan);
+    } else if (!tooDeep && lineChunks.length > 0) {
+      for (const prev of lineChunks) stream.push(prev);
+      stream.push(Buffer.from('\n'));
+    }
+    resetLine();
+  };
+
   const guarded = new Transform({
     transform(chunk, _enc, cb) {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -24,14 +84,7 @@ const createDepthGuardedStdioInput = (input) => {
       for (let i = 0; i < buf.length; i += 1) {
         const b = buf[i];
         if (b === 10) {
-          const slice = buf.subarray(segStart, i + 1);
-          if (overflowed) {
-            this.push(slice);
-          } else if (!tooDeep && (lineBytes > 0 || slice.length > 1)) {
-            for (const prev of lineChunks) this.push(prev);
-            this.push(slice);
-          }
-          resetLine();
+          finalizeLine(this, buf.subarray(segStart, i + 1));
           segStart = i + 1;
           continue;
         }
@@ -46,7 +99,7 @@ const createDepthGuardedStdioInput = (input) => {
             depth += 1;
             if (depth > 127) {
               tooDeep = true;
-              lineChunks = [];
+              ensureScanner();
             }
           } else if (b === 125 || b === 93) {
             if (depth > 0) depth -= 1;
@@ -56,20 +109,17 @@ const createDepthGuardedStdioInput = (input) => {
       if (segStart < buf.length) {
         const tail = buf.subarray(segStart);
         if (overflowed) {
-          this.push(tail);
+          feedScannerWithoutTrailingCr(tail);
         } else if (tooDeep) {
           lineBytes += tail.length;
-          if (lineBytes > MAX_LINE_BYTES) {
-            overflowed = true;
-            this.push(Buffer.alloc(MAX_LINE_BYTES + 1, 0x20));
-          }
+          feedScannerWithoutTrailingCr(tail);
+          if (lineBytes > MAX_LINE_BYTES) overflowed = true;
         } else {
           lineBytes += tail.length;
           if (lineBytes > MAX_LINE_BYTES) {
             overflowed = true;
-            for (const prev of lineChunks) this.push(prev);
-            lineChunks = [];
-            this.push(tail);
+            ensureScanner();
+            feedScannerWithoutTrailingCr(tail);
           } else {
             lineChunks.push(tail);
           }
@@ -78,13 +128,28 @@ const createDepthGuardedStdioInput = (input) => {
       cb();
     },
     flush(cb) {
-      if (!overflowed && !tooDeep && lineChunks.length > 0) {
-        for (const prev of lineChunks) this.push(prev);
-      }
-      resetLine();
+      flushPending(this);
       cb();
     },
   });
+
+  const handleInputEnd = () => {
+    if (eofHandled) return;
+    eofHandled = true;
+    try {
+      input.unpipe(guarded);
+      input.pause();
+    } catch {}
+    // Flush any unterminated trailing line without calling guarded.end() so StdioServerTransport stays open during the 5 s drain.
+    flushPending(guarded);
+    setImmediate(() => {
+      if (onEof) onEof();
+    });
+  };
+
+  input.once('end', handleInputEnd);
+  input.once('close', handleInputEnd);
+
   const origPause = guarded.pause.bind(guarded);
   guarded.pause = () => {
     input.unpipe(guarded);
@@ -92,10 +157,12 @@ const createDepthGuardedStdioInput = (input) => {
     return origPause();
   };
   guarded.on('close', () => {
+    input.off('end', handleInputEnd);
+    input.off('close', handleInputEnd);
     input.unpipe(guarded);
     input.pause();
   });
   input.on('error', (err) => guarded.destroy(err));
-  input.pipe(guarded);
+  input.pipe(guarded, { end: false });
   return guarded;
 };
