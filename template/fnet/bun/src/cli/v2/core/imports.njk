@@ -26,6 +26,8 @@ const runExtended = [extendedModule.default?.default, extendedModule.default, ex
 import { default as {{ offered.module }} } from {{ ('../default/' + offered.entryFile) | jsSingleString | safe }};
 {% endfor %}{% endif %}{% if cliView.receiveAsk %}
 import { createTerminalAnswerAsk{% if cliView.elicitAsk %}, createElicitAnswerAsk{% endif %}{% if cliView.a2aEnabled %}, atTime{% endif %} } from '../default/ask.js';
+{% endif %}{% if cliView.elicitRedaction %}
+import { redact, redactError } from '../default/secrets.js';
 {% endif %}
 
 

@@ -55,6 +55,7 @@ export function buildCliView(atom, opts = {}) {
     cliExtend: cli.extend === true,
     receiveAsk,
     elicitAsk: receiveAsk && (mcpSdk2 || a2aEnabled),
+    elicitRedaction: Boolean(project.secretsEnabled && (mcpSdk2 || a2aEnabled)),
     jsonDepthGuard,
     parallelEnabled: features.parallel_enabled === true,
     secretsEnabled: project.secretsEnabled,

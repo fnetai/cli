@@ -96,7 +96,7 @@
          (a tool of an MCP server asks its client); when interactive is false, refuse immediately
          with PROMPT_NOT_ASKED without touching stdin; else @fnet/prompt, in the terminal. #}
       const callLib = typeof engine?.ask === 'function'
-        ? (question) => engine.ask(question)
+        ? (question) => engine.ask(question, {{ stepView.indexKey | dump | safe }})
         : engine?.interactive === false
           ? async () => { const error = new Error("Cannot ask 'prompt' in a non-interactive mode; run the flow in a terminal."); error.code = 'PROMPT_NOT_ASKED'; throw error; }
           : lib;

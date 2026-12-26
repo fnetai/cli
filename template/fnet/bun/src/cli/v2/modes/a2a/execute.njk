@@ -49,10 +49,10 @@
         const params = paramsOf(started);
         log(skill ? 'skill' : 'agent', target.name, JSON.stringify(params), known.length ? `(${known.length} answer(s))` : '');
 {%- if cliView.receiveAsk %}
-        const { ask, elicitAsk, waiting } = createAsking({ known, checkAnswer: fitOfAnswer, misfit: 'ask', asker: skillAsker });
+        const { ask, elicitAsk, waiting } = createAsking({ known, checkAnswer: fitOfAnswer, misfit: 'ask', asker: skillAsker{% if cliView.elicitRedaction %}, redact{% endif %} });
         const answerAsk = createElicitAnswerAsk({ elicit: elicitAsk, by: 'a2a' });
 {%- else %}
-        const { ask, waiting } = createAsking({ known, checkAnswer: fitOfAnswer, misfit: 'ask', asker: skillAsker });
+        const { ask, waiting } = createAsking({ known, checkAnswer: fitOfAnswer, misfit: 'ask', asker: skillAsker{% if cliView.elicitRedaction %}, redact{% endif %} });
 {%- endif %}
         // Each step the flow starts: the task is working, at that step. (A stopped flow starts
         // no step; the flow left at a question is stopped before the question is published.)
@@ -135,7 +135,8 @@
         ended = true;
         // A cancelled task is over already (cancelTask said so).
         if (controller.signal.aborted) return;
-        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, { ...agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)]), metadata: errorFactsOf(error) ? { error: errorFactsOf(error) } : undefined }), metadata: known.length ? { answers: record(), asking: undefined{% if cliView.receiveAsk %}, askingUntil: undefined{% endif %} } : undefined }));
+        const safe = {% if cliView.elicitRedaction %}redactError(error){% else %}error{% endif %};
+        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, { ...agentMessage(ctx, [textPart(`Error: ${safe?.message ?? safe}`)]), metadata: errorFactsOf(safe) ? { error: errorFactsOf(safe) } : undefined }), metadata: known.length ? { answers: record(), asking: undefined{% if cliView.receiveAsk %}, askingUntil: undefined{% endif %} } : undefined }));
       } finally {
         running.delete(ctx.taskId);
         over();

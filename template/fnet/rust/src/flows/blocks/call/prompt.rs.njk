@@ -8,6 +8,9 @@
             {{ 'true' if step.callPrompt.isArgList else 'false' }},
             Some(&ctx.cancel),
             __prompt_register_secret,
+{%- if flow.promptReplay %}
+            {{ step.indexKeyLit }},
+{%- endif %}
         )
         .await?,
     );
@@ -46,6 +49,9 @@
             {{ 'true' if step.callPrompt.isArray else 'false' }},
             Some(&ctx.cancel),
             __prompt_register_secret,
+{%- if flow.promptReplay %}
+            {{ step.indexKeyLit }},
+{%- endif %}
         )
         .await?,
     );

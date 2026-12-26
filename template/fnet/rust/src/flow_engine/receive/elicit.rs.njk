@@ -35,6 +35,7 @@ impl A2aReplayAsker {
         check: impl Fn(&Map<String, Value>) -> Option<String>,
     ) -> Result<RcvElicitOutcome, FlowStepError> {
         let (mode, redact_fn, fit_validator) = self.mode_hooks();
+        let safe_msg = a2a_redact_text(redact_fn, message);
         let (index, maybe_reply) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let idx = st.asked;
@@ -80,8 +81,8 @@ impl A2aReplayAsker {
                 }
             }
             self.leave_with_until(
-                message.to_string(),
-                message.to_string(),
+                safe_msg.clone(),
+                safe_msg,
                 requested_schema,
                 None,
                 meta_until.map(String::from),
@@ -91,9 +92,7 @@ impl A2aReplayAsker {
         };
 
         let kept_until = reply.until.clone().or_else(|| meta_until.map(String::from));
-        let cmp_msg = redact_fn
-            .map(|f| f(message))
-            .unwrap_or_else(|| message.to_string());
+        let cmp_msg = safe_msg;
 
         if reply.timed_out || reply.action.as_deref() == Some("timeout") {
             let kept_msg = reply.message.clone().unwrap_or_else(|| cmp_msg.clone());
@@ -125,13 +124,14 @@ impl A2aReplayAsker {
         }
 
         if let Some(ref prev_msg) = reply.message {
-            if prev_msg != &cmp_msg {
+            let safe_prev = a2a_redact_text(redact_fn, prev_msg);
+            if safe_prev != cmp_msg {
                 let tail = match mode {
                     ReplayAskerMode::A2a => "A skill runs its flow again with each answer, so its questions have to be the same each time.",
                     ReplayAskerMode::Mcp => "A tool runs its flow again with each answer, so its questions have to be the same each time.",
                 };
                 return Err(a2a_question_error(
-                    format!("The flow asked \"{cmp_msg}\" where it asked \"{prev_msg}\" when it ran before. {tail}"),
+                    format!("The flow asked \"{cmp_msg}\" where it asked \"{safe_prev}\" when it ran before. {tail}"),
                     "PROMPT_CHANGED",
                 ));
             }
@@ -170,12 +170,16 @@ impl A2aReplayAsker {
                         },
                     );
                     return Err(a2a_question_error(
-                        format!("The answer to \"{cmp_msg}\" does not fit the question: {problem}"),
+                        format!(
+                            "The answer to \"{cmp_msg}\" does not fit the question: {}",
+                            a2a_redact_text(redact_fn, &problem)
+                        ),
                         "PROMPT_INVALID",
                     ));
                 }
-                let shown = format!("That answer does not fit the question: {problem}.\n{message}");
-                self.leave_with_until(message.to_string(), shown, requested_schema, Some(index), kept_until);
+                let safe_problem = a2a_redact_text(redact_fn, &problem);
+                let shown = format!("That answer does not fit the question: {safe_problem}.\n{cmp_msg}");
+                self.leave_with_until(cmp_msg, shown, requested_schema, Some(index), kept_until);
                 std::future::pending::<()>().await;
                 unreachable!();
             }
@@ -203,19 +207,24 @@ impl A2aReplayAsker {
                     },
                 );
                 return Err(a2a_question_error(
-                    format!("The answer to \"{cmp_msg}\" does not fit the question: {wrong}"),
+                    format!(
+                        "The answer to \"{cmp_msg}\" does not fit the question: {}",
+                        a2a_redact_text(redact_fn, &wrong)
+                    ),
                     "PROMPT_INVALID",
                 ));
             }
-            let shown = format!("That answer does not fit the question: {wrong}.\n{message}");
-            self.leave_with_until(message.to_string(), shown, requested_schema, Some(index), kept_until);
+            let safe_wrong = a2a_redact_text(redact_fn, &wrong);
+            let shown = format!("That answer does not fit the question: {safe_wrong}.\n{cmp_msg}");
+            self.leave_with_until(cmp_msg, shown, requested_schema, Some(index), kept_until);
             std::future::pending::<()>().await;
             unreachable!();
         }
 
         if let Some(problem) = check(&filled) {
-            let shown = format!("{problem}\n{message}");
-            self.leave_with_until(message.to_string(), shown, requested_schema, Some(index), kept_until);
+            let safe_problem = a2a_redact_text(redact_fn, &problem);
+            let shown = format!("{safe_problem}\n{cmp_msg}");
+            self.leave_with_until(cmp_msg, shown, requested_schema, Some(index), kept_until);
             std::future::pending::<()>().await;
             unreachable!();
         }

@@ -1,0 +1,130 @@
+{# Tag-free secret redaction, hidden-default hint, and choice collision/reverse-map helpers for replay/schema.rs.njk. #}
+
+const A2A_HIDDEN_DEFAULT_HINT: &str = "Leave empty to keep the default.";
+
+fn a2a_redact_text(redact_fn: Option<fn(&str) -> String>, text: &str) -> String {
+    match redact_fn {
+        Some(f) => f(text),
+        None => text.to_string(),
+    }
+}
+
+fn a2a_value_holds_secret(redact_fn: Option<fn(&str) -> String>, val: &Value) -> bool {
+    let Some(f) = redact_fn else { return false };
+    match val {
+        Value::String(s) => f(s) != *s,
+        Value::Number(n) => {
+            let s = n.to_string();
+            f(&s) != s
+        }
+        Value::Array(arr) => arr.iter().any(|item| a2a_value_holds_secret(redact_fn, item)),
+        _ => false,
+    }
+}
+
+fn a2a_choice_collision_error(step_path: &str, field_name: &str) -> FlowStepError {
+    let msg = if step_path.is_empty() {
+        format!(
+            "Field \"{field_name}\" has choices that become identical after secret redaction and cannot be asked."
+        )
+    } else {
+        format!(
+            "Step {step_path}, field \"{field_name}\" has choices that become identical after secret redaction and cannot be asked."
+        )
+    };
+    a2a_question_error(msg, "PROMPT_NOT_ASKED")
+}
+
+struct A2aChoiceMap {
+    raw_names: Vec<String>,
+    redacted_names: Vec<String>,
+}
+
+impl A2aChoiceMap {
+    fn build(
+        redact_fn: Option<fn(&str) -> String>,
+        raw_names: Vec<String>,
+        step_path: &str,
+        field_name: &str,
+    ) -> Result<Self, FlowStepError> {
+        let redacted_names: Vec<String> = raw_names
+            .iter()
+            .map(|n| a2a_redact_text(redact_fn, n))
+            .collect();
+        for i in 0..redacted_names.len() {
+            for j in (i + 1)..redacted_names.len() {
+                if redacted_names[i] == redacted_names[j] && raw_names[i] != raw_names[j] {
+                    return Err(a2a_choice_collision_error(step_path, field_name));
+                }
+            }
+        }
+        Ok(Self {
+            raw_names,
+            redacted_names,
+        })
+    }
+
+    fn restore(&self, label: &str) -> String {
+        if let Some(idx) = self.redacted_names.iter().position(|r| r == label) {
+            self.raw_names[idx].clone()
+        } else {
+            label.to_string()
+        }
+    }
+}
+
+/// If an enum choice was answered before the secret was read in this process, the stored
+/// reply still holds the raw value while the replayed schema holds its redacted label.
+/// Normalize only enum-constrained fields (never free text) before the fit check.
+fn a2a_normalize_enum_reply(
+    schema: &Value,
+    content: &mut Map<String, Value>,
+    redact_fn: Option<fn(&str) -> String>,
+) {
+    let Some(f) = redact_fn else { return };
+    let Some(props) = schema.get("properties").and_then(Value::as_object) else {
+        return;
+    };
+    for (key, field) in props {
+        let fty = field.get("type").and_then(Value::as_str).unwrap_or("");
+        if fty == "string" {
+            if let Some(enum_arr) = field.get("enum").and_then(Value::as_array) {
+                let replacement = match content.get(key) {
+                    Some(Value::String(s))
+                        if !enum_arr.iter().any(|e| e.as_str() == Some(s.as_str())) =>
+                    {
+                        let r = f(s);
+                        if enum_arr.iter().any(|e| e.as_str() == Some(r.as_str())) {
+                            Some(r)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(r) = replacement {
+                    content.insert(key.clone(), Value::String(r));
+                }
+            }
+        } else if fty == "array" {
+            if let Some(enum_arr) = field
+                .get("items")
+                .and_then(|it| it.get("enum"))
+                .and_then(Value::as_array)
+            {
+                if let Some(Value::Array(arr)) = content.get_mut(key) {
+                    for item in arr.iter_mut() {
+                        if let Value::String(s) = item {
+                            if !enum_arr.iter().any(|e| e.as_str() == Some(s.as_str())) {
+                                let r = f(s);
+                                if enum_arr.iter().any(|e| e.as_str() == Some(r.as_str())) {
+                                    *s = r;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

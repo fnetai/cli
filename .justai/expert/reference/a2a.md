@@ -278,6 +278,18 @@ ends a task at a question). A secret (`password`, `invisible`) is not asked (`PR
 the question types are those of MCP: `input`, `text`, `numeral`, `number`, `confirm`, `toggle`,
 `select`, `autocomplete`, `multiselect`, `list`, `form`.
 
+**Secrets in questions (Bun and Rust).** Any declared secret read in the process is replaced by
+`[secret <name>]` in outbound `status.message`, `history`, `requestedSchema` (`title`, `enum`,
+and `form` field titles/keys on Bun), `metadata.asking`, `metadata.answers[].question`,
+`validate` error text, and verbose logs; `PROMPT_CHANGED` compares redacted texts. When
+`initial` (or a `form` part's `initial`, or a `multiselect` `initial` item) holds a secret,
+`default` is omitted from `requestedSchema`, the field gets
+`description: "Leave empty to keep the default."`, and an omitted or empty reply falls back to
+the raw `initial`. Redacted choices are validated against the redacted schema sent and mapped
+back to raw values by position; two distinct choices that redact identically fail before asking
+with `PROMPT_NOT_ASKED` (naming the step and field only). Client-written
+`metadata.answers[].answer` is not redacted. Local terminal `prompt:` remains unredacted.
+
 The answer goes to the skill of the task (a `skill` in its metadata is not read). An answer
 sent with `returnImmediately` is given back with the task at work (`working`), not at the
 question it answers; a stream (`SendStreamingMessage`) of an answer starts so too, then gives

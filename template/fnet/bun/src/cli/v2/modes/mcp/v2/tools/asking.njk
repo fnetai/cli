@@ -16,7 +16,7 @@ const toolAsker = {
 // The checks of the answers, by their fields (not their texts), and not without end.
 const answerChecks = new Map();
 const checkAnswer = (schema, content) => {
-  const key = JSON.stringify(schema, (name, value) => (name === 'title' ? undefined : value));
+  const key = JSON.stringify(schema, (name, value) => (name === 'title' || name === 'description' ? undefined : value));
   if (!answerChecks.has(key)) {
     if (answerChecks.size >= 256) answerChecks.clear();
     answerChecks.set(key, fromJsonSchema(schema));
@@ -54,7 +54,7 @@ const runAsking = async (run, ctx) => {
   const token = ctx?.mcpReq?._meta?.progressToken;
 
   while (true) {
-    const { ask, elicitAsk, waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker });
+    const { ask, elicitAsk, waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker{% if cliView.elicitRedaction %}, redact{% endif %} });
     const answerAsk = createElicitAnswerAsk({ elicit: elicitAsk, by: 'mcp' });
 
     // The run can be stopped: when the client cancels the call, and when it is left at a question
@@ -138,7 +138,7 @@ const runAsking = async (run, ctx) => {
     };
   }
   {% else %}
-  const { ask, waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker });
+  const { ask, waiting } = createAsking({ known, checkAnswer, misfit: 'throw', asker: toolAsker{% if cliView.elicitRedaction %}, redact{% endif %} });
 
   // The run can be stopped: when the client cancels the call, and when it is left at a question
   // (no step of it starts again; a step that runs ends as it would).

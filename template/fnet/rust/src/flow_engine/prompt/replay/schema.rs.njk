@@ -19,8 +19,11 @@ fn a2a_choice_name(choice: &Value) -> String {
 
 enum A2aFieldValueKind {
     Plain,
+    Text,
     List,
-    Form(Vec<(String, Option<String>)>),
+    Select(A2aChoiceMap),
+    MultiSelect(A2aChoiceMap),
+    Form(Vec<(String, String, Option<String>, bool)>),
 }
 
 struct A2aFieldDef {
@@ -29,18 +32,26 @@ struct A2aFieldDef {
     required: Vec<String>,
     kind: A2aFieldValueKind,
     initial: Option<Value>,
+    hidden_default: bool,
 }
 
-fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>, mode: ReplayAskerMode) -> Result<A2aFieldDef, FlowStepError> {
+fn a2a_fields_of(
+    name: &str,
+    spec_obj: &Map<String, Value>,
+    mode: ReplayAskerMode,
+    redact_fn: Option<fn(&str) -> String>,
+    step_path: &str,
+) -> Result<A2aFieldDef, FlowStepError> {
     let ty = spec_obj
         .get("type")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .unwrap_or("input");
-    let text = spec_obj
+    let raw_text = spec_obj
         .get("message")
         .and_then(Value::as_str)
         .unwrap_or(name);
+    let text = a2a_redact_text(redact_fn, raw_text);
 
     if matches!(ty, "password" | "invisible" | "basicauth") {
         let msg = match mode {
@@ -102,9 +113,8 @@ fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>, mode: ReplayAskerMod
     }
 
     if ty == "form" {
-        let mut properties = Map::new();
-        let mut required = Vec::new();
-        let mut parts = Vec::new();
+        let mut raw_part_names = Vec::new();
+        let mut raw_parts = Vec::new();
         for ch in &choices_arr {
             let (part_name, part_title, part_init) = match ch {
                 Value::String(s) => (s.clone(), s.clone(), None),
@@ -125,17 +135,37 @@ fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>, mode: ReplayAskerMod
                     (s.clone(), s, None)
                 }
             };
-            let full_key = format!("{name}.{part_name}");
+            raw_part_names.push(part_name.clone());
+            raw_parts.push((part_name, part_title, part_init));
+        }
+        let part_map = A2aChoiceMap::build(redact_fn, raw_part_names, step_path, name)?;
+        let mut properties = Map::new();
+        let mut required = Vec::new();
+        let mut parts = Vec::new();
+        for (idx, (part_name, part_title, part_init)) in raw_parts.into_iter().enumerate() {
+            let wire_name = &part_map.redacted_names[idx];
+            let full_key = format!("{name}.{wire_name}");
+            let safe_title = a2a_redact_text(redact_fn, &part_title);
+            let part_hidden = part_init
+                .as_deref()
+                .is_some_and(|s| a2a_value_holds_secret(redact_fn, &Value::String(s.to_string())));
             let mut fschema = Map::new();
             fschema.insert("type".to_string(), Value::String("string".to_string()));
-            fschema.insert("title".to_string(), Value::String(part_title));
+            fschema.insert("title".to_string(), Value::String(safe_title));
             if let Some(ref pi) = part_init {
-                fschema.insert("default".to_string(), Value::String(pi.clone()));
+                if part_hidden {
+                    fschema.insert(
+                        "description".to_string(),
+                        Value::String(A2A_HIDDEN_DEFAULT_HINT.to_string()),
+                    );
+                } else {
+                    fschema.insert("default".to_string(), Value::String(pi.clone()));
+                }
             } else {
                 required.push(full_key.clone());
             }
-            properties.insert(full_key, Value::Object(fschema));
-            parts.push((part_name, part_init));
+            properties.insert(full_key.clone(), Value::Object(fschema));
+            parts.push((part_name, full_key, part_init, part_hidden));
         }
         return Ok(A2aFieldDef {
             name: name.to_string(),
@@ -143,15 +173,16 @@ fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>, mode: ReplayAskerMod
             required,
             kind: A2aFieldValueKind::Form(parts),
             initial: None,
+            hidden_default: false,
         });
     }
 
     let mut schema = Map::new();
-    schema.insert("title".to_string(), Value::String(text.to_string()));
+    schema.insert("title".to_string(), Value::String(text.clone()));
     let kind = match ty {
         "input" | "text" => {
             schema.insert("type".to_string(), Value::String("string".to_string()));
-            A2aFieldValueKind::Plain
+            A2aFieldValueKind::Text
         }
         "list" => {
             schema.insert("type".to_string(), Value::String("string".to_string()));
@@ -176,23 +207,32 @@ fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>, mode: ReplayAskerMod
             A2aFieldValueKind::Plain
         }
         "select" | "autocomplete" => {
+            let choice_map = A2aChoiceMap::build(redact_fn, names, step_path, name)?;
             schema.insert("type".to_string(), Value::String("string".to_string()));
             schema.insert(
                 "enum".to_string(),
-                Value::Array(names.into_iter().map(Value::String).collect()),
+                Value::Array(
+                    choice_map
+                        .redacted_names
+                        .iter()
+                        .cloned()
+                        .map(Value::String)
+                        .collect(),
+                ),
             );
-            A2aFieldValueKind::Plain
+            A2aFieldValueKind::Select(choice_map)
         }
         "multiselect" => {
+            let choice_map = A2aChoiceMap::build(redact_fn, names, step_path, name)?;
             schema.insert("type".to_string(), Value::String("array".to_string()));
             schema.insert(
                 "items".to_string(),
                 serde_json::json!({
                     "type": "string",
-                    "enum": names,
+                    "enum": choice_map.redacted_names,
                 }),
             );
-            A2aFieldValueKind::Plain
+            A2aFieldValueKind::MultiSelect(choice_map)
         }
         _ => {
             let msg = match mode {
@@ -203,8 +243,18 @@ fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>, mode: ReplayAskerMod
         }
     };
 
+    let hidden_default = initial
+        .as_ref()
+        .is_some_and(|v| a2a_value_holds_secret(redact_fn, v));
     if let Some(ref init_v) = initial {
-        schema.insert("default".to_string(), init_v.clone());
+        if hidden_default {
+            schema.insert(
+                "description".to_string(),
+                Value::String(A2A_HIDDEN_DEFAULT_HINT.to_string()),
+            );
+        } else {
+            schema.insert("default".to_string(), init_v.clone());
+        }
     }
     let required = if initial.is_none() {
         vec![name.to_string()]
@@ -219,6 +269,7 @@ fn a2a_fields_of(name: &str, spec_obj: &Map<String, Value>, mode: ReplayAskerMod
         required,
         kind,
         initial,
+        hidden_default,
     })
 }
 
@@ -226,23 +277,30 @@ fn a2a_field_value_of(def: &A2aFieldDef, content: &Map<String, Value>) -> Value 
     match &def.kind {
         A2aFieldValueKind::Form(parts) => {
             let mut obj = Map::new();
-            for (pn, pi) in parts {
-                let fk = format!("{}.{pn}", def.name);
-                let v = content
-                    .get(&fk)
-                    .cloned()
-                    .or_else(|| pi.clone().map(Value::String))
-                    .unwrap_or_else(|| Value::String(String::new()));
+            for (pn, fk, pi, part_hidden) in parts {
+                let given = content.get(fk).filter(|v| !v.is_null());
+                let use_init = given.is_none()
+                    || (*part_hidden && matches!(given, Some(Value::String(s)) if s.is_empty()));
+                let v = if use_init {
+                    pi.clone()
+                        .map(Value::String)
+                        .unwrap_or_else(|| Value::String(String::new()))
+                } else {
+                    given.cloned().unwrap_or_else(|| Value::String(String::new()))
+                };
                 obj.insert(pn.clone(), v);
             }
             Value::Object(obj)
         }
         A2aFieldValueKind::List => {
-            let v = content
-                .get(&def.name)
-                .cloned()
-                .or_else(|| def.initial.clone())
-                .unwrap_or(Value::Null);
+            let given = content.get(&def.name).filter(|v| !v.is_null());
+            let use_init = given.is_none()
+                || (def.hidden_default && matches!(given, Some(Value::String(s)) if s.is_empty()));
+            let v = if use_init {
+                def.initial.clone().unwrap_or(Value::Null)
+            } else {
+                given.cloned().unwrap_or(Value::Null)
+            };
             let s = prompt_value_text(&v);
             Value::Array(
                 s.split(',')
@@ -252,8 +310,47 @@ fn a2a_field_value_of(def: &A2aFieldDef, content: &Map<String, Value>) -> Value 
                     .collect(),
             )
         }
+        A2aFieldValueKind::Text => {
+            let given = content.get(&def.name).filter(|v| !v.is_null());
+            let use_init = given.is_none()
+                || (def.hidden_default && matches!(given, Some(Value::String(s)) if s.is_empty()));
+            if use_init {
+                def.initial.clone().unwrap_or(Value::Null)
+            } else {
+                given.cloned().unwrap_or(Value::Null)
+            }
+        }
+        A2aFieldValueKind::Select(choice_map) => {
+            match content.get(&def.name).filter(|v| !v.is_null()) {
+                Some(Value::String(s)) => Value::String(choice_map.restore(s)),
+                Some(other) => other.clone(),
+                None => def.initial.clone().unwrap_or(Value::Null),
+            }
+        }
+        A2aFieldValueKind::MultiSelect(choice_map) => {
+            let given = content.get(&def.name).filter(|v| !v.is_null());
+            let use_init = given.is_none()
+                || (def.hidden_default && matches!(given, Some(Value::Array(a)) if a.is_empty()));
+            if use_init {
+                def.initial.clone().unwrap_or(Value::Null)
+            } else {
+                match given {
+                    Some(Value::Array(arr)) => Value::Array(
+                        arr.iter()
+                            .map(|it| match it {
+                                Value::String(s) => Value::String(choice_map.restore(s)),
+                                other => other.clone(),
+                            })
+                            .collect(),
+                    ),
+                    Some(other) => other.clone(),
+                    None => Value::Null,
+                }
+            }
+        }
         A2aFieldValueKind::Plain => content
             .get(&def.name)
+            .filter(|v| !v.is_null())
             .cloned()
             .or_else(|| def.initial.clone())
             .unwrap_or(Value::Null),

@@ -12,4 +12,7 @@ const answerOf = (result, structured, name) => {
 {# plain include: error-facts.njk has no blank line after header -#}
 {% include "../../../error-facts.njk" %}
 
-const failureOf = (error) => ({ content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true, ...(errorFactsOf(error) ? { _meta: { 'ai.flownet/error': errorFactsOf(error) } } : {}) });
+const failureOf = (error) => {
+  const safe = {% if cliView.elicitRedaction %}redactError(error){% else %}error{% endif %};
+  return { content: [{ type: "text", text: `Error: ${safe?.message ?? safe}` }], isError: true, ...(errorFactsOf(safe) ? { _meta: { 'ai.flownet/error': errorFactsOf(safe) } } : {}) };
+};
