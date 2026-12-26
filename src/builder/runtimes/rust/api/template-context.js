@@ -128,7 +128,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   const callBinSha2Crate = (base.webhookEnabled || mcpNeedsElicitation) ? 'sha2_callbin' : 'sha2';
   const flowNeedsPrompt = Boolean(shellNeedsPrompt || shellNeedsPause || flowNeedsPromptWidgets);
   const flowNeedsCrossterm = Boolean(shellNeedsPrompt || flowNeedsPromptWidgets);
-  const needsRedaction = Boolean(base.secretsEnabled || flowNeedsPromptSecret);
+  const needsRedaction = Boolean(base.secretsEnabled || flowNeedsPromptSecret || base.mcpEnabled);
   const needsPanicHook = Boolean(needsRedaction || flowNeedsCrossterm);
   const shellNeedsProcs = Boolean(
     shellNeedsJson || shellNeedsTxt || shellNeedsEncode || shellNeedsHash ||

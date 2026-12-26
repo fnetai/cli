@@ -18,8 +18,11 @@ fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<Value, 
 
 fn main() {
     root_process::stamp_run_env();
+{%- if rust.mcpEnabled %}
+    take_mcp_state_key_before_threads();
+{%- endif %}
     let _root_guard = root_process::arm_root_sync();
-{%- if rust.secretsEnabled %}
+{%- if rust.needsPanicHook %}
     install_redacting_panic_hook();
 {%- endif %}
     let{% if rust.validateInput %} mut{% endif %} opts = match parse_cli_args() {

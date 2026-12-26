@@ -1,0 +1,83 @@
+{# Tag-free FNET_MCP_STATE_KEY pre-thread capture, env-removal, and validator; included by cli/modes/mcp/index.rs.njk when rust.mcpEnabled #}
+
+static TAKEN_MCP_STATE_KEY: std::sync::OnceLock<Result<Option<String>, String>> =
+    std::sync::OnceLock::new();
+
+fn cli_args_select_mcp_mode() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut mode = String::from("default");
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            break;
+        }
+        if arg == "--cli-mode" || arg == "--cli_mode" {
+            if i + 1 < args.len() {
+                i += 1;
+                mode = args[i].clone();
+            }
+        } else if let Some(val) = arg
+            .strip_prefix("--cli-mode=")
+            .or_else(|| arg.strip_prefix("--cli_mode="))
+        {
+            mode = val.to_string();
+        }
+        i += 1;
+    }
+    mode == "mcp"
+}
+
+/// Captures and removes `FNET_MCP_STATE_KEY` from the process environment BEFORE any worker
+/// threads are spawned (Rust 2024 soundness). Only runs when `--cli-mode mcp` is selected so
+/// non-MCP modes pass the key through to child servers they launch.
+fn take_mcp_state_key_before_threads() {
+    if !cli_args_select_mcp_mode() {
+        return;
+    }
+    let taken = match std::env::var("FNET_MCP_STATE_KEY") {
+        Ok(val) => {
+            #[allow(unused_unsafe)]
+            unsafe {
+                std::env::remove_var("FNET_MCP_STATE_KEY");
+            }
+            Ok(Some(val))
+        }
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            #[allow(unused_unsafe)]
+            unsafe {
+                std::env::remove_var("FNET_MCP_STATE_KEY");
+            }
+            Err(String::from(
+                "FNET_MCP_STATE_KEY must be valid UTF-8 and at least 32 bytes; refusing to start MCP server.",
+            ))
+        }
+    };
+    let _ = TAKEN_MCP_STATE_KEY.set(taken);
+}
+
+fn init_mcp_state_key(register_secret: fn(&str, &str)) -> Result<Option<Vec<u8>>, String> {
+    let raw = match TAKEN_MCP_STATE_KEY.get() {
+        Some(res) => res.clone()?,
+        None => match std::env::var("FNET_MCP_STATE_KEY") {
+            Ok(val) => Some(val),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(String::from(
+                    "FNET_MCP_STATE_KEY must be valid UTF-8 and at least 32 bytes; refusing to start MCP server.",
+                ));
+            }
+        },
+    };
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    if val.len() < 32 {
+        return Err(String::from(
+            "FNET_MCP_STATE_KEY must be at least 32 bytes (UTF-8); refusing to start MCP server.",
+        ));
+    }
+    register_secret("FNET_MCP_STATE_KEY", &val);
+    Ok(Some(val.into_bytes()))
+}

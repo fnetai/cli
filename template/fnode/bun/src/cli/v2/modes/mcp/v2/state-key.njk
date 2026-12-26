@@ -1,0 +1,22 @@
+{# Tag-free FNET_MCP_STATE_KEY reader, env-remover, and validator; included by mcp/v2/index.njk #}
+
+function readMcpStateKey() {
+  const raw = process.env.FNET_MCP_STATE_KEY;
+  if (raw === undefined) {
+    return crypto.randomBytes(32);
+  }
+  if (process.platform === 'win32') {
+    for (const k of Object.keys(process.env)) {
+      if (k.toLowerCase() === 'fnet_mcp_state_key') delete process.env[k];
+    }
+  } else {
+    delete process.env.FNET_MCP_STATE_KEY;
+  }
+  if (typeof raw !== 'string' || Buffer.byteLength(raw, 'utf8') < 32) {
+    throw new Error('FNET_MCP_STATE_KEY must be at least 32 bytes (UTF-8); refusing to start MCP server.');
+  }
+  const EVER = Symbol.for('fnet.secrets.read');
+  const everRead = globalThis[EVER] instanceof Map ? globalThis[EVER] : (globalThis[EVER] = new Map());
+  everRead.set(raw, 'FNET_MCP_STATE_KEY');
+  return Buffer.from(raw, 'utf8');
+}

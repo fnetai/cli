@@ -1,11 +1,14 @@
 /**
  * Closed, pure, non-mutating flow view for Bun `src/default/{engine,workflow,blocks,macros}`.
  */
+import { buildProjectView } from './project.js';
+
 export function buildFlowView(atom, { flow = null, tool = false } = {}) {
   if (!flow || typeof flow !== 'object') {
     throw new Error('buildFlowView requires a flow object.');
   }
   const features = atom?.doc?.features || {};
+  const project = buildProjectView(atom, { kind: 'flow', runtime: 'bun' });
   const ps = features.print_steps;
   return {
     formEnabled: Boolean(
@@ -16,7 +19,8 @@ export function buildFlowView(atom, { flow = null, tool = false } = {}) {
     ),
     backEnabled: flow.definition?.features?.back === true,
     historyEnabled: flow.definition?.features?.history === true,
-    secretsEnabled: features.secrets_enabled === true,
+    secretsEnabled: project.secretsEnabled,
+    needsRedaction: project.needsRedaction,
     receiveAskEnabled: features.receive_ask_enabled === true,
     printSteps: Boolean(ps === true || (ps && ps.enabled !== false)),
     printStepsTimestamp: Boolean(ps && ps.timestamp === true),

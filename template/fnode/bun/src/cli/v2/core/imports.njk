@@ -28,6 +28,21 @@ const Node = async (input) => {
     throw redactError(error);
   }
 };
+{% elif cliView.needsRedaction %}
+{# MCP v2 without secrets: still redacts FNET_MCP_STATE_KEY in errors. #}
+{% if cliView.cliExtend %}
+import NodeOwn from {{ (atom.rootFromEntry + '/cli/index.js') | jsSingleString | safe }};
+{% else %}
+import NodeOwn from {{ atom.relativePath | jsSingleString | safe }};
+{% endif %}
+import { redactError } from '../default/secrets.js';
+const Node = async (input) => {
+  try {
+    return await NodeOwn(input);
+  } catch (error) {
+    throw redactError(error);
+  }
+};
 {% else %}{% if cliView.cliExtend %}
 import Node from {{ (atom.rootFromEntry + '/cli/index.js') | jsSingleString | safe }};
 {% else %}

@@ -11,7 +11,7 @@ for (const resource of mcpResources) {
       {% else %}
       return await new Engine().run({ ...(variables || {}) });
       {% endif %}
-    }, ctx);
+    }, ctx, { method: 'resources/read', target: uri.href, args: variables || {} });
     if (outcome.asking) return outcome.asking;
     return { contents: contentsOf(uri.href, outcome.value, resource.metadata.mimeType) };
   };

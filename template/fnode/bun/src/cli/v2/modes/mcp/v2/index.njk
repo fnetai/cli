@@ -15,6 +15,15 @@
 {%- from "../../../core/invoke.njk" import runCore with context %}
 
 if (cliMode === 'mcp') {
+  {% include "./state-key.njk" %}
+  let mcpStateKey;
+  try {
+    mcpStateKey = readMcpStateKey();
+  } catch (error) {
+    console.error(error?.message ?? error);
+    process.exit(1);
+  }
+
   {% include "./tools.njk" %}
 
   {% if mcpView.subscriptions %}
@@ -206,7 +215,8 @@ if (cliMode === 'mcp') {
             {{ runCore('input') }}
             return Response.json(result ?? null);
           } catch (error) {
-            return Response.json({ error: error.message, stack: verbose ? error.stack : undefined }, { status: 500 });
+            const safe = redactError(error);
+            return Response.json({ error: safe?.message ?? safe, stack: verbose ? safe?.stack : undefined }, { status: 500 });
           }
         }
         {% endif %}
@@ -229,7 +239,8 @@ if (cliMode === 'mcp') {
             {{ runCore('input') }}
             ws.send(JSON.stringify(result ?? null));
           } catch (error) {
-            ws.send(JSON.stringify({ error: error.message, stack: verbose ? error.stack : undefined }));
+            const safe = redactError(error);
+            ws.send(JSON.stringify({ error: safe?.message ?? safe, stack: verbose ? safe?.stack : undefined }));
           }
         }
       },

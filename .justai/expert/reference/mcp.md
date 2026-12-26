@@ -388,6 +388,34 @@ A question is asked as `@fnet/prompt` asks it in a terminal:
   distinct choices that redact identically fail before asking with `PROMPT_NOT_ASKED` (naming
   the step and field only). Client-written `answers[].content` is not redacted. Local terminal
   `prompt:` remains unredacted.
+- **Signed `2026-07-28` `requestState` and `FNET_MCP_STATE_KEY` (Bun SDK v2 and Rust).** Both
+  runtimes HMAC-SHA256-sign `requestState` with no fixed TTL (so long `receive: { ask }`
+  `until:` deadlines stay valid), binding `method\0target\0sha256(canonical(args))` as
+  associated data (`tools/call`, `prompts/get`, or `resources/read`, target tool/prompt name or
+  normalized URI, and canonicalized arguments). Corrupt, empty, unsigned, tampered (including
+  `askingUntil` / `until`), wrong-key, wrong-method, wrong-target, or argument-mismatched
+  tokens return JSON-RPC `-32602` without echoing the token. By default each process generates a
+  32-byte OS CSPRNG key once at MCP startup. Setting `FNET_MCP_STATE_KEY` (at least 32 UTF-8
+  bytes) shares the signing key across restarts or multiple instances of the **same** runtime;
+  if set and shorter than 32 UTF-8 bytes, MCP startup fails fast with exit code 1 naming
+  `FNET_MCP_STATE_KEY` and `32 bytes` without echoing the value. `FNET_MCP_STATE_KEY` is
+  registered in the process redaction list unconditionally (even when the project declares no
+  `secrets:`) and is removed from the MCP server's process environment when read at startup
+  (MCP mode only — `frun` and non-MCP modes pass it through so
+  `FNET_MCP_STATE_KEY=... frun serve` works). All Flownet steps (`shell:`, `call: bin:`,
+  `pipeline:`), `node:child_process`, `$`, and Rust `std::process::Command` therefore do not
+  inherit it; on Bun, `Bun.spawn` called without an explicit `env` and `new Worker(...)` still
+  see the original environment snapshot. Bun (`fn1.`) and Rust (`rs1.`) use distinct wire
+  formats and reject each other's tokens cleanly with `-32602`. Answers sent without any
+  `requestState` are accepted by Bun (preserving existing behavior), whereas Rust re-asks.
+  - **Key rotation consequence (no TTL):** Because `requestState` carries no fixed expiry,
+    rotating `FNET_MCP_STATE_KEY` immediately invalidates any in-flight `requestState` signed
+    with the previous key (clients receive `-32602` and re-send the request without
+    `requestState`).
+  - **Future HTTP authentication rule:** When HTTP caller authentication / identity is added
+    later, the caller identity MUST be bound into `requestState` associated data alongside
+    `method`, `target`, and `sha256(canonical(args))` so one caller cannot replay another
+    caller's `requestState`.
 
 Reference: `mcp/07.yml` (a question only for what was not given, multiselect, confirm,
 decline), `mcp/08.yml` (several questions in one form, `validate`, unnamed questions).

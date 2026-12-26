@@ -112,10 +112,12 @@ async function mcpPost(url, body, headers = {}) {
   return { res, parsed: await parseHttpResponse(res) };
 }
 
-function decodeStateIfPlain(token) {
+function decodeSignedState(token) {
   if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'fn1') return null;
   try {
-    return JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
   } catch {
     return null;
   }
@@ -519,7 +521,8 @@ async function verifyMcp2026(port, runtimeLabel, { checkForm = false } = {}) {
     inputResponses: { q4: { action: 'accept', content: { echo: SECRET } } },
   });
   if (runtimeLabel === 'bun') {
-    const decoded = decodeStateIfPlain(r6.result.requestState);
+    expect(r6.result.requestState.startsWith('fn1.')).toBe(true);
+    const decoded = decodeSignedState(r6.result.requestState);
     expect(decoded.asking).toBe('After?');
     expect(decoded.answers[0].message).toBe('Repeat [secret tok]?');
     expect(decoded.answers[1].content).toEqual({ pick: 'c-[secret tok]' });

@@ -22,8 +22,14 @@ async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<V
 {% if rust.isFlow %}fn main() {
 {%- if rust.flowNeedsProcess %}
     {{ rust.libIdent }}::core::call_bin::stamp_run_env();
+{%- if rust.mcpEnabled %}
+    take_mcp_state_key_before_threads();
+{%- endif %}
 {%- else %}
     root_process::stamp_run_env();
+{%- if rust.mcpEnabled %}
+    take_mcp_state_key_before_threads();
+{%- endif %}
     let _root_guard = root_process::arm_root_sync();
 {%- endif %}
     let builder = std::thread::Builder::new()
@@ -56,6 +62,9 @@ async fn run_flow_main() {
 {%- endif %}
 {%- else %}fn main() {
     root_process::stamp_run_env();
+{%- if rust.mcpEnabled %}
+    take_mcp_state_key_before_threads();
+{%- endif %}
     let _root_guard = root_process::arm_root_sync();
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,

@@ -108,8 +108,8 @@ where
     F: FnOnce(I) -> Result<O, E>,
 {
     let typed_input: I = serde_json::from_value(input).map_err(CallError::InvalidInput)?;
-    let output: O = f(typed_input).map_err(|e| CallError::Core(wrap(e)))?;
-    serde_json::to_value(output).map_err(|e| CallError::Core(Box::new(e)))
+    let output: O = f(typed_input).map_err(|e| CallError::Core({{ callMacros.core_err('wrap(e)', rust.needsRedaction) }}))?;
+    serde_json::to_value(output).map_err(|e| CallError::Core({{ callMacros.core_err('Box::new(e)', rust.needsRedaction) }}))
 }
 
 /// Checked JSON entry point separating input deserialization errors from Core errors.

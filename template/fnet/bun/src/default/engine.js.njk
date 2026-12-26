@@ -10,6 +10,8 @@ import { App } from {{ ui.package | jsDoubleString | safe }};
 import { Secrets, redactError, names as SECRET_NAMES } from "./secrets.js";
 const SHOWN = Symbol.for('fnet.secrets.shown');{% if flowView.receiveAskEnabled %}
 const WAIT_GUARD = Symbol.for('fnet.secrets.wait');{% endif %}
+{% elif flowView.needsRedaction %}
+import { redactError } from "./secrets.js";
 {% endif %}
 
 {# The library of the project (src/default/index.js, rendered with library: true): main, and the
@@ -212,7 +214,7 @@ export default class Engine extends Object {
         return {
             async run(params) {
                 const Flow = await load();
-                await engine.#init({ params });{% if flowView.secretsEnabled %}
+                await engine.#init({ params });{% if flowView.needsRedaction %}
                 // An error that leaves the engine says no secret that was read.
                 try {
                     const response = await new Flow({ engine }).run({ params });
@@ -231,7 +233,7 @@ export default class Engine extends Object {
     async run(params) {
 
         await this.#init({ params });
-{% if flowView.secretsEnabled %}
+{% if flowView.needsRedaction %}
         // An error that leaves the engine says no secret that was read.
         try {
             const response = await this.#main.run({ params });
