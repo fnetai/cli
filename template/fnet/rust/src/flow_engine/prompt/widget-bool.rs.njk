@@ -44,9 +44,7 @@ async fn prompt_confirm_widget(
         return Ok(Value::Bool(decided.unwrap_or(initial)));
     }
 
-    let cols = crossterm::terminal::size()
-        .map(|(c, _)| (c as usize).max(1))
-        .unwrap_or(80);
+    let (cols, _) = prompt_terminal_size();
     let guard = RawModeGuard::enter()
         .map_err(|e| FlowStepError::new(format!("Failed to enter terminal raw mode: {e}")))?;
     let shown = format!("{prefix}{}", prompt_error_suffix(err_msg));
@@ -134,9 +132,7 @@ async fn prompt_toggle_widget(
         return Ok(Value::Bool(value));
     }
 
-    let cols = crossterm::terminal::size()
-        .map(|(c, _)| (c as usize).max(1))
-        .unwrap_or(80);
+    let (cols, _) = prompt_terminal_size();
     let draw_toggle = |cur: bool, err: Option<&str>, prev_rows: &mut usize| {
         let state_str = if cur {
             format!("{disabled_lbl} / [{enabled_lbl}]")

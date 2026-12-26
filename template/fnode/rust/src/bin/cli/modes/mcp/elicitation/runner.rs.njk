@@ -1,5 +1,34 @@
 {# MCP elicitation tool runner for both 2025-era direct elicitation/create and 2026-07-28 MRTR input_required; included by cli/modes/mcp/index.rs.njk when rust.mcpNeedsElicitation #}
 
+async fn mcp_cancel_reason(
+    server: &FlownetMcpServer,
+    req_id: &rmcp::model::RequestId,
+) -> Option<String> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(100);
+    loop {
+        // Register the waiter BEFORE checking the map so a concurrent on_cancelled wake-up is never missed.
+        let notified = server.cancel_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if let Some(entry) = server
+            .cancel_reasons
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(req_id)
+        {
+            return entry;
+        }
+        if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            return server
+                .cancel_reasons
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(req_id)
+                .flatten();
+        }
+    }
+}
+
 enum McpReplayRunOutcome {
     Finished(Result<Value, (String, Option<Map<String, Value>>)>),
     Asked({{ rust.libIdent }}::core::flow_engine::A2aAskQuestion),
@@ -430,12 +459,7 @@ async fn run_mcp_eliciting_tool(
                 let elicit_resp = tokio::select! {
                     biased;
                     _ = context.ct.cancelled() => {
-                        let reason = server
-                            .cancel_reasons
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .remove(&context.id)
-                            .flatten();
+                        let reason = mcp_cancel_reason(server, &context.id).await;
                         let _ = context
                             .peer
                             .notify_cancelled(rmcp::model::CancelledNotificationParam::new(

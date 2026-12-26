@@ -703,9 +703,9 @@ ${idleLine}flows:
             }
           }
 
-          // Cancel with custom reason + omitted reason (no AbortError string on Rust!)
-          for (const reason of ['custom-stop-42', undefined]) {
-            const id = reason ? 201 : 202;
+          // Cancel with custom reason (repeated to exercise on_cancelled / ct.cancelled() ordering) + omitted reason
+          for (const reason of ['custom-stop-42', 'custom-stop-43', 'custom-stop-44', 'custom-stop-45', 'custom-stop-46', undefined]) {
+            const id = reason ? 200 + Number(reason.slice(-2)) : 202;
             r.send({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'pick', arguments: {} } });
             const q = await r.recv();
             const cParams = { requestId: id };

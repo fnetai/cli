@@ -31,12 +31,7 @@ async fn mcp_await_elicit_with_until(
     tokio::select! {
         biased;
         _ = context.ct.cancelled() => {
-            let reason = server
-                .cancel_reasons
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&context.id)
-                .flatten();
+            let reason = mcp_cancel_reason(server, &context.id).await;
             let _ = context
                 .peer
                 .notify_cancelled(rmcp::model::CancelledNotificationParam::new(

@@ -16,6 +16,7 @@ struct FlownetMcpServer {
     cancel_reasons: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<rmcp::model::RequestId, Option<String>>>,
     >,
+    cancel_notify: std::sync::Arc<tokio::sync::Notify>,
 {%- endif %}
 }
 
@@ -68,6 +69,7 @@ impl FlownetMcpServer {
             cancel_reasons: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
+            cancel_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
 {%- endif %}
         })
     }

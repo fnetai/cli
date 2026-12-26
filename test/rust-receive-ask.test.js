@@ -705,6 +705,42 @@ print(json.dumps({"code": code, "icanon": bool(lflag & termios.ICANON), "echo": 
       expect(timed.out).toContain('\x1b[2A\r\x1b[0J\x1b[?25h');
       expect(timed.out).toContain('null');
 
+      // Unsized PTY (0 cols reported on Linux/macOS before TIOCSWINSZ): must fall back to 80x24, never wrap to 33 rows
+      const pyUnsized = `
+import json, os, pty, select, subprocess, sys, termios, time
+bin_path, args = sys.argv[1], json.loads(sys.argv[2])
+master, slave = pty.openpty()
+proc = subprocess.Popen([bin_path] + args, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+out = b""
+end = time.time() + 4.0
+while proc.poll() is None and time.time() < end:
+    r, _, _ = select.select([master], [], [], 0.05)
+    if r:
+        try:
+            d = os.read(master, 4096)
+            if not d: break
+            out += d
+        except OSError:
+            break
+code = proc.wait(timeout=5)
+os.close(slave)
+os.close(master)
+print(json.dumps({"code": code, "out": out.decode("utf-8", "replace")}))
+`;
+      const pyUnsizedRes = spawnSync('python3', ['-c', pyUnsized, shared.bin, JSON.stringify(['--json', JSON.stringify({ ttl_ms: 400 }), '--stdout-format', 'json'])], {
+        env: makeEnv(),
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      if (pyUnsizedRes.status !== 0) {
+        throw new Error(`pty unsized helper failed:\n${pyUnsizedRes.stdout}\n${pyUnsizedRes.stderr}`);
+      }
+      const unsized = JSON.parse(pyUnsizedRes.stdout.trim());
+      expect(unsized.code).toBe(0);
+      expect(unsized.out).not.toContain('\x1b[33A');
+      expect(unsized.out).toContain('\x1b[2A\r\x1b[0J\x1b[?25h');
+      expect(unsized.out).toContain('null');
+
       // fork: background child must be gone shortly after run exits
       if (fs.existsSync(pidFile)) {
         const bgPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
