@@ -129,6 +129,8 @@ impl McpSubscriptionHub {
     }
 
     async fn listen_stream(&self, context: rmcp::service::SubscriptionContext) -> Result<(), rmcp::ErrorData> {
+        let closed = self.close_notify.notified();
+        tokio::pin!(closed);
         if self.closing.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(());
         }
@@ -140,7 +142,7 @@ impl McpSubscriptionHub {
         }
         tokio::select! {
             _ = context.cancelled() => {}
-            _ = self.close_notify.notified() => {}
+            _ = &mut closed => {}
         }
         if let Ok(mut guard) = self.modern_sinks.lock() {
             guard.retain(|(entry_id, _)| *entry_id != id);
