@@ -153,7 +153,6 @@ Flownet enforces strict runtime isolation and fails fast at `fnet build` with ac
 - **Browser / JS-only steps:** `form:`, `new:`, and `f::` are refused (use Bun for browser UI / form flows).
 - **Not yet supported in Rust flows:** `receive:` (host-only durable wait without ask; hostless receive with ask works natively — see section 4).
 - **Built-in `shell:` operations not supported on Rust:** `filemap:`.
-- **MCP `resource:` and `prompt-template:` flows with `prompt:` or `receive: { ask }` steps:** a `prompt:` or `receive: { ask }` step inside (or called from) a `resource:` or `prompt-template:` flow — including a flow that is both `tool:` and `resource:` — is refused at build time until `resources/read` and `prompts/get` elicitation land. Move interactive questions into a tool flow or use the Bun runtime.
 - **Ambiguous or invalid Rust call signatures:** `from:` without `import:` (use `import:` + `call:` instead), borrowed `&str` parameters (use `String` or `serde_json::Value`), generic functions, `#[cfg(test)]`-only functions, and name collisions between flows and `src/*.rs` modules. (A callee returning a type that does not implement `serde::Serialize` fails during Cargo compilation with a `rustc` `E0277` error rather than a pre-Cargo refusal.)
 
 ## 6. Known differences vs Bun

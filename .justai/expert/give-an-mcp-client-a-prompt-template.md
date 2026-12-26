@@ -68,14 +68,12 @@ with `code: "let x = 1"` gives one message of the user: `Review this javascript 
   text read as one (`"5"` is 5, `"false"` is false).
 - **Values to choose from.** An argument written as `{ description, complete }` gets
   completions: a list, or a flow that gives them (`reference/mcp.md`, "Completion").
-- **It is a flow.** It can read a file, call a node, look something up, and (on the bun runtime)
-  ask (`prompt:`): the client asks the person, then gets the prompt again with the answer. On
-  the rust runtime, a `prompt:` step inside a `prompt-template:` flow (directly or through
-  `call:`) is refused at build time.
+- **It is a flow.** It can read a file, call a node, look something up, and ask (`prompt:`): the
+  client asks the person, then gets the prompt again with the answer.
 - **Why not `prompt:`.** `prompt:` is the step that asks a question. `prompt-template:` is a
   key of the flow, and says what an MCP prompt is: the template of a request.
 - **Nothing else to write.** It switches the MCP mode on. Works on both the bun runtime
-  (SDK v2) and the rust runtime (`rmcp`; without `prompt:` steps in the template flow).
+  (SDK v2) and the rust runtime (`rmcp`).
 
 Try it: `fnet-reference/fnet/mcp/11.yml`, played with `frun mcp-11`. All the keys:
 `reference/mcp.md`, "Prompts: a flow that writes a request".

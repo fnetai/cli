@@ -473,11 +473,10 @@ order:
   on every `resources/list`; one that fails lists nothing for its template, says why on
   standard error, and leaves the rest of the list as it is.
 - **Not found.** A URI that matches no resource is answered with `Resource not found`.
-- **It can ask (bun runtime).** On the bun runtime (SDK v2), a `prompt:` step in a resource
-  asks the client, as in a tool (above): the read answers that it needs input, and the client
-  reads again with the answer; a 2025 client gets `elicitation/create`. On the rust runtime, a
-  `prompt:` step in a `resource:` flow (directly or through `call:`) is refused at build time
-  until `resources/read` elicitation is added.
+- **It can ask.** On both the bun runtime (SDK v2) and the rust runtime (`rmcp`), a `prompt:`
+  step in a resource asks the client, as in a tool (above): the read answers that it needs input
+  (`2026-07-28`), and the client reads again with the answer; a 2025 client gets
+  `elicitation/create`.
 - **A tool too.** One flow can be a tool and a resource (`menu` in `mcp/10.yml`); it gets one
   entry for both.
 - **Switching it on.** A resource switches the MCP mode on, as a tool does. A project without
@@ -679,10 +678,9 @@ review:
 | `arguments` | what each argument is: a map of a param to its description, or to `{ description, complete }` ("Completion" above) |
 
 - **The key is not `prompt:`.** `prompt:` is the step that asks a question; a prompt of MCP is
-  the template of a request, and the key says so. On the bun runtime (SDK v2), a `prompt:` step
-  inside a prompt-template asks the client, as in a tool (above). On the rust runtime, a
-  `prompt:` step in a `prompt-template:` flow (directly or through `call:`) is refused at build
-  time until `prompts/get` elicitation is added.
+  the template of a request, and the key says so. On both the bun runtime (SDK v2) and the rust
+  runtime (`rmcp`), a `prompt:` step inside a prompt-template asks the client, as in a tool
+  (above).
 - **Arguments.** The params of the flow are the arguments of the prompt, as texts (MCP gives a
   prompt texts): a param without a default is required, and one with a default is not and has
   it when it is not given. A text given for a param whose default is a number, a boolean, a

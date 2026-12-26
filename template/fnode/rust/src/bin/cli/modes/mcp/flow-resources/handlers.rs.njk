@@ -55,9 +55,66 @@ fn handle_mcp_list_resource_templates() -> rmcp::model::ListResourceTemplatesRes
     rmcp::model::ListResourceTemplatesResult::with_all_items(items)
 }
 
+async fn read_mcp_flow_resource(
+{%- if rust.mcpNeedsElicitation %}
+    server: &FlownetMcpServer,
+{%- endif %}
+    spec: &McpFlowResourceSpec,
+    normalized_uri: &str,
+    vars: Map<String, Value>,
+    request_state: Option<String>,
+    input_responses: Option<rmcp::model::InputResponses>,
+    context: rmcp::service::RequestContext<rmcp::RoleServer>,
+) -> Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData> {
+{%- if rust.mcpNeedsElicitation %}
+    match run_mcp_eliciting_flow(
+        server,
+        "resources/read",
+        normalized_uri,
+{%- if rust.mcpFlowTools %}
+        spec.flow_name,
+{%- else %}
+        Some(spec.flow_name),
+{%- endif %}
+        Value::Object(vars),
+        request_state,
+        input_responses,
+        context,
+    )
+    .await?
+    {
+        McpElicitOutcome::Finished(Ok(val)) => {
+            let contents = mcp_value_to_resource_contents(normalized_uri, &val, spec.mime_type);
+            Ok(rmcp::model::ReadResourceResponse::from(
+                rmcp::model::ReadResourceResult::new(contents),
+            ))
+        }
+        McpElicitOutcome::Finished(Err((msg, _))) | McpElicitOutcome::ElicitFailed(msg) => {
+            Err(rmcp::ErrorData::internal_error(msg, None))
+        }
+        McpElicitOutcome::InputRequired(ir) => {
+            Ok(rmcp::model::ReadResourceResponse::InputRequired(ir))
+        }
+        McpElicitOutcome::MissingCap { key, is_2026 } => {
+            Err(mcp_missing_cap_error(&key, is_2026))
+        }
+    }
+{%- else %}
+    let _ = (request_state, input_responses);
+    let val = invoke_mcp_flow(spec.flow_name, Value::Object(vars), Some(&context)).await?;
+    let contents = mcp_value_to_resource_contents(normalized_uri, &val, spec.mime_type);
+    Ok(rmcp::model::ReadResourceResponse::from(
+        rmcp::model::ReadResourceResult::new(contents),
+    ))
+{%- endif %}
+}
+
 async fn handle_mcp_read_resource(
+{%- if rust.mcpNeedsElicitation %}
+    server: &FlownetMcpServer,
+{%- endif %}
     request: rmcp::model::ReadResourceRequestParams,
-    context: &rmcp::service::RequestContext<rmcp::RoleServer>,
+    context: rmcp::service::RequestContext<rmcp::RoleServer>,
 ) -> Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData> {
     let parsed_uri = url::Url::parse(&request.uri).map_err(|_| {
         rmcp::ErrorData::invalid_params(
@@ -76,11 +133,18 @@ async fn handle_mcp_read_resource(
                 .map(|u| u.as_str() == normalized_uri)
                 .unwrap_or_else(|_| spec.uri == normalized_uri);
             if matches_static {
-                let val = invoke_mcp_flow(spec.flow_name, Value::Object(Map::new()), Some(context)).await?;
-                let contents = mcp_value_to_resource_contents(normalized_uri, &val, spec.mime_type);
-                return Ok(rmcp::model::ReadResourceResponse::from(
-                    rmcp::model::ReadResourceResult::new(contents),
-                ));
+                return read_mcp_flow_resource(
+{%- if rust.mcpNeedsElicitation %}
+                    server,
+{%- endif %}
+                    spec,
+                    normalized_uri,
+                    Map::new(),
+                    request.request_state,
+                    request.input_responses,
+                    context,
+                )
+                .await;
             }
         }
     }
@@ -95,11 +159,18 @@ async fn handle_mcp_read_resource(
     for spec in MCP_FLOW_RESOURCE_SPECS {
         if spec.is_template {
             if let Some(vars) = match_uri_template(spec.uri, normalized_uri) {
-                let val = invoke_mcp_flow(spec.flow_name, Value::Object(vars), Some(context)).await?;
-                let contents = mcp_value_to_resource_contents(normalized_uri, &val, spec.mime_type);
-                return Ok(rmcp::model::ReadResourceResponse::from(
-                    rmcp::model::ReadResourceResult::new(contents),
-                ));
+                return read_mcp_flow_resource(
+{%- if rust.mcpNeedsElicitation %}
+                    server,
+{%- endif %}
+                    spec,
+                    normalized_uri,
+                    vars,
+                    request.request_state,
+                    request.input_responses,
+                    context,
+                )
+                .await;
             }
         }
     }

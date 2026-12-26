@@ -56,12 +56,9 @@ fn mcp_client_supports_elicitation(
     cap.is_some_and(|c| c.form.is_some() || c.url.is_none())
 }
 
-fn mcp_missing_cap_response(
-    key: &str,
-    is_2026: bool,
-) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+fn mcp_missing_cap_error(key: &str, is_2026: bool) -> rmcp::ErrorData {
     if is_2026 {
-        Err(rmcp::ErrorData::new(
+        rmcp::ErrorData::new(
             rmcp::model::ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY,
             format!(
                 "Cannot request input '{key}' (elicitation/create): the request's client capabilities do not declare the required capability"
@@ -69,12 +66,27 @@ fn mcp_missing_cap_response(
             Some(serde_json::json!({
                 "requiredCapabilities": { "elicitation": { "form": {} } }
             })),
-        ))
+        )
     } else {
-        let res = rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(
+        rmcp::ErrorData::internal_error(
             format!(
                 "Cannot request input '{key}' (elicitation/create): the client on this 2025-era connection did not declare the required capability"
             ),
+            None,
+        )
+    }
+}
+
+fn mcp_missing_cap_response(
+    key: &str,
+    is_2026: bool,
+) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+    let err = mcp_missing_cap_error(key, is_2026);
+    if is_2026 {
+        Err(err)
+    } else {
+        let res = rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(
+            err.message.into_owned(),
         )]);
         Ok(rmcp::model::CallToolResponse::from(res))
     }

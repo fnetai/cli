@@ -207,19 +207,7 @@ async fn handle_mcp_http_request(
 
                 let session_id = req_session_id.as_deref().unwrap();
                 let mut combined_sse: Vec<u8> = Vec::new();
-{%- if rust.mcpHasFlowPrompts %}
-                for (idx, item_bytes) in serialized_items.into_iter().enumerate() {
-                    if items[idx].get("method").and_then(Value::as_str) == Some("prompts/get") {
-                        if let Some(json_line) =
-                            handle_mcp_http_prompt_get_item(&items[idx], false).await
-                        {
-                            combined_sse.extend_from_slice(b"event: message\ndata: ");
-                            combined_sse.extend_from_slice(json_line.as_bytes());
-                            combined_sse.extend_from_slice(b"\n\n");
-                            continue;
-                        }
-                    }
-{%- elif rust.mcpNeedsElicitation %}
+{%- if rust.mcpNeedsElicitation or rust.mcpHasFlowPrompts %}
                 for (idx, item_bytes) in serialized_items.into_iter().enumerate() {
 {%- else %}
                 for item_bytes in serialized_items {
@@ -231,6 +219,17 @@ async fn handle_mcp_http_request(
                     if let Some(hdrs) = item_req.headers_mut() {
                         *hdrs = parts.headers.clone();
                     }
+{%- if rust.mcpHasFlowPrompts %}
+                    let (item_prompt, item_bytes) = match rewrite_http_prompt_get_item(&items[idx]) {
+                        Some((p, b)) => (Some(p), b),
+                        None => (None, item_bytes),
+                    };
+                    if let Some(p) = item_prompt {
+                        if let Some(exts) = item_req.extensions_mut() {
+                            exts.insert(p);
+                        }
+                    }
+{%- endif %}
                     let item_req = item_req
                         .body(http_body_util::Full::new(hyper::body::Bytes::from(item_bytes)))
                         .expect("valid batch item request");
@@ -243,7 +242,8 @@ async fn handle_mcp_http_request(
                         continue;
                     }
 {%- if rust.mcpNeedsElicitation %}
-                    if items[idx].get("method").and_then(Value::as_str) == Some("tools/call") {
+                    let item_method = items[idx].get("method").and_then(Value::as_str);
+                    if matches!(item_method, Some("tools/call" | "resources/read" | "prompts/get")) {
                         let mut body = resp.into_body();
                         let mut sse_buf: Vec<u8> = Vec::new();
                         let mut saw_elicit = false;
@@ -270,17 +270,28 @@ async fn handle_mcp_http_request(
                                         Some("batch requests cannot ask interactively"),
                                     );
                                     let _ = state.session_manager.accept_message(&sid_arc, cancel_msg).await;
-                                    let err_line = serde_json::json!({
-                                        "jsonrpc": "2.0",
-                                        "id": item_id,
-                                        "result": {
-                                            "content": [{
-                                                "type": "text",
-                                                "text": "Error: This tool asks a question and cannot run inside a JSON-RPC batch; send it as a request of its own."
-                                            }],
-                                            "isError": true
-                                        }
-                                    })
+                                    let err_line = if item_method == Some("tools/call") {
+                                        serde_json::json!({
+                                            "jsonrpc": "2.0",
+                                            "id": item_id,
+                                            "result": {
+                                                "content": [{
+                                                    "type": "text",
+                                                    "text": "Error: This tool asks a question and cannot run inside a JSON-RPC batch; send it as a request of its own."
+                                                }],
+                                                "isError": true
+                                            }
+                                        })
+                                    } else {
+                                        serde_json::json!({
+                                            "jsonrpc": "2.0",
+                                            "id": item_id,
+                                            "error": {
+                                                "code": -32603,
+                                                "message": "This request asks a question and cannot run inside a JSON-RPC batch; send it as a request of its own."
+                                            }
+                                        })
+                                    }
                                     .to_string();
                                     combined_sse.extend_from_slice(b"event: message\ndata: ");
                                     combined_sse.extend_from_slice(err_line.as_bytes());
@@ -327,65 +338,17 @@ async fn handle_mcp_http_request(
 
             let is_init = parsed_json.get("method").and_then(Value::as_str) == Some("initialize");
 {%- if rust.mcpHasFlowPrompts %}
-            if parsed_json.get("method").and_then(Value::as_str) == Some("prompts/get") {
-                let header_ver = parts
-                    .headers
-                    .get("mcp-protocol-version")
-                    .and_then(|v| v.to_str().ok());
-                let header_ver_ok = header_ver.is_none_or(|v| {
-                    rmcp::model::ProtocolVersion::KNOWN_VERSIONS
-                        .iter()
-                        .any(|k| k.as_str() == v)
-                });
-                if header_ver_ok {
-                    if let Some(ref sid) = req_session_id {
-                        let sid_arc: std::sync::Arc<str> = sid.as_str().into();
-                        if state.session_manager.has_session(&sid_arc).await.unwrap_or(false) {
-                            let is_2026 = header_ver.is_some_and(|v| v >= "2026-07-28")
-                                || parsed_json
-                                    .get("params")
-                                    .and_then(|p| p.get("_meta"))
-                                    .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|v| v >= "2026-07-28");
-                            if let Some(body_json) =
-                                handle_mcp_http_prompt_get_item(&parsed_json, is_2026).await
-                            {
-                                let resp = hyper::Response::builder()
-                                    .status(hyper::StatusCode::OK)
-                                    .header(hyper::header::CONTENT_TYPE, "application/json")
-                                    .header("mcp-session-id", sid.as_str())
-                                    .body(
-                                        http_body_util::Full::new(hyper::body::Bytes::from(body_json))
-                                            .boxed(),
-                                    )
-                                    .expect("valid HTTP response");
-                                return Ok(resp);
-                            }
-                        }
-                    } else if let Some(params_val) = parsed_json.get("params") {
-                        let wants_2026 = header_ver.is_some_and(|v| v >= "2026-07-28")
-                            || params_val
-                                .get("_meta")
-                                .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
-                                .and_then(Value::as_str)
-                                .is_some_and(|v| v >= "2026-07-28");
-                        if wants_2026 && mcp_prompt_http_2026_headers_valid(&parts.headers, params_val) {
-                            if let Some(body_json) =
-                                handle_mcp_http_prompt_get_item(&parsed_json, true).await
-                            {
-                                return Ok(mcp_box_response(
-                                    hyper::StatusCode::OK,
-                                    Some("application/json"),
-                                    body_json,
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-{%- endif %}
+            let (mut parts, bytes) = (parts, bytes);
+            let bytes = if let Some((prompt, rewritten_bytes)) = rewrite_http_prompt_get_item(&parsed_json) {
+                parts.extensions.insert(prompt);
+                hyper::body::Bytes::from(rewritten_bytes)
+            } else {
+                bytes
+            };
             let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(bytes));
+{%- else %}
+            let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(bytes));
+{%- endif %}
             let resp = state.mcp_service.handle(rebuilt).await;
             let mapped = map_rmcp_http_response(resp, req_session_id.as_deref()).await;
             {# On 2025 HTTP, disconnection MUST NOT cancel the request ("Disconnection SHOULD NOT be

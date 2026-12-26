@@ -72,7 +72,12 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   const mcpEnableResourcesCap = Boolean(mcpHasResources || base.mcpSubscriptions);
   const mcpNeedsUriTemplate = Boolean(mcpHasResourceTemplates || mcpHasToolChanges);
   const needsCallFlow = Boolean(mcpHasFlowTools || mcpHasFlowResources || mcpHasFlowPrompts || mcpHasCompletions);
-  const mcpNeedsFlowInvoke = Boolean(mcpHasFlowResources || mcpHasFlowPrompts || mcpHasCompletions);
+  const mcpNeedsFlowInvoke = Boolean(
+    mcpHasCompletions ||
+    mcpHasResourceLists ||
+    (!mcpNeedsElicitation && (mcpHasFlowResources || mcpHasFlowPrompts))
+  );
+  const mcpElicitHasFlowTargets = Boolean(mcpNeedsElicitation && (mcpHasFlowResources || mcpHasFlowPrompts));
   const mcpUpdatesHasEvery = Boolean(
     base.mcpUpdates && mcpHasFlowResources && base.mcpFlowResources.some((r) => r.updatesEveryMs !== undefined)
   );
@@ -183,6 +188,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     flowNeedsPromptSecret,
     mcpNeedsElicitation,
     mcpNeedsReceiveAsk,
+    mcpElicitHasFlowTargets,
     flowNeedsPromptReplay,
     flowNeedsPromptStepReplay,
     flowNeedsPrompt,

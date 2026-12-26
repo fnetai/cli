@@ -1264,6 +1264,22 @@ prompt_plain:
 `,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  // #563 MCP resource:/prompt-template: elicitation + completions-without-prompts branch coverage
+  addSynth('rf-mcp-single-elicit-res-prompt', 'fnet', {
+    'fnet.yml': `name: rf-mcp-serp\nfeatures:\n  runtime:\n    type: rust\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - q:\n        prompt: { type: input, name: a, message: Main? }\n        result: ans\n    - done:\n        return: ok\nres_ask:\n  resource:\n    uri: "demo://ask/{id}"\n  params:\n    - id: x\n  steps:\n    - q:\n        prompt: { type: input, name: a, message: Res? }\n        result: ans\n    - done:\n        return: ok\nprompt_ask:\n  prompt-template: Asking prompt\n  steps:\n    - q:\n        prompt: { type: input, name: a, message: Prompt? }\n        result: ans\n    - done:\n        return: hi\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-mcp-multi-elicit-res-prompt', 'fnet', {
+    'fnet.yml': `name: rf-mcp-merp\nfeatures:\n  runtime:\n    type: rust\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  tool: Main tool\n  steps:\n    - q:\n        prompt: { type: input, name: a, message: Main? }\n        result: ans\n    - done:\n        return: ok\nres_ask:\n  resource:\n    uri: "demo://ask"\n  steps:\n    - q:\n        prompt: { type: input, name: a, message: Res? }\n        result: ans\n    - done:\n        return: ok\nprompt_ask:\n  prompt-template: Asking prompt\n  steps:\n    - q:\n        prompt: { type: input, name: a, message: Prompt? }\n        result: ans\n    - done:\n        return: hi\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-mcp-complete-no-prompts', 'fnet', {
+    'fnet.yml': `name: rf-mcp-cnp\nfeatures:\n  runtime:\n    type: rust\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - done:\n        return: ok\nres_tpl:\n  resource:\n    uri: "demo://items/{id}"\n    complete:\n      id: [a, b]\n  params:\n    - id: a\n  steps:\n    - done:\n        return: ok\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   // Flow READMEs with howto + input + output (covers fnet/bun & fnet/rust readme.md.njk per-file)
   addSynth('bf-readme-full', 'fnet', {
     'fnet.yml': `name: bf-readme\ndescription: Bun flow readme\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n`,
