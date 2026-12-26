@@ -121,23 +121,27 @@ pub async fn run_prompt_step<'a>(
             let mut err_msg: Option<String> = None;
             let mut prev_text: Option<String> = None;
             loop {
-                let candidate = match ty.as_str() {
-                    "confirm" => {
+                let (candidate, typed) = match ty.as_str() {
+                    "confirm" => (
                         prompt_confirm_widget(&spec_obj, &message, err_msg.as_deref(), cancel)
-                            .await?
-                    }
-                    "toggle" => {
+                            .await?,
+                        None,
+                    ),
+                    "toggle" => (
                         prompt_toggle_widget(&spec_obj, &message, err_msg.as_deref(), cancel)
-                            .await?
-                    }
-                    "select" => {
+                            .await?,
+                        None,
+                    ),
+                    "select" => (
                         prompt_choice_widget(&spec_obj, &message, false, err_msg.as_deref(), cancel)
-                            .await?
-                    }
-                    "multiselect" => {
+                            .await?,
+                        None,
+                    ),
+                    "multiselect" => (
                         prompt_choice_widget(&spec_obj, &message, true, err_msg.as_deref(), cancel)
-                            .await?
-                    }
+                            .await?,
+                        None,
+                    ),
                     other => {
                         prompt_text_widget(
                             other,
@@ -152,27 +156,7 @@ pub async fn run_prompt_step<'a>(
                 };
                 if let Some(ref validate_fn) = q.validate {
                     if let Err(msg) = validate_fn(&candidate) {
-                        prev_text = if matches!(ty.as_str(), "password" | "invisible") {
-                            None
-                        } else {
-                            match &candidate {
-                                Value::String(s) => Some(s.clone()),
-                                Value::Number(n) => Some(n.to_string()),
-                                Value::Array(arr) => {
-                                    let sep = spec_obj
-                                        .get("separator")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or(",");
-                                    Some(
-                                        arr.iter()
-                                            .filter_map(Value::as_str)
-                                            .collect::<Vec<_>>()
-                                            .join(sep),
-                                    )
-                                }
-                                _ => None,
-                            }
-                        };
+                        prev_text = typed;
                         err_msg = Some(msg);
                         continue;
                     }

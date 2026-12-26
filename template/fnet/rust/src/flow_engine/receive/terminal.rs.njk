@@ -114,13 +114,13 @@ fn rcv_clear_timed_out_prompt_tty() {
     }
 }
 
-async fn rcv_run_widget_with_deadline(
+async fn rcv_run_widget_with_deadline<T>(
     outer_cancel: &CancelToken,
     until_ms: Option<i64>,
     prompt_cancel: &CancelToken,
     timed_out: &std::sync::atomic::AtomicBool,
-    fut: impl Future<Output = Result<Value, FlowStepError>>,
-) -> Result<Option<Value>, FlowStepError> {
+    fut: impl Future<Output = Result<T, FlowStepError>>,
+) -> Result<Option<T>, FlowStepError> {
     if let Some(ms) = until_ms {
         if ms <= rcv_now_epoch_ms() {
             return Ok(None);
@@ -187,6 +187,7 @@ async fn rcv_ask_form_field_terminal(
                     prompt_choice_widget(q.as_object().unwrap(), &spec.message, false, err_msg.as_deref(), Some(&guard.prompt_cancel)),
                 )
                 .await?
+                .map(|v| (v, None))
             }
             RcvFormFieldKind::BoolConfirm => {
                 let mut m = Map::new();
@@ -201,6 +202,7 @@ async fn rcv_ask_form_field_terminal(
                     prompt_confirm_widget(&m, &spec.message, err_msg.as_deref(), Some(&guard.prompt_cancel)),
                 )
                 .await?
+                .map(|v| (v, None))
             }
             RcvFormFieldKind::EnumSelect { choices, initial_idx, .. } => {
                 let mut m = Map::new();
@@ -216,6 +218,7 @@ async fn rcv_ask_form_field_terminal(
                     prompt_choice_widget(&m, &spec.message, false, err_msg.as_deref(), Some(&guard.prompt_cancel)),
                 )
                 .await?
+                .map(|v| (v, None))
             }
             RcvFormFieldKind::Number { initial, .. } => {
                 let mut m = Map::new();
@@ -247,9 +250,10 @@ async fn rcv_ask_form_field_terminal(
             }
         };
 
-        let Some(raw) = val_opt else {
+        let Some((raw, typed)) = val_opt else {
             return Ok((true, None));
         };
+        prev_text = typed;
 
         match &spec.kind {
             RcvFormFieldKind::BoolSelectOptional => {
@@ -280,19 +284,16 @@ async fn rcv_ask_form_field_terminal(
                 let s = raw.as_str().unwrap_or("");
                 if s.trim().is_empty() {
                     if *is_req {
-                        prev_text = Some(s.to_string());
                         err_msg = Some(rcv_describe_issue(Some(&spec.field), "required", &spec.name));
                         continue;
                     }
                     return Ok((false, None));
                 }
                 let Some(num) = rcv_parse_form_number(s) else {
-                    prev_text = Some(s.to_string());
                     err_msg = Some(rcv_describe_issue(Some(&spec.field), "type", &spec.name));
                     continue;
                 };
                 if let Some(code) = rcv_value_issue(&spec.field, &num) {
-                    prev_text = Some(s.to_string());
                     err_msg = Some(rcv_describe_issue(Some(&spec.field), code, &spec.name));
                     continue;
                 }
@@ -304,7 +305,6 @@ async fn rcv_ask_form_field_terminal(
                     return Ok((false, None));
                 }
                 if let Some(code) = rcv_value_issue(&spec.field, &raw) {
-                    prev_text = Some(s.to_string());
                     err_msg = Some(rcv_describe_issue(Some(&spec.field), code, &spec.name));
                     continue;
                 }

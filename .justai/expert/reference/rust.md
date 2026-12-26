@@ -537,6 +537,7 @@ All 10 non-interactive families are supported natively and gated per family/per 
 - `pause:` on an unfinished final line (no trailing newline): Rust accepts the line consistently with `prompt::`, whereas Bun's POSIX `pause:` (`read REPLY`) exits `1` (`fnetai/shell-flow#39`).
 - A leading space in a piped `multiselect` line (e.g. `" cyan "`) is trimmed in Rust, whereas Bun treats the leading space as a raw key press.
 - In raw mode on a terminal, `Ctrl+Z` is ignored (matching Enquirer).
+- In raw mode on a terminal, `Ctrl+U` clears the current line on Rust (Enquirer ignores it).
 
 ### A2A agent flows (`skill:`, `agent:`, `--cli-mode a2a`)
 
