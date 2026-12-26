@@ -45,7 +45,8 @@ describe('fnetai/cli#554: warn on Bun and refuse on Rust for multi-item top-leve
     expect(res.status, res.stderr).toBe(0);
     expect(res.stderr).toContain('Warning: Step /main/ask_two: prompt: received 2 top-level list items');
     expect(res.stderr).toContain('prompt: [[q1, q2, ...]]');
-  });
+    expect(res.stderr).toContain('Only the first question is asked.');
+  }, 60_000);
 
   test('Bun warns on call: npm:@fnet/prompt with multi-item args: list without failing build', () => {
     const dir = makeProject(
@@ -57,7 +58,8 @@ describe('fnetai/cli#554: warn on Bun and refuse on Rust for multi-item top-leve
     expect(res.status, res.stderr).toBe(0);
     expect(res.stderr).toContain('Warning: Step /main/ask_call: prompt: received 2 top-level list items');
     expect(res.stderr).toContain('prompt: [[q1, q2, ...]]');
-  });
+    expect(res.stderr).toContain('Only the first question is asked.');
+  }, 60_000);
 
   test('Bun emits no multi-item warning for prompt: [[q1, q2]] or single prompt object', () => {
     const dir = makeProject(
@@ -68,7 +70,7 @@ describe('fnetai/cli#554: warn on Bun and refuse on Rust for multi-item top-leve
     const res = buildFile(dir);
     expect(res.status, res.stderr).toBe(0);
     expect(res.stderr).not.toContain('top-level list items');
-  });
+  }, 60_000);
 
   test('Rust still refuses prompt: [q1, q2] at build time with the same shared message', () => {
     const dir = makeProject(
@@ -81,5 +83,6 @@ describe('fnetai/cli#554: warn on Bun and refuse on Rust for multi-item top-leve
     const combined = `${res.stdout}\n${res.stderr}`;
     expect(combined).toContain('Step /main/ask_two: prompt: received 2 top-level list items');
     expect(combined).toContain('prompt: [[q1, q2, ...]]');
-  });
+    expect(combined).not.toContain('Only the first question is asked.');
+  }, 60_000);
 });

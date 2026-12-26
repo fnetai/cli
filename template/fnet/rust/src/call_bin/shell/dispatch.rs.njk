@@ -140,6 +140,7 @@ fn child_scope_from_obj(
         next.capture_name = None;
     }
     next.timeout_ms = None;
+    next.in_fork = false;
     Ok(next)
 }
 

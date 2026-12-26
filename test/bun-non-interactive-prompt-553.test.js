@@ -527,5 +527,24 @@ describe('fnetai/cli#553: Bun non-interactive prompt:, prompt::, and pause: refu
       expect(p2.result.status, 'pty shell_text status').toBe(200);
       expect(JSON.parse(p2.result.body)).toEqual({ exitCode: 0, $: { name: 'PtyGrace' } });
     }
+
+    // 12. --cli-port 0 prints the real bound port in a2a and mcp HTTP (sdk: 1)
+    for (const [label, entry, args] of [
+      ['a2a', allFlow.cliEntry, ['--cli-mode', 'a2a', '--cli-host', '127.0.0.1', '--cli-port', '0']],
+      ['mcp sdk:1 http', sdk1Flow.cliEntry, ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0']],
+    ]) {
+      const p0 = spawn(process.execPath, [entry, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      p0.stdout.on('data', (d) => { out += d.toString('utf8'); });
+      p0.stderr.on('data', (d) => { out += d.toString('utf8'); });
+      try {
+        await waitForCondition(() => /127\.0\.0\.1:(\d+)/.test(out), 5_000, `${label} port line (${out})`);
+        const bound = Number(/127\.0\.0\.1:(\d+)/.exec(out)[1]);
+        expect(bound, `${label} bound port > 0`).toBeGreaterThan(0);
+      } finally {
+        p0.kill('SIGTERM');
+        await waitForCondition(() => p0.exitCode !== null, 5_000, `${label} exit`).catch(() => {});
+      }
+    }
   }, 180_000);
 });

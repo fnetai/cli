@@ -21,6 +21,7 @@ async fn handle_shell_parallel(
         child_scope.step_env = Arc::new(Mutex::new(branch_env));
         child_scope.capture_name = None;
         child_scope.mirror_capture_to_runtime = false;
+        child_scope.in_fork = false;
         child_scope.ending = ending.clone();
         set.spawn(async move { process_shell_commands(st, vec![cmd], raw_one, child_scope).await });
     }
@@ -32,8 +33,14 @@ async fn handle_shell_parallel(
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
                 if is_fatal_shell_err(&e) {
-                    fatal_err = Some(e);
-                    break;
+                    let is_cancel = e.is_cancelled();
+                    if fatal_err.is_none() || is_cancel {
+                        fatal_err = Some(e);
+                    }
+                    if stop_fast || is_cancel {
+                        break;
+                    }
+                    continue;
                 }
                 if first_err.is_none() {
                     first_err = Some(e);

@@ -77,7 +77,7 @@ export function warnMultiItemPromptSteps(ir, warn = reportWarn) {
     const stepKey = node.indexKey || key;
     unwrapPromptArgList(stepKey, p.args, {
       validate: false,
-      onMultiItem: (msg) => warn(msg),
+      onMultiItem: (msg) => warn(`${msg} Only the first question is asked.`),
     });
   }
 }

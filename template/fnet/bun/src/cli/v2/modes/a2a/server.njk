@@ -25,7 +25,7 @@
 
   const rpcError = (id, error) => ({ jsonrpc: '2.0', id, error: JsonRpcTransportHandler.mapToJSONRPCError(error) });
 
-  Bun.serve({
+  const a2aServer = Bun.serve({
     port,
     hostname: host,
     // A stream stays open while a task runs, however long it is quiet.
@@ -92,8 +92,9 @@
     }
   });
 
+  const boundPort = a2aServer.port ?? port;
   console.log(`A2A agent started`);
-  console.log(`Agent card: http://${host}:${port}/.well-known/agent-card.json`);
-  console.log(`A2A endpoint (JSON-RPC): http://${host}:${port}${endpoint}`);
+  console.log(`Agent card: http://${host}:${boundPort}/.well-known/agent-card.json`);
+  console.log(`A2A endpoint (JSON-RPC): http://${host}:${boundPort}${endpoint}`);
   if (!configuredHost) console.error('listening on all interfaces; use --cli-host 127.0.0.1 or cli.host to restrict');
   return;
