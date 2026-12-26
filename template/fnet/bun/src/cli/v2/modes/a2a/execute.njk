@@ -9,8 +9,7 @@
           }))
         : [];
       if (ctx.task?.status?.state === TaskState.TASK_STATE_INPUT_REQUIRED) {
-        const rawAskingUntil = ctx.task.metadata?.askingUntil;
-        const askingUntil = typeof rawAskingUntil === 'string' ? rawAskingUntil : undefined;
+        const askingUntil = ctx.task.metadata?.askingUntil;
         const expired = askingUntil !== undefined && Date.now() >= Date.parse(askingUntil);
         known.push(expired
           ? { message: ctx.task.metadata?.asking, action: 'timeout', until: askingUntil }
@@ -90,7 +89,7 @@
             taskId: ctx.taskId,
             contextId: ctx.contextId,
             status: status(TaskState.TASK_STATE_INPUT_REQUIRED, agentMessage(ctx, [textPart(shown), schemaPart(requestedSchema)])),
-            metadata: { answers: record(), asking: message, askingUntil: until ?? null }
+            metadata: { answers: record(), asking: message, askingUntil: until }
           }));
           if (until !== undefined) {
             const fire = async () => {
@@ -131,12 +130,12 @@
         if (parts.length) {
           bus.publish(AgentEvent.artifactUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, artifact: { artifactId: 'result', name: 'result', description: '', parts, metadata: undefined, extensions: [] }, append: false, lastChunk: true, metadata: undefined }));
         }
-        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_COMPLETED), metadata: known.length ? { answers: record(), asking: undefined{% if cliView.receiveAsk %}, askingUntil: null{% endif %} } : undefined }));
+        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_COMPLETED), metadata: known.length ? { answers: record(), asking: undefined{% if cliView.receiveAsk %}, askingUntil: undefined{% endif %} } : undefined }));
       } catch (error) {
         ended = true;
         // A cancelled task is over already (cancelTask said so).
         if (controller.signal.aborted) return;
-        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, { ...agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)]), metadata: errorFactsOf(error) ? { error: errorFactsOf(error) } : undefined }), metadata: known.length ? { answers: record(), asking: undefined{% if cliView.receiveAsk %}, askingUntil: null{% endif %} } : undefined }));
+        bus.publish(AgentEvent.statusUpdate({ taskId: ctx.taskId, contextId: ctx.contextId, status: status(TaskState.TASK_STATE_FAILED, { ...agentMessage(ctx, [textPart(`Error: ${error?.message ?? error}`)]), metadata: errorFactsOf(error) ? { error: errorFactsOf(error) } : undefined }), metadata: known.length ? { answers: record(), asking: undefined{% if cliView.receiveAsk %}, askingUntil: undefined{% endif %} } : undefined }));
       } finally {
         running.delete(ctx.taskId);
         over();

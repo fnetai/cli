@@ -584,7 +584,7 @@ flows: g::file://./flows.yml
         }
       });
       expect(stateOf(m2.result.task)).toBe('input-required');
-      expect(m2.result.task.metadata?.askingUntil ?? null).toBeNull();
+      expect('askingUntil' in (m2.result.task.metadata || {})).toBe(false);
 
       // Wait strictly past the first ask's 250ms deadline before answering the untimed follow-up prompt.
       const deadline = Date.now() + 350;
@@ -600,6 +600,7 @@ flows: g::file://./flows.yml
         }
       });
       expect(stateOf(m3.result.task)).toBe('completed');
+      expect('askingUntil' in (m3.result.task.metadata || {})).toBe(false);
       expect(artifactOf(m3.result.task).decision.name).toBe('ok');
       expect(artifactOf(m3.result.task).note).toEqual({ note: 'late-ok' });
     } finally {
