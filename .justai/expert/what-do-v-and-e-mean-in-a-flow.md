@@ -45,10 +45,21 @@ queries:
 | `v::` | read a variable | `v::greeting` |
 | `e::` | a JavaScript expression; `v::name` reads a variable in it too | `e::v::greeting.toUpperCase()` |
 
-Params, the `result` of a call and everything set with `assign` are variables. Inside `e::`,
-`v::greeting` and `v.greeting` read the same variable; `v::` does not depend on the name of the
-variable in the generated code. `v::` inside a string or a regular expression is text:
-`e::'v::greeting'` is those characters (from 1.28.0).
+Params, the `result` of a call and everything set with `assign` are variables. After `v::` (or
+`for::`), write a variable path: a name, then `.key`, `[0]`, or `['any key']` (single quotes,
+double quotes, or plain backticks), each optionally with `?.` before it (for example
+`v::user.name`, `v::items[0]`, `v::o?.b`, `v::o['x]y']`, `v::s[0]`).
+
+- **Operators and calls after `v::` are Bun-only.** On Bun, anything after `v::` is emitted as
+  JavaScript, so forms like `v::k == 'a'` or `v::n + 1` work there. On Rust, anything that is not
+  a variable path is refused at build time — write an `e::` expression instead (which is Rust code
+  on Rust).
+- **Hyphenated names after `v::` are Rust-only.** On Rust, `v::first-name` and `v::o.my-key` read
+  that variable or key (and `v::n-1` builds with a warning). On Bun, a dash is a subtraction.
+
+Inside `e::`, `v::greeting` and `v.greeting` read the same variable on Bun; `v::` does not depend
+on the name of the variable in the generated code. `v::` inside a string or a regular expression is
+text: `e::'v::greeting'` is those characters (from 1.28.0).
 
 ```yaml
 main:

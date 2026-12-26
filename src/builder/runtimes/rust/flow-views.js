@@ -846,7 +846,7 @@ const BLOCK_BUILDERS = {
 function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) {
   const { printSteps = false, printStepsTimestamp = false, parentOf } = codegenCtx;
   const resolveModule = buildModuleResolver(ir, flowNodes, node, parentOf);
-  const opts = { resolveModule };
+  const opts = { resolveModule, location: `Step ${node.indexKey}` };
   const common = node.common || {};
   const ownChildren = (node.children || []).filter((ck) => !ir.nodes[ck]?.module);
   const hasCommonReturn = hasOwn(common, 'return');
@@ -963,7 +963,9 @@ export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
     keyLit: toRustStringLiteral(param.key),
     isPathKey: /[.\[\\]/.test(String(param.key)),
     hasDefault: Boolean(param.hasDefault),
-    defaultExpr: param.hasDefault ? helpers.expr(param.default) : null,
+    defaultExpr: param.hasDefault
+      ? helpers.expr(param.default, { location: `Flow ${flowNode.name} param '${param.key}'` })
+      : null,
   }));
 
   return {

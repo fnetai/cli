@@ -10,6 +10,11 @@ import {
   emitRustExpr,
   emitRustKeyExpr,
 } from '../src/builder/runtimes/rust/lower-ir.js';
+import {
+  parseRustMemberPath,
+  formatInvalidMemberPathError,
+  formatDashDigitWarning,
+} from '../src/builder/runtimes/rust/member-path.js';
 
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const TMP_DIRS = [];
@@ -65,7 +70,9 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
     expect(lowered).toContain('"v::after_lifetime"');
     // Unprotected markers MUST be substituted (infallible inside e:: so they work inside Rust closures!)
     expect(lowered).toContain('flow.get_var("real")');
-    expect(lowered).toContain('flow.get_var_path("user.id").as_i64().unwrap()');
+    expect(lowered).toContain(
+      'flow.get_var_steps("user", &[crate::core::flow_engine::MemberStep::key("id")]).as_i64().unwrap()'
+    );
     expect(lowered).toContain('count-flow.get_var("total").as_i64().unwrap()');
   });
 
@@ -73,14 +80,14 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
     const src = 'std::cmp::max(v::items[0].as_i64().unwrap(), for::row.count.as_i64().unwrap()) + serde_json::json!(1).as_i64().unwrap()';
     const lowered = substituteRustMarkers(src);
     expect(lowered).toBe(
-      'std::cmp::max(flow.get_var_path("items[0]").as_i64().unwrap(), flow.get_for_path("row.count").as_i64().unwrap()) + serde_json::json!(1).as_i64().unwrap()'
+      'std::cmp::max(flow.get_var_steps("items", &[crate::core::flow_engine::MemberStep::index(0)]).as_i64().unwrap(), flow.get_for_steps("row", &[crate::core::flow_engine::MemberStep::key("count")]).as_i64().unwrap()) + serde_json::json!(1).as_i64().unwrap()'
     );
 
     // N2: dotted/indexed markers inside Rust closures must NOT emit `?`
     const closureSrc = 'vec![1, 2, 3].into_iter().map(|x| x + v::cfg.offset.as_i64().unwrap_or(0)).collect::<Vec<_>>()';
     const loweredClosure = substituteRustMarkers(closureSrc);
     expect(loweredClosure).toBe(
-      'vec![1, 2, 3].into_iter().map(|x| x + flow.get_var_path("cfg.offset").as_i64().unwrap_or(0)).collect::<Vec<_>>()'
+      'vec![1, 2, 3].into_iter().map(|x| x + flow.get_var_steps("cfg", &[crate::core::flow_engine::MemberStep::key("offset")]).as_i64().unwrap_or(0)).collect::<Vec<_>>()'
     );
     expect(loweredClosure).not.toContain('?');
 
@@ -118,8 +125,12 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
     expect(emitRustExpr(parseExprIR(3.5))).toBe('Some(serde_json::json!(3.5_f64))');
     expect(emitRustExpr(parseExprIR(-0))).toBe('Some(serde_json::json!(-0.0_f64))');
     expect(emitRustExpr(parseExprIR('hello'))).toBe('Some(serde_json::Value::String("hello".to_string()))');
-    expect(emitRustExpr(parseExprIR('v::user.id'))).toBe('flow.get_var_path_opt("user.id")?');
-    expect(emitRustExpr(parseExprIR('for::item.name'))).toBe('flow.get_for_path_opt("item.name")?');
+    expect(emitRustExpr(parseExprIR('v::user.id'))).toBe(
+      'flow.get_var_steps_opt("user", &[crate::core::flow_engine::MemberStep::key("id")])?'
+    );
+    expect(emitRustExpr(parseExprIR('for::item.name'))).toBe(
+      'flow.get_for_steps_opt("item", &[crate::core::flow_engine::MemberStep::key("name")])?'
+    );
     expect(emitRustExpr(parseExprIR('e::1 + 2'))).toBe('WrapValue(Some(1 + 2)).into_flow_opt()?');
     // M8: block expression already wrapped in `{ ... }` must not be double-wrapped `{ { ... } }`
     expect(emitRustExpr(parseExprIR('e::{ let x = 1; x + 2 }'))).toBe('WrapValue(Some({ let x = 1; x + 2 })).into_flow_opt()?');
@@ -137,6 +148,78 @@ describe('Phase 8b.1: Rust literal-safe lexer & ExprIR lowering', () => {
     expect(emitRustKeyExpr(parseExprIR('v::k'))).toBe('crate::core::flow_engine::value_to_key_opt((flow.get_var_opt("k")).as_ref())');
 
     expect(() => emitRustExpr(parseExprIR('f::email'))).toThrow("Form expression 'f::email' is not supported");
+  });
+
+  test('parseRustMemberPath handles optional chaining, quotes, escapes, backticks, dashes, warnings, and refusals', () => {
+    expect(parseRustMemberPath('s ')).toEqual({ ok: true, root: 's', steps: [], dashDigitNames: [] });
+    expect(parseRustMemberPath('first-name')).toEqual({ ok: true, root: 'first-name', steps: [], dashDigitNames: [] });
+    expect(parseRustMemberPath('n-1')).toEqual({ ok: true, root: 'n-1', steps: [], dashDigitNames: ['n-1'] });
+    expect(parseRustMemberPath('o.n-1')).toEqual({
+      ok: true,
+      root: 'o',
+      steps: [{ kind: 'key', value: 'n-1', optional: false }],
+      dashDigitNames: ['n-1'],
+    });
+    expect(parseRustMemberPath('a.0')).toEqual({
+      ok: true,
+      root: 'a',
+      steps: [{ kind: 'index', value: 0, optional: false }],
+      dashDigitNames: [],
+    });
+    expect(parseRustMemberPath('o.1x')).toEqual({
+      ok: true,
+      root: 'o',
+      steps: [{ kind: 'key', value: '1x', optional: false }],
+      dashDigitNames: [],
+    });
+    expect(parseRustMemberPath('o?.b?.[0]')).toEqual({
+      ok: true,
+      root: 'o',
+      steps: [
+        { kind: 'key', value: 'b', optional: true },
+        { kind: 'index', value: 0, optional: true },
+      ],
+      dashDigitNames: [],
+    });
+    expect(parseRustMemberPath("o['x]y']")).toEqual({
+      ok: true,
+      root: 'o',
+      steps: [{ kind: 'key', value: 'x]y', optional: false }],
+      dashDigitNames: [],
+    });
+    expect(parseRustMemberPath('o[`b`]')).toEqual({
+      ok: true,
+      root: 'o',
+      steps: [{ kind: 'key', value: 'b', optional: false }],
+      dashDigitNames: [],
+    });
+    expect(parseRustMemberPath("o['a\\nb\\x21\\u0041\\u{1F600}']")).toEqual({
+      ok: true,
+      root: 'o',
+      steps: [{ kind: 'key', value: 'a\nb!A😀', optional: false }],
+      dashDigitNames: [],
+    });
+    expect(parseRustMemberPath('a[-1]')).toEqual({
+      ok: true,
+      root: 'a',
+      steps: [{ kind: 'key', value: '-1', optional: false }],
+      dashDigitNames: [],
+    });
+    expect(parseRustMemberPath('a[-0]')).toEqual({
+      ok: true,
+      root: 'a',
+      steps: [{ kind: 'index', value: 0, optional: false }],
+      dashDigitNames: [],
+    });
+    for (const bad of ['', '-n', 'first-', 'a--b', 'o.@type', 'o.a b', 'o.a\\ b', 'o[`${x}`]', 'a[01]', 'a[]', 'a[i]', 'a[v.i]', 'a[v::i]', 'a[0', "o['b", "n == 2", 'n + 1', 's.toUpperCase()']) {
+      expect(parseRustMemberPath(bad).ok, bad).toBe(false);
+    }
+    expect(formatInvalidMemberPathError({ kind: 'v', rawPath: 'o.@type', location: 'Step /main/x' })).toBe(
+      "Step /main/x: 'v::o.@type' is not a path. After v:: a Rust flow reads a name, then .key, [0] or ['any key'], each also with ?. before it. Anything else is an e:: expression, which is Rust code here."
+    );
+    expect(formatDashDigitWarning({ kind: 'v', rawPath: 'n-1', name: 'n-1', location: 'Step /main/x' })).toBe(
+      "Step /main/x: 'v::n-1' reads the variable or key named 'n-1'; to subtract, write an 'e::' expression (which is Rust code here)."
+    );
   });
 });
 

@@ -107,7 +107,13 @@ The generated crate uses the same Tokio + `cli.rs` shell as Rust nodes, so every
 
 ## 3. Variables and verbatim Rust `e::` expressions
 
-Plain YAML values and `v::` / `for::` / `m::` references work identically across Bun and Rust:
+Plain YAML values and `m::` references work across Bun and Rust. After `v::` or `for::`, a Rust
+flow reads a variable path only: a name (including hyphenated names like `first-name`), followed
+by `.key`, `[0]`, or `['any key']` (single quotes, double quotes, or plain backticks), each
+optionally preceded by `?.` for JavaScript-style optional chaining. Operators, calls, and dynamic
+indexes (such as `v::k == 'a'`, `v::n + 1`, `v::s.toUpperCase()`, or `v::a[v.i]`) are Bun-only and
+are refused when building a Rust flow — write an `e::` expression instead, which is Rust code on
+the Rust runtime:
 
 ```yaml
 main:
@@ -129,7 +135,7 @@ main:
 
 - **`e::` is verbatim native Rust:** Flownet rewrites `v::`, `for::`, and `m::` markers outside Rust strings, raw strings, byte/C strings, char literals, and comments without touching Rust paths (`std::`, `serde_json::`) or lifetimes (`'a`).
 - **Closure-safe inside `e::`:** `v::` and `for::` markers inside `e::` evaluate infallibly to `serde_json::Value` (`Value::Null` when absent), so they work directly inside closures without `?`.
-- **Strict traversal outside `e::`:** plain `v::a.b` / `for::a.b` values outside `e::` raise a `TypeError` when traversing through a missing or non-object parent, matching Bun.
+- **Variable paths after `v::` / `for::`:** Rust reads a name, then `.key`, `[0]`, or `['any key']` (and UTF-16 string indexing such as `v::s[0]`), each also with `?.` before it. Outside `e::`, traversing through a missing or `null` value without `?.` raises a `TypeError` (matching Bun), while `?.` short-circuits the rest of the chain to undefined. Rust also accepts `a.0`, `o.1x`, and hyphenated names like `v::first-name` or `v::o.my-key` (hyphenated names work after `v::` on Rust only — on Bun a dash is a subtraction; names with a dash followed by a digit like `v::n-1` build with a warning on Rust). Operators, method calls, dynamic indexes (`v::a[i]`, `v::a[v.i]`), and unclosed brackets/quotes are refused at build time — write an `e::` expression instead.
 
 ## 4. What is supported
 

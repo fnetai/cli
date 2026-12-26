@@ -50,8 +50,8 @@ impl FlowState {
 
     /// Infallible `e::` accessor for dotted/indexed `v::a.b`: returns `Value::Null` when missing
     /// (no `?`, safe inside Rust closures, #349 N2).
-    pub fn get_var_path(&self, path: &str) -> Value {
-        self.get_var_path_opt(path)
+    pub fn get_var_steps(&self, root: &str, steps: &[MemberStep]) -> Value {
+        self.get_var_steps_opt(root, steps)
             .ok()
             .flatten()
             .unwrap_or(Value::Null)
@@ -63,29 +63,15 @@ impl FlowState {
         guard.get(key).cloned()
     }
 
-    /// ExprIR accessor for dotted/indexed `v::a.b` outside `e::`:
-    /// traversing through missing/`null` throws `TypeError` (matching Bun).
-    pub fn get_var_path_opt(&self, path: &str) -> Result<Option<Value>, FlowStepError> {
+    /// ExprIR accessor for `v::` member paths outside `e::`:
+    /// traversing through missing/`null` without `?.` throws `TypeError` (matching Bun).
+    pub fn get_var_steps_opt(
+        &self,
+        root: &str,
+        steps: &[MemberStep],
+    ) -> Result<Option<Value>, FlowStepError> {
         let guard = self.vars.lock().unwrap_or_else(|e| e.into_inner());
-        let segs = parse_member_path_segments(path);
-        if segs.is_empty() {
-            return Ok(None);
-        }
-        let first = match &segs[0] {
-            PathSeg::Key(k) => guard.get(k),
-            PathSeg::Index(i) => guard.get(&i.to_string()),
-        };
-        if segs.len() == 1 {
-            return Ok(first.cloned());
-        }
-        let Some(root_val) = first else {
-            return Err(FlowStepError::new(format!(
-                "Cannot read properties of undefined (reading '{}')",
-                seg_label(&segs[1])
-            ))
-            .with_name("TypeError"));
-        };
-        traverse_value_checked(root_val, &segs[1..])
+        traverse_member_steps(guard.get(root), steps)
     }
 
     pub fn push_for(&mut self, name: &str, val: Value) {
@@ -107,8 +93,8 @@ impl FlowState {
     }
 
     /// Infallible `e::` accessor for dotted/indexed `for::row.n` (no `?`, safe inside closures, #349 N2).
-    pub fn get_for_path(&self, path: &str) -> Value {
-        self.get_for_path_opt(path)
+    pub fn get_for_steps(&self, root: &str, steps: &[MemberStep]) -> Value {
+        self.get_for_steps_opt(root, steps)
             .ok()
             .flatten()
             .unwrap_or(Value::Null)
@@ -123,29 +109,18 @@ impl FlowState {
             .map(|(_, v)| v.clone())
     }
 
-    /// ExprIR accessor for dotted/indexed `for::row.n` outside `e::`.
-    pub fn get_for_path_opt(&self, path: &str) -> Result<Option<Value>, FlowStepError> {
-        let segs = parse_member_path_segments(path);
-        if segs.is_empty() {
-            return Ok(None);
-        }
-        let root_name = seg_label(&segs[0]);
+    /// ExprIR accessor for `for::` member paths outside `e::`.
+    pub fn get_for_steps_opt(
+        &self,
+        root: &str,
+        steps: &[MemberStep],
+    ) -> Result<Option<Value>, FlowStepError> {
         let found = self
             .for_stack
             .iter()
             .rev()
-            .find(|(k, _)| k == &root_name)
+            .find(|(k, _)| k == root)
             .map(|(_, v)| v);
-        if segs.len() == 1 {
-            return Ok(found.cloned());
-        }
-        let Some(root_val) = found else {
-            return Err(FlowStepError::new(format!(
-                "Cannot read properties of undefined (reading '{}')",
-                seg_label(&segs[1])
-            ))
-            .with_name("TypeError"));
-        };
-        traverse_value_checked(root_val, &segs[1..])
+        traverse_member_steps(found, steps)
     }
 }

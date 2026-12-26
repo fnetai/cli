@@ -7,6 +7,11 @@ import {
 } from '../../flow-frontend/prompt-args.js';
 export { isPromptStepCall };
 import { rustLiteralRanges } from './lower-ir.js';
+import {
+  parseRustMemberPath,
+  formatInvalidMemberPathError,
+  formatDashDigitWarning,
+} from './member-path.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { evaluateIrNodeCapabilities } from '../../common/capabilities.js';
@@ -1119,12 +1124,47 @@ function validateRustFnSignature(stepKey, targetLabel, relFile, memberName, diag
   }
 }
 
+// Validate `v::` / `for::` member paths recursively inside an IR value.
+function validateMemberPathsInValue(value, location, warnFn) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      validateMemberPathsInValue(item, location, warnFn);
+    }
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  if (isExprIR(value)) {
+    if (value.$expr === 'v' || value.$expr === 'for') {
+      const parsed = parseRustMemberPath(value.path);
+      if (!parsed.ok) {
+        throw new Error(
+          formatInvalidMemberPathError({ kind: value.$expr, rawPath: value.path, location })
+        );
+      }
+      for (const name of parsed.dashDigitNames) {
+        warnFn(formatDashDigitWarning({ kind: value.$expr, rawPath: value.path, name, location }));
+      }
+      return;
+    }
+    if (value.$expr === 'object' && Array.isArray(value.entries)) {
+      for (const [, entryVal] of value.entries) {
+        validateMemberPathsInValue(entryVal, location, warnFn);
+      }
+    }
+    return;
+  }
+  for (const val of Object.values(value)) {
+    validateMemberPathsInValue(val, location, warnFn);
+  }
+}
+
 /**
  * Validate that every step and library reference in `ir` is supported by the Rust flow runtime,
  * throwing clear, actionable build-time errors for JS/browser-only constructs or strict runtime
  * isolation violations (`npm:`, `node:`).
  */
 export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = new Map(), warn = true } = {}) {
+  const warnFn = typeof warn === 'function' ? warn : (warn ? reportWarn : () => {});
   const knownFlowNames = (ir.flows || [])
     .map((fk) => ir.nodes?.[fk]?.name)
     .filter(Boolean);
@@ -1143,10 +1183,29 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
   for (const [key, node] of Object.entries(ir.nodes || {})) {
     if (node.kind === 'workflow' || node.kind === 'subworkflow') {
       evaluateIrNodeCapabilities({ runtime: 'rust', kind: 'flow', key, node, warn });
+      for (const param of node.params || []) {
+        if (param?.hasDefault) {
+          validateMemberPathsInValue(
+            param.default,
+            `Flow ${node.name} param '${param.key}'`,
+            warnFn
+          );
+        }
+      }
       continue;
     }
 
     evaluateIrNodeCapabilities({ runtime: 'rust', kind: 'flow', key, node, warn });
+    const stepLoc = `Step ${key}`;
+    if (Object.prototype.hasOwnProperty.call(node, 'branchCondition')) {
+      validateMemberPathsInValue(node.branchCondition, stepLoc, warnFn);
+    }
+    if (node.common) {
+      validateMemberPathsInValue(node.common, stepLoc, warnFn);
+    }
+    if (node.payload) {
+      validateMemberPathsInValue(node.payload, stepLoc, warnFn);
+    }
 
     switch (node.kind) {
       case 'http':
@@ -1154,7 +1213,6 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
       case 'wait':
         break;
       case 'schedule': {
-        const warnFn = typeof warn === 'function' ? warn : (warn ? reportWarn : () => {});
         validateScheduleStep({
           runtime: 'rust',
           stepLabel: key,
