@@ -284,6 +284,94 @@ describe('Bun MCP server (#570)', () => {
     expect(rssAfter - rssBefore).toBeLessThan(40 * 1024 * 1024);
   }, 60_000);
 
+  test('stdio exact 16 MiB lines (\\n and \\r\\n) succeed, 16 MiB + 1 fails with -32600, cancelled calls & subscriptions/listen exit fast on EOF', async () => {
+    const entry = buildMcpNode();
+    const CAP = 16 * 1024 * 1024;
+    const makeExact = (id, mode, targetLen) => {
+      const base = JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'mcp570', arguments: { mode } } });
+      const padLen = targetLen - base.length;
+      const line = base.slice(0, -1) + ' '.repeat(padLen) + '}';
+      expect(Buffer.byteLength(line, 'utf8')).toBe(targetLen);
+      return line;
+    };
+
+    // A) Exact 16 MiB with \n and \r\n succeed; 16 MiB + 1 with \n returns -32600 and stays open.
+    const exactRes = await new Promise((resolve) => {
+      const p = spawn('bun', [entry, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], { stdio: ['pipe', 'pipe', 'pipe'] });
+      let out = '';
+      let err = '';
+      p.stdout.on('data', (d) => { out += d.toString(); });
+      p.stderr.on('data', (d) => { err += d.toString(); });
+      const t = setTimeout(() => { p.kill(); resolve({ code: 'TIMEOUT', out, err }); }, 12_000);
+      p.on('exit', (code) => { clearTimeout(t); resolve({ code, out, err }); });
+      p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }) + '\n');
+      p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+      p.stdin.write(makeExact(101, 'exact_lf', CAP) + '\n');
+      p.stdin.write(makeExact(102, 'exact_crlf', CAP) + '\r\n');
+      p.stdin.write(makeExact(103, 'over_one', CAP + 1) + '\n');
+      p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 104, method: 'ping' }) + '\n');
+      p.stdin.end();
+    });
+    expect(exactRes.code, exactRes.err).toBe(0);
+    const exactMsgs = exactRes.out.trim().split('\n').map((l) => JSON.parse(l));
+    expect(exactMsgs.some((m) => m.id === 101 && m.result?.content?.[0]?.text?.includes('exact_lf'))).toBe(true);
+    expect(exactMsgs.some((m) => m.id === 102 && m.result?.content?.[0]?.text?.includes('exact_crlf'))).toBe(true);
+    expect(exactMsgs.some((m) => m.id === 103 && m.error?.code === -32600 && m.error?.message === 'Request too large')).toBe(true);
+    expect(exactMsgs.some((m) => m.id === 104 && m.result)).toBe(true);
+    expect(exactRes.err.match(/MCP stdio message exceeded 16 MiB limit; discarding/g)?.length).toBe(1);
+
+    // B) Cancelled calls do not hold EOF drain for 5 s (2025 and 2026-07-28).
+    const cancel25 = await runStdio(entry, [
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'mcp570', arguments: { delay_ms: 15_000 } } }),
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } }),
+    ], { waitMs: 4_000 });
+    expect(cancel25.code).toBe(0);
+    expect(cancel25.ms).toBeLessThan(1_500);
+
+    const cancel26 = await runStdio(entry, [
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: {
+          name: 'mcp570',
+          arguments: { delay_ms: 15_000 },
+          _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} },
+        },
+      }),
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 5 } }),
+    ], { waitMs: 4_000 });
+    expect(cancel26.code).toBe(0);
+    expect(cancel26.ms).toBeLessThan(1_500);
+
+    // C) Open subscriptions/listen does not hold EOF drain for 5 s.
+    const subEntry = buildMcpFlow(
+      'sub570',
+      `doc:\n  resource:\n    uri: res://demo/doc\n    description: demo\n  steps:\n    - done:\n        return: hello\nmain:\n  steps:\n    - done:\n        return: ok\n`
+    );
+    const subRes = await runStdio(subEntry, [
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'server/discover',
+        params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} } },
+      }),
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'subscriptions/listen',
+        params: {
+          notifications: { resourceListChanged: {} },
+          _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} },
+        },
+      }),
+    ], { waitMs: 4_000 });
+    expect(subRes.code, subRes.err).toBe(0);
+    expect(subRes.ms).toBeLessThan(1_500);
+  }, 90_000);
+
   test('HTTP session_idle stays alive during active call and GET SSE, and returns to 0 on normal end, error, disconnect, and DELETE', async () => {
     const entry = buildMcpNode();
     const srv = await startHttpMcp(entry);

@@ -57,7 +57,8 @@ if (cliMode === 'mcp') {
       onEof: () => onEofRef(),
     });
     const baseTransport = new StdioServerTransport(guardedStdin, stdoutMux.sdkStdout, {
-      maxBufferSize: 16 * 1024 * 1024,
+      // stdio-guard.njk is the single 16 MiB cap enforcer; prevent ReadBuffer from throwing on 16 MiB + "\n" / "\r\n" or multi-line chunks.
+      maxBufferSize: Number.MAX_SAFE_INTEGER,
     });
     const draining = createDrainingStdioTransport(baseTransport, process.stdin, guardedStdin, stdoutMux);
     onOversizedRef = draining.onOversized;

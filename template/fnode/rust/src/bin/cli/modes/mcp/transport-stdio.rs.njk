@@ -2,6 +2,9 @@
 
 fn spawn_filtered_mcp_stdin(
     oversized_err_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+{%- if rust.mcpSubscriptions %}
+    subscriptions: std::sync::Arc<McpSubscriptionHub>,
+{%- endif %}
 ) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<()>) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     const MAX_LINE_LEN: usize = 16 * 1024 * 1024;
@@ -74,6 +77,10 @@ fn spawn_filtered_mcp_stdin(
                 }
             }
         }
+{%- if rust.mcpSubscriptions %}
+        // Wake open 2026 subscriptions/listen handlers immediately on EOF instead of waiting 5 s.
+        subscriptions.close_modern_listeners();
+{%- endif %}
     });
     (reader, handle)
 }
@@ -135,7 +142,12 @@ async fn run_mcp_stdio_server() {
 {%- endif %}
 
     let (oversized_err_tx, oversized_err_rx) = tokio::sync::mpsc::unbounded_channel();
+{%- if rust.mcpSubscriptions %}
+    let (filtered_stdin, stdin_handle) =
+        spawn_filtered_mcp_stdin(oversized_err_tx, std::sync::Arc::clone(&server.subscriptions));
+{%- else %}
     let (filtered_stdin, stdin_handle) = spawn_filtered_mcp_stdin(oversized_err_tx);
+{%- endif %}
 
     #[cfg(any(unix, windows))]
     let (mcp_out_writer, stdout_mux_handle) = {

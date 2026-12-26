@@ -138,7 +138,13 @@ const createDrainingStdioTransport = (baseTransport, input, guardedInput, stdout
   baseTransport.onmessage = (message, extra) => {
     eachMsg(message, (m) => {
       if (hasId(m) && typeof m.method === 'string') {
-        inFlightClientReqs.add(keyOf(m.id));
+        // subscriptions/listen stays open by design until cancelled or transport closes.
+        if (m.method !== 'subscriptions/listen') {
+          inFlightClientReqs.add(keyOf(m.id));
+        }
+      } else if (m.method === 'notifications/cancelled' && m.params?.requestId !== undefined && m.params?.requestId !== null) {
+        inFlightClientReqs.delete(keyOf(m.params.requestId));
+        checkDrained();
       } else if (hasId(m) && !('method' in m)) {
         pendingElicitations.delete(keyOf(m.id));
       }

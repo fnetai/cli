@@ -7,6 +7,8 @@ struct McpSubscriptionHub {
     >,
     modern_sinks: std::sync::Mutex<Vec<(usize, rmcp::service::SubscriptionSink)>>,
     next_sink_id: std::sync::atomic::AtomicUsize,
+    closing: std::sync::atomic::AtomicBool,
+    close_notify: tokio::sync::Notify,
 }
 
 #[allow(dead_code)]
@@ -16,7 +18,14 @@ impl McpSubscriptionHub {
             legacy_peers: std::sync::Mutex::new(std::collections::HashMap::new()),
             modern_sinks: std::sync::Mutex::new(Vec::new()),
             next_sink_id: std::sync::atomic::AtomicUsize::new(1),
+            closing: std::sync::atomic::AtomicBool::new(false),
+            close_notify: tokio::sync::Notify::new(),
         }
+    }
+
+    fn close_modern_listeners(&self) {
+        self.closing.store(true, std::sync::atomic::Ordering::Release);
+        self.close_notify.notify_waiters();
     }
 
     fn peer_key(peer: &rmcp::service::Peer<rmcp::RoleServer>) -> usize {
@@ -120,13 +129,19 @@ impl McpSubscriptionHub {
     }
 
     async fn listen_stream(&self, context: rmcp::service::SubscriptionContext) -> Result<(), rmcp::ErrorData> {
+        if self.closing.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(());
+        }
         let id = self
             .next_sink_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Ok(mut guard) = self.modern_sinks.lock() {
             guard.push((id, context.sink().clone()));
         }
-        context.cancelled().await;
+        tokio::select! {
+            _ = context.cancelled() => {}
+            _ = self.close_notify.notified() => {}
+        }
         if let Ok(mut guard) = self.modern_sinks.lock() {
             guard.retain(|(entry_id, _)| *entry_id != id);
         }

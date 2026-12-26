@@ -1868,7 +1868,17 @@ const run = async () => {
         baseTransport.onmessage = (message, extra) => {
           eachMsg(message, (m) => {
             if (hasId(m) && typeof m.method === "string") {
-              inFlightClientReqs.add(keyOf(m.id));
+              // subscriptions/listen stays open by design until cancelled or transport closes.
+              if (m.method !== "subscriptions/listen") {
+                inFlightClientReqs.add(keyOf(m.id));
+              }
+            } else if (
+              m.method === "notifications/cancelled" &&
+              m.params?.requestId !== undefined &&
+              m.params?.requestId !== null
+            ) {
+              inFlightClientReqs.delete(keyOf(m.params.requestId));
+              checkDrained();
             } else if (hasId(m) && !("method" in m)) {
               pendingElicitations.delete(keyOf(m.id));
             }
@@ -2041,7 +2051,8 @@ const run = async () => {
         guardedStdin,
         stdoutMux.sdkStdout,
         {
-          maxBufferSize: 16 * 1024 * 1024,
+          // stdio-guard.njk is the single 16 MiB cap enforcer; prevent ReadBuffer from throwing on 16 MiB + "\n" / "\r\n" or multi-line chunks.
+          maxBufferSize: Number.MAX_SAFE_INTEGER,
         },
       );
       const draining = createDrainingStdioTransport(
