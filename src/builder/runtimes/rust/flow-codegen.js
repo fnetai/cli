@@ -1124,11 +1124,7 @@ function validateRustFnSignature(stepKey, targetLabel, relFile, memberName, diag
   }
 }
 
-/**
- * Validate that every step and library reference in `ir` is supported by the Rust flow runtime,
- * throwing clear, actionable build-time errors for JS/browser-only constructs or strict runtime
- * isolation violations (`npm:`, `node:`).
- */
+// Validate `v::` / `for::` member paths recursively inside an IR value.
 function validateMemberPathsInValue(value, location, warnFn) {
   if (Array.isArray(value)) {
     for (const item of value) {
@@ -1162,6 +1158,11 @@ function validateMemberPathsInValue(value, location, warnFn) {
   }
 }
 
+/**
+ * Validate that every step and library reference in `ir` is supported by the Rust flow runtime,
+ * throwing clear, actionable build-time errors for JS/browser-only constructs or strict runtime
+ * isolation violations (`npm:`, `node:`).
+ */
 export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = new Map(), warn = true } = {}) {
   const warnFn = typeof warn === 'function' ? warn : (warn ? reportWarn : () => {});
   const knownFlowNames = (ir.flows || [])

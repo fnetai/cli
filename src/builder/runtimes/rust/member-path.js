@@ -180,30 +180,21 @@ export function parseRustMemberPath(rawPath) {
     if (i >= n) break;
 
     let optional = false;
+    let hasDot = false;
     if (s[i] === '?' && s[i + 1] === '.') {
       optional = true;
       i += 2;
       skipWs();
       if (i >= n) return { ok: false };
-      if (s[i] !== '[') {
-        const propParsed = readHyphenJoinedToken(s, i, true);
-        if (!propParsed) return { ok: false };
-        const tok = propParsed.token;
-        i = propParsed.nextIdx;
-        if (CANONICAL_INDEX.test(tok)) {
-          const idx = Number(tok);
-          if (!Number.isSafeInteger(idx)) return { ok: false };
-          steps.push({ kind: 'index', value: idx, optional: true });
-        } else {
-          steps.push({ kind: 'key', value: tok, optional: true });
-          if (DASH_DIGIT.test(tok)) dashDigitNames.push(tok);
-        }
-        continue;
-      }
+      hasDot = s[i] !== '[';
     } else if (s[i] === '.') {
       i += 1;
       skipWs();
       if (i >= n) return { ok: false };
+      hasDot = true;
+    }
+
+    if (hasDot) {
       const propParsed = readHyphenJoinedToken(s, i, true);
       if (!propParsed) return { ok: false };
       const tok = propParsed.token;
@@ -211,9 +202,9 @@ export function parseRustMemberPath(rawPath) {
       if (CANONICAL_INDEX.test(tok)) {
         const idx = Number(tok);
         if (!Number.isSafeInteger(idx)) return { ok: false };
-        steps.push({ kind: 'index', value: idx, optional: false });
+        steps.push({ kind: 'index', value: idx, optional });
       } else {
-        steps.push({ kind: 'key', value: tok, optional: false });
+        steps.push({ kind: 'key', value: tok, optional });
         if (DASH_DIGIT.test(tok)) dashDigitNames.push(tok);
       }
       continue;
