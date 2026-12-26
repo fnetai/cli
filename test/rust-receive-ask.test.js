@@ -657,9 +657,10 @@ print(json.dumps({"code": code, "out": out.decode("utf-8", "replace")}))
       // and keeps prior shell: fork: child alive while open then ends it when run exits.
       const pidFile = path.join(ROOT, 'fork-test.pid');
       const pyUntil = `
-import json, os, pty, select, subprocess, sys, termios, time
+import fcntl, json, os, pty, select, struct, subprocess, sys, termios, time
 bin_path, args, pid_file = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3]
 master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 80, 0, 0))
 proc = subprocess.Popen([bin_path] + args, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
 out = b""
 fork_alive_during = False
