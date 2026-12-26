@@ -2,6 +2,58 @@
 
 ## [1.74.0](https://github.com/fnetai/cli/compare/v1.73.0...v1.74.0) (2026-12-26)
 
+This release completes the Rust flow. A flow with `features.runtime.type: rust` now schedules, asks questions, serves an A2A agent and runs the built-in operations of `shell:`, as a Bun flow does. The branches of `parallel:` run in the same written order on both runtimes, and a run that is stopped takes its programs with it.
+
+### Before you upgrade
+
+- **The branches of `parallel:` run in a fixed order.** They take turns, step by step, in the order they are written, on both runtimes. Two things can change in your flows:
+  - On Rust, branches that calculate no longer spread over the cores by themselves. Write `unordered: true` on the step to have that back.
+  - A flow where a step sends a `signal:` and only the *next* step waits for the answer can now miss it. Write `wait:` on the step that signals. (`fnetai/cli#468`)
+- **A question that nobody can answer is refused on Bun.** `prompt:`, `prompt::` and `pause:` fail at once with the code `PROMPT_NOT_ASKED` in `pipeline`, in `call`, in MCP over stdio, and in a server that was not started in a terminal. Before, such a flow waited without an end, or took the next message of the protocol for the answer. Answers piped into a server (`echo Ada | <server>`) are no longer read. A server in a terminal asks as before, and an MCP or A2A client is asked as before. (`fnetai/cli#553`)
+- **`env:` in `shell:` adds up.** The variables of a group are laid over those of the group around it, no longer put in their place. `null` unsets a variable for that group. `env::set` and `env::delete` change the run, never your process. (`fnetai/shell-flow#27`, `fnetai/cli#558`)
+- **In a Rust flow, only a path may follow `v::` and `for::`.** `v::k == 'a'` and `v::n + 1` gave an empty value without a word; now the build stops and says to write an `e::` expression. A few rare keys need quotes: `v::o['@type']`, not `v::o.@type`. Names with a dash (`v::first-name`) go on working, and `v::n-1` warns, because it reads a variable named `n-1`. Bun does not change. (`fnetai/cli#578`)
+- **`retry: { delay: 0 }` waits 0 seconds,** and `attempts: 0` stops the build. Both were read as if nothing had been written. (`fnetai/cli#545`)
+- **A `call:` with `from:` or `import:` calls that module,** also when a flow of the project has the same name. (`fnetai/cli#548`)
+- **A literal cron or time zone that can never run stops the build,** with the name of the step. (`fnetai/cli#559`)
+- **`--cli-port`, `<BIN>_PORT`, `cli.port` and `--ws-heartbeat` take whole numbers only.** Anything else ends the program with exit code `1` and names the value. (`fnetai/cli#571`)
+- **`return: null` in a Rust flow prints `null`,** as on Bun. Before, it printed nothing without `--stdout-format json`. (`fnetai/cli#569`)
+
+### New
+
+- **Rust flows run what they refused before:**
+  - `schedule:`, with cron nicknames, seconds and time zones. (`fnetai/cli#559`)
+  - `prompt:` steps, eleven types, with `validate:` and `skip:` as Rust closures. (`fnetai/cli#561`)
+  - `skill:`, `agent:` and `--cli-mode a2a`: an A2A agent in one program. (`fnetai/cli#564`)
+  - Questions through MCP: a `prompt:` step asks the client in a flow with `tool:`, `resource:` or `prompt-template:`. (`fnetai/cli#565`, `fnetai/cli#563`)
+  - `receive: { ask }` in a terminal, through MCP and through A2A. (`fnetai/cli#566`)
+  - the built-in operations of `shell:`: `json::`, `txt::`, `encode::`, `decode::`, `hash::`, `time::`, `assert::`, `env::`, `file::`, `http::` and `prompt::`, and `pause:`. (`fnetai/cli#558`, `fnetai/cli#560`)
+
+  A program holds the code and the crates of these only when its flow uses them.
+- **`v::` on Rust reads `?.` and a letter of a text:** `v::order?.id`, `v::name[0]`, `v::o['any key']`. (`fnetai/cli#578`)
+- **`unordered: true` on `parallel:`** lets the branches run each on its own. (`fnetai/cli#468`)
+- **`page: { title }` on a step sets the title of the browser page.** (`fnetai/cli#549`)
+- **A build on Bun warns about `prompt: [q1, q2]`,** which asks `q1` only. Several questions are written as a list in the list: `prompt: [[q1, q2]]`. (`fnetai/cli#554`)
+- **Two more warnings when a Bun project is built:** `from:` without `import:`, and `steps:` in a `shell:` step in place of `commands:`. Both did nothing without a word. (`fnetai/cli#572`, `fnetai/cli#573`)
+
+### Fixed in this release
+
+- **A cancelled run ends the programs of its `shell:` step,** and no program of another run. (`fnetai/cli#555`, `fnetai/cli#575`)
+- **On macOS, a system program left in the background ends with its flow,** also when the shell that started it ends at once. (`fnetai/cli#551`, `fnetai/cli#568`)
+- **A Rust run that is cancelled between two steps, or while `retry:` waits, stops,** when the flow has a step that starts a program, waits or asks. (`fnetai/cli#552`)
+- **Stopping a run on Bun wakes a `sleep:` and a `wait:`** with `RUN_STOPPED`. (`fnetai/cli#468`)
+- **The MCP server of a Bun project answers the calls that still run when its input ends,** and stays open on a line over 10 MiB. The limit is 16 MiB, as on Rust. `cli.mcp.session_idle` counts from the end of the last call. (`fnetai/cli#570`)
+- **`schedule:` on Bun:** a written `timezone:` works, `enabled:` may be an expression, and a step with `enabled: false` gives its `return:`. (`fnetai/cli#559`)
+- **`receive: { ask }` on Bun:** a question after an `until:` that had passed is asked once, a later question is not ended by the deadline of an earlier one, and an optional field may stay empty in a terminal. (`fnetai/cli#566`)
+- **A program that the system cannot start** (too many open files, for example) fails its step with a name and a code such as `EMFILE`. (`fnetai/cli#567`)
+- **`--cli-port 0` prints the real port** in A2A and in MCP over HTTP with `sdk: 1`. (`fnetai/cli#553`)
+- **`frun` no longer warns** about the `description` and `usage` of a group. (`fnetai/cli#543`)
+
+### Known limits
+
+- `form:`, `page:`, `new:`, `features.app` and `filemap:` are refused in a Rust flow. So are `fnet deploy` and `fnet play`.
+- A Rust flow does not run in an Atom: `features.host`, `type: atom`, and `receive:` with `message:` or with `until:` alone are refused. That is an epic of its own now. (`fnetai/cli#581`)
+- On Rust, `http`, `webhook` and `websocket` refuse a question also when the server runs in a terminal, where Bun asks. So do `prompt::` and `pause:` in every server mode. MCP and A2A clients are asked by a `prompt:` step on both.
+- Every known difference between the two runtimes is listed in `reference/rust.md`.
 
 ### Features
 
