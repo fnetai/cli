@@ -21,5 +21,5 @@
         request: rmcp::model::ReadResourceRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> impl std::future::Future<Output = Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData>> + Send + '_ {
-        async move { handle_mcp_read_resource(request, &context).await }
+        async move { handle_mcp_read_resource({% if rust.mcpNeedsElicitation %}self, {% endif %}request, context).await }
     }

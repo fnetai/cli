@@ -35,6 +35,36 @@ enum McpReplayRunOutcome {
     Cancelled,
 }
 
+enum McpElicitOutcome {
+    Finished(Result<Value, (String, Option<Map<String, Value>>)>),
+    InputRequired(rmcp::model::InputRequiredResult),
+    MissingCap { key: String, is_2026: bool },
+    ElicitFailed(String),
+}
+
+fn mcp_cancelled_error() -> rmcp::ErrorData {
+    rmcp::ErrorData::new(rmcp::model::ErrorCode(-32800), "Request cancelled", None)
+}
+
+fn mcp_consumed_to_known_replies(
+    consumed: Vec<{{ rust.libIdent }}::core::flow_engine::ReplayConsumedReply>,
+) -> Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> {
+    consumed
+        .into_iter()
+        .map(|a| {{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+            message: Some(mcp_redact_str(&a.message)),
+            action: Some(a.action.clone()),
+            content: a.content,
+            text: None,
+            cancelled: a.action != "accept"{% if rust.mcpNeedsReceiveAsk %} && a.action != "timeout"{% endif %},
+{%- if rust.mcpNeedsReceiveAsk %}
+            until: a.until,
+            timed_out: a.timed_out || a.action == "timeout",
+{%- endif %}
+        })
+        .collect()
+}
+
 fn mcp_join_err_to_call_error(join_err: tokio::task::JoinError) -> (String, Option<Map<String, Value>>) {
     let msg = if join_err.is_panic() {
         let payload = join_err.into_panic();
@@ -65,6 +95,8 @@ struct McpElicitTarget<'a> {
 async fn mcp_run_flow_replay_once<C>(
 {%- if rust.mcpFlowTools %}
     flow_name: &'static str,
+{%- elif rust.mcpElicitHasFlowTargets %}
+    flow_name: Option<&'static str>,
 {%- endif %}
     input: Value,
     known: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply>,
@@ -89,6 +121,13 @@ where
                 asker_for_run,
 {%- if rust.mcpFlowTools %}
                 {{ rust.libIdent }}::call_flow_checked_with_cancel(flow_name, input, cancel_for_task),
+{%- elif rust.mcpElicitHasFlowTargets %}
+                async move {
+                    match flow_name {
+                        Some(name) => {{ rust.libIdent }}::call_flow_checked_with_cancel(name, input, cancel_for_task).await,
+                        None => {{ rust.libIdent }}::call_checked_with_cancel(input, cancel_for_task).await,
+                    }
+                },
 {%- else %}
                 {{ rust.libIdent }}::call_checked_with_cancel(input, cancel_for_task),
 {%- endif %}
@@ -100,13 +139,13 @@ where
     tokio::select! {
         biased;
         _ = cancel_fut => {
-            handle.abort();
             cancel.cancel();
+            handle.abort();
             McpReplayRunOutcome::Cancelled
         }
         q_res = question_rx => {
-            handle.abort();
             cancel.cancel();
+            handle.abort();
             match q_res {
                 Ok(q) => McpReplayRunOutcome::Asked(q),
                 Err(_) => McpReplayRunOutcome::Cancelled,
@@ -196,23 +235,26 @@ async fn finish_mcp_tool_result(
     }
 }
 
-async fn run_mcp_eliciting_tool(
+async fn run_mcp_eliciting_flow(
     server: &FlownetMcpServer,
-    target: &McpElicitTarget<'_>,
+    method: &str,
+    target_key: &str,
+{%- if rust.mcpFlowTools %}
+    flow_name: &'static str,
+{%- elif rust.mcpElicitHasFlowTargets %}
+    flow_name: Option<&'static str>,
+{%- endif %}
     input: Value,
     request_state: Option<String>,
     input_responses: Option<rmcp::model::InputResponses>,
     context: rmcp::service::RequestContext<rmcp::RoleServer>,
-) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+) -> Result<McpElicitOutcome, rmcp::ErrorData> {
     let is_2026 = mcp_is_2026_request(&context);
-{%- if rust.mcpHasToolChanges %}
-    let changes_args = input.clone();
-{%- endif %}
 
     if is_2026 {
         let mut known: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> = Vec::new();
         if let Some(ref token) = request_state {
-            let state = server.state_codec.open(target.name, &input, token)?;
+            let state = server.state_codec.open(method, target_key, &input, token)?;
             for ans in state.answers {
                 let cancelled = ans.action != "accept"{% if rust.mcpNeedsReceiveAsk %} && ans.action != "timeout"{% endif %};
 {%- if rust.mcpNeedsReceiveAsk %}
@@ -276,27 +318,13 @@ async fn run_mcp_eliciting_tool(
             }
         }
 
-        return match mcp_run_flow_replay_once({% if rust.mcpFlowTools %}target.flow_name, {% endif %}input.clone(), known, context.ct.cancelled()).await {
-            McpReplayRunOutcome::Cancelled => Err(rmcp::ErrorData::new(
-                rmcp::model::ErrorCode(-32800),
-                "Request cancelled",
-                None,
-            )),
-            McpReplayRunOutcome::Finished(core_result) => {
-                finish_mcp_tool_result(
-                    server,
-                    target,
-{%- if rust.mcpHasToolChanges %}
-                    &changes_args,
-{%- endif %}
-                    core_result,
-                )
-                .await
-            }
+        return match mcp_run_flow_replay_once({% if rust.mcpFlowTools or rust.mcpElicitHasFlowTargets %}flow_name, {% endif %}input.clone(), known, context.ct.cancelled()).await {
+            McpReplayRunOutcome::Cancelled => Err(mcp_cancelled_error()),
+            McpReplayRunOutcome::Finished(core_result) => Ok(McpElicitOutcome::Finished(core_result)),
             McpReplayRunOutcome::Asked(q) => {
                 let q_key = format!("q{}", q.consumed_replies.len());
                 if !mcp_client_supports_elicitation(&context, true) {
-                    return mcp_missing_cap_response(&q_key, true);
+                    return Ok(McpElicitOutcome::MissingCap { key: q_key, is_2026: true });
                 }
                 let shown_redacted = mcp_redact_str(&q.shown);
                 let msg_redacted = mcp_redact_str(&q.message);
@@ -322,7 +350,7 @@ async fn run_mcp_eliciting_tool(
                     asking_until: q.until,
 {%- endif %}
                 };
-                let sealed = server.state_codec.seal(target.name, &input, &payload)?;
+                let sealed = server.state_codec.seal(method, target_key, &input, &payload)?;
                 let elicit_req = rmcp::model::ElicitRequest::new(
                     rmcp::model::ElicitRequestParams::FormElicitationParams {
                         meta: None,
@@ -332,7 +360,7 @@ async fn run_mcp_eliciting_tool(
                 );
                 let mut input_requests = rmcp::model::InputRequests::new();
                 input_requests.insert(q_key, rmcp::model::InputRequest::Elicitation(elicit_req));
-                Ok(rmcp::model::CallToolResponse::InputRequired(
+                Ok(McpElicitOutcome::InputRequired(
                     rmcp::model::InputRequiredResult::new(Some(input_requests), Some(sealed)),
                 ))
             }
@@ -342,30 +370,16 @@ async fn run_mcp_eliciting_tool(
     // 2025-era direct elicitation/create loop (rmcp rejects InputRequiredResult on < 2026-07-28).
     let mut known: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> = Vec::new();
     loop {
-        match mcp_run_flow_replay_once({% if rust.mcpFlowTools %}target.flow_name, {% endif %}input.clone(), known.clone(), context.ct.cancelled()).await {
-            McpReplayRunOutcome::Cancelled => {
-                return Err(rmcp::ErrorData::new(
-                    rmcp::model::ErrorCode(-32800),
-                    "Request cancelled",
-                    None,
-                ));
-            }
+        match mcp_run_flow_replay_once({% if rust.mcpFlowTools or rust.mcpElicitHasFlowTargets %}flow_name, {% endif %}input.clone(), known.clone(), context.ct.cancelled()).await {
+            McpReplayRunOutcome::Cancelled => return Err(mcp_cancelled_error()),
             McpReplayRunOutcome::Finished(core_result) => {
-                return finish_mcp_tool_result(
-                    server,
-                    target,
-{%- if rust.mcpHasToolChanges %}
-                    &changes_args,
-{%- endif %}
-                    core_result,
-                )
-                .await;
+                return Ok(McpElicitOutcome::Finished(core_result));
             }
             McpReplayRunOutcome::Asked(q) => {
                 let q_index = q.consumed_replies.len();
                 let q_key = format!("q{q_index}");
                 if !mcp_client_supports_elicitation(&context, false) {
-                    return mcp_missing_cap_response(&q_key, false);
+                    return Ok(McpElicitOutcome::MissingCap { key: q_key, is_2026: false });
                 }
                 let shown_redacted = mcp_redact_str(&q.shown);
                 let msg_redacted = mcp_redact_str(&q.message);
@@ -384,13 +398,7 @@ async fn run_mcp_eliciting_tool(
 
                 let req_handle = tokio::select! {
                     biased;
-                    _ = context.ct.cancelled() => {
-                        return Err(rmcp::ErrorData::new(
-                            rmcp::model::ErrorCode(-32800),
-                            "Request cancelled",
-                            None,
-                        ));
-                    }
+                    _ = context.ct.cancelled() => return Err(mcp_cancelled_error()),
                     res = context.peer.send_cancellable_request(
                         elicit_req,
                         rmcp::service::PeerRequestOptions::no_options(),
@@ -398,11 +406,7 @@ async fn run_mcp_eliciting_tool(
                         Ok(h) => h,
                         Err(err) => {
                             if context.ct.is_cancelled() {
-                                return Err(rmcp::ErrorData::new(
-                                    rmcp::model::ErrorCode(-32800),
-                                    "Request cancelled",
-                                    None,
-                                ));
+                                return Err(mcp_cancelled_error());
                             }
                             return Err(rmcp::ErrorData::internal_error(err.to_string(), None));
                         }
@@ -421,27 +425,9 @@ async fn run_mcp_eliciting_tool(
                 )
                 .await
                 {
-                    McpElicitAwaitOutcome::Cancelled => {
-                        return Err(rmcp::ErrorData::new(
-                            rmcp::model::ErrorCode(-32800),
-                            "Request cancelled",
-                            None,
-                        ));
-                    }
+                    McpElicitAwaitOutcome::Cancelled => return Err(mcp_cancelled_error()),
                     McpElicitAwaitOutcome::TimedOut => {
-                        known = q
-                            .consumed_replies
-                            .into_iter()
-                            .map(|a| {{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
-                                message: Some(mcp_redact_str(&a.message)),
-                                action: Some(a.action.clone()),
-                                content: a.content,
-                                text: None,
-                                cancelled: a.action != "accept" && a.action != "timeout",
-                                until: a.until,
-                                timed_out: a.timed_out || a.action == "timeout",
-                            })
-                            .collect();
+                        known = mcp_consumed_to_known_replies(q.consumed_replies);
                         known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
                             message: Some(msg_redacted),
                             action: Some("timeout".to_string()),
@@ -467,11 +453,7 @@ async fn run_mcp_eliciting_tool(
                                 reason,
                             ))
                             .await;
-                        return Err(rmcp::ErrorData::new(
-                            rmcp::model::ErrorCode(-32800),
-                            "Request cancelled",
-                            None,
-                        ));
+                        return Err(mcp_cancelled_error());
                     }
                     r = req_handle.await_response() => r,
                 };
@@ -479,32 +461,15 @@ async fn run_mcp_eliciting_tool(
 
                 match elicit_resp {
                     Ok(rmcp::model::ClientResult::ElicitResult(elicit_res)) => {
-                        known = q
-                            .consumed_replies
-                            .into_iter()
-                            .map(|a| {{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
-                                message: Some(mcp_redact_str(&a.message)),
-                                action: Some(a.action.clone()),
-                                content: a.content,
-                                text: None,
-                                cancelled: a.action != "accept"{% if rust.mcpNeedsReceiveAsk %} && a.action != "timeout"{% endif %},
-{%- if rust.mcpNeedsReceiveAsk %}
-                                until: a.until,
-                                timed_out: a.timed_out || a.action == "timeout",
-{%- endif %}
-                            })
-                            .collect();
+                        known = mcp_consumed_to_known_replies(q.consumed_replies);
                         let (action_str, cancelled) = match elicit_res.action {
                             rmcp::model::ElicitationAction::Accept => ("accept", false),
                             rmcp::model::ElicitationAction::Decline => ("decline", true),
                             rmcp::model::ElicitationAction::Cancel => ("cancel", true),
                             _ => {
-                                let res = rmcp::model::CallToolResult::error(vec![
-                                    rmcp::model::ContentBlock::text(
-                                        "Fulfilling input required by 'tools/call' failed: invalid elicitation action",
-                                    ),
-                                ]);
-                                return Ok(rmcp::model::CallToolResponse::from(res));
+                                return Ok(McpElicitOutcome::ElicitFailed(format!(
+                                    "Fulfilling input required by '{method}' failed: invalid elicitation action"
+                                )));
                             }
                         };
                         let content = elicit_res
@@ -545,41 +510,80 @@ async fn run_mcp_eliciting_tool(
 {%- endif %}
                     }
                     Ok(_) => {
-                        let res = rmcp::model::CallToolResult::error(vec![
-                            rmcp::model::ContentBlock::text(
-                                "Fulfilling input required by 'tools/call' failed: invalid elicitation response",
-                            ),
-                        ]);
-                        return Ok(rmcp::model::CallToolResponse::from(res));
+                        return Ok(McpElicitOutcome::ElicitFailed(format!(
+                            "Fulfilling input required by '{method}' failed: invalid elicitation response"
+                        )));
                     }
                     Err(rmcp::ServiceError::McpError(err_data)) => {
                         if context.ct.is_cancelled() {
-                            return Err(rmcp::ErrorData::new(
-                                rmcp::model::ErrorCode(-32800),
-                                "Request cancelled",
-                                None,
-                            ));
+                            return Err(mcp_cancelled_error());
                         }
-                        let res = rmcp::model::CallToolResult::error(vec![
-                            rmcp::model::ContentBlock::text(format!(
-                                "Fulfilling input required by 'tools/call' failed: {}",
-                                err_data.message
-                            )),
-                        ]);
-                        return Ok(rmcp::model::CallToolResponse::from(res));
+                        return Ok(McpElicitOutcome::ElicitFailed(format!(
+                            "Fulfilling input required by '{method}' failed: {}",
+                            err_data.message
+                        )));
                     }
                     Err(err) => {
                         if context.ct.is_cancelled() {
-                            return Err(rmcp::ErrorData::new(
-                                rmcp::model::ErrorCode(-32800),
-                                "Request cancelled",
-                                None,
-                            ));
+                            return Err(mcp_cancelled_error());
                         }
                         return Err(rmcp::ErrorData::internal_error(err.to_string(), None));
                     }
                 }
             }
+        }
+    }
+}
+
+async fn run_mcp_eliciting_tool(
+    server: &FlownetMcpServer,
+    target: &McpElicitTarget<'_>,
+    input: Value,
+    request_state: Option<String>,
+    input_responses: Option<rmcp::model::InputResponses>,
+    context: rmcp::service::RequestContext<rmcp::RoleServer>,
+) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+{%- if rust.mcpHasToolChanges %}
+    let changes_args = input.clone();
+{%- endif %}
+    match run_mcp_eliciting_flow(
+        server,
+        "tools/call",
+        target.name,
+{%- if rust.mcpFlowTools %}
+        target.flow_name,
+{%- elif rust.mcpElicitHasFlowTargets %}
+        None,
+{%- endif %}
+        input,
+        request_state,
+        input_responses,
+        context,
+    )
+    .await?
+    {
+        McpElicitOutcome::Finished(core_result) => {
+            finish_mcp_tool_result(
+                server,
+                target,
+{%- if rust.mcpHasToolChanges %}
+                &changes_args,
+{%- endif %}
+                core_result,
+            )
+            .await
+        }
+        McpElicitOutcome::InputRequired(ir) => {
+            Ok(rmcp::model::CallToolResponse::InputRequired(ir))
+        }
+        McpElicitOutcome::MissingCap { key, is_2026 } => {
+            mcp_missing_cap_response(&key, is_2026)
+        }
+        McpElicitOutcome::ElicitFailed(msg) => {
+            let res = rmcp::model::CallToolResult::error(vec![
+                rmcp::model::ContentBlock::text(msg),
+            ]);
+            Ok(rmcp::model::CallToolResponse::from(res))
         }
     }
 }

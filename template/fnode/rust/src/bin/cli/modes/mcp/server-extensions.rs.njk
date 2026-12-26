@@ -13,6 +13,61 @@
 {%- if rust.mcpHasCompletions %}
 {%- include "./completions/server-methods.rs.njk" %}
 {%- endif %}
+{%- if rust.mcpHasFlowPrompts or rust.mcpHasCompletions %}
+
+    fn on_custom_request(
+        &self,
+        request: rmcp::model::CustomRequest,
+        {% if rust.mcpHasFlowPrompts %}context{% else %}_context{% endif %}: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::CustomResult, rmcp::ErrorData>> + Send + '_ {
+        async move {
+{%- if rust.mcpHasFlowPrompts %}
+            if request.method == "prompts/get" {
+                let carried = context
+                    .extensions
+                    .get::<hyper::http::request::Parts>()
+                    .and_then(|parts| parts.extensions.get::<McpHttpPrompt>())
+                    .cloned();
+                if let Some(McpHttpPrompt(params)) = carried {
+                    let protocol_version = context.protocol_version();
+                    let is_2026 = protocol_version.as_ref().is_some_and(|v| {
+                        v.as_str() >= rmcp::model::ProtocolVersion::V_2026_07_28.as_str()
+                    });
+                    return match handle_mcp_get_prompt_raw({% if rust.mcpNeedsElicitation %}self, {% endif %}params, context, is_2026).await? {
+                        rmcp::model::ServerResult::CustomResult(custom) => Ok(custom),
+                        rmcp::model::ServerResult::InputRequiredResult(ir) => {
+                            let val = serde_json::to_value(ir).map_err(|e| {
+                                rmcp::ErrorData::internal_error(
+                                    format!("Failed to serialize input_required result: {e}"),
+                                    None,
+                                )
+                            })?;
+                            Ok(rmcp::model::CustomResult::new(val))
+                        }
+                        _ => Err(rmcp::ErrorData::internal_error(
+                            "Unexpected prompt result variant",
+                            None,
+                        )),
+                    };
+                }
+            }
+{%- endif %}
+{%- if rust.mcpHasCompletions %}
+            if request.method == "completion/complete" {
+                return Err(rmcp::ErrorData::invalid_params(
+                    "Unsupported completion reference",
+                    None,
+                ));
+            }
+{%- endif %}
+            Err(rmcp::ErrorData::new(
+                rmcp::model::ErrorCode::METHOD_NOT_FOUND,
+                request.method,
+                None,
+            ))
+        }
+    }
+{%- endif %}
 {%- if rust.mcpNeedsElicitation %}
 
     fn on_cancelled(

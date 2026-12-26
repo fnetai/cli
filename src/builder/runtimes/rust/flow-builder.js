@@ -29,7 +29,6 @@ import runCargoBuild from './api/run-cargo-build.js';
 import { resolveProjectPaths } from '../../../utils/project-paths.js';
 import {
   detectRustFlowRequirements,
-  findUnsupportedMcpPromptStep,
   generateRustFlowsFromIR,
   toRustIdent,
   validateRustFlowIR,
@@ -455,20 +454,6 @@ class RustFlowBuilder {
     }
     if (this.#flowReqs.needsSchedule) {
       this.#atom.doc.features.rust.flowNeedsSchedule = true;
-    }
-    if (this.#flowReqs.needsPromptStep || this.#flowReqs.needsReceiveAsk) {
-      if (this.#atom.doc.features.rust.mcpEnabled) {
-        const hit = findUnsupportedMcpPromptStep(this.#ir, {
-          mcpPrompts: this.#atom.doc.features.mcp_prompts,
-          mcpResources: this.#atom.doc.features.mcp_resources,
-        });
-        if (hit) {
-          const what = hit.kind === 'receive' ? `'receive: { ask }'` : `'prompt:'`;
-          throw new Error(
-            `MCP ${hit.triggerKey}: '${hit.entryName}' (flow '${hit.flowName}') uses a ${what} step at '${hit.stepKey}', which is not supported in Rust MCP ${hit.method} yet. Move the interactive question into a tool: flow or use the Bun runtime.`
-          );
-        }
-      }
     }
     if (this.#flowReqs.needsPromptStep) {
       this.#atom.doc.features.rust.flowNeedsPromptStep = true;
