@@ -198,7 +198,9 @@ async fn end_group_programs(
             let roots: Vec<Root> = programs.iter().map(|one| one.root.clone()).collect();
             let tree = Tree::new(roots, group.mark.clone(), groups, starts);
             #[cfg(target_os = "macos")]
-            let tree = tree.with_handles(handles_for(&group.mark));
+            let (pipe_handles, _pipe_hold) = hold_handles_for(&group.mark);
+            #[cfg(target_os = "macos")]
+            let tree = tree.with_handles(pipe_handles);
             end_tree(tree, grace, None, false, || {
                 for one in &programs {
                     one.say_blind();
@@ -206,7 +208,7 @@ async fn end_group_programs(
             })
             .await;
             #[cfg(target_os = "macos")]
-            prune_pipes();
+            drop(_pipe_hold);
         }
         #[cfg(windows)]
         {

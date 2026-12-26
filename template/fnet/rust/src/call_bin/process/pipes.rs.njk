@@ -12,6 +12,7 @@ mod mac_pipes {
         handle: u64,
         wfd: i32,
         marks: HashSet<String>,
+        held: usize,
     }
 
     fn book() -> &'static Mutex<Vec<PipeEntry>> {
@@ -19,11 +20,11 @@ mod mac_pipes {
         BOOK.get_or_init(|| Mutex::new(Vec::new()))
     }
 
-    /// Close write ends of tracked pipes once the kernel reports no reader remains.
+    /// Close write ends of unheld tracked pipes once the kernel reports no reader remains.
     pub fn prune_pipes() {
         let mut entries = book().lock().unwrap_or_else(|e| e.into_inner());
         entries.retain(|entry| {
-            if kernel::pipe_has_reader(entry.wfd) {
+            if entry.held > 0 || kernel::pipe_has_reader(entry.wfd) {
                 true
             } else {
                 kernel::close_fd(entry.wfd);
@@ -32,17 +33,43 @@ mod mac_pipes {
         });
     }
 
-    /// Collect all live pipe handles whose marks include `mark`.
-    pub fn handles_for(mark: &str) -> HashSet<u64> {
-        if mark.is_empty() {
-            return HashSet::new();
+    /// Keeps held pipe entries open until dropped, then prunes unheld pipes whose readers exited.
+    pub struct PipeHold(Vec<u64>);
+
+    impl Drop for PipeHold {
+        fn drop(&mut self) {
+            if self.0.is_empty() {
+                return;
+            }
+            {
+                let mut entries = book().lock().unwrap_or_else(|e| e.into_inner());
+                for entry in entries.iter_mut() {
+                    if self.0.contains(&entry.handle) {
+                        entry.held = entry.held.saturating_sub(1);
+                    }
+                }
+            }
+            prune_pipes();
         }
-        let entries = book().lock().unwrap_or_else(|e| e.into_inner());
-        entries
-            .iter()
-            .filter(|entry| entry.marks.contains(mark))
-            .map(|entry| entry.handle)
-            .collect()
+    }
+
+    /// Collect all live pipe handles whose marks include `mark` and hold them open under the same
+    /// lock so macOS cannot close and reuse their kernel handle while an ending tree references them.
+    pub fn hold_handles_for(mark: &str) -> (HashSet<u64>, PipeHold) {
+        if mark.is_empty() {
+            return (HashSet::new(), PipeHold(Vec::new()));
+        }
+        let mut entries = book().lock().unwrap_or_else(|e| e.into_inner());
+        let mut handles = HashSet::new();
+        let mut held = Vec::new();
+        for entry in entries.iter_mut() {
+            if entry.marks.contains(mark) {
+                entry.held += 1;
+                handles.insert(entry.handle);
+                held.push(entry.handle);
+            }
+        }
+        (handles, PipeHold(held))
     }
 
     /// Parse and verify inherited `FNET_RUN_FDS` entries against this process's own open pipes.
@@ -173,7 +200,7 @@ mod mac_pipes {
                 book()
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .push(PipeEntry { handle, wfd, marks });
+                    .push(PipeEntry { handle, wfd, marks, held: 0 });
             } else {
                 kernel::close_fd(wfd);
             }
@@ -183,4 +210,4 @@ mod mac_pipes {
 }
 
 #[cfg(target_os = "macos")]
-use mac_pipes::{handles_for, prune_pipes, spawn_with_pipe};
+use mac_pipes::{hold_handles_for, prune_pipes, spawn_with_pipe};
