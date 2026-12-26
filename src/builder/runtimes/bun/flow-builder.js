@@ -48,6 +48,7 @@ import {
   checkResourceRuntime,
 } from './js-frontend-hooks.js';
 import { lowerTreeToBun } from './lower-ir.js';
+import { warnMultiItemPromptSteps } from '../../flow-frontend/prompt-args.js';
 import { readFormatterError } from '../../api/format-files/read-error.js';
 import { prepareWorkspace, workspacePaths, workspaceUmbrellaOf } from '../../../utils/workspace.js';
 import { resolveProjectPaths } from '../../../utils/project-paths.js';
@@ -192,6 +193,7 @@ class Builder {
 
     await this.#frontend.resolve();
     this.#ir = this.#frontend.buildIR({ runtime: project.runtime.type });
+    warnMultiItemPromptSteps(this.#ir);
     lowerTreeToBun(root);
 
     this.#root = root;
