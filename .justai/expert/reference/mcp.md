@@ -747,7 +747,7 @@ These hold for a stdio server, on Bun (SDK v2) and on Rust.
 - **What it does not wait for:** a question to the user (it fails at once, nobody can answer it any more), a call the client has cancelled, an open `subscriptions/listen`, and the next run of a `schedule:` step.
 - **A long message.** One line may have 16 MiB. A longer one is not kept in memory: the server says so once on standard error, answers it with the error `-32600`, `Request too large`, when the line has an `id`, and goes on with the next line.
 
-Before the CLI version of this change, a Bun server lost the answers of the calls that ran, could stay open for as long as such a call did, and ended without a word on a line over 10 MiB. With the SDK v1 (`cli.mcp.sdk: 1`), closing standard input does not end the server (it installs no `end`/`close` listener on `process.stdin`), while a line over 10 MiB still ends the server without a word (`ReadBuffer` throws and `StdioServerTransport` closes).
+Before the CLI version of this change, a Bun server lost the answers of the calls that ran, could stay open for as long as such a call did, and ended without a word on a line over 10 MiB. A server with the SDK v1 (`cli.mcp.sdk: 1`) answers the calls that run and then ends, without the limit of 5 seconds; a line over 10 MiB still ends it without a word.
 
 ## Playing the server
 
