@@ -26,6 +26,79 @@ const LEGACY_FIXED_SLEEP_ALLOWLIST = new Map([
   ['test/rust-print-stream-parity.test.js', 1],
 ]);
 
+/**
+ * Legacy non-`rust-*.test.js` files that still run Cargo/Rust builds in the Bun-only lane
+ * (ratchet-only: entries may only be removed as tests are renamed/split into `test/rust-*.test.js`).
+ */
+const LEGACY_NON_RUST_CARGO_ALLOWLIST = new Set([
+  'test/bun-warnings-572-573.test.js',
+  'test/cargo-target-dir.test.js',
+  'test/default-loopback-host.test.js',
+  'test/flow-ends-its-programs.test.js',
+  'test/group5-cleanup-and-parity.test.js',
+  'test/parallel-order-rust.test.js',
+  'test/pipe-handle-reuse-575.test.js',
+]);
+
+const CARGO_BUILD_SUBCMDS = new Set(['build', 'check', 'test', 'run', 'clippy', 'rustc']);
+
+function isStringLiteralValue(node) {
+  if (!node) return null;
+  if (node.type === 'StringLiteral') return node.value;
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return node.quasis.map((q) => q.value.cooked ?? q.value.raw).join('');
+  }
+  return null;
+}
+
+function findRustBuildIndicators(src, relPath) {
+  const base = path.posix.basename(relPath);
+  if (
+    base.startsWith('rust-') ||
+    base === 'test-hygiene-guard.test.js' ||
+    base === 'cargo-target-helper.test.js'
+  ) {
+    return [];
+  }
+
+  const hits = new Set();
+  const ast = parse(src, { sourceType: 'module', plugins: ['jsx', 'typescript'] });
+
+  walkAst(ast, [], (node) => {
+    if (
+      node.type === 'ImportDeclaration' &&
+      typeof node.source?.value === 'string' &&
+      node.source.value.includes('helpers/cargo-target')
+    ) {
+      hits.add('imports helpers/cargo-target');
+    }
+
+    if (node.type === 'CallExpression') {
+      const args = node.arguments || [];
+      if (isStringLiteralValue(args[0]) === 'cargo' && args[1]?.type === 'ArrayExpression') {
+        const sub = isStringLiteralValue(args[1].elements?.[0]);
+        if (sub && CARGO_BUILD_SUBCMDS.has(sub)) {
+          hits.add(`cargo ${sub}`);
+        }
+      }
+      if (node.callee?.type === 'Identifier' && node.callee.name === 'buildRustProject') {
+        hits.add('buildRustProject()');
+      }
+    }
+  });
+
+  if (
+    hits.size === 0 &&
+    /(?:s::runtime\.type:\s*rust|\btype:\s*rust\b)/.test(src) &&
+    /['"]build['"]/.test(src) &&
+    !/--mode['"]?\s*,\s*['"]file['"]/.test(src)
+  ) {
+    hits.add('runtime.type: rust with build');
+  }
+
+  return [...hits].sort();
+}
+
 function walkAst(node, parents, visit) {
   if (!node || typeof node !== 'object') return;
   visit(node, parents);
@@ -419,5 +492,60 @@ describe('Test hygiene guard (no new fixed sleeps, no order-dependent shared sta
       });
     `;
     expect(findSharedStateViolations(goodShared, 'virtual-clean.test.js')).toEqual([]);
+  });
+
+  test('no non-rust-*.test.js file introduces a Cargo/Rust build (keep the Bun-only lane free of cargo builds)', () => {
+    const violations = [];
+    const seenRustBuilders = new Set();
+
+    for (const file of testFiles) {
+      const rel = `test/${file}`;
+      const src = fs.readFileSync(path.join(TEST_DIR, file), 'utf8');
+      const hits = findRustBuildIndicators(src, rel);
+      if (hits.length > 0) {
+        seenRustBuilders.add(rel);
+        if (!LEGACY_NON_RUST_CARGO_ALLOWLIST.has(rel)) {
+          violations.push(
+            `${rel}: builds Rust (${hits.join(', ')}) outside the Rust lane — name it rust-*.test.js`
+          );
+        }
+      }
+    }
+
+    for (const allowed of LEGACY_NON_RUST_CARGO_ALLOWLIST) {
+      if (!seenRustBuilders.has(allowed)) {
+        violations.push(
+          `${allowed}: allowlisted in LEGACY_NON_RUST_CARGO_ALLOWLIST but no longer builds Rust — shrink the allowlist in test/test-hygiene-guard.test.js.`
+        );
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  test('findRustBuildIndicators catches planted Rust builds and ignores pure Bun or --mode file tests', () => {
+    const badCargo = `
+      import { spawnSync } from 'node:child_process';
+      spawnSync('cargo', ['build']);
+    `;
+    expect(findRustBuildIndicators(badCargo, 'test/planted-cargo.test.js')).toContain('cargo build');
+
+    const badTarget = `
+      import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
+      resolveTestCargoTargetDir('x-');
+    `;
+    expect(findRustBuildIndicators(badTarget, 'test/planted-target.test.js')).toContain('imports helpers/cargo-target');
+
+    const goodRustName = `
+      import { spawnSync } from 'node:child_process';
+      spawnSync('cargo', ['build']);
+    `;
+    expect(findRustBuildIndicators(goodRustName, 'test/rust-planted.test.js')).toEqual([]);
+
+    const goodModeFile = `
+      const yml = 'features:\\n  runtime:\\n    type: rust\\n';
+      spawnSync(bun, [cli, 'build', '--mode', 'file']);
+    `;
+    expect(findRustBuildIndicators(goodModeFile, 'test/planted-codegen.test.js')).toEqual([]);
   });
 });
