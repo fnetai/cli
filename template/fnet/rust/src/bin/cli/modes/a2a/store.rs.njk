@@ -3,7 +3,9 @@
 struct A2aSubscriber {
     rpc_id: Value,
     tx: tokio::sync::mpsc::UnboundedSender<hyper::body::Bytes>,
+{%- if rust.flowNeedsPromptReplay %}
     close_on_input_required: bool,
+{%- endif %}
 }
 
 struct A2aRunningTask {
@@ -363,6 +365,8 @@ impl A2aTaskStore {
         });
     }
 
+{%- if rust.flowNeedsPromptReplay %}
+
     fn publish_input_required(
         self: &std::sync::Arc<Self>,
         task_id: &str,
@@ -462,6 +466,7 @@ impl A2aTaskStore {
             tx.send_replace(true);
         }
     }
+{%- endif %}
 
     fn finish_task(
         &self,
@@ -622,7 +627,9 @@ impl A2aTaskStore {
         entry.subscribers.push(A2aSubscriber {
             rpc_id,
             tx,
+{%- if rust.flowNeedsPromptReplay %}
             close_on_input_required: false,
+{%- endif %}
         });
         Ok(rx)
     }
