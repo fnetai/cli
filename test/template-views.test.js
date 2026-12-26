@@ -578,6 +578,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
         historyEnabled: true,
         parallelEnabled: false,
         secretsEnabled: true,
+        needsRedaction: true,
         receiveAskEnabled: true,
         printSteps: true,
         printStepsTimestamp: false,

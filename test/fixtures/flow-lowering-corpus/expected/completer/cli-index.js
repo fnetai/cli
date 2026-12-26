@@ -14,6 +14,8 @@ import { default as Completer_0 } from "../default/tool_B_3_subworkflow.js";
 
 import { default as Completer_1 } from "../default/tool_B_4_subworkflow.js";
 
+import { redact, redactError } from "../default/secrets.js";
+
 // Shared: crypto module (used by MCP and Webhook modes)
 import crypto from "crypto";
 
@@ -432,6 +434,39 @@ const run = async () => {
   }
 
   if (cliMode === "mcp") {
+    function readMcpStateKey() {
+      const raw = process.env.FNET_MCP_STATE_KEY;
+      if (raw === undefined) {
+        return crypto.randomBytes(32);
+      }
+      if (process.platform === "win32") {
+        for (const k of Object.keys(process.env)) {
+          if (k.toLowerCase() === "fnet_mcp_state_key") delete process.env[k];
+        }
+      } else {
+        delete process.env.FNET_MCP_STATE_KEY;
+      }
+      if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") < 32) {
+        throw new Error(
+          "FNET_MCP_STATE_KEY must be at least 32 bytes (UTF-8); refusing to start MCP server.",
+        );
+      }
+      const EVER = Symbol.for("fnet.secrets.read");
+      const everRead =
+        globalThis[EVER] instanceof Map
+          ? globalThis[EVER]
+          : (globalThis[EVER] = new Map());
+      everRead.set(raw, "FNET_MCP_STATE_KEY");
+      return Buffer.from(raw, "utf8");
+    }
+    let mcpStateKey;
+    try {
+      mcpStateKey = readMcpStateKey();
+    } catch (error) {
+      console.error(error?.message ?? error);
+      process.exit(1);
+    }
+
     // What a run gives the client: the JSON of the value, and with an output schema the value
     // as structured content too. A failure is a result marked as an error, with its message.
     const answerOf = (result, structured, name) => {
@@ -482,7 +517,7 @@ const run = async () => {
     };
 
     const failureOf = (error) => {
-      const safe = error;
+      const safe = redactError(error);
       return {
         content: [{ type: "text", text: `Error: ${safe?.message ?? safe}` }],
         isError: true,
@@ -491,6 +526,151 @@ const run = async () => {
           : {}),
       };
     };
+
+    function createMcpRequestStateCodec(keyBytes) {
+      const REQUEST_STATE_PREFIX = "fn1";
+      const REQUEST_STATE_DOMAIN = Buffer.from(
+        "flownet/mcp/request-state/v1\0",
+        "utf8",
+      );
+      const REQUEST_STATE_B64URL = /^[A-Za-z0-9_-]+$/;
+      const INVALID_REQUEST_STATE_MSG =
+        "Invalid or expired requestState; send the request again without requestState.";
+
+      const canonicalJson = (value) => {
+        if (Array.isArray(value)) {
+          return value.map((item) =>
+            item === undefined ? null : canonicalJson(item),
+          );
+        }
+        if (value !== null && typeof value === "object") {
+          const out = Object.create(null);
+          for (const key of Object.keys(value).sort()) {
+            const entry = value[key];
+            if (entry === undefined) continue;
+            Object.defineProperty(out, key, {
+              value: canonicalJson(entry),
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            });
+          }
+          return out;
+        }
+        return value;
+      };
+
+      const lenPrefix = (buf) => {
+        const header = Buffer.allocUnsafe(4);
+        header.writeUInt32BE(buf.length, 0);
+        return Buffer.concat([header, buf]);
+      };
+
+      const associatedDataOf = (method, target, args) => {
+        const canonical = JSON.stringify(canonicalJson(args ?? {}));
+        const argsHash = crypto
+          .createHash("sha256")
+          .update(canonical, "utf8")
+          .digest();
+        return Buffer.concat([
+          Buffer.from(String(method), "utf8"),
+          Buffer.from([0]),
+          Buffer.from(String(target), "utf8"),
+          Buffer.from([0]),
+          argsHash,
+        ]);
+      };
+
+      const computeMac = (ad, payloadB64) =>
+        crypto
+          .createHmac("sha256", keyBytes)
+          .update(REQUEST_STATE_DOMAIN)
+          .update(lenPrefix(ad))
+          .update(lenPrefix(Buffer.from(payloadB64, "ascii")))
+          .digest();
+
+      const fail = () => {
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
+          INVALID_REQUEST_STATE_MSG,
+        );
+      };
+
+      return {
+        seal(method, target, args, payload) {
+          const payloadB64 = Buffer.from(
+            JSON.stringify(payload),
+            "utf8",
+          ).toString("base64url");
+          const ad = associatedDataOf(method, target, args);
+          const macB64 = computeMac(ad, payloadB64).toString("base64url");
+          return `${REQUEST_STATE_PREFIX}.${payloadB64}.${macB64}`;
+        },
+        open(method, target, args, token) {
+          if (typeof token !== "string" || !token) fail();
+          const parts = token.split(".");
+          if (parts.length !== 3) fail();
+          const [prefix, payloadB64, macB64] = parts;
+          if (prefix !== REQUEST_STATE_PREFIX || !payloadB64 || !macB64) fail();
+          if (
+            !REQUEST_STATE_B64URL.test(payloadB64) ||
+            !REQUEST_STATE_B64URL.test(macB64)
+          )
+            fail();
+          const providedMac = Buffer.from(macB64, "base64url");
+          const expectedMac = computeMac(
+            associatedDataOf(method, target, args),
+            payloadB64,
+          );
+          if (
+            providedMac.length !== expectedMac.length ||
+            !crypto.timingSafeEqual(providedMac, expectedMac)
+          )
+            fail();
+          try {
+            const parsed = JSON.parse(
+              Buffer.from(payloadB64, "base64url").toString("utf8"),
+            );
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+              fail();
+            return parsed;
+          } catch {
+            fail();
+          }
+        },
+      };
+    }
+
+    function installMcpToolStateGuard(server, codec, rawArgsBySignal) {
+      const rawSetHandler = server.server.setRequestHandler.bind(server.server);
+      server.server.setRequestHandler = (method, handler) =>
+        rawSetHandler(
+          method,
+          method === "tools/call"
+            ? async (request, ctx) => {
+                const rawArgs = request?.params?.arguments ?? {};
+                const rawState = ctx?.mcpReq?.requestState?.();
+                if (rawState !== undefined) {
+                  codec.open(
+                    "tools/call",
+                    request?.params?.name ?? "",
+                    rawArgs,
+                    rawState,
+                  );
+                }
+                const sig = ctx?.mcpReq?.signal;
+                if (sig) rawArgsBySignal.set(sig, rawArgs);
+                try {
+                  return await handler(request, ctx);
+                } finally {
+                  if (sig) rawArgsBySignal.delete(sig);
+                }
+              }
+            : handler,
+        );
+    }
+    const mcpStateCodec = createMcpRequestStateCodec(mcpStateKey);
+    const mcpToolRawArgs = new WeakMap();
 
     // QUESTIONS. A flow that runs as a tool asks its prompt: steps through the client, with
     // the elicitation of MCP: a form of flat fields. The tool answers that it needs input
@@ -1115,16 +1295,20 @@ const run = async () => {
     // Runs the flow of a tool: gives `run` what the engine takes from the one who runs it (the
     // asker of its questions, the signal that stops it, the hearer of its steps), and gives back
     // what the flow returned, or the input the tool needs (input_required).
-    const runAsking = async (run, ctx) => {
+    const runAsking = async (run, ctx, binding) => {
       let state = { answers: [], asking: undefined, progressed: 0 };
-      try {
-        const raw = ctx?.mcpReq?.requestState?.();
-        if (typeof raw === "string" && raw)
-          state = {
-            ...state,
-            ...JSON.parse(Buffer.from(raw, "base64url").toString("utf8")),
-          };
-      } catch {}
+      const raw = ctx?.mcpReq?.requestState?.();
+      if (raw !== undefined) {
+        state = {
+          ...state,
+          ...mcpStateCodec.open(
+            binding.method,
+            binding.target,
+            binding.args,
+            raw,
+          ),
+        };
+      }
       const known = Array.isArray(state.answers) ? state.answers : [];
       for (const [key, response] of Object.entries(
         ctx?.mcpReq?.inputResponses || {},
@@ -1138,6 +1322,7 @@ const run = async () => {
         checkAnswer,
         misfit: "throw",
         asker: toolAsker,
+        redact,
       });
 
       // The run can be stopped: when the client cancels the call, and when it is left at a question
@@ -1200,9 +1385,12 @@ const run = async () => {
               requestedSchema,
             }),
           },
-          requestState: Buffer.from(
-            JSON.stringify({ answers: known, asking: message, progressed }),
-          ).toString("base64url"),
+          requestState: mcpStateCodec.seal(
+            binding.method,
+            binding.target,
+            binding.args,
+            { answers: known, asking: message, progressed },
+          ),
         }),
       };
     };
@@ -1428,24 +1616,35 @@ const run = async () => {
         version: "0.0.1",
       });
 
+      installMcpToolStateGuard(server, mcpStateCodec, mcpToolRawArgs);
+
       server.registerTool(mcpToolName, mcpToolConfig, async (args, ctx) => {
         try {
-          const outcome = await runAsking(async (given) => {
-            const AskingEngine = class extends Engine {
-              constructor(context) {
-                super({
-                  ...(cliInteractive ? {} : { interactive: false }),
-                  ...(context || {}),
-                  ...given,
-                });
-              }
-            };
+          const outcome = await runAsking(
+            async (given) => {
+              const AskingEngine = class extends Engine {
+                constructor(context) {
+                  super({
+                    ...(cliInteractive ? {} : { interactive: false }),
+                    ...(context || {}),
+                    ...given,
+                  });
+                }
+              };
 
-            return await new AskingEngine().run(args);
-          }, ctx);
+              return await new AskingEngine().run(args);
+            },
+            ctx,
+            {
+              method: "tools/call",
+              target: mcpToolName,
+              args: mcpToolRawArgs.get(ctx?.mcpReq?.signal) ?? (args || {}),
+            },
+          );
           if (outcome.asking) return outcome.asking;
           return answerOf(outcome.value, mcpToolStructured, mcpToolName);
         } catch (error) {
+          if (error instanceof ProtocolError) throw error;
           return failureOf(error);
         }
       });
@@ -1454,19 +1653,27 @@ const run = async () => {
       // what the flow returns is the content. Its prompt: steps ask the client, as those of a tool.
       for (const resource of mcpResources) {
         const read = async (uri, variables, ctx) => {
-          const outcome = await runAsking(async (given) => {
-            const Engine = class extends resource.Engine {
-              constructor(context) {
-                super({
-                  ...(cliInteractive ? {} : { interactive: false }),
-                  ...(context || {}),
-                  ...given,
-                });
-              }
-            };
+          const outcome = await runAsking(
+            async (given) => {
+              const Engine = class extends resource.Engine {
+                constructor(context) {
+                  super({
+                    ...(cliInteractive ? {} : { interactive: false }),
+                    ...(context || {}),
+                    ...given,
+                  });
+                }
+              };
 
-            return await new Engine().run({ ...(variables || {}) });
-          }, ctx);
+              return await new Engine().run({ ...(variables || {}) });
+            },
+            ctx,
+            {
+              method: "resources/read",
+              target: uri.href,
+              args: variables || {},
+            },
+          );
           if (outcome.asking) return outcome.asking;
           return {
             contents: contentsOf(

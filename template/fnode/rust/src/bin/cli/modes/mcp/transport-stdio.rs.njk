@@ -133,7 +133,7 @@ async fn run_mcp_stdio_server() {
     let server = match FlownetMcpServer::new() {
         Ok(s) => s,
         Err(e) => {
-            write_server_stderr_line(&format!("The input or output schema of the project's tool cannot be compiled: {e}"));
+            write_server_stderr_line(&e);
             std::process::exit(1);
         }
     };

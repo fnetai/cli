@@ -12,7 +12,7 @@ for (const tool of mcpTools) {
         {% else %}
         return await new Engine().run(args || {});
         {% endif %}
-      }, ctx);
+      }, ctx, { method: 'tools/call', target: tool.name, args: mcpToolRawArgs.get(ctx?.mcpReq?.signal) ?? (args || {}) });
       if (outcome.asking) return outcome.asking;
       {% if mcpView.subscriptions %}
       // The call succeeded: those who subscribe to what it changes are told, before its answer.
@@ -24,6 +24,7 @@ for (const tool of mcpTools) {
       {% endif %}
       return answerOf(outcome.value, tool.structured, tool.name);
     } catch (error) {
+      if (error instanceof ProtocolError) throw error;
       return failureOf(error);
     }
   });

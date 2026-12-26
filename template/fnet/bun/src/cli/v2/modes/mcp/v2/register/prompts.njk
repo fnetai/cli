@@ -10,7 +10,7 @@ for (const prompt of mcpPrompts) {
       {% else %}
       return await new Engine().run({ ...(args || {}) });
       {% endif %}
-    }, ctx);
+    }, ctx, { method: 'prompts/get', target: prompt.name, args: args || {} });
     if (outcome.asking) return outcome.asking;
     return promptOf(outcome.value);
   };

@@ -1,4 +1,5 @@
 {# MCP MODE (SDK v2) - registering the tools on a server the factory made #}
+installMcpToolStateGuard(server, mcpStateCodec, mcpToolRawArgs);
 {% if mcpView.hasFlowTools %}
 {% include "./register/flow-tools.njk" %}
 {% else %}

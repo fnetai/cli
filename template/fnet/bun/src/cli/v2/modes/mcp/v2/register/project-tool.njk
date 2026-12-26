@@ -8,10 +8,11 @@ server.registerTool(mcpToolName, mcpToolConfig, async (args, ctx) => {
       {% else %}
       return await new AskingEngine().run(args);
       {% endif %}
-    }, ctx);
+    }, ctx, { method: 'tools/call', target: mcpToolName, args: mcpToolRawArgs.get(ctx?.mcpReq?.signal) ?? (args || {}) });
     if (outcome.asking) return outcome.asking;
     return answerOf(outcome.value, mcpToolStructured, mcpToolName);
   } catch (error) {
+    if (error instanceof ProtocolError) throw error;
     return failureOf(error);
   }
 });

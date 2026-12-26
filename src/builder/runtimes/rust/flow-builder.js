@@ -610,21 +610,22 @@ class RustFlowBuilder {
       await this.#renderFlowTemplate(path.join('src', 'flow_core.rs.njk'), path.join('src', 'flow_core.rs'));
 
       const ps = resolvePrintSteps(this.#atom.doc.features?.print_steps);
+      const rustFlags = rustViewFlags(
+        this.#atom.doc.features.rust,
+        this.#atom.doc.features?.mcp_project_resources
+      );
       const { modRs, flowFiles } = await generateRustFlowsFromIR(this.#ir, {
         printSteps: ps.enabled,
         printStepsTimestamp: ps.timestamp,
         srcModules: this.#referencedSrcModules,
         pathCrates: this.#pathCrates,
         secretsEnabled: Boolean(this.#atom.doc.features.rust.secretsEnabled),
-        needsRedaction: Boolean(this.#atom.doc.features.rust.secretsEnabled || this.#flowReqs?.needsPromptSecret),
+        needsRedaction: rustFlags.needsRedaction,
         flowNeedsSignals: Boolean(this.#flowReqs?.needsSignals),
         flowNeedsParallel: Boolean(this.#flowReqs?.needsParallel),
         flowNeedsProcess: Boolean(this.#flowReqs?.needsProcess),
         a2aEnabled: Boolean(this.#atom.doc.features.rust.a2aEnabled),
-        promptReplay: rustViewFlags(
-          this.#atom.doc.features.rust,
-          this.#atom.doc.features?.mcp_project_resources
-        ).flowNeedsPromptReplay,
+        promptReplay: rustFlags.flowNeedsPromptReplay,
         warn: false,
       });
       const flowsDir = path.join(this.#context.projectDir, 'src', 'flows');

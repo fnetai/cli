@@ -1,0 +1,108 @@
+{# Tag-free HMAC-SHA256 requestState codec for MCP 2026-07-28; included by mcp/v2/tools.njk #}
+
+function createMcpRequestStateCodec(keyBytes) {
+  const REQUEST_STATE_PREFIX = 'fn1';
+  const REQUEST_STATE_DOMAIN = Buffer.from('flownet/mcp/request-state/v1\0', 'utf8');
+  const REQUEST_STATE_B64URL = /^[A-Za-z0-9_-]+$/;
+  const INVALID_REQUEST_STATE_MSG = 'Invalid or expired requestState; send the request again without requestState.';
+
+  const canonicalJson = (value) => {
+    if (Array.isArray(value)) {
+      return value.map((item) => (item === undefined ? null : canonicalJson(item)));
+    }
+    if (value !== null && typeof value === 'object') {
+      const out = Object.create(null);
+      for (const key of Object.keys(value).sort()) {
+        const entry = value[key];
+        if (entry === undefined) continue;
+        Object.defineProperty(out, key, {
+          value: canonicalJson(entry),
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
+      return out;
+    }
+    return value;
+  };
+
+  const lenPrefix = (buf) => {
+    const header = Buffer.allocUnsafe(4);
+    header.writeUInt32BE(buf.length, 0);
+    return Buffer.concat([header, buf]);
+  };
+
+  const associatedDataOf = (method, target, args) => {
+    const canonical = JSON.stringify(canonicalJson(args ?? {}));
+    const argsHash = crypto.createHash('sha256').update(canonical, 'utf8').digest();
+    return Buffer.concat([
+      Buffer.from(String(method), 'utf8'),
+      Buffer.from([0]),
+      Buffer.from(String(target), 'utf8'),
+      Buffer.from([0]),
+      argsHash,
+    ]);
+  };
+
+  const computeMac = (ad, payloadB64) => crypto
+    .createHmac('sha256', keyBytes)
+    .update(REQUEST_STATE_DOMAIN)
+    .update(lenPrefix(ad))
+    .update(lenPrefix(Buffer.from(payloadB64, 'ascii')))
+    .digest();
+
+  const fail = () => {
+    throw new ProtocolError(ProtocolErrorCode.InvalidParams, INVALID_REQUEST_STATE_MSG);
+  };
+
+  return {
+    seal(method, target, args, payload) {
+      const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+      const ad = associatedDataOf(method, target, args);
+      const macB64 = computeMac(ad, payloadB64).toString('base64url');
+      return `${REQUEST_STATE_PREFIX}.${payloadB64}.${macB64}`;
+    },
+    open(method, target, args, token) {
+      if (typeof token !== 'string' || !token) fail();
+      const parts = token.split('.');
+      if (parts.length !== 3) fail();
+      const [prefix, payloadB64, macB64] = parts;
+      if (prefix !== REQUEST_STATE_PREFIX || !payloadB64 || !macB64) fail();
+      if (!REQUEST_STATE_B64URL.test(payloadB64) || !REQUEST_STATE_B64URL.test(macB64)) fail();
+      const providedMac = Buffer.from(macB64, 'base64url');
+      const expectedMac = computeMac(associatedDataOf(method, target, args), payloadB64);
+      if (providedMac.length !== expectedMac.length || !crypto.timingSafeEqual(providedMac, expectedMac)) fail();
+      try {
+        const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) fail();
+        return parsed;
+      } catch {
+        fail();
+      }
+    },
+  };
+}
+
+function installMcpToolStateGuard(server, codec, rawArgsBySignal) {
+  const rawSetHandler = server.server.setRequestHandler.bind(server.server);
+  server.server.setRequestHandler = (method, handler) => rawSetHandler(
+    method,
+    method === 'tools/call'
+      ? async (request, ctx) => {
+          const rawArgs = request?.params?.arguments ?? {};
+          const rawState = ctx?.mcpReq?.requestState?.();
+          if (rawState !== undefined) {
+            codec.open('tools/call', request?.params?.name ?? '', rawArgs, rawState);
+          }
+          const sig = ctx?.mcpReq?.signal;
+          if (sig) rawArgsBySignal.set(sig, rawArgs);
+          try {
+            return await handler(request, ctx);
+          } finally {
+            if (sig) rawArgsBySignal.delete(sig);
+          }
+        }
+      : handler
+  );
+}

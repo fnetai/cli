@@ -25,6 +25,7 @@ const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ rust.mcpToolAnnotationsJson | dump | 
 {%- include "./schema.rs.njk" %}
 {%- endif %}
 {%- include "./errors.rs.njk" %}
+{%- include "./state-key.rs.njk" %}
 {%- if rust.mcpHasProjectResources %}
 {%- include "./resources.rs.njk" %}
 {%- endif %}

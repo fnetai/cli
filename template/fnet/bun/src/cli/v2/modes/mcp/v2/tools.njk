@@ -9,6 +9,10 @@
 
 {% include "./tools/answers.njk" %}
 
+{% include "./tools/request-state.njk" %}
+const mcpStateCodec = createMcpRequestStateCodec(mcpStateKey);
+const mcpToolRawArgs = new WeakMap();
+
 {% include "./tools/asking.njk" %}
 
 {% include "./tools/compile-schema.njk" %}

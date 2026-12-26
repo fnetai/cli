@@ -9,6 +9,10 @@
 export function buildProjectView(atom, { kind = 'node', runtime = 'bun' } = {}) {
   const features = atom?.doc?.features || {};
   const format = features.project?.format || features.project_format || 'esm';
+  const cliEnabled = features.cli?.enabled === true;
+  const secretsEnabled = features.secrets_enabled === true;
+  const mcpSdk2 = cliEnabled && features.cli?.mcp?.enabled === true && features.cli?.mcp?.sdk === 2;
+  const needsRedaction = Boolean(secretsEnabled || mcpSdk2);
   const fargsRaw = features.cli?.fargs ?? null;
   const fargsObj = fargsRaw && typeof fargsRaw === 'object' ? fargsRaw : null;
   const fargsEnabled = fargsRaw === true || Boolean(fargsObj && fargsObj.enabled !== false);
@@ -17,8 +21,9 @@ export function buildProjectView(atom, { kind = 'node', runtime = 'bun' } = {}) 
     isFlow: kind === 'flow',
     runtime: runtime === 'rust' ? 'rust' : 'bun',
     format,
-    cliEnabled: features.cli?.enabled === true,
-    secretsEnabled: features.secrets_enabled === true,
+    cliEnabled,
+    secretsEnabled,
+    needsRedaction,
     // Match exact template truthiness (`{% if ...esm_enabled === true %}` / truthy check)
     esmEnabled: features.esm_enabled === true,
     cjsLibrary: features.library_cjs === true,

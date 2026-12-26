@@ -107,7 +107,7 @@ where
 {
     let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
     let cancel_for_task = cancel.clone();
-    let redact_fn: Option<fn(&str) -> String> = {% if rust.needsRedaction %}Some({{ rust.libIdent }}::redact){% else %}None{% endif %};
+    let redact_fn: Option<fn(&str) -> String> = Some({{ rust.libIdent }}::redact);
     let (asker, question_rx) =
         {{ rust.libIdent }}::core::flow_engine::A2aReplayAsker::new_mcp(
             known,

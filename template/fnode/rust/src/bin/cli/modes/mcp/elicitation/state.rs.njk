@@ -1,15 +1,10 @@
 {# MCP elicitation redaction, OS CSPRNG, canonical-args SHA-256, and stateless HMAC requestState codec; included by cli/modes/mcp/index.rs.njk when rust.mcpNeedsElicitation #}
 
 fn mcp_redact_str(s: &str) -> String {
-{%- if rust.needsRedaction %}
     {{ rust.libIdent }}::redact(s)
-{%- else %}
-    s.to_string()
-{%- endif %}
 }
 
 fn mcp_redact_value(v: Value) -> Value {
-{%- if rust.needsRedaction %}
     match v {
         Value::String(s) => Value::String({{ rust.libIdent }}::redact(&s)),
         Value::Array(arr) => Value::Array(arr.into_iter().map(mcp_redact_value).collect()),
@@ -20,9 +15,6 @@ fn mcp_redact_value(v: Value) -> Value {
         ),
         other => other,
     }
-{%- else %}
-    v
-{%- endif %}
 }
 
 fn mcp_fill_os_random(bytes: &mut [u8]) {
@@ -120,12 +112,21 @@ struct McpRequestStateCodec {
 }
 
 impl McpRequestStateCodec {
-    fn new() -> Self {
-        let mut key = [0u8; 32];
-        mcp_fill_os_random(&mut key);
-        let codec = rmcp::model::RequestStateCodec::try_new(key.to_vec())
-            .expect("32-byte OS random key is valid for RequestStateCodec");
-        Self { codec }
+    fn new() -> Result<Self, String> {
+        let key = match init_mcp_state_key({{ rust.libIdent }}::register_secret)? {
+            Some(bytes) => bytes,
+            None => {
+                let mut buf = [0u8; 32];
+                mcp_fill_os_random(&mut buf);
+                buf.to_vec()
+            }
+        };
+        let codec = rmcp::model::RequestStateCodec::try_new(key).map_err(|_| {
+            String::from(
+                "FNET_MCP_STATE_KEY must be at least 32 bytes (UTF-8); refusing to start MCP server.",
+            )
+        })?;
+        Ok(Self { codec })
     }
 
     fn seal(

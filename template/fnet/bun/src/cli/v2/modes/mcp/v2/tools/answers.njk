@@ -13,6 +13,6 @@ const answerOf = (result, structured, name) => {
 {% include "../../../error-facts.njk" %}
 
 const failureOf = (error) => {
-  const safe = {% if cliView.elicitRedaction %}redactError(error){% else %}error{% endif %};
+  const safe = redactError(error);
   return { content: [{ type: "text", text: `Error: ${safe?.message ?? safe}` }], isError: true, ...(errorFactsOf(safe) ? { _meta: { 'ai.flownet/error': errorFactsOf(safe) } } : {}) };
 };

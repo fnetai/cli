@@ -22,9 +22,14 @@ struct FlownetMcpServer {
 
 impl FlownetMcpServer {
     fn new() -> Result<Self, String> {
+{%- if rust.mcpNeedsElicitation %}
+        let state_codec = McpRequestStateCodec::new()?;
+{%- else %}
+        let _ = init_mcp_state_key({{ rust.libIdent }}::register_secret)?;
+{%- endif %}
         let input_schema_map: rmcp::model::JsonObject =
             serde_json::from_str(MCP_TOOL_INPUT_SCHEMA_JSON)
-                .map_err(|e| format!("Invalid input schema: {e}"))?;
+                .map_err(|e| format!("The input or output schema of the project's tool cannot be compiled: Invalid input schema: {e}"))?;
         let{% if rust.mcpToolHasMeta %} mut{% endif %} tool = rmcp::model::Tool::new(
             MCP_TOOL_NAME,
             MCP_TOOL_DESCRIPTION,
@@ -36,22 +41,24 @@ impl FlownetMcpServer {
 {%- if rust.mcpToolOutputSchemaJson %}
         let output_schema_map: rmcp::model::JsonObject =
             serde_json::from_str(MCP_TOOL_OUTPUT_SCHEMA_JSON)
-                .map_err(|e| format!("Invalid output schema: {e}"))?;
+                .map_err(|e| format!("The input or output schema of the project's tool cannot be compiled: Invalid output schema: {e}"))?;
         tool = tool.with_raw_output_schema(std::sync::Arc::new(output_schema_map));
 {%- endif %}
 {%- if rust.mcpToolAnnotationsJson %}
         let annotations: rmcp::model::ToolAnnotations =
             serde_json::from_str(MCP_TOOL_ANNOTATIONS_JSON)
-                .map_err(|e| format!("Invalid tool annotations: {e}"))?;
+                .map_err(|e| format!("The input or output schema of the project's tool cannot be compiled: Invalid tool annotations: {e}"))?;
         tool = tool.with_annotations(annotations);
 {%- endif %}
 {%- if rust.mcpToolHasInputSchema %}
         let input_validator =
-            compile_mcp_schema_validator(MCP_TOOL_INPUT_SCHEMA_JSON, "input schema")?;
+            compile_mcp_schema_validator(MCP_TOOL_INPUT_SCHEMA_JSON, "input schema")
+                .map_err(|e| format!("The input or output schema of the project's tool cannot be compiled: {e}"))?;
 {%- endif %}
 {%- if rust.mcpToolOutputSchemaJson %}
         let output_validator =
-            compile_mcp_schema_validator(MCP_TOOL_OUTPUT_SCHEMA_JSON, "output schema")?;
+            compile_mcp_schema_validator(MCP_TOOL_OUTPUT_SCHEMA_JSON, "output schema")
+                .map_err(|e| format!("The input or output schema of the project's tool cannot be compiled: {e}"))?;
 {%- endif %}
         Ok(Self {
             tool,
@@ -65,7 +72,7 @@ impl FlownetMcpServer {
             subscriptions: std::sync::Arc::new(McpSubscriptionHub::new()),
 {%- endif %}
 {%- if rust.mcpNeedsElicitation %}
-            state_codec: McpRequestStateCodec::new(),
+            state_codec,
             cancel_reasons: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
@@ -192,9 +199,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                         } else {
                             join_err.to_string()
                         };
-{%- if rust.needsRedaction %}
                         let msg = {{ rust.libIdent }}::redact(&msg);
-{%- endif %}
                         Err((msg, None))
                     }
                 },
@@ -213,9 +218,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                         } else {
                             "task panicked".to_string()
                         };
-{%- if rust.needsRedaction %}
                         let msg = {{ rust.libIdent }}::redact(&msg);
-{%- endif %}
                         Err((msg, None))
                     }
                 }

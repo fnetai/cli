@@ -7,7 +7,8 @@ server.registerTool(mcpToolName, mcpToolConfig, async (args) => {
     }
     return { content: [{ type: "text", text: JSON.stringify(result ?? null) }], ...(mcpToolStructured ? { structuredContent: result } : {}) };
   } catch (error) {
-    return { content: [{ type: "text", text: `Error: ${error?.message ?? error}` }], isError: true, ...(errorFactsOf(error) ? { _meta: { 'ai.flownet/error': errorFactsOf(error) } } : {}) };
+    const safe = redactError(error);
+    return { content: [{ type: "text", text: `Error: ${safe?.message ?? safe}` }], isError: true, ...(errorFactsOf(safe) ? { _meta: { 'ai.flownet/error': errorFactsOf(safe) } } : {}) };
   }
 });
 

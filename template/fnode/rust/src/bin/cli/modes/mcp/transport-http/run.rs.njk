@@ -4,7 +4,7 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
     let server = match FlownetMcpServer::new() {
         Ok(s) => std::sync::Arc::new(s),
         Err(e) => {
-            write_server_stderr_line(&format!("The input or output schema of the project's tool cannot be compiled: {e}"));
+            write_server_stderr_line(&e);
             std::process::exit(1);
         }
     };
