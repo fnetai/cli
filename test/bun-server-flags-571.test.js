@@ -160,7 +160,8 @@ describe('Bun server flag strictness (#571)', () => {
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain('Invalid value for --cli-port: abc');
 
-    const ok = await startAndReadPort(entry, ['--cli-mode', 'a2a', '--cli-port', ' 0 '], /A2A agent started/i);
+    const ok = await startAndReadPort(entry, ['--cli-mode', 'a2a', '--cli-port', ' 0 '], /A2A endpoint \(JSON-RPC\):/i);
+    expect(ok.out).toContain('A2A agent started');
     expect(ok.out).toContain('A2A endpoint (JSON-RPC):');
   }, 120_000);
 });
