@@ -9,6 +9,7 @@ fn detached_tasks() -> &'static Mutex<Vec<tokio::task::JoinHandle<()>>> {
 
 pub fn register_detached(handle: tokio::task::JoinHandle<()>) {
     if let Ok(mut list) = detached_tasks().lock() {
+        list.retain(|h| !h.is_finished());
         list.push(handle);
     }
 }
