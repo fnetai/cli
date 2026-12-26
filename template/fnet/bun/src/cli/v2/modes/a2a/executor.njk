@@ -83,6 +83,6 @@
     }
   };
 
-{% if cliView.receiveAsk %}  const taskStore = new TaskStore();
-  const requestHandler = new DefaultRequestHandler(card, taskStore, executor);{% else %}  const requestHandler = new DefaultRequestHandler(card, new TaskStore(), executor);{% endif %}
+  const taskStore = new TaskStore();
+  const requestHandler = new DefaultRequestHandler(card, taskStore, executor);
   const rpc = new JsonRpcTransportHandler(requestHandler);
