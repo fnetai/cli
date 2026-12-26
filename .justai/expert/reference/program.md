@@ -103,6 +103,22 @@ fnet cli --name Ada --stdout-format json  # the result as JSON, for a program th
 ```
 
 - The result is printed on the standard output; a flow that returns nothing prints nothing.
+  In a pipe, text, numbers, booleans, and `null` print the same on Bun and Rust flows; an object is
+  shown for people (`Bun.inspect` on Bun, pretty JSON on Rust); any script reading output should pass
+  `--stdout-format json` (or `--pipeline-format json` in pipeline mode):
+
+| Value | Default pipe (Bun) | Default pipe (Rust) | `--stdout-format json` | `--pipeline-format text` (Bun / Rust) | `--pipeline-format json` |
+| --- | --- | --- | --- | --- | --- |
+| `"hello"` | `hello` | `hello` | `"hello"` | `hello` / `hello` | `"hello"` |
+| `42` | `42` | `42` | `42` | `42` / `42` | `42` |
+| `true` | `true` | `true` | `true` | `true` / `true` | `true` |
+| `null` | `null` | `null` | `null` | `null` / `null` | `null` |
+| no `return:` | *(empty)* | *(empty)* | *(empty)* | `null` / `null` | `null` |
+| `{ a: 1, b: "two" }` | `Bun.inspect` (`a: 1, b: "two",`) | pretty JSON | pretty JSON | `Bun.inspect` / pretty JSON | `{"a":1,"b":"two"}` |
+
+- Note: in a terminal (TTY), Bun's default output may include ANSI colors; in a pipe it does not.
+  For a Rust node, a Core that returns nothing or `null` prints nothing in default mode and `null`
+  under `--stdout-format json`.
 - A run that fails writes the message of its error on the standard error and ends with `1`;
   a run that succeeds ends with `0`.
 - The arguments are checked against the input schema of the project (`input:`) before the
@@ -154,7 +170,7 @@ cat orders.jsonl | fnet cli --cli-mode pipeline | jq .price
 | `--pipeline-mode lines` (when nothing is said) | every line is one run; its result is printed as one line of JSON |
 | `--pipeline-mode full` | the whole input is one JSON value and one run; the result is printed as JSON over several lines; a failure ends with `1` |
 | `--pipeline-format json` (when nothing is said) | a line (or the input) is JSON: the params; blank lines (empty or space/tab only) are skipped |
-| `--pipeline-format text` | a line is taken as it is, as the param `data`; the result is printed as the default mode prints it |
+| `--pipeline-format text` | a line is taken as it is, as the param `data`; the result is printed as the default mode prints it (see the output table under "With arguments" above; scripts should use the default `--pipeline-format json`) |
 | `--pipeline-order input` (default) / `completion` | `input` runs lines concurrently and prints results in input order (default on both Bun and Rust); `completion` prints each result as soon as it finishes (the previous Bun default, kept and not deprecated) |
 | `--pipeline-concurrency <n>` (default `256`) | bounds concurrent in-flight lines (and the reorder window) with stdin backpressure (strict positive decimal integer `1..=65536`). With `n > 1`, side-effect order across lines is not deterministic; use `--pipeline-concurrency 1` for deterministic side effects. Sync Rust nodes accept and validate the flag and run sequentially (`1`) |
 

@@ -281,6 +281,25 @@ features:
         expect(b.stdout).toBe(expected);
         expect(r.stdout).toBe(b.stdout);
       }
+
+      // Default pipe mode (without --stdout-format json): both runtimes agree on null vs no-return.
+      for (const [kind, expected] of [
+        ['nil', 'null\n'],
+        ['none', ''],
+      ]) {
+        const b = spawnSync(process.execPath, [bunCli, '--kind', kind], {
+          encoding: 'utf8',
+          timeout: 15_000,
+        });
+        const r = spawnSync(rustBin, ['--kind', kind], {
+          encoding: 'utf8',
+          timeout: 15_000,
+        });
+        expect(b.status, `bun default flow ${kind}: ${b.stderr}`).toBe(0);
+        expect(r.status, `rust default flow ${kind}: ${r.stderr}`).toBe(0);
+        expect(b.stdout).toBe(expected);
+        expect(r.stdout).toBe(b.stdout);
+      }
     },
     TEST_TIMEOUT
   );

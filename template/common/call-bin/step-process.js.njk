@@ -28,6 +28,6 @@ function followStep(proc, { mark, stepLabel, group }) {
   return {
     release,
     /** Ends it, and what it left behind. Resolves when nothing of it is left. */
-    end: () => endChildren([proc], { mark, silent: false }).catch(() => {}),
+    end: () => (proc?.pid ? endChildren([proc], { mark, silent: false }).catch(() => {}) : Promise.resolve()),
   };
 }

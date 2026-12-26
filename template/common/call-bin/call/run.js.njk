@@ -309,6 +309,9 @@ export async function callBin({
       finish();
     });
 
+    // The system could not start it (EMFILE, EAGAIN): there are no streams, 'error' says why.
+    if (!proc.stdout) return;
+
     proc.stdout.on('data', (chunk) => {
       if (settled || abortError) return;
       stdoutBytes += chunk.length;
