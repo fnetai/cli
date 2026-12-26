@@ -1,4 +1,4 @@
-// ../src/constants.js
+// ../../src/constants.js
 var SPEC = Object.freeze({
   GRACE: 5000,
   LOOK: 100,
@@ -17,10 +17,13 @@ var SPEC = Object.freeze({
   }),
   FNET_RUNS_ENV: "FNET_RUNS",
   FNET_RUNS_SEP: ":",
+  FNET_RUN_FDS_ENV: "FNET_RUN_FDS",
+  FNET_RUN_FDS_SEP: ",",
+  FNET_RUN_FD_KV: "=",
   MEETING_PREFIX: "fnet-ending-"
 });
 
-// ../src/windows.js
+// ../../src/windows.js
 var builtin = (name) => process.getBuiltinModule(name);
 var JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9;
 var JOB_OBJECT_BASIC_PROCESS_ID_LIST = 3;
@@ -577,7 +580,7 @@ function endOnWindowsNow(roots, { whole = false, mark = null } = {}) {
     taskkillSync(pid);
 }
 
-// ../src/machine.js
+// ../../src/machine.js
 var builtin2 = (name) => process.getBuiltinModule(name);
 var selectedBackend = null;
 var warnedPs = false;
@@ -612,6 +615,33 @@ function readTable() {
   return fromPs();
 }
 var knowsOrigins = () => process.platform === "darwin" && mac() !== null;
+var hasPipeSupport = () => process.platform === "darwin" && mac() !== null;
+function createUnitPipe() {
+  return process.platform === "darwin" && mac() ? mac().createUnitPipe() : null;
+}
+function closeUnitPipe(unitPipe) {
+  if (unitPipe && process.platform === "darwin" && mac())
+    mac().closeUnitPipe(unitPipe);
+}
+function closeUnitPipeRead(unitPipe) {
+  if (unitPipe && process.platform === "darwin" && mac())
+    mac().closeUnitPipeRead(unitPipe);
+}
+function unitPipeHasReader(unitPipe) {
+  if (!unitPipe || process.platform !== "darwin" || !mac())
+    return false;
+  return mac().unitPipeHasReader(unitPipe);
+}
+function verifyPipeFd(fd, handle) {
+  if (process.platform !== "darwin" || !mac())
+    return false;
+  return mac().pipeHandle(process.pid, fd) === handle;
+}
+function hasAnyPipeHandle(pid, handles) {
+  if (!handles || handles.size === 0 || process.platform !== "darwin" || !mac())
+    return false;
+  return mac().hasAnyPipeHandle(pid, handles);
+}
 function startOf(pid) {
   if (process.platform === "linux")
     return statOf(pid)?.started ?? null;
@@ -737,7 +767,8 @@ function mac() {
   if (kernel !== undefined)
     return kernel;
   try {
-    kernel = openKernel(builtin2("bun:ffi").dlopen);
+    const ffi = builtin2("bun:ffi");
+    kernel = openKernel(ffi.dlopen, ffi.ptr);
     selectedBackend = "kernel";
   } catch (error) {
     kernel = null;
@@ -746,16 +777,28 @@ function mac() {
   }
   return kernel;
 }
-function openKernel(dlopen) {
+function openKernel(dlopen, ptr) {
+  const isArm64 = process.arch === "arm64";
   const { symbols } = dlopen("/usr/lib/libSystem.B.dylib", {
     proc_listallpids: { args: ["ptr", "i32"], returns: "i32" },
     proc_pidinfo: { args: ["i32", "i32", "u64", "ptr", "i32"], returns: "i32" },
+    proc_pidfdinfo: { args: ["i32", "i32", "i32", "ptr", "i32"], returns: "i32" },
+    pipe: { args: ["ptr"], returns: "i32" },
+    close: { args: ["i32"], returns: "i32" },
+    fcntl: isArm64 ? { args: ["i32", "i32", "u64", "u64", "u64", "u64", "u64", "u64", "i32"], returns: "i32" } : { args: ["i32", "i32", "i32"], returns: "i32" },
     sysctl: { args: ["ptr", "u32", "ptr", "ptr", "ptr", "usize"], returns: "i32" }
   });
+  const fcntlInt = isArm64 ? (fd, cmd, arg) => symbols.fcntl(fd, cmd, 0n, 0n, 0n, 0n, 0n, 0n, arg) : (fd, cmd, arg) => symbols.fcntl(fd, cmd, arg);
   const short = new Uint32Array(16);
   const bsd = new DataView(new ArrayBuffer(136));
   const unique = new BigUint64Array(7);
   const about = new DataView(new ArrayBuffer(648));
+  const pipeFdInfo = new ArrayBuffer(184);
+  const pipeFdInfoView = new DataView(pipeFdInfo);
+  const pipeFdInfoBytes = new Uint8Array(pipeFdInfo);
+  let fdListBuf = new ArrayBuffer(1024);
+  let fdListBytes = new Uint8Array(fdListBuf);
+  let fdListView = new DataView(fdListBuf);
   const ask = (mib, into) => {
     const length = new BigUint64Array([BigInt(into.byteLength)]);
     return symbols.sysctl(new Int32Array(mib), mib.length, into, length, null, 0) === 0 ? Number(length[0]) : 0;
@@ -799,6 +842,83 @@ function openKernel(dlopen) {
       const pgid = bsd.getUint32(100, true);
       const tpgid = bsd.getUint32(112, true);
       return tpgid > 0 && tpgid === pgid;
+    },
+    pipeHandle(pid, fd) {
+      if (symbols.proc_pidfdinfo(pid, fd, 6, ptr(pipeFdInfoBytes), 184) !== 184)
+        return null;
+      return pipeFdInfoView.getBigUint64(160, true).toString(16);
+    },
+    hasAnyPipeHandle(pid, handles) {
+      const needed = symbols.proc_pidinfo(pid, 1, 0, null, 0);
+      if (needed <= 0)
+        return false;
+      const cap = needed + 64 * 8;
+      if (fdListBuf.byteLength < cap) {
+        fdListBuf = new ArrayBuffer(Math.max(cap, fdListBuf.byteLength * 2));
+        fdListBytes = new Uint8Array(fdListBuf);
+        fdListView = new DataView(fdListBuf);
+      }
+      const got = symbols.proc_pidinfo(pid, 1, 0, ptr(fdListBytes), fdListBuf.byteLength);
+      if (got <= 0)
+        return false;
+      const count = Math.floor(got / 8);
+      for (let i = 0;i < count; i++) {
+        if (fdListView.getUint32(i * 8 + 4, true) !== 6)
+          continue;
+        const fd = fdListView.getInt32(i * 8, true);
+        const handle = all.pipeHandle(pid, fd);
+        if (handle && handles.has(handle))
+          return true;
+      }
+      return false;
+    },
+    createUnitPipe() {
+      const fds = new Int32Array(2);
+      if (symbols.pipe(ptr(fds)) !== 0)
+        return null;
+      let [rfd, wfd] = fds;
+      if (fcntlInt(wfd, 2, 1) === -1) {
+        symbols.close(rfd);
+        symbols.close(wfd);
+        return null;
+      }
+      const hi = fcntlInt(rfd, 67, 10);
+      if (hi !== -1) {
+        symbols.close(rfd);
+        rfd = hi;
+      } else {
+        fcntlInt(rfd, 2, 1);
+      }
+      const handle = all.pipeHandle(process.pid, rfd);
+      if (!handle) {
+        symbols.close(rfd);
+        symbols.close(wfd);
+        return null;
+      }
+      return { rfd, wfd, handle };
+    },
+    closeUnitPipeRead(unitPipe) {
+      if (unitPipe.rfd >= 0) {
+        symbols.close(unitPipe.rfd);
+        unitPipe.rfd = -1;
+      }
+    },
+    unitPipeHasReader(unitPipe) {
+      if (unitPipe.wfd < 0)
+        return false;
+      if (symbols.proc_pidfdinfo(process.pid, unitPipe.wfd, 6, ptr(pipeFdInfoBytes), 184) !== 184)
+        return false;
+      return pipeFdInfoView.getBigUint64(168, true) !== 0n;
+    },
+    closeUnitPipe(unitPipe) {
+      if (unitPipe.rfd >= 0) {
+        symbols.close(unitPipe.rfd);
+        unitPipe.rfd = -1;
+      }
+      if (unitPipe.wfd >= 0) {
+        symbols.close(unitPipe.wfd);
+        unitPipe.wfd = -1;
+      }
     }
   };
   if (!all.row(process.pid))
@@ -833,7 +953,7 @@ function fromPs() {
   return table.size > 0 ? table : null;
 }
 
-// ../src/end-trees.js
+// ../../src/end-trees.js
 var GRACE = SPEC.GRACE;
 var LOOK = SPEC.LOOK;
 var TABLE = Symbol("the next table");
@@ -975,7 +1095,155 @@ function endTreeNow(tree, options) {
   }
 }
 
-// ../src/tree.js
+// ../../src/pipes.js
+var VALID_HANDLE_RE = /^[0-9a-f]{1,16}$/;
+var stepList = (step) => (Array.isArray(step) ? step : [step]).filter(Boolean);
+function verifiedInheritedFds(shared) {
+  if (!hasPipeSupport())
+    return [];
+  const raw = process.env[SPEC.FNET_RUN_FDS_ENV];
+  if (!raw)
+    return [];
+  const ownHandles = new Set;
+  if (shared.pipes) {
+    for (const entry of shared.pipes)
+      ownHandles.add(entry.handle);
+  }
+  const seenFds = new Set;
+  const seenHandles = new Set;
+  const out = [];
+  for (const part of raw.split(SPEC.FNET_RUN_FDS_SEP)) {
+    const eq = part.indexOf(SPEC.FNET_RUN_FD_KV);
+    if (eq <= 0)
+      continue;
+    const fdStr = part.slice(0, eq);
+    const handle = part.slice(eq + 1);
+    if (!/^\d+$/.test(fdStr) || !VALID_HANDLE_RE.test(handle))
+      continue;
+    const fd = Number(fdStr);
+    if (!Number.isInteger(fd) || fd < 3 || fd > 65535 || seenFds.has(fd))
+      continue;
+    if (ownHandles.has(handle) || seenHandles.has(handle))
+      continue;
+    if (!verifyPipeFd(fd, handle))
+      continue;
+    seenFds.add(fd);
+    seenHandles.add(handle);
+    out.push({ fd, handle });
+  }
+  return out;
+}
+function normalizeStdio(stdio) {
+  if (Array.isArray(stdio))
+    return [...stdio];
+  if (stdio === "inherit" || stdio === "ignore" || stdio === "pipe")
+    return [stdio, stdio, stdio];
+  return ["pipe", "pipe", "pipe"];
+}
+function allocateChildFd(inherited, baseStdio) {
+  const used = new Set(inherited.map((item) => item.fd));
+  for (let i = 3;i < baseStdio.length; i++) {
+    if (baseStdio[i] !== undefined)
+      used.add(i);
+  }
+  let fd = 3;
+  while (used.has(fd))
+    fd++;
+  return fd;
+}
+function prunePipes(shared) {
+  if (!hasPipeSupport() || !shared.pipes || shared.pipes.size === 0)
+    return;
+  for (const entry of [...shared.pipes]) {
+    if (!unitPipeHasReader(entry)) {
+      closeUnitPipe(entry);
+      shared.pipes.delete(entry);
+    }
+  }
+}
+function handlesFor(shared, step, whole = false) {
+  const out = new Set;
+  if (!hasPipeSupport() || !shared.pipes || shared.pipes.size === 0)
+    return out;
+  if (whole) {
+    for (const entry of shared.pipes)
+      out.add(entry.handle);
+    return out;
+  }
+  if (!step)
+    return out;
+  for (const entry of shared.pipes) {
+    if (entry.marks.has(step))
+      out.add(entry.handle);
+  }
+  return out;
+}
+function closeAllPipes(shared) {
+  if (!shared.pipes || shared.pipes.size === 0)
+    return;
+  for (const entry of shared.pipes)
+    closeUnitPipe(entry);
+  shared.pipes.clear();
+}
+function startWithPipe(shared, { step, programMark, marksFn, options = {}, spawnFn }) {
+  prunePipes(shared);
+  const env = { ...options.env ?? process.env, [SPEC.FNET_RUNS_ENV]: marksFn(step) };
+  if (!hasPipeSupport()) {
+    return spawnFn({ ...options, env });
+  }
+  const inherited = verifiedInheritedFds(shared);
+  const pipe = createUnitPipe();
+  const stdio = normalizeStdio(options.stdio);
+  for (const { fd } of inherited) {
+    if (stdio[fd] === undefined)
+      stdio[fd] = fd;
+  }
+  const pairs = inherited.map((item) => `${item.fd}${SPEC.FNET_RUN_FD_KV}${item.handle}`);
+  if (pipe) {
+    const nextFd = allocateChildFd(inherited, stdio);
+    stdio[nextFd] = pipe.rfd;
+    pairs.push(`${nextFd}${SPEC.FNET_RUN_FD_KV}${pipe.handle}`);
+  }
+  for (let i = 3;i < stdio.length; i++) {
+    if (stdio[i] === undefined)
+      stdio[i] = "ignore";
+  }
+  if (pairs.length > 0)
+    env[SPEC.FNET_RUN_FDS_ENV] = pairs.join(SPEC.FNET_RUN_FDS_SEP);
+  else
+    delete env[SPEC.FNET_RUN_FDS_ENV];
+  let child;
+  let threw = false;
+  try {
+    child = spawnFn({ ...options, env, stdio });
+    return child;
+  } catch (error) {
+    threw = true;
+    throw error;
+  } finally {
+    if (pipe) {
+      closeUnitPipeRead(pipe);
+      if (threw || !child || !child.pid) {
+        closeUnitPipe(pipe);
+      } else {
+        const entry = {
+          handle: pipe.handle,
+          wfd: pipe.wfd,
+          rfd: -1,
+          marks: new Set([programMark, ...stepList(step)])
+        };
+        shared.pipes.add(entry);
+        if (typeof child.once === "function") {
+          child.once("exit", () => prunePipes(shared));
+        } else if (typeof child.exited?.then === "function") {
+          child.exited.then(() => prunePipes(shared), () => prunePipes(shared));
+        }
+      }
+    }
+  }
+}
+
+// ../../src/tree.js
 class Tree {
   #members = new Map;
   #above = new Map;
@@ -987,9 +1255,11 @@ class Tree {
   #allGroups;
   #whole;
   #own;
-  constructor({ roots, starts = [], mark = null, allGroups = new Set, whole = false, own = whole }) {
+  #handles;
+  constructor({ roots, starts = [], mark = null, handles = null, allGroups = new Set, whole = false, own = whole }) {
     this.roots = roots;
     this.#mark = mark;
+    this.#handles = handles && handles.size > 0 ? handles : null;
     this.#groups = new Set(roots.filter((root) => root.group).map((root) => root.pid));
     this.#allGroups = allGroups;
     this.#whole = whole;
@@ -1027,13 +1297,27 @@ class Tree {
     }
     if (this.#mark)
       carriers([...others.keys()].filter((pid) => near(others.get(pid))), this.#mark).forEach(take);
-    if (this.#whole && ours === process.pid && this.#kept.size > 0) {
+    const checkAlone = this.#whole && ours === process.pid && this.#kept.size > 0;
+    const checkHandles = Boolean(this.#handles && hasPipeSupport());
+    let allLiving = null;
+    if (checkAlone || checkHandles) {
+      allLiving = new Set([...table.values()].map((one) => one.started));
+    }
+    if (checkAlone) {
       const first = Math.min(...[...this.#kept].map(Number));
-      const living = new Set([...table.values()].map((one) => one.started));
       const alone = Boolean(process.stdout?.isTTY);
       for (const [pid, one] of others) {
-        const lost = one.origin === "1" || alone && !living.has(one.origin);
+        const lost = one.origin === "1" || alone && !allLiving.has(one.origin);
         if (lost && one.parent === 1 && one.group === ours && Number(one.started) > first && hides(pid))
+          take(pid);
+      }
+    }
+    if (checkHandles) {
+      for (const [pid, one] of others) {
+        if (!near(one) || one.parent !== 1)
+          continue;
+        const lost = one.origin === "1" || !allLiving.has(one.origin);
+        if (lost && hides(pid) && hasAnyPipeHandle(pid, this.#handles))
           take(pid);
       }
     }
@@ -1090,7 +1374,7 @@ class Tree {
   }
 }
 
-// ../src/program.js
+// ../../src/program.js
 var builtin3 = (name) => process.getBuiltinModule(`node:${name}`);
 var SIGNALS = SPEC.SIGNALS;
 var ERRORS = ["uncaughtException", "unhandledRejection"];
@@ -1110,6 +1394,7 @@ shared.maxGrace ??= SPEC.GRACE;
 shared.rootArmed ??= false;
 shared.rootLeaves ??= false;
 shared.exiting ??= false;
+shared.pipes ??= new Set;
 var managers = new Set;
 var running = new Map;
 var ownChildren = new Set;
@@ -1157,6 +1442,15 @@ var line = (step) => {
   return out.join(SPEC.FNET_RUNS_SEP);
 };
 var childEnv = (env, step) => ({ ...process.env, ...env, [SPEC.FNET_RUNS_ENV]: marks(step) });
+function startIn(step, options, spawnFn) {
+  return startWithPipe(shared, {
+    step,
+    programMark: mark(),
+    marksFn: marks,
+    options: options || {},
+    spawnFn
+  });
+}
 function meeting() {
   const [topmost] = line().split(SPEC.FNET_RUNS_SEP);
   return { folder: builtin3("path").join(builtin3("os").tmpdir(), `${SPEC.MEETING_PREFIX}${topmost}`), ours: topmost === shared.id };
@@ -1195,6 +1489,7 @@ var treeOf = (children, { starts: before = [], mark: one = null, others = [], wh
   roots: [...children.map((child) => running.get(child)?.root ?? rootOf(child)), ...others],
   starts: [...before, ...children.flatMap((child) => [...running.get(child)?.seen?.starts ?? []])],
   mark: one,
+  handles: handlesFor(shared, one, whole),
   allGroups: shared.groups,
   whole,
   own
@@ -1224,6 +1519,9 @@ async function endAll({ heard, signalled, signalName = null }) {
     if (child.pid)
       releaseOnWindows(child.pid);
   }
+  prunePipes(shared);
+  if (leaving && running.size === 0 && ownChildren.size === 0)
+    closeAllPipes(shared);
 }
 var OURS = Symbol("a command that asks whether it may go on");
 var isPipeline = (listener) => listener.name === "onSigInt" || listener.name === "onSigTerm";
@@ -1380,6 +1678,7 @@ function lookIn(ms) {
 }
 function lookAround() {
   look2 = null;
+  prunePipes(shared);
   const table = readTable();
   for (const { seen } of running.values())
     if (table)
@@ -1578,6 +1877,7 @@ function forget(child) {
   const removed = running.delete(child);
   if (child.pid)
     releaseOnWindows(child.pid);
+  prunePipes(shared);
   if (removed)
     listenNoMore();
 }
@@ -1605,6 +1905,7 @@ async function endChildren(children, { grace = GRACE, mark: step = null, starts 
       if (child.pid)
         releaseOnWindows(child.pid);
     }
+    prunePipes(shared);
     listenNoMore();
   });
 }
@@ -1683,7 +1984,7 @@ class Run {
   }
 }
 
-// ../src/index.js
+// ../../src/index.js
 async function endTree2(child, { grace = GRACE } = {}) {
   await endChildren([child].flat().filter((one) => one.pid), { grace, silent: false });
 }
@@ -1705,7 +2006,8 @@ export {
   marks,
   newMark,
   selectDescendants,
+  startIn,
   windowsJobStats
 };
 
-//# debugId=E5EE1FE7E0D12C6564756E2164756E21
+//# debugId=DC0B22B65F9DF2E464756E2164756E21

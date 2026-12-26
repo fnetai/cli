@@ -27,6 +27,7 @@
     "@babel/parser": "^7.28.4",
     "@fnet/atom-registry": "^0.1.5",
     "@fnet/config": "^0.3.2",
+    "@fnet/end-tree": "0.4.0",
     "@fnet/files-to-gcs": "^0.3.12",
     "@fnet/is-redis-online": "^0.1.16",
     "@fnet/key-value-transformer": "^0.1.4",
@@ -38,7 +39,7 @@
     "@fnet/parse-npm-path": "^0.1.10",
     "@fnet/prompt": "^0.2.17",
     "@fnet/service": "^0.2.0",
-    "@fnet/shell-flow": "^0.9.1",
+    "@fnet/shell-flow": "^0.10.0",
     "@fnet/up-list-files": "^0.1.14",
     "@fnet/yaml": "^0.1.52",
     "ajv": "^8.20.0",
@@ -59,7 +60,6 @@
     "fservice": "bin/fservice"
   },
   "devDependencies": {
-    "@fnet/end-tree": "0.3.0",
     "typescript": "5.9.3"
   }
 }

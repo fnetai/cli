@@ -19,6 +19,8 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { loadDeviations, evaluateStream } from './deviations.mjs';
 import { formatBufferDiff } from './diff.mjs';
+import { startLocalRegistry } from '../process-corpus/local-registry.mjs';
+import { assertBuiltFlowLocalPackages, assertNotNpmCache } from '../process-corpus/assert-local-packages.mjs';
 
 const ROOT = path.resolve(import.meta.dir, '..', '..');
 const CONFORMANCE_DIR = path.join(ROOT, 'conformance');
@@ -35,6 +37,8 @@ function parseCliFlags(argv) {
     cases: [],
     update: false,
     keepTemp: false,
+    localEndTree: '',
+    localShellFlow: '',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -50,13 +54,21 @@ function parseCliFlags(argv) {
       opts.cases.push(argv[++i]);
     } else if (a.startsWith('--case=')) {
       opts.cases.push(a.slice('--case='.length));
+    } else if (a === '--local-end-tree' && argv[i + 1]) {
+      opts.localEndTree = path.resolve(argv[++i]);
+    } else if (a.startsWith('--local-end-tree=')) {
+      opts.localEndTree = path.resolve(a.slice('--local-end-tree='.length));
+    } else if (a === '--local-shell-flow' && argv[i + 1]) {
+      opts.localShellFlow = path.resolve(argv[++i]);
+    } else if (a.startsWith('--local-shell-flow=')) {
+      opts.localShellFlow = path.resolve(a.slice('--local-shell-flow='.length));
     } else if (a === '--update') {
       opts.update = true;
     } else if (a === '--keep-temp') {
       opts.keepTemp = true;
     } else if (a === '--help' || a === '-h') {
       console.log(
-        'Usage: bun scripts/conformance/run.mjs --runtime bun|rust [--area <area>] [--case <area/case>] [--update] [--keep-temp]',
+        'Usage: bun scripts/conformance/run.mjs --runtime bun|rust [--area <area>] [--case <area/case>] [--local-end-tree <dir> --local-shell-flow <dir>] [--update] [--keep-temp]',
       );
       process.exit(0);
     } else {
@@ -523,9 +535,12 @@ function startHttpFixtureServer(routes) {
 
 const RUNTIMES = {
   bun: {
-    build({ kind, buildDir, env }) {
+    build({ kind, buildDir, env, localRegistry, slug }) {
       const cli = kind === 'fnode' ? FNODE_CLI : FNET_CLI;
-      const res = spawnSync('bun', [cli, 'build'], {
+      const args = localRegistry
+        ? ['--preload', localRegistry.preloadPath, cli, 'build']
+        : [cli, 'build'];
+      const res = spawnSync('bun', args, {
         cwd: buildDir,
         env,
         encoding: 'utf8',
@@ -534,9 +549,28 @@ const RUNTIMES = {
       if (res.status !== 0) {
         throw new Error(`bun build failed (status=${res.status}):\n${res.stdout}\n${res.stderr}`);
       }
+      const wsDir = path.join(buildDir, '.workspace', 'bun');
+      const sfPkg = path.join(wsDir, 'node_modules', '@fnet', 'shell-flow', 'package.json');
+      const etCandidates = [
+        path.join(wsDir, 'node_modules', '@fnet', 'end-tree', 'package.json'),
+        path.join(wsDir, 'node_modules', '@fnet', 'shell-flow', 'node_modules', '@fnet', 'end-tree', 'package.json'),
+      ];
+      const sfVer = fs.existsSync(sfPkg) ? JSON.parse(fs.readFileSync(sfPkg, 'utf8')).version : null;
+      const etPkg = etCandidates.find((p) => fs.existsSync(p));
+      const etVer = etPkg ? JSON.parse(fs.readFileSync(etPkg, 'utf8')).version : null;
+      if (sfVer || etVer) {
+        console.log(`  [${slug}] packages: @fnet/shell-flow@${sfVer ?? 'none'}, @fnet/end-tree@${etVer ?? 'none'}`);
+      }
+      if (localRegistry) {
+        assertBuiltFlowLocalPackages(wsDir, {
+          expectedEndTree: localRegistry.endTreeVersion,
+          expectedShellFlow: localRegistry.shellFlowVersion,
+          label: slug,
+        });
+      }
       return {
         cmd: 'bun',
-        entry: path.join(buildDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'),
+        entry: path.join(wsDir, 'dist', 'cli', 'esm', 'index.js'),
         buildDir,
       };
     },
@@ -611,12 +645,31 @@ async function main() {
   fs.mkdirSync(fakeHome, { recursive: true });
   fs.mkdirSync(cargoTargetDir, { recursive: true });
 
+  if (Boolean(opts.localEndTree) !== Boolean(opts.localShellFlow)) {
+    console.error('Error: pass BOTH --local-end-tree and --local-shell-flow together (refusing to silently fall back to npm for one of them).');
+    process.exit(1);
+  }
+  let localRegistry = null;
   let passed = 0;
   let failed = 0;
   let deviatedCount = 0;
   const failures = [];
 
   try {
+    if (opts.localEndTree && opts.localShellFlow) {
+      assertNotNpmCache('@fnet/end-tree', FNET_CLI);
+      assertNotNpmCache('@fnet/shell-flow', FNET_CLI);
+      localRegistry = await startLocalRegistry({
+        endTreeDir: opts.localEndTree,
+        shellFlowDir: opts.localShellFlow,
+      });
+      localRegistry.cacheDir = path.join(tmpRoot, 'bun-cache');
+      fs.mkdirSync(localRegistry.cacheDir, { recursive: true });
+      console.log(`Local registry active at ${localRegistry.url} (@fnet/end-tree@${localRegistry.endTreeVersion}, @fnet/shell-flow@${localRegistry.shellFlowVersion})`);
+    } else if (opts.runtime === 'bun') {
+      console.log('Registry: default npm (no --local-end-tree / --local-shell-flow; using published package versions)');
+    }
+
     for (const caseEntry of selectedCases) {
       const caseStart = performance.now();
       const buildDir = path.join(tmpRoot, 'cases', caseEntry.area, caseEntry.name);
@@ -626,11 +679,14 @@ async function main() {
         destDir: buildDir,
       });
 
-      const baseEnv = makeScrubbedEnv(fakeHome, cargoTargetDir);
+      const rawBaseEnv = makeScrubbedEnv(fakeHome, cargoTargetDir);
+      const baseEnv = localRegistry
+        ? localRegistry.envFor(rawBaseEnv, fakeHome, localRegistry.cacheDir)
+        : rawBaseEnv;
       const runs = caseEntry.meta.runs || [];
       const needsFullBuild = runs.some((r) => (r.mode || 'cli') !== 'build');
       const built = needsFullBuild
-        ? adapter.build({ kind, projectName, buildDir, env: baseEnv })
+        ? adapter.build({ kind, projectName, buildDir, env: baseEnv, localRegistry, slug: caseEntry.slug })
         : null;
       const buildMs = Math.round(performance.now() - caseStart);
 
@@ -800,6 +856,9 @@ async function main() {
       }
     }
   } finally {
+    if (localRegistry) {
+      try { await localRegistry.close(); } catch {}
+    }
     if (opts.keepTemp) {
       console.log(`Kept temp directory: ${tmpRoot}`);
     } else {

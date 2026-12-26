@@ -21,12 +21,11 @@ if (play.server) {
     const said = value === '<tmp>' ? (fresh = mkdtempSync(join(tmpdir(), 'fnet-play-'))) : value;
     more.push(`--${name}`, String(said));
   }
-  server = spawn(process.execPath, [PROGRAM, '--port', String(play.server.port), ...more], { stdio: 'inherit', env: childEnv() });
-  follow(server);
+  server = startPlayChild([PROGRAM, '--port', String(play.server.port), ...more], { stdio: 'inherit' });
   const up = await until(() => fetch(address).then(() => true, () => false), 10000);
   if (!up) {
     console.error(`The server did not answer at ${address}`);
-    await endChildren([server], { silent: false });
+    await endPlayChild(server);
     process.exit(1);
   }
 }
@@ -129,7 +128,7 @@ if (play.entry === 'library') {
 } else {
   if (!APP) {
     console.error('This list plays the page of the project, and the project has none (features: app). Say entry: library to play the flow as a library.');
-    if (server) await endChildren([server], { silent: false });
+    if (server) await endPlayChild(server);
     process.exit(2);
   }
   const { createApp } = await import(pathToFileURL(resolve(APP)).href);
@@ -263,6 +262,6 @@ for (const step of play.steps) {
   }
 }
 
-if (server) await endChildren([server], { silent: false });
+if (server) await endPlayChild(server);
 console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
 process.exit(failed ? 1 : 0);

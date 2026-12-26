@@ -152,11 +152,17 @@ binaries (never plain library imports or browser/app bundles).
   manager; `express enter` is owned by the user's terminal.
 - **Outside Flownet's reach:** `kill -9` (`SIGKILL`), out-of-memory kill, power loss, segfault, or
   abort.
-- **Known limits:** macOS fast shell exit for a system program (`/bin/sleep 60 &`) inside a script
-  (a **Rust flow has no such gap** — it tracks inherited unit pipe descriptors via `FNET_RUN_FDS`;
-  a **Bun flow** keeps the gap until `@fnet/end-tree` `0.4.0` is in the CLI); `SIGTERM` while only
+- **Known limits:** `SIGTERM` while only
   leftovers remain; worker threads; and `Bun.spawn` / `Bun.$` / sync calls in Bun when terminated
-  by an unheard signal.
+  by an unheard signal. (The macOS fast shell exit gap for a system program such as
+  `/bin/sleep 60 &` is closed on both runtimes via inherited unit pipe descriptors in
+  `FNET_RUN_FDS`: Rust flows have it natively, and Bun flows plus CLI starters — `shell:`,
+  `call: bin:`, `pipeline:`, `play/`, and `runProcess()` — use `startIn` from
+  `@fnet/end-tree` `0.4.0` / `@fnet/shell-flow` `0.10.0`. Each running child on macOS holds one
+  extra inherited pipe file descriptor (e.g., 40 concurrent `pipeline:` steps used ~130 fds vs ~88
+  previously under a hard `ulimit -n`). `modernSession` in `play/` is started by
+  `@modelcontextprotocol/client`'s `StdioClientTransport`, so the MCP server inside it ends its own
+  programs.)
 
 ## Windows (`fnetai/cli#527`)
 

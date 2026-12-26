@@ -4,9 +4,9 @@
 mod mac_pipes {
     use super::*;
 
-    const FNET_RUN_FDS_ENV: &str = "FNET_RUN_FDS";
-    const FNET_RUN_FDS_SEP: &str = ",";
-    const FNET_RUN_FD_KV: char = '=';
+    const FNET_RUN_FDS_ENV: &str = "{{ rust.processSpec.FNET_RUN_FDS_ENV }}";
+    const FNET_RUN_FDS_SEP: &str = "{{ rust.processSpec.FNET_RUN_FDS_SEP }}";
+    const FNET_RUN_FD_KV: char = '{{ rust.processSpec.FNET_RUN_FD_KV }}';
 
     struct PipeEntry {
         handle: u64,
