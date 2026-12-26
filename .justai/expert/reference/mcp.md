@@ -51,6 +51,9 @@ queries:
   - "Does the MCP server of a flow speak the 2026-07-28 protocol?"
   - "Does the MCP server check the arguments of a call?"
   - "How do I protect the HTTP MCP server of a flow?"
+  - "What happens to a running MCP tool call when the client closes standard input?"
+  - "When does the MCP server close an idle session?"
+  - "How long may one message to the MCP server be?"
 
   # Noun/keyword phrases
   - "tool: on a flow"
@@ -99,6 +102,8 @@ queries:
   - "is a tool and has a form step"
   - "the project file names the one tool of the project"
   - "an MCP client fails on lines printed by print_steps"
+  - "Request too large"
+  - "MCP stdio message exceeded 16 MiB limit"
 ---
 
 # The MCP server of a project
@@ -707,9 +712,10 @@ asks), played with `frun mcp-11`.
     `Mcp-Session-Id`, its own stream with `GET`, `DELETE` to end it, and `404` for a session
     the server does not know. In a session the server can send it requests, such as the
     questions of a tool. A stream stays open however long it is quiet (a long tool call
-    with its progress). A session nobody asks for 30 minutes is closed
-    (`cli.mcp.session_idle`, in seconds). With the SDK v1 it is express, a server for each
-    session.
+    with its progress). A session is closed when it is idle for 30 minutes
+    (`cli.mcp.session_idle`, in seconds). It is not idle while a call runs or a stream is
+    open: the time starts when the last of them has ended. With the SDK v1 it is express,
+    a server for each session.
   - **Who may reach it** (SDK v2): on a loopback address (`127.0.0.1`, `localhost`, `::1`)
     only local hosts and pages; a request with another `Host` or `Origin` header gets `403`,
     against DNS rebinding. The project file names them for any address:
@@ -732,6 +738,16 @@ asks), played with `frun mcp-11`.
   - `cli.mcp.http: true` adds `POST /<path>/input` (a JSON body in, the result as JSON out)
     and `cli.mcp.ws: true` `/<path>/ws` (a JSON message in, the result out), both running the
     project as the command line program does, behind the same guards. Reference: `mcp/06.yml`.
+
+## The end of the input, and long messages
+
+These hold for a stdio server, on Bun (SDK v2) and on Rust.
+
+- **The client closes standard input while a call runs.** The server takes no new messages, lets the calls that run end, and sends their answers. It waits 5 seconds at most. Then it ends the programs the flow has started and exits with 0. Without a running call it exits at once.
+- **What it does not wait for:** a question to the user (it fails at once, nobody can answer it any more), a call the client has cancelled, an open `subscriptions/listen`, and the next run of a `schedule:` step.
+- **A long message.** One line may have 16 MiB. A longer one is not kept in memory: the server says so once on standard error, answers it with the error `-32600`, `Request too large`, when the line has an `id`, and goes on with the next line.
+
+Before the CLI version of this change, a Bun server lost the answers of the calls that ran, could stay open for as long as such a call did, and ended without a word on a line over 10 MiB. With the SDK v1 (`cli.mcp.sdk: 1`), closing standard input does not end the server (it installs no `end`/`close` listener on `process.stdin`), while a line over 10 MiB still ends the server without a word (`ReadBuffer` throws and `StdioServerTransport` closes).
 
 ## Playing the server
 
