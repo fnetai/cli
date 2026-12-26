@@ -1,0 +1,61 @@
+{# Hostless receive: { ask } runtime orchestrator; included by flow_engine.rs.njk when rust.flowNeedsReceiveAsk #}
+{%- include "./primitives.rs.njk" %}
+{%- include "./validate.rs.njk" %}
+{%- include "./form-questions.rs.njk" %}
+{%- include "./terminal.rs.njk" %}
+{%- if rust.secretsEnabled %}
+{%- include "./secrets-guard.rs.njk" %}
+{%- endif %}
+{%- if rust.flowNeedsPromptReplay %}
+{%- include "./elicit.rs.njk" %}
+{%- endif %}
+
+tokio::task_local! {
+    pub static RECEIVE_ASK_TERMINAL: bool;
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_receive_ask_step(
+    step_name: &str,
+    step_key: &str,
+    flow_name: &str,
+    raw_for: Option<Value>,
+    raw_until: Option<Value>,
+    _raw_tell: Option<Value>,
+    raw_ask: Option<Value>,
+    ctx: &FlowContext,
+) -> Result<Value, FlowStepError> {
+{%- if rust.flowNeedsPromptReplay %}
+    if let Ok(asker) = A2A_ASKER.try_with(Arc::clone) {
+{%- if rust.secretsEnabled %}
+        guard_receive_ask_secrets(step_key, flow_name, raw_ask.as_ref(), ctx)?;
+{%- endif %}
+        let validated = rcv_validate_and_normalize_ask(raw_for.as_ref(), raw_ask.as_ref())?;
+        let until_pair = rcv_validate_until(step_name, raw_until.as_ref())?;
+        return run_receive_ask_replay(
+            asker,
+            &validated,
+            until_pair.as_ref().map(|(s, _)| s.as_str()),
+        )
+        .await;
+    }
+{%- endif %}
+    let in_terminal = RECEIVE_ASK_TERMINAL.try_with(|&v| v).unwrap_or(false);
+    if in_terminal {
+{%- if rust.secretsEnabled %}
+        guard_receive_ask_secrets(step_key, flow_name, raw_ask.as_ref(), ctx)?;
+{%- endif %}
+        let validated = rcv_validate_and_normalize_ask(raw_for.as_ref(), raw_ask.as_ref())?;
+        let until_pair = rcv_validate_until(step_name, raw_until.as_ref())?;
+        return run_receive_ask_terminal(
+            &validated,
+            until_pair.as_ref().map(|(_, ms)| *ms),
+            &ctx.cancel,
+        )
+        .await;
+    }
+    let _ = (step_key, raw_for, raw_until, raw_ask, ctx);
+    Err(FlowStepError::new(format!(
+        "receive: step {step_name} of the flow {flow_name} asks a person, and this host keeps no runs (engine.wait is not there) and cannot ask directly: run it in an Atom, in a terminal, as an MCP tool, or as an A2A skill."
+    )))
+}

@@ -12,6 +12,9 @@
 {%- include "./types.rs.njk" %}
 {%- include "./message.rs.njk" %}
 {%- include "./store.rs.njk" %}
+{%- if rust.flowNeedsReceiveAsk %}
+{%- include "./until-timer.rs.njk" %}
+{%- endif %}
 {%- include "./routing.rs.njk" %}
 {%- include "./errors.rs.njk" %}
 {%- include "./runner.rs.njk" %}

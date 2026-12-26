@@ -162,6 +162,18 @@ fn finish_tty_line(prev_cursor_row: usize, prev_end_row: usize) {
     let _ = out.flush();
 }
 
+fn clear_tty_prompt(cursor_row: usize) {
+    use std::io::Write;
+    let mut out_buf = String::new();
+    if cursor_row > 0 {
+        out_buf.push_str(&format!("\x1b[{cursor_row}A"));
+    }
+    out_buf.push_str("\r\x1b[0J\x1b[?25h");
+    let mut out = std::io::stdout();
+    let _ = out.write_all(out_buf.as_bytes());
+    let _ = out.flush();
+}
+
 async fn next_key(cancel: Option<&CancelToken>) -> Result<crossterm::event::KeyEvent, FlowStepError> {
     use crossterm::event::{self, Event, KeyEventKind};
     loop {
@@ -203,7 +215,14 @@ async fn read_tty_text_line(
     draw_tty_line(prefix, &state.chars, state.cursor, &mut prev_cursor_row, &mut prev_end_row);
 
     loop {
-        let key = next_key(cancel).await?;
+        let key = match next_key(cancel).await {
+            Ok(k) => k,
+            Err(err) => {
+                drop(guard);
+                clear_tty_prompt(prev_cursor_row);
+                return Err(err);
+            }
+        };
 
         match apply_line_edit_key(&mut state, from_crossterm_key(key)) {
             LineEditOutcome::Submit => {

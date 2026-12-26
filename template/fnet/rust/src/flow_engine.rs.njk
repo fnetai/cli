@@ -35,6 +35,9 @@ static NULL_VALUE: Value = Value::Null;
 {%- if rust.flowNeedsPrompt %}
 {%- include "./flow_engine/prompt/index.rs.njk" %}
 {%- endif %}
+{%- if rust.flowNeedsReceiveAsk %}
+{%- include "./flow_engine/receive/index.rs.njk" %}
+{%- endif %}
 {%- if rust.printStepsTimestamp %}
 {%- include "./flow_engine/print-step-timestamp.rs.njk" %}
 {%- endif %}

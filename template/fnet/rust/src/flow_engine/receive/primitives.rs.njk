@@ -1,0 +1,291 @@
+{# Tag-free pure-std validation primitives, format checks, ISO deadline parser, and stepped timer for receive: { ask }. #}
+
+const RCV_PLAIN: &str = "plain text: not empty, with no line break, tab, control or direction character";
+const RCV_STRING_MOST: usize = 4096;
+const RCV_FORMATS: &[&str] = &["email", "uri", "date", "date-time"];
+const RCV_RESERVED: &[&str] = &["__proto__", "constructor", "prototype"];
+const RCV_MOST_DELAY_MS: u64 = i32::MAX as u64;
+
+fn rcv_is_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn rcv_is_property(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn rcv_has_control(s: &str) -> bool {
+    s.chars().any(|c| {
+        let u = c as u32;
+        u <= 0x1f || (0x7f..=0x9f).contains(&u)
+    })
+}
+
+fn rcv_has_bidi(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x202a..=0x202e | 0x2066..=0x2069 | 0x200e | 0x200f | 0x061c | 0xfeff
+        )
+    })
+}
+
+fn rcv_is_plain(s: &str, max_chars: usize, max_bytes: Option<usize>) -> bool {
+    if s.trim().is_empty() || rcv_has_control(s) || rcv_has_bidi(s) {
+        return false;
+    }
+    if s.chars().count() > max_chars {
+        return false;
+    }
+    if let Some(mb) = max_bytes {
+        if s.len() > mb {
+            return false;
+        }
+    }
+    true
+}
+
+fn rcv_is_target(s: &str) -> bool {
+    if !s.contains(':') && !s.contains('/') {
+        return rcv_is_name(s) && !RCV_RESERVED.contains(&s);
+    }
+    let rest = if let Some(r) = s.strip_prefix("user:") {
+        if s == "user:user/guest" {
+            return false;
+        }
+        r
+    } else if let Some(r) = s.strip_prefix("group:") {
+        if s == "group:group/unauthenticated" {
+            return false;
+        }
+        r
+    } else {
+        return false;
+    };
+    !rest.is_empty() && !rcv_has_control(rest) && rest.len() <= 255
+}
+
+fn rcv_is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn rcv_days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if rcv_is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn rcv_real_date(year: i64, month: u32, day: u32) -> bool {
+    (1..=12).contains(&month) && day >= 1 && day <= rcv_days_in_month(year, month)
+}
+
+fn rcv_days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = month as i64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn rcv_parse_ascii_u32(s: &str) -> Option<u32> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<u32>().ok()
+}
+
+fn rcv_format_email(text: &str) -> bool {
+    if text.len() > 254 {
+        return false;
+    }
+    let Some(at) = text.find('@') else { return false };
+    if at == 0 || text[at + 1..].contains('@') {
+        return false;
+    }
+    let local = &text[..at];
+    let domain = &text[at + 1..];
+    if local.len() > 64
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+        || !local.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'.' | b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'/' | b'=' | b'?' | b'^' | b'_' | b'`' | b'{' | b'|' | b'}' | b'~' | b'-'
+                )
+        })
+    {
+        return false;
+    }
+    if domain.len() > 253 {
+        return false;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    labels.iter().all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+fn rcv_format_uri(text: &str) -> bool {
+    if text.is_empty() || text.chars().any(|c| c.is_whitespace() || (c as u32) <= 0x20 || ((c as u32) >= 0x7f && (c as u32) <= 0x9f)) {
+        return false;
+    }
+    let Some(colon) = text.find(':') else { return false };
+    if colon == 0 {
+        return false;
+    }
+    let scheme = &text[..colon];
+    let mut chars = scheme.bytes();
+    if !chars.next().is_some_and(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    if !chars.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')) {
+        return false;
+    }
+    let lower = scheme.to_ascii_lowercase();
+    if matches!(lower.as_str(), "javascript" | "data" | "vbscript") {
+        return false;
+    }
+    colon + 1 < text.len()
+}
+
+fn rcv_format_date(text: &str) -> bool {
+    let b = text.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let (Some(y), Some(m), Some(d)) = (
+        rcv_parse_ascii_u32(&text[0..4]),
+        rcv_parse_ascii_u32(&text[5..7]),
+        rcv_parse_ascii_u32(&text[8..10]),
+    ) else {
+        return false;
+    };
+    rcv_real_date(y as i64, m, d)
+}
+
+fn rcv_format_date_time(text: &str) -> bool {
+    let b = text.as_bytes();
+    if b.len() < 20 || (b[10] != b'T' && b[10] != b't') || b[13] != b':' || b[16] != b':' {
+        return false;
+    }
+    if !rcv_format_date(&text[0..10]) {
+        return false;
+    }
+    let (Some(hh), Some(mm), Some(ss)) = (
+        rcv_parse_ascii_u32(&text[11..13]),
+        rcv_parse_ascii_u32(&text[14..16]),
+        rcv_parse_ascii_u32(&text[17..19]),
+    ) else {
+        return false;
+    };
+    if hh > 23 || mm > 59 || ss > 59 {
+        return false;
+    }
+    let mut i = 19usize;
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        let frac_start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == frac_start {
+            return false;
+        }
+    }
+    let tz = &text[i..];
+    if tz == "Z" || tz == "z" {
+        return true;
+    }
+    let tb = tz.as_bytes();
+    if tb.len() != 6 || (tb[0] != b'+' && tb[0] != b'-') || tb[3] != b':' {
+        return false;
+    }
+    let (Some(oh), Some(om)) = (rcv_parse_ascii_u32(&tz[1..3]), rcv_parse_ascii_u32(&tz[4..6])) else {
+        return false;
+    };
+    oh <= 23 && om <= 59
+}
+
+fn rcv_format_ok(format: &str, text: &str) -> bool {
+    match format {
+        "email" => rcv_format_email(text),
+        "uri" => rcv_format_uri(text),
+        "date" => rcv_format_date(text),
+        "date-time" => rcv_format_date_time(text),
+        _ => false,
+    }
+}
+
+/// Strictly parses `Date.prototype.toISOString()` format (`YYYY-MM-DDTHH:MM:SS.sssZ`).
+pub fn parse_until_iso_ms(until: &str) -> Option<i64> {
+    let b = until.as_bytes();
+    if b.len() != 24
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+        || b[19] != b'.'
+        || b[23] != b'Z'
+    {
+        return None;
+    }
+    let y = rcv_parse_ascii_u32(&until[0..4])? as i64;
+    let mo = rcv_parse_ascii_u32(&until[5..7])?;
+    let d = rcv_parse_ascii_u32(&until[8..10])?;
+    let hh = rcv_parse_ascii_u32(&until[11..13])? as i64;
+    let mm = rcv_parse_ascii_u32(&until[14..16])? as i64;
+    let ss = rcv_parse_ascii_u32(&until[17..19])? as i64;
+    let ms = rcv_parse_ascii_u32(&until[20..23])? as i64;
+    if !rcv_real_date(y, mo, d) || hh > 23 || mm > 59 || ss > 59 || ms > 999 {
+        return None;
+    }
+    let days = rcv_days_from_civil(y, mo, d);
+    Some((((days * 24 + hh) * 60 + mm) * 60 + ss) * 1000 + ms)
+}
+
+pub fn rcv_now_epoch_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Stepped sleep matching Bun's `atTime`: sleeps in chunks of at most `i32::MAX` ms (~24.8 days)
+/// so deadlines beyond 24.8 days never fire early.
+pub async fn until_sleep_stepped(until_ms: i64) {
+    loop {
+        let left = until_ms.saturating_sub(rcv_now_epoch_ms());
+        if left <= 0 {
+            return;
+        }
+        let step = (left as u64).min(RCV_MOST_DELAY_MS);
+        tokio::time::sleep(std::time::Duration::from_millis(step)).await;
+    }
+}

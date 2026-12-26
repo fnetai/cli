@@ -1,0 +1,411 @@
+{# Tag-free terminal runner for receive: { ask } with OS username, stepped until: timer, and clean TTY teardown. #}
+
+pub fn rcv_local_username() -> String {
+    #[cfg(unix)]
+    {
+        unsafe {
+            let uid = libc::geteuid();
+            let mut buf_len = 1024usize;
+            while buf_len <= 64 * 1024 {
+                let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+                let mut buf = vec![0u8; buf_len];
+                let mut result: *mut libc::passwd = std::ptr::null_mut();
+                let rc = libc::getpwuid_r(
+                    uid,
+                    pwd.as_mut_ptr(),
+                    buf.as_mut_ptr() as *mut libc::c_char,
+                    buf.len(),
+                    &mut result,
+                );
+                if rc == 0 {
+                    if !result.is_null() {
+                        let name_ptr = (*result).pw_name;
+                        if !name_ptr.is_null() {
+                            if let Ok(name) = std::ffi::CStr::from_ptr(name_ptr).to_str() {
+                                let trimmed = name.trim();
+                                if !trimmed.is_empty() {
+                                    return trimmed.to_string();
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+                if rc != libc::ERANGE {
+                    break;
+                }
+                buf_len *= 2;
+            }
+        }
+    }
+    #[cfg(unix)]
+    const ENV_KEYS: &[&str] = &["USER", "LOGNAME", "USERNAME"];
+    #[cfg(not(unix))]
+    const ENV_KEYS: &[&str] = &["USERNAME", "USER"];
+    for key in ENV_KEYS {
+        if let Ok(val) = std::env::var(key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    "local".to_string()
+}
+
+struct RcvPromptTimerGuard {
+    prompt_cancel: CancelToken,
+    timed_out: Arc<std::sync::atomic::AtomicBool>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl RcvPromptTimerGuard {
+    fn new(outer_cancel: &CancelToken, until_ms: Option<i64>) -> Self {
+        let prompt_cancel = CancelToken::new();
+        let timed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pc = prompt_cancel.clone();
+        let oc = outer_cancel.clone();
+        let to = Arc::clone(&timed_out);
+        let task = tokio::spawn(async move {
+            match until_ms {
+                Some(ms) => {
+                    tokio::select! {
+                        biased;
+                        _ = oc.cancelled() => {
+                            pc.cancel();
+                        }
+                        _ = until_sleep_stepped(ms) => {
+                            if !oc.is_cancelled() {
+                                to.store(true, std::sync::atomic::Ordering::SeqCst);
+                            }
+                            pc.cancel();
+                        }
+                    }
+                }
+                None => {
+                    oc.cancelled().await;
+                    pc.cancel();
+                }
+            }
+        });
+        Self {
+            prompt_cancel,
+            timed_out,
+            task: Some(task),
+        }
+    }
+}
+
+impl Drop for RcvPromptTimerGuard {
+    fn drop(&mut self) {
+        if let Some(h) = self.task.take() {
+            h.abort();
+        }
+    }
+}
+
+fn rcv_clear_timed_out_prompt_tty() {
+    use std::io::IsTerminal;
+    use std::io::Write;
+    if std::io::stdout().is_terminal() {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(b"\r\x1b[0J\x1b[?25h");
+        let _ = out.flush();
+    }
+}
+
+async fn rcv_run_widget_with_deadline(
+    outer_cancel: &CancelToken,
+    until_ms: Option<i64>,
+    prompt_cancel: &CancelToken,
+    timed_out: &std::sync::atomic::AtomicBool,
+    fut: impl Future<Output = Result<Value, FlowStepError>>,
+) -> Result<Option<Value>, FlowStepError> {
+    if let Some(ms) = until_ms {
+        if ms <= rcv_now_epoch_ms() {
+            return Ok(None);
+        }
+    }
+    match fut.await {
+        Ok(val) => {
+            if let Some(ms) = until_ms {
+                if !outer_cancel.is_cancelled() && ms <= rcv_now_epoch_ms() {
+                    rcv_clear_timed_out_prompt_tty();
+                    return Ok(None);
+                }
+            }
+            Ok(Some(val))
+        }
+        Err(err) => {
+            let code = err.code.as_ref().and_then(Value::as_str);
+            if code == Some("PROMPT_CANCELLED") {
+                return Err(err);
+            }
+            if code == Some("RUN_STOPPED") {
+                if outer_cancel.is_cancelled() {
+                    return Err(err);
+                }
+                if timed_out.load(std::sync::atomic::Ordering::SeqCst) {
+                    rcv_clear_timed_out_prompt_tty();
+                    return Ok(None);
+                }
+                if let Some(ms) = until_ms {
+                    if ms <= rcv_now_epoch_ms() && prompt_cancel.is_cancelled() {
+                        rcv_clear_timed_out_prompt_tty();
+                        return Ok(None);
+                    }
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+async fn rcv_ask_form_field_terminal(
+    spec: &RcvFormQuestionSpec,
+    outer_cancel: &CancelToken,
+    until_ms: Option<i64>,
+    guard: &RcvPromptTimerGuard,
+) -> Result<(bool, Option<Value>), FlowStepError> {
+    let mut err_msg: Option<String> = None;
+    loop {
+        let val_opt = match &spec.kind {
+            RcvFormFieldKind::BoolSelectOptional => {
+                let q = serde_json::json!({
+                    "choices": [
+                        { "name": "yes", "message": "Yes" },
+                        { "name": "no", "message": "No" },
+                        { "name": RCV_OPTIONAL_SKIP, "message": "(skip)" },
+                    ]
+                });
+                rcv_run_widget_with_deadline(
+                    outer_cancel,
+                    until_ms,
+                    &guard.prompt_cancel,
+                    &guard.timed_out,
+                    prompt_choice_widget(q.as_object().unwrap(), &spec.message, false, err_msg.as_deref(), Some(&guard.prompt_cancel)),
+                )
+                .await?
+            }
+            RcvFormFieldKind::BoolConfirm => {
+                let mut m = Map::new();
+                if let Some(def) = spec.field.get("default") {
+                    m.insert("initial".to_string(), def.clone());
+                }
+                rcv_run_widget_with_deadline(
+                    outer_cancel,
+                    until_ms,
+                    &guard.prompt_cancel,
+                    &guard.timed_out,
+                    prompt_confirm_widget(&m, &spec.message, err_msg.as_deref(), Some(&guard.prompt_cancel)),
+                )
+                .await?
+            }
+            RcvFormFieldKind::EnumSelect { choices, initial_idx, .. } => {
+                let mut m = Map::new();
+                m.insert("choices".to_string(), Value::Array(choices.clone()));
+                if let Some(idx) = initial_idx {
+                    m.insert("initial".to_string(), Value::Number((*idx as u64).into()));
+                }
+                rcv_run_widget_with_deadline(
+                    outer_cancel,
+                    until_ms,
+                    &guard.prompt_cancel,
+                    &guard.timed_out,
+                    prompt_choice_widget(&m, &spec.message, false, err_msg.as_deref(), Some(&guard.prompt_cancel)),
+                )
+                .await?
+            }
+            RcvFormFieldKind::Number { initial, .. } => {
+                let mut m = Map::new();
+                if let Some(ref init) = initial {
+                    m.insert("initial".to_string(), Value::String(init.clone()));
+                }
+                rcv_run_widget_with_deadline(
+                    outer_cancel,
+                    until_ms,
+                    &guard.prompt_cancel,
+                    &guard.timed_out,
+                    prompt_text_widget("input", &m, &spec.message, err_msg.as_deref(), Some(&guard.prompt_cancel)),
+                )
+                .await?
+            }
+            RcvFormFieldKind::Text { initial, .. } => {
+                let mut m = Map::new();
+                if let Some(ref init) = initial {
+                    m.insert("initial".to_string(), Value::String(init.clone()));
+                }
+                rcv_run_widget_with_deadline(
+                    outer_cancel,
+                    until_ms,
+                    &guard.prompt_cancel,
+                    &guard.timed_out,
+                    prompt_text_widget("input", &m, &spec.message, err_msg.as_deref(), Some(&guard.prompt_cancel)),
+                )
+                .await?
+            }
+        };
+
+        let Some(raw) = val_opt else {
+            return Ok((true, None));
+        };
+
+        match &spec.kind {
+            RcvFormFieldKind::BoolSelectOptional => {
+                return match raw.as_str() {
+                    Some(RCV_OPTIONAL_SKIP) => Ok((false, None)),
+                    Some("yes") => Ok((false, Some(Value::Bool(true)))),
+                    Some("no") => Ok((false, Some(Value::Bool(false)))),
+                    _ => {
+                        err_msg = Some(rcv_describe_issue(Some(&spec.field), "type", &spec.name));
+                        continue;
+                    }
+                };
+            }
+            RcvFormFieldKind::BoolConfirm => {
+                return Ok((false, Some(raw)));
+            }
+            RcvFormFieldKind::EnumSelect { is_req, .. } => {
+                if !*is_req && raw.as_str() == Some(RCV_OPTIONAL_SKIP) {
+                    return Ok((false, None));
+                }
+                if let Some(code) = rcv_value_issue(&spec.field, &raw) {
+                    err_msg = Some(rcv_describe_issue(Some(&spec.field), code, &spec.name));
+                    continue;
+                }
+                return Ok((false, Some(raw)));
+            }
+            RcvFormFieldKind::Number { is_req, .. } => {
+                let s = raw.as_str().unwrap_or("");
+                if s.trim().is_empty() {
+                    if *is_req {
+                        err_msg = Some(rcv_describe_issue(Some(&spec.field), "required", &spec.name));
+                        continue;
+                    }
+                    return Ok((false, None));
+                }
+                let Some(num) = rcv_parse_form_number(s) else {
+                    err_msg = Some(rcv_describe_issue(Some(&spec.field), "type", &spec.name));
+                    continue;
+                };
+                if let Some(code) = rcv_value_issue(&spec.field, &num) {
+                    err_msg = Some(rcv_describe_issue(Some(&spec.field), code, &spec.name));
+                    continue;
+                }
+                return Ok((false, Some(num)));
+            }
+            RcvFormFieldKind::Text { is_req, .. } => {
+                let s = raw.as_str().unwrap_or("");
+                if s.is_empty() && !*is_req {
+                    return Ok((false, None));
+                }
+                if let Some(code) = rcv_value_issue(&spec.field, &raw) {
+                    err_msg = Some(rcv_describe_issue(Some(&spec.field), code, &spec.name));
+                    continue;
+                }
+                return Ok((false, Some(raw)));
+            }
+        }
+    }
+}
+
+async fn run_receive_ask_terminal(
+    validated: &RcvValidatedAsk,
+    until_ms: Option<i64>,
+    outer_cancel: &CancelToken,
+) -> Result<Value, FlowStepError> {
+    if let Some(ms) = until_ms {
+        if ms <= rcv_now_epoch_ms() {
+            return Ok(Value::Null);
+        }
+    }
+    let guard = RcvPromptTimerGuard::new(outer_cancel, until_ms);
+    let _prompt_lock = tokio::select! {
+        biased;
+        _ = guard.prompt_cancel.cancelled() => {
+            if outer_cancel.is_cancelled() {
+                return Err(
+                    FlowStepError::new("The run was stopped.")
+                        .with_code(Value::String("RUN_STOPPED".to_string())),
+                );
+            }
+            return Ok(Value::Null);
+        }
+        lk = lock_prompt() => lk,
+    };
+
+    let chosen_name = if let Some(answer_q) = rcv_build_answer_question(validated) {
+        let val_opt = rcv_run_widget_with_deadline(
+            outer_cancel,
+            until_ms,
+            &guard.prompt_cancel,
+            &guard.timed_out,
+            prompt_choice_widget(
+                answer_q.as_object().unwrap(),
+                &validated.say,
+                false,
+                None,
+                Some(&guard.prompt_cancel),
+            ),
+        )
+        .await?;
+        let Some(val) = val_opt else {
+            return Ok(Value::Null);
+        };
+        val.as_str().unwrap_or("").to_string()
+    } else {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), "{}", validated.say);
+        let _ = std::io::stderr().flush();
+        validated.answers[0].name.clone()
+    };
+
+    let Some(chosen) = validated.answers.iter().find(|a| a.name == chosen_name) else {
+        return Err(FlowStepError::new(format!(
+            "Unknown answer {chosen_name:?} (expected one of: {}).",
+            validated.answers.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
+        )));
+    };
+
+    let mut out = Map::new();
+    out.insert("name".to_string(), Value::String(chosen.name.clone()));
+
+    if let Some(ref form) = validated.form {
+        if chosen.form {
+            let specs = rcv_build_form_question_specs(form);
+            let mut values = Map::new();
+            for spec in &specs {
+                let (timed_out, val_opt) =
+                    rcv_ask_form_field_terminal(spec, outer_cancel, until_ms, &guard).await?;
+                if timed_out {
+                    return Ok(Value::Null);
+                }
+                if let Some(val) = val_opt {
+                    values.insert(spec.name.clone(), val);
+                }
+            }
+            let candidate = rcv_normalize_data(values);
+            let candidate_val = Value::Object(candidate);
+            let issues = rcv_answer_issues(validated, &chosen.name, Some(&candidate_val));
+            if !issues.is_empty() {
+                let props = form.get("properties").and_then(Value::as_object);
+                let details: Vec<String> = issues
+                    .iter()
+                    .map(|iss| {
+                        let fm = props.and_then(|p| p.get(&iss.path)).and_then(Value::as_object);
+                        rcv_describe_issue(fm, iss.code, &iss.path)
+                    })
+                    .collect();
+                return Err(FlowStepError::new(format!(
+                    "Invalid form answer: {}",
+                    details.join("; ")
+                )));
+            }
+            out.insert("data".to_string(), candidate_val);
+        }
+    }
+
+    out.insert("by".to_string(), Value::String(rcv_local_username()));
+    out.insert("asked".to_string(), Value::Bool(true));
+    Ok(Value::Object(out))
+}

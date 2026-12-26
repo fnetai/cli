@@ -1,4 +1,5 @@
-{# Imported by `cli/core/main-async.rs.njk` to map uncaught PROMPT_CANCELLED errors to exit 130 when `rust.flowNeedsPromptStep` is true. -#}
+{# Imported by `cli/core/main-async.rs.njk` to map uncaught PROMPT_CANCELLED errors to exit 130 and scope terminal receive: { ask }. -#}
+{%- macro call_default_flow(lib_ident, receive_ask, expr) %}{% if receive_ask %}{{ lib_ident }}::core::flow_engine::RECEIVE_ASK_TERMINAL.scope(true, {{ expr }}).await{% else %}{{ expr }}.await{% endif %}{% endmacro %}
 {%- macro flow_err_exit(prompt_step, lib_ident, indent) %}{% if prompt_step %}match e {
 {{ indent }}    CallError::Core(inner)
 {{ indent }}        if inner

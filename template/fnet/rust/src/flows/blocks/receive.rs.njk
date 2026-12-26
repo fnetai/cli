@@ -1,0 +1,21 @@
+{# Included by `blocks/index.rs.njk` when `step.block == 'receive'`. #}
+{%- import "../macros/step.rs.njk" as stepMacros %}
+    let __rcv_for: Option<serde_json::Value> = {% if step.receiveBlock.hasFor %}{{ step.receiveBlock.forExpr }}{% else %}None{% endif %};
+    let __rcv_until: Option<serde_json::Value> = {% if step.receiveBlock.hasUntil %}{{ step.receiveBlock.untilExpr }}{% else %}None{% endif %};
+    let __rcv_tell: Option<serde_json::Value> = {% if step.receiveBlock.hasTell %}{{ step.receiveBlock.tellExpr }}{% else %}None{% endif %};
+    let __rcv_ask: Option<serde_json::Value> = {{ step.receiveBlock.askExpr }};
+    let __rcv_result = crate::core::flow_engine::run_receive_ask_step(
+        {{ step.receiveBlock.stepNameLit }},
+        {{ step.receiveBlock.stepKeyLit }},
+        {{ step.receiveBlock.workflowNameLit }},
+        __rcv_for,
+        __rcv_until,
+        __rcv_tell,
+        __rcv_ask,
+        ctx,
+    )
+    .await?;
+{%- if step.receiveBlock.hasAs %}
+    flow.set_var({{ step.receiveBlock.asNameLit }}, Some(__rcv_result))?;
+{%- endif %}
+{{- stepMacros.next_outcome(step) }}

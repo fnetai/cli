@@ -186,18 +186,53 @@ async fn run_mcp_eliciting_tool(
             let state = server.state_codec.open(target.name, &input, token)?;
             for ans in state.answers {
                 let cancelled = ans.action != "accept";
+{%- if rust.mcpNeedsReceiveAsk %}
+                let timed_out = ans.action == "timeout";
+{%- endif %}
                 known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
                     message: Some(ans.message),
                     action: Some(ans.action),
                     content: ans.content,
                     text: None,
                     cancelled,
+{%- if rust.mcpNeedsReceiveAsk %}
+                    until: ans.until,
+                    timed_out,
+{%- endif %}
                 });
             }
             if let Some(ref responses) = input_responses {
                 let expected_key = format!("q{}", known.len());
                 if let Some(raw_resp) = responses.get(&expected_key) {
                     if let Some((action, content)) = mcp_parse_elicit_response(raw_resp) {
+{%- if rust.mcpNeedsReceiveAsk %}
+                        let expired = state
+                            .asking_until
+                            .as_deref()
+                            .is_some_and(mcp_until_is_expired);
+                        if expired {
+                            known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                                message: Some(state.asking),
+                                action: Some("timeout".to_string()),
+                                content: Map::new(),
+                                text: None,
+                                cancelled: false,
+                                until: state.asking_until,
+                                timed_out: true,
+                            });
+                        } else {
+                            let cancelled = action != "accept";
+                            known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                                message: Some(state.asking),
+                                action: Some(action),
+                                content,
+                                text: None,
+                                cancelled,
+                                until: state.asking_until,
+                                timed_out: false,
+                            });
+                        }
+{%- else %}
                         let cancelled = action != "accept";
                         known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
                             message: Some(state.asking),
@@ -206,6 +241,7 @@ async fn run_mcp_eliciting_tool(
                             text: None,
                             cancelled,
                         });
+{%- endif %}
                     }
                 }
             }
@@ -245,11 +281,17 @@ async fn run_mcp_eliciting_tool(
                         message: mcp_redact_str(&a.message),
                         action: a.action,
                         content: a.content,
+{%- if rust.mcpNeedsReceiveAsk %}
+                        until: a.until,
+{%- endif %}
                     })
                     .collect();
                 let payload = McpRequestStatePayload {
                     answers: stored_answers,
                     asking: msg_redacted,
+{%- if rust.mcpNeedsReceiveAsk %}
+                    asking_until: q.until,
+{%- endif %}
                 };
                 let sealed = server.state_codec.seal(target.name, &input, &payload)?;
                 let elicit_req = rmcp::model::ElicitRequest::new(
@@ -339,6 +381,40 @@ async fn run_mcp_eliciting_tool(
                 };
 
                 let elicit_id = req_handle.id.clone();
+{%- if rust.mcpNeedsReceiveAsk %}
+                let elicit_until = q.until.clone();
+                let elicit_resp = match mcp_await_elicit_with_until(
+                    server,
+                    &context,
+                    req_handle,
+                    elicit_id,
+                    elicit_until.as_deref(),
+                )
+                .await
+                {
+                    McpElicitAwaitOutcome::Cancelled => {
+                        return Err(rmcp::ErrorData::new(
+                            rmcp::model::ErrorCode(-32800),
+                            "Request cancelled",
+                            None,
+                        ));
+                    }
+                    McpElicitAwaitOutcome::TimedOut => {
+                        known.truncate(q_index);
+                        known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                            message: Some(msg_redacted),
+                            action: Some("timeout".to_string()),
+                            content: Map::new(),
+                            text: None,
+                            cancelled: false,
+                            until: elicit_until,
+                            timed_out: true,
+                        });
+                        continue;
+                    }
+                    McpElicitAwaitOutcome::Response(r) => r,
+                };
+{%- else %}
                 let elicit_resp = tokio::select! {
                     biased;
                     _ = context.ct.cancelled() => {
@@ -363,6 +439,7 @@ async fn run_mcp_eliciting_tool(
                     }
                     r = req_handle.await_response() => r,
                 };
+{%- endif %}
 
                 match elicit_resp {
                     Ok(rmcp::model::ClientResult::ElicitResult(elicit_res)) => {
@@ -384,6 +461,30 @@ async fn run_mcp_eliciting_tool(
                             .content
                             .and_then(|v| v.as_object().cloned())
                             .unwrap_or_default();
+{%- if rust.mcpNeedsReceiveAsk %}
+                        let expired_now = elicit_until.as_deref().is_some_and(mcp_until_is_expired);
+                        if expired_now {
+                            known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                                message: Some(msg_redacted),
+                                action: Some("timeout".to_string()),
+                                content: Map::new(),
+                                text: None,
+                                cancelled: false,
+                                until: elicit_until,
+                                timed_out: true,
+                            });
+                        } else {
+                            known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                                message: Some(msg_redacted),
+                                action: Some(action_str.to_string()),
+                                content,
+                                text: None,
+                                cancelled,
+                                until: elicit_until,
+                                timed_out: false,
+                            });
+                        }
+{%- else %}
                         known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
                             message: Some(msg_redacted),
                             action: Some(action_str.to_string()),
@@ -391,6 +492,7 @@ async fn run_mcp_eliciting_tool(
                             text: None,
                             cancelled,
                         });
+{%- endif %}
                     }
                     Ok(_) => {
                         let res = rmcp::model::CallToolResult::error(vec![

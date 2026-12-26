@@ -53,6 +53,9 @@ struct A2aStoreInner {
 
 struct A2aTaskStore {
     inner: std::sync::Mutex<A2aStoreInner>,
+{%- if rust.flowNeedsReceiveAsk %}
+    until_state: std::sync::Mutex<A2aUntilState>,
+{%- endif %}
 }
 
 impl A2aTaskStore {
@@ -62,6 +65,9 @@ impl A2aTaskStore {
                 tasks: std::collections::HashMap::new(),
                 running: std::collections::HashMap::new(),
             }),
+{%- if rust.flowNeedsReceiveAsk %}
+            until_state: std::sync::Mutex::new(A2aUntilState::default()),
+{%- endif %}
         }
     }
 
@@ -181,6 +187,9 @@ impl A2aTaskStore {
                 "The task {task_id} is not waiting for input."
             )));
         }
+{%- if rust.flowNeedsReceiveAsk %}
+        self.prepare_resume_until(task_id);
+{%- endif %}
         let context_id = entry.context_id.clone();
         let reply_msg = a2a_attach_ids(raw_reply_msg, task_id, &context_id);
         let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_WORKING, None);
@@ -355,13 +364,18 @@ impl A2aTaskStore {
     }
 
     fn publish_input_required(
-        &self,
+        self: &std::sync::Arc<Self>,
         task_id: &str,
         context_id: &str,
         shown: &str,
         schema: Value,
         asking: String,
         answers: Vec<(String, Value)>,
+{%- if rust.flowNeedsReceiveAsk %}
+        asking_until: Option<String>,
+        answer_meta: Vec<(Option<String>, bool)>,
+        verbose: bool,
+{%- endif %}
     ) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let done_tx = inner.running.remove(task_id).map(|r| r.done_tx);
@@ -380,16 +394,27 @@ impl A2aTaskStore {
                 entry.asking = Some(asking.clone());
                 entry.stored_answers = answers.clone();
                 let redacted_asking = a2a_redact_str(&asking);
-                let answers_json = a2a_answers_json(
-                    &answers
-                        .iter()
-                        .map(|(q, a)| (a2a_redact_str(q), a2a_redact_value(a.clone())))
-                        .collect::<Vec<_>>(),
-                );
+                let redacted_answers: Vec<(String, Value)> = answers
+                    .iter()
+                    .map(|(q, a)| (a2a_redact_str(q), a2a_redact_value(a.clone())))
+                    .collect();
+{%- if rust.flowNeedsReceiveAsk %}
+                let answers_json = a2a_answers_json_with_meta(&redacted_answers, &answer_meta);
+                self.record_stored_meta(task_id, answer_meta);
+                let mut meta_patch_map = Map::new();
+                meta_patch_map.insert("answers".to_string(), answers_json.clone());
+                meta_patch_map.insert("asking".to_string(), Value::String(redacted_asking.clone()));
+                if let Some(ref u) = asking_until {
+                    meta_patch_map.insert("askingUntil".to_string(), Value::String(u.clone()));
+                }
+                let meta_patch = Value::Object(meta_patch_map);
+{%- else %}
+                let answers_json = a2a_answers_json(&redacted_answers);
                 let meta_patch = serde_json::json!({
                     "answers": answers_json,
                     "asking": redacted_asking,
                 });
+{%- endif %}
                 if let Some(obj) = entry.task.as_object_mut() {
                     obj.insert("status".to_string(), status.clone());
                     let hist = obj
@@ -404,6 +429,16 @@ impl A2aTaskStore {
                     if let Some(mobj) = meta.as_object_mut() {
                         mobj.insert("answers".to_string(), answers_json.clone());
                         mobj.insert("asking".to_string(), Value::String(redacted_asking));
+{%- if rust.flowNeedsReceiveAsk %}
+                        match asking_until.clone() {
+                            Some(u) => {
+                                mobj.insert("askingUntil".to_string(), Value::String(u));
+                            }
+                            None => {
+                                mobj.remove("askingUntil");
+                            }
+                        }
+{%- endif %}
                     }
                 }
                 Self::send_event(&mut entry.subscribers, || {
@@ -417,6 +452,9 @@ impl A2aTaskStore {
                     })
                 });
                 entry.subscribers.retain(|s| !s.close_on_input_required);
+{%- if rust.flowNeedsReceiveAsk %}
+                self.arm_until_timer_locked(task_id.to_string(), asking_until, verbose);
+{%- endif %}
             }
         }
         drop(inner);
@@ -451,8 +489,16 @@ impl A2aTaskStore {
                             .iter()
                             .map(|(q, v)| (a2a_redact_str(q), a2a_redact_value(v.clone())))
                             .collect();
+{%- if rust.flowNeedsReceiveAsk %}
+                        let meta = self.get_stored_meta(task_id);
+                        serde_json::json!({ "answers": a2a_answers_json_with_meta(&redacted, &meta) })
+{%- else %}
                         serde_json::json!({ "answers": a2a_answers_json(&redacted) })
+{%- endif %}
                     });
+{%- if rust.flowNeedsReceiveAsk %}
+                self.clear_until_timer(task_id);
+{%- endif %}
                 if let Some(obj) = entry.task.as_object_mut() {
                     obj.insert("status".to_string(), status.clone());
                     if let Some(msg) = message {
@@ -469,6 +515,9 @@ impl A2aTaskStore {
                             .or_insert_with(|| Value::Object(Map::new()));
                         if let Some(mobj) = meta.as_object_mut() {
                             mobj.remove("asking");
+{%- if rust.flowNeedsReceiveAsk %}
+                            mobj.remove("askingUntil");
+{%- endif %}
                             if let Some(av) = am.get("answers") {
                                 mobj.insert("answers".to_string(), av.clone());
                             }
@@ -508,6 +557,9 @@ impl A2aTaskStore {
             return Err(A2aErrorKind::TaskNotCancelable(task_id.to_string()));
         }
         let run = inner.running.remove(task_id);
+{%- if rust.flowNeedsReceiveAsk %}
+        self.clear_until_timer(task_id);
+{%- endif %}
         let context_id = run
             .as_ref()
             .map(|r| r.context_id.clone())
@@ -578,6 +630,9 @@ impl A2aTaskStore {
     fn cancel_all(&self) -> Vec<tokio::task::JoinHandle<()>> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let running: Vec<(String, A2aRunningTask)> = inner.running.drain().collect();
+{%- if rust.flowNeedsReceiveAsk %}
+        self.clear_all_until_timers();
+{%- endif %}
         let mut handles = Vec::new();
         for (tid, run) in running {
             run.cancel.cancel();

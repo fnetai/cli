@@ -107,7 +107,14 @@ async fn prompt_text_tty(
     render_text_widget(&prefix, &disp, disp_cur, err_msg, &mut prev_cursor_row, &mut prev_end_row);
 
     loop {
-        let key = next_key(cancel).await?;
+        let key = match next_key(cancel).await {
+            Ok(k) => k,
+            Err(err) => {
+                drop(guard);
+                clear_tty_prompt(prev_cursor_row);
+                return Err(err);
+            }
+        };
 
         let mapped = from_crossterm_key(key);
         if matches!(mapped, LineEditKey::Esc | LineEditKey::CtrlC) {
@@ -347,7 +354,14 @@ async fn prompt_number_widget(
     );
 
     loop {
-        let key = next_key(cancel).await?;
+        let key = match next_key(cancel).await {
+            Ok(k) => k,
+            Err(err) => {
+                drop(guard);
+                clear_tty_prompt(prev_cursor_row);
+                return Err(err);
+            }
+        };
 
         let mapped = from_crossterm_key(key);
         match mapped {

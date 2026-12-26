@@ -1,0 +1,325 @@
+{# Tag-free MCP/A2A replay elicitation adapter for receive: { ask } (reuses A2aReplayAsker). #}
+
+fn rcv_choice_schema_of(answers: &[RcvAnswerDef]) -> Value {
+    let has_labels = answers.iter().any(|a| a.label != a.name);
+    let enum_vals: Vec<Value> = answers.iter().map(|a| Value::String(a.name.clone())).collect();
+    let mut ans_prop = Map::new();
+    ans_prop.insert("type".to_string(), Value::String("string".to_string()));
+    ans_prop.insert("title".to_string(), Value::String("Answer".to_string()));
+    ans_prop.insert("enum".to_string(), Value::Array(enum_vals));
+    if has_labels {
+        let enum_names: Vec<Value> = answers.iter().map(|a| Value::String(a.label.clone())).collect();
+        ans_prop.insert("enumNames".to_string(), Value::Array(enum_names));
+    }
+    let mut props = Map::new();
+    props.insert("answer".to_string(), Value::Object(ans_prop));
+    let mut schema = Map::new();
+    schema.insert("type".to_string(), Value::String("object".to_string()));
+    schema.insert("properties".to_string(), Value::Object(props));
+    schema.insert("required".to_string(), Value::Array(vec![Value::String("answer".to_string())]));
+    schema.insert("additionalProperties".to_string(), Value::Bool(false));
+    Value::Object(schema)
+}
+
+enum RcvElicitOutcome {
+    Accepted { content: Map<String, Value>, until: Option<String> },
+    TimedOut,
+}
+
+impl A2aReplayAsker {
+    async fn elicit_ask(
+        &self,
+        message: &str,
+        requested_schema: Value,
+        meta_until: Option<&str>,
+        check: impl Fn(&Map<String, Value>) -> Option<String>,
+    ) -> Result<RcvElicitOutcome, FlowStepError> {
+        let (mode, redact_fn, fit_validator) = self.mode_hooks();
+        let (index, maybe_reply) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let idx = st.asked;
+            st.asked += 1;
+            let rep = st.known.get(idx).cloned();
+            (idx, rep)
+        };
+
+        let Some(reply) = maybe_reply else {
+            if let Some(u) = meta_until {
+                if let Some(ms) = parse_until_iso_ms(u) {
+                    if ms <= rcv_now_epoch_ms() {
+                        return Ok(RcvElicitOutcome::TimedOut);
+                    }
+                }
+            }
+            self.leave_with_until(
+                message.to_string(),
+                message.to_string(),
+                requested_schema,
+                None,
+                meta_until.map(String::from),
+            );
+            std::future::pending::<()>().await;
+            unreachable!();
+        };
+
+        let kept_until = reply.until.clone().or_else(|| meta_until.map(String::from));
+        let cmp_msg = redact_fn
+            .map(|f| f(message))
+            .unwrap_or_else(|| message.to_string());
+
+        if reply.timed_out || reply.action.as_deref() == Some("timeout") {
+            let kept_msg = reply.message.clone().unwrap_or_else(|| cmp_msg.clone());
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let stored = A2aStoredAnswer {
+                question: kept_msg.clone(),
+                answer: Value::Null,
+                until: kept_until.clone(),
+                timed_out: true,
+            };
+            if index < st.accepted.len() {
+                st.accepted[index] = stored;
+            } else {
+                st.accepted.push(stored);
+            }
+            let consumed = ReplayConsumedReply {
+                message: kept_msg,
+                action: "timeout".to_string(),
+                content: Map::new(),
+                until: kept_until,
+                timed_out: true,
+            };
+            if index < st.consumed.len() {
+                st.consumed[index] = consumed;
+            } else {
+                st.consumed.push(consumed);
+            }
+            return Ok(RcvElicitOutcome::TimedOut);
+        }
+
+        if let Some(ref prev_msg) = reply.message {
+            if prev_msg != &cmp_msg {
+                let tail = match mode {
+                    ReplayAskerMode::A2a => "A skill runs its flow again with each answer, so its questions have to be the same each time.",
+                    ReplayAskerMode::Mcp => "A tool runs its flow again with each answer, so its questions have to be the same each time.",
+                };
+                return Err(a2a_question_error(
+                    format!("The flow asked \"{cmp_msg}\" where it asked \"{prev_msg}\" when it ran before. {tail}"),
+                    "PROMPT_CHANGED",
+                ));
+            }
+        }
+
+        if reply.cancelled {
+            let action = reply.action.clone().unwrap_or_else(|| "cancel".to_string());
+            self.record_consumed(
+                index,
+                ReplayConsumedReply {
+                    message: reply.message.clone().unwrap_or_else(|| cmp_msg.clone()),
+                    action,
+                    content: reply.content.clone(),
+                    until: kept_until,
+                    timed_out: false,
+                },
+            );
+            return Err(a2a_question_error(
+                "The question was cancelled.",
+                "PROMPT_CANCELLED",
+            ));
+        }
+
+        let filled = match a2a_content_of_reply(&reply, &requested_schema) {
+            Ok(c) => c,
+            Err(problem) => {
+                if mode == ReplayAskerMode::Mcp {
+                    self.record_consumed(
+                        index,
+                        ReplayConsumedReply {
+                            message: reply.message.clone().unwrap_or_else(|| cmp_msg.clone()),
+                            action: reply.action.clone().unwrap_or_else(|| "accept".to_string()),
+                            content: reply.content.clone(),
+                            until: kept_until,
+                            timed_out: false,
+                        },
+                    );
+                    return Err(a2a_question_error(
+                        format!("The answer to \"{cmp_msg}\" does not fit the question: {problem}"),
+                        "PROMPT_INVALID",
+                    ));
+                }
+                let shown = format!("That answer does not fit the question: {problem}.\n{message}");
+                self.leave_with_until(message.to_string(), shown, requested_schema, Some(index), kept_until);
+                std::future::pending::<()>().await;
+                unreachable!();
+            }
+        };
+
+        let fit_err = if mode == ReplayAskerMode::Mcp {
+            if let Some(vf) = fit_validator {
+                vf(&requested_schema, &filled)
+            } else {
+                a2a_fit_of_answer(&requested_schema, &filled)
+            }
+        } else {
+            a2a_fit_of_answer(&requested_schema, &filled)
+        };
+        if let Some(wrong) = fit_err {
+            if mode == ReplayAskerMode::Mcp {
+                self.record_consumed(
+                    index,
+                    ReplayConsumedReply {
+                        message: reply.message.clone().unwrap_or_else(|| cmp_msg.clone()),
+                        action: reply.action.clone().unwrap_or_else(|| "accept".to_string()),
+                        content: reply.content.clone(),
+                        until: kept_until,
+                        timed_out: false,
+                    },
+                );
+                return Err(a2a_question_error(
+                    format!("The answer to \"{cmp_msg}\" does not fit the question: {wrong}"),
+                    "PROMPT_INVALID",
+                ));
+            }
+            let shown = format!("That answer does not fit the question: {wrong}.\n{message}");
+            self.leave_with_until(message.to_string(), shown, requested_schema, Some(index), kept_until);
+            std::future::pending::<()>().await;
+            unreachable!();
+        }
+
+        if let Some(problem) = check(&filled) {
+            let shown = format!("{problem}\n{message}");
+            self.leave_with_until(message.to_string(), shown, requested_schema, Some(index), kept_until);
+            std::future::pending::<()>().await;
+            unreachable!();
+        }
+
+        {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let kept_msg = reply.message.unwrap_or(cmp_msg);
+            let stored = A2aStoredAnswer {
+                question: kept_msg.clone(),
+                answer: Value::Object(filled.clone()),
+                until: kept_until.clone(),
+                timed_out: false,
+            };
+            if index < st.accepted.len() {
+                st.accepted[index] = stored;
+            } else {
+                st.accepted.push(stored);
+            }
+            let consumed = ReplayConsumedReply {
+                message: kept_msg,
+                action: "accept".to_string(),
+                content: filled.clone(),
+                until: kept_until.clone(),
+                timed_out: false,
+            };
+            if index < st.consumed.len() {
+                st.consumed[index] = consumed;
+            } else {
+                st.consumed.push(consumed);
+            }
+        }
+
+        Ok(RcvElicitOutcome::Accepted {
+            content: filled,
+            until: kept_until,
+        })
+    }
+}
+
+async fn run_receive_ask_replay(
+    asker: Arc<A2aReplayAsker>,
+    validated: &RcvValidatedAsk,
+    until_iso: Option<&str>,
+) -> Result<Value, FlowStepError> {
+    let (mode, _, _) = asker.mode_hooks();
+    let by = match mode {
+        ReplayAskerMode::Mcp => "mcp",
+        ReplayAskerMode::A2a => "a2a",
+    };
+    let mut active_until: Option<String> = until_iso.map(String::from);
+
+    let chosen_name = if validated.answers.len() == 1 && validated.form.is_some() && validated.answers[0].form {
+        validated.answers[0].name.clone()
+    } else {
+        let schema = rcv_choice_schema_of(&validated.answers);
+        let names: Vec<&str> = validated.answers.iter().map(|a| a.name.as_str()).collect();
+        match asker
+            .elicit_ask(&validated.say, schema, active_until.as_deref(), |content| {
+                let pick = content.get("answer").and_then(Value::as_str);
+                if pick.is_some_and(|p| names.contains(&p)) {
+                    None
+                } else {
+                    Some(format!("Choose one of: {}.", names.join(", ")))
+                }
+            })
+            .await?
+        {
+            RcvElicitOutcome::TimedOut => return Ok(Value::Null),
+            RcvElicitOutcome::Accepted { content, until } => {
+                if until.is_some() {
+                    active_until = until;
+                }
+                content
+                    .get("answer")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            }
+        }
+    };
+
+    let Some(chosen) = validated.answers.iter().find(|a| a.name == chosen_name) else {
+        return Err(FlowStepError::new(format!("Invalid answer {chosen_name:?}.")));
+    };
+
+    let mut out = Map::new();
+    out.insert("name".to_string(), Value::String(chosen.name.clone()));
+
+    if let Some(ref form) = validated.form {
+        if chosen.form {
+            let form_message = if validated.answers.len() == 1 {
+                validated.say.clone()
+            } else {
+                format!("{}: {}", chosen.label, validated.say)
+            };
+            let mut form_schema = form.clone();
+            form_schema.insert("additionalProperties".to_string(), Value::Bool(false));
+            let props = form.get("properties").and_then(Value::as_object);
+            match asker
+                .elicit_ask(
+                    &form_message,
+                    Value::Object(form_schema),
+                    active_until.as_deref(),
+                    |content| {
+                        let cv = Value::Object(content.clone());
+                        let issues = rcv_answer_issues(validated, &chosen.name, Some(&cv));
+                        if issues.is_empty() {
+                            None
+                        } else {
+                            let details: Vec<String> = issues
+                                .iter()
+                                .map(|iss| {
+                                    let fm = props.and_then(|p| p.get(&iss.path)).and_then(Value::as_object);
+                                    rcv_describe_issue(fm, iss.code, &iss.path)
+                                })
+                                .collect();
+                            Some(details.join("; "))
+                        }
+                    },
+                )
+                .await?
+            {
+                RcvElicitOutcome::TimedOut => return Ok(Value::Null),
+                RcvElicitOutcome::Accepted { content, .. } => {
+                    let data = rcv_normalize_data(content);
+                    out.insert("data".to_string(), Value::Object(data));
+                }
+            }
+        }
+    }
+
+    out.insert("by".to_string(), Value::String(by.to_string()));
+    out.insert("asked".to_string(), Value::Bool(true));
+    Ok(Value::Object(out))
+}

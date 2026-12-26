@@ -11,15 +11,19 @@
 {%- if rust.shellNeedsPause %}
 {%- include "./shell-pause.rs.njk" %}
 {%- endif %}
-{%- if rust.flowNeedsPromptStep %}
+{%- if rust.flowNeedsPromptWidgets %}
 {%- include "./step-types.rs.njk" %}
 {%- include "./widget-text.rs.njk" %}
 {%- include "./widget-bool.rs.njk" %}
 {%- include "./widget-choice.rs.njk" %}
+{%- endif %}
+{%- if rust.flowNeedsPromptStep %}
 {%- include "./step-runner.rs.njk" %}
-{%- if rust.a2aEnabled or rust.mcpNeedsElicitation %}
+{%- endif %}
+{%- if rust.flowNeedsPromptReplay %}
 {%- include "./replay/asker.rs.njk" %}
 {%- include "./replay/schema.rs.njk" %}
-{%- include "./replay/runner.rs.njk" %}
 {%- endif %}
+{%- if rust.flowNeedsPromptStepReplay %}
+{%- include "./replay/runner.rs.njk" %}
 {%- endif %}

@@ -1,0 +1,163 @@
+{# Tag-free AS2 form question builders for receive: { ask } terminal prompts. #}
+
+const RCV_OPTIONAL_SKIP: &str = "__fnet_optional_skip__";
+
+fn rcv_build_answer_question(validated: &RcvValidatedAsk) -> Option<Value> {
+    if validated.answers.len() == 1 && validated.form.is_some() && validated.answers[0].form {
+        return None;
+    }
+    let choices: Vec<Value> = validated
+        .answers
+        .iter()
+        .map(|a| {
+            serde_json::json!({
+                "name": a.name,
+                "message": a.label,
+            })
+        })
+        .collect();
+    Some(serde_json::json!({
+        "type": "select",
+        "name": "answer",
+        "message": validated.say,
+        "choices": choices,
+    }))
+}
+
+#[derive(Debug, Clone)]
+enum RcvFormFieldKind {
+    BoolSelectOptional,
+    BoolConfirm,
+    EnumSelect { choices: Vec<Value>, is_req: bool, initial_idx: Option<usize> },
+    Number { is_int: bool, is_req: bool, initial: Option<String> },
+    Text { is_req: bool, initial: Option<String> },
+}
+
+#[derive(Debug, Clone)]
+struct RcvFormQuestionSpec {
+    name: String,
+    message: String,
+    field: Map<String, Value>,
+    kind: RcvFormFieldKind,
+}
+
+fn rcv_build_form_question_specs(form: &Map<String, Value>) -> Vec<RcvFormQuestionSpec> {
+    let required: std::collections::HashSet<&str> = form
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let Some(props) = form.get("properties").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(props.len());
+    for (name, field_v) in props {
+        let Some(field) = field_v.as_object() else { continue };
+        let is_req = required.contains(name.as_str());
+        let label = field
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(name);
+        let hint = field
+            .get("description")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|d| format!(" ({d})"))
+            .unwrap_or_default();
+        let opt_tag = if is_req { "" } else { " [optional]" };
+        let ty = field.get("type").and_then(Value::as_str).unwrap_or("string");
+
+        let (message, kind) = if ty == "boolean" {
+            let msg = format!("{label}{hint}{opt_tag}");
+            if !is_req && !field.contains_key("default") {
+                (msg, RcvFormFieldKind::BoolSelectOptional)
+            } else {
+                (msg, RcvFormFieldKind::BoolConfirm)
+            }
+        } else if ty == "string" && (field.contains_key("enum") || field.contains_key("oneOf")) {
+            let msg = format!("{label}{hint}{opt_tag}");
+            let mut choices: Vec<Value> = if let Some(Value::Array(oo)) = field.get("oneOf") {
+                oo.iter()
+                    .filter_map(Value::as_object)
+                    .map(|m| {
+                        serde_json::json!({
+                            "name": m.get("const").and_then(Value::as_str).unwrap_or(""),
+                            "message": m.get("title").and_then(Value::as_str).unwrap_or(""),
+                        })
+                    })
+                    .collect()
+            } else {
+                let en = field.get("enum").and_then(Value::as_array);
+                let names = field.get("enumNames").and_then(Value::as_array);
+                en.map(|arr| {
+                    arr.iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            let val = v.as_str().unwrap_or("");
+                            let lbl = names
+                                .and_then(|ns| ns.get(i))
+                                .and_then(Value::as_str)
+                                .unwrap_or(val);
+                            serde_json::json!({
+                                "name": val,
+                                "message": lbl,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+            };
+            if !is_req {
+                choices.push(serde_json::json!({
+                    "name": RCV_OPTIONAL_SKIP,
+                    "message": "(skip)",
+                }));
+            }
+            let initial_idx = field.get("default").and_then(Value::as_str).and_then(|def| {
+                choices
+                    .iter()
+                    .position(|c| c.get("name").and_then(Value::as_str) == Some(def))
+            });
+            (msg, RcvFormFieldKind::EnumSelect { choices, is_req, initial_idx })
+        } else if ty == "number" || ty == "integer" {
+            let msg = format!("{label}{hint}{opt_tag}");
+            let initial = field.get("default").map(|v| v.to_string());
+            (msg, RcvFormFieldKind::Number { is_int: ty == "integer", is_req, initial })
+        } else {
+            let fmt_hint = field
+                .get("format")
+                .and_then(Value::as_str)
+                .map(|f| format!(" [{f}]"))
+                .unwrap_or_default();
+            let msg = format!("{label}{fmt_hint}{hint}{opt_tag}");
+            let initial = field.get("default").and_then(Value::as_str).map(String::from);
+            (msg, RcvFormFieldKind::Text { is_req, initial })
+        };
+
+        out.push(RcvFormQuestionSpec {
+            name: name.clone(),
+            message,
+            field: field.clone(),
+            kind,
+        });
+    }
+    out
+}
+
+fn rcv_parse_form_number(raw: &str) -> Option<Value> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let num: f64 = trimmed.parse().ok()?;
+    if !num.is_finite() {
+        return None;
+    }
+    let norm = if num == 0.0 { 0.0 } else { num };
+    if norm.fract() == 0.0 && norm >= i64::MIN as f64 && norm <= i64::MAX as f64 {
+        Some(Value::Number((norm as i64).into()))
+    } else {
+        serde_json::Number::from_f64(norm).map(Value::Number)
+    }
+}

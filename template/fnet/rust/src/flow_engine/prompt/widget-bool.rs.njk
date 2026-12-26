@@ -58,7 +58,14 @@ async fn prompt_confirm_widget(
     }
 
     loop {
-        let key = next_key(cancel).await?;
+        let key = match next_key(cancel).await {
+            Ok(k) => k,
+            Err(err) => {
+                drop(guard);
+                clear_tty_prompt(prev_rows);
+                return Err(err);
+            }
+        };
         let val = match from_crossterm_key(key) {
             LineEditKey::Enter => initial,
             LineEditKey::Esc | LineEditKey::CtrlC => {
@@ -155,7 +162,14 @@ async fn prompt_toggle_widget(
     draw_toggle(value, err_msg, &mut prev_rows);
 
     loop {
-        let key = next_key(cancel).await?;
+        let key = match next_key(cancel).await {
+            Ok(k) => k,
+            Err(err) => {
+                drop(guard);
+                clear_tty_prompt(prev_rows);
+                return Err(err);
+            }
+        };
         match from_crossterm_key(key) {
             LineEditKey::Enter => {
                 drop(guard);

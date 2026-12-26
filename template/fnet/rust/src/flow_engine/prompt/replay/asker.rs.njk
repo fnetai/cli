@@ -1,4 +1,4 @@
-{# Tag-free shared prompt replay asker state & task-local hook; included by prompt/index.rs.njk when rust.flowNeedsPromptStep and (rust.a2aEnabled or rust.mcpNeedsElicitation). #}
+{# Shared prompt replay asker state & task-local hook; included by prompt/index.rs.njk when rust.flowNeedsPromptReplay. #}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayAskerMode {
@@ -15,12 +15,20 @@ pub struct A2aKnownReply {
     pub content: Map<String, Value>,
     pub text: Option<String>,
     pub cancelled: bool,
+{%- if rust.flowNeedsReceiveAsk %}
+    pub until: Option<String>,
+    pub timed_out: bool,
+{%- endif %}
 }
 
 #[derive(Debug, Clone)]
 pub struct A2aStoredAnswer {
     pub question: String,
     pub answer: Value,
+{%- if rust.flowNeedsReceiveAsk %}
+    pub until: Option<String>,
+    pub timed_out: bool,
+{%- endif %}
 }
 
 #[derive(Debug, Clone)]
@@ -28,6 +36,10 @@ pub struct ReplayConsumedReply {
     pub message: String,
     pub action: String,
     pub content: Map<String, Value>,
+{%- if rust.flowNeedsReceiveAsk %}
+    pub until: Option<String>,
+    pub timed_out: bool,
+{%- endif %}
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +49,9 @@ pub struct A2aAskQuestion {
     pub requested_schema: Value,
     pub accepted_answers: Vec<A2aStoredAnswer>,
     pub consumed_replies: Vec<ReplayConsumedReply>,
+{%- if rust.flowNeedsReceiveAsk %}
+    pub until: Option<String>,
+{%- endif %}
 }
 
 struct A2aAskerState {
@@ -128,7 +143,40 @@ impl A2aReplayAsker {
                 requested_schema,
                 accepted_answers,
                 consumed_replies,
+{%- if rust.flowNeedsReceiveAsk %}
+                until: None,
+{%- endif %}
             });
         }
     }
+{%- if rust.flowNeedsReceiveAsk %}
+
+    fn leave_with_until(
+        &self,
+        message: String,
+        shown: String,
+        requested_schema: Value,
+        truncate_to: Option<usize>,
+        until: Option<String>,
+    ) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = truncate_to {
+            st.accepted.truncate(n);
+            st.consumed.truncate(n);
+            st.known.truncate(n);
+        }
+        let accepted_answers = st.accepted.clone();
+        let consumed_replies = st.consumed.clone();
+        if let Some(tx) = st.question_tx.take() {
+            let _ = tx.send(A2aAskQuestion {
+                message,
+                shown,
+                requested_schema,
+                accepted_answers,
+                consumed_replies,
+                until,
+            });
+        }
+    }
+{%- endif %}
 }

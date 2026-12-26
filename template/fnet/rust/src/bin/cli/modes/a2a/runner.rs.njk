@@ -11,6 +11,72 @@ fn a2a_run_task_loop(
     new_reply: Option<(String, Value)>,
     verbose: bool,
 ) -> tokio::sync::watch::Receiver<bool> {
+{%- if rust.flowNeedsReceiveAsk %}
+    let (asking_until, stored_meta) = store.take_resume_until_and_meta(&task_id);
+    let mut known_replies: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> = known_answers
+        .into_iter()
+        .enumerate()
+        .map(|(i, (q, a))| {
+            let (u, t_out) = stored_meta.get(i).cloned().unwrap_or((None, false));
+            let content = a.as_object().cloned().unwrap_or_default();
+            {{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                message: Some(q),
+                action: if t_out { Some("timeout".to_string()) } else { None },
+                content,
+                text: None,
+                cancelled: false,
+                until: u,
+                timed_out: t_out,
+            }
+        })
+        .collect();
+    if let Some((asking, reply_msg)) = new_reply {
+        let expired = asking_until.as_deref().is_some_and(a2a_until_is_expired);
+        if expired {
+            known_replies.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                message: Some(asking),
+                action: Some("timeout".to_string()),
+                content: Map::new(),
+                text: None,
+                cancelled: false,
+                until: asking_until,
+                timed_out: true,
+            });
+        } else {
+            let (content, text) = a2a_reply_of(&reply_msg);
+            known_replies.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                message: Some(asking),
+                action: None,
+                content,
+                text,
+                cancelled: false,
+                until: asking_until,
+                timed_out: false,
+            });
+        }
+    }
+    a2a_run_task_loop_with_known(
+        store,
+        task_id,
+        context_id,
+        started_message,
+        target,
+        known_replies,
+        verbose,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn a2a_run_task_loop_with_known(
+    store: std::sync::Arc<A2aTaskStore>,
+    task_id: String,
+    context_id: String,
+    started_message: Value,
+    target: A2aTarget,
+    known_replies: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply>,
+    verbose: bool,
+) -> tokio::sync::watch::Receiver<bool> {
+{%- endif %}
     let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
     let (done_tx, done_rx) = tokio::sync::watch::channel(false);
     store.register_running(
@@ -57,7 +123,8 @@ fn a2a_run_task_loop(
             });
 
         let cancel_run = cancel.clone();
-{%- if rust.flowNeedsPromptStep %}
+{%- if rust.flowNeedsPromptReplay %}
+{%- if not rust.flowNeedsReceiveAsk %}
         let mut known_replies: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> = known_answers
             .into_iter()
             .map(|(q, a)| {
@@ -81,6 +148,7 @@ fn a2a_run_task_loop(
                 cancelled: false,
             });
         }
+{%- endif %}
         let (asker, question_rx) = {{ rust.libIdent }}::core::flow_engine::A2aReplayAsker::new(known_replies);
         let asker_for_run = std::sync::Arc::clone(&asker);
         let mut flow_handle = tokio::spawn(async move {
@@ -105,6 +173,32 @@ fn a2a_run_task_loop(
                 flow_handle.abort();
                 cancel.cancel();
                 if let Ok(q) = q_res {
+{%- if rust.flowNeedsReceiveAsk %}
+                    let ans_meta: Vec<(Option<String>, bool)> = q
+                        .accepted_answers
+                        .iter()
+                        .map(|a| (a.until.clone(), a.timed_out))
+                        .collect();
+                    let ans_pairs: Vec<(String, Value)> = q
+                        .accepted_answers
+                        .into_iter()
+                        .map(|a| (a.question, a.answer))
+                        .collect();
+                    if verbose {
+                        write_server_log_line(&format!("[A2A] asks {}", a2a_redact_str(&q.message)));
+                    }
+                    store_for_task.publish_input_required(
+                        &tid,
+                        &cid,
+                        &a2a_redact_str(&q.shown),
+                        a2a_redact_value(q.requested_schema),
+                        q.message,
+                        ans_pairs,
+                        q.until,
+                        ans_meta,
+                        verbose,
+                    );
+{%- else %}
                     let ans_pairs: Vec<(String, Value)> = q
                         .accepted_answers
                         .into_iter()
@@ -121,13 +215,21 @@ fn a2a_run_task_loop(
                         q.message,
                         ans_pairs,
                     );
+{%- endif %}
                 }
                 return;
             }
         };
         let accepted_pairs: Option<Vec<(String, Value)>> = {
-            let list: Vec<(String, Value)> = asker
-                .accepted_answers()
+            let raw_accepted = asker.accepted_answers();
+{%- if rust.flowNeedsReceiveAsk %}
+            let meta: Vec<(Option<String>, bool)> = raw_accepted
+                .iter()
+                .map(|a| (a.until.clone(), a.timed_out))
+                .collect();
+            store_for_task.record_stored_meta(&tid, meta);
+{%- endif %}
+            let list: Vec<(String, Value)> = raw_accepted
                 .into_iter()
                 .map(|a| (a.question, a.answer))
                 .collect();
