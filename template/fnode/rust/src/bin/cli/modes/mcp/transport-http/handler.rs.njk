@@ -341,11 +341,11 @@ async fn handle_mcp_http_request(
             let (mut parts, bytes) = (parts, bytes);
             let bytes = if let Some((prompt, rewritten_bytes)) = rewrite_http_prompt_get_item(&parsed_json) {
                 parts.extensions.insert(prompt);
-                rewritten_bytes
+                hyper::body::Bytes::from(rewritten_bytes)
             } else {
-                bytes.to_vec()
+                bytes
             };
-            let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(hyper::body::Bytes::from(bytes)));
+            let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(bytes));
 {%- else %}
             let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(bytes));
 {%- endif %}

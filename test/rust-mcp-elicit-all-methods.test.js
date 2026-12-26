@@ -629,12 +629,14 @@ describe.skipIf(!HAS_CARGO)('fnetai/cli#563: single-table MCP elicitation parity
       cSec.send({ id: 2, method: 'resources/read', params: { uri: 'note://pair', requestState: pr.result.requestState, inputResponses: { q0: { action: 'accept', content: { first: 'x' } } }, _meta: META_FORM } });
       const crossMethod = await cSec.recv();
       expect(crossMethod.error?.code).toBe(-32602);
+      expect(crossMethod.error?.message).toBe('Invalid or expired requestState; send the request again without requestState.');
 
       cSec.send({ id: 3, method: 'resources/read', params: { uri: 'note://pair', _meta: META_FORM } });
       const ra = await cSec.recv();
       cSec.send({ id: 4, method: 'resources/read', params: { uri: 'note://other', requestState: ra.result.requestState, inputResponses: { q0: { action: 'accept', content: { ans: 'x' } } }, _meta: META_FORM } });
       const crossUri = await cSec.recv();
       expect(crossUri.error?.code).toBe(-32602);
+      expect(crossUri.error?.message).toBe('Invalid or expired requestState; send the request again without requestState.');
     } finally {
       await cSec.close();
     }

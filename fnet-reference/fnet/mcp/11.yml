@@ -31,9 +31,10 @@ $meta:
       prompt: step in a prompt-template asks the client, as in a tool (order
       asks which drink).
     - |
-      Works on both the bun runtime (SDK v2) and the rust runtime (including
-      prompt: steps inside prompt-template: flows); a prompt-template switches
-      the MCP mode on, as a tool does.
+      The feature works on both the bun runtime (SDK v2) and the rust runtime
+      (including prompt: steps inside prompt-template: flows); the e:: lines of
+      this file are JavaScript for Bun. A prompt-template switches the MCP mode
+      on, as a tool does.
 
 $play:
   entry: mcp

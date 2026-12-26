@@ -1,4 +1,4 @@
-{# Thin ServerHandler prompt list method delegating to flow-prompts handler (prompts/get is served via FlownetMcpPromptService on both stdio and HTTP) #}
+{# Thin ServerHandler prompt list method delegating to flow-prompts handler (prompts/get is served via FlownetMcpPromptService on stdio and on_custom_request on HTTP) #}
 
     fn list_prompts(
         &self,

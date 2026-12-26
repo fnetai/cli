@@ -153,7 +153,7 @@ impl McpRequestStateCodec {
         let ad = mcp_request_state_ad(method, target_key, args);
         self.codec.open_json_with(token, &ad).map_err(|_| {
             rmcp::ErrorData::invalid_params(
-                "Invalid or expired requestState; call the tool again without requestState.",
+                "Invalid or expired requestState; send the request again without requestState.",
                 None,
             )
         })
