@@ -295,27 +295,19 @@ describe('receive: { ask } build-time refusals and gating', () => {
     expect(`${r2.out}\n${r2.err}`).toContain('host that keeps runs');
   }, 60_000);
 
-  test('refuses receive: { ask } inside MCP prompt-template: and resource: flows', () => {
+  test('allows receive: { ask } inside MCP prompt-template: and resource: flows at build time', () => {
     const cases = [
       {
-        name: 'refuse-mcp-prompt',
-        flowsYml: `main:\n  steps:\n    - r:\n        return: "ok"\nask_tpl:\n  prompt-template:\n    description: bad\n  steps:\n    - a:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: ok, label: OK }\n          as: d\n    - r:\n        return: v::d\n`,
-        expected: ['MCP prompt-template:', 'receive: { ask }', 'prompts/get'],
+        name: 'allow-mcp-prompt',
+        flowsYml: `main:\n  steps:\n    - r:\n        return: "ok"\nask_tpl:\n  prompt-template:\n    description: ok\n  steps:\n    - a:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: ok, label: OK }\n          as: d\n    - r:\n        return: v::d\n`,
       },
       {
-        name: 'refuse-mcp-resource',
-        flowsYml: `main:\n  steps:\n    - r:\n        return: "ok"\nask_res:\n  resource:\n    uri: demo://ask\n    description: bad\n  steps:\n    - a:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: ok, label: OK }\n          as: d\n    - r:\n        return: v::d\n`,
-        expected: ['MCP resource:', 'receive: { ask }', 'resources/read'],
+        name: 'allow-mcp-resource',
+        flowsYml: `main:\n  steps:\n    - r:\n        return: "ok"\nask_res:\n  resource:\n    uri: demo://ask\n    description: ok\n  steps:\n    - a:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: ok, label: OK }\n          as: d\n    - r:\n        return: v::d\n`,
       },
       {
-        name: 'refuse-mcp-resource-via-call',
-        flowsYml: `main:\n  steps:\n    - r:\n        return: "ok"\nhelper:\n  steps:\n    - a:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: ok, label: OK }\n          as: d\n    - r:\n        return: v::d\nask_res:\n  resource:\n    uri: demo://via\n    description: bad\n  steps:\n    - sub:\n        call: helper\n        result: ans\n    - r:\n        return: v::ans\n`,
-        expected: ['never called by another flow', 'helper'],
-      },
-      {
-        name: 'refuse-mcp-dual-tool-resource',
-        flowsYml: `main:\n  steps:\n    - r:\n        return: "ok"\nboth:\n  tool: Dual tool and resource\n  resource:\n    uri: demo://both\n    description: bad\n  steps:\n    - a:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: ok, label: OK }\n          as: d\n    - r:\n        return: v::d\n`,
-        expected: ['MCP resource:', 'receive: { ask }', 'resources/read'],
+        name: 'allow-mcp-dual-tool-resource',
+        flowsYml: `main:\n  steps:\n    - r:\n        return: "ok"\nboth:\n  tool: Dual tool and resource\n  resource:\n    uri: demo://both\n    description: ok\n  steps:\n    - a:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: ok, label: OK }\n          as: d\n    - r:\n        return: v::d\n`,
       },
     ];
     for (const c of cases) {
@@ -324,11 +316,16 @@ describe('receive: { ask } build-time refusals and gating', () => {
         flowsYml: c.flowsYml,
       });
       const res = generateRust(dir);
-      expect(res.code, c.name).toBe(1);
-      for (const s of c.expected) {
-        expect(`${res.out}\n${res.err}`, `${c.name}: missing ${s}`).toContain(s);
-      }
+      expect(res.code, `${c.name}: ${res.out}\n${res.err}`).toBe(0);
     }
+    const viaDir = makeProject('refuse-mcp-resource-via-call', {
+      fnetYml: `name: rcv-refuse-mcp-resource-via-call\nfeatures:\n  s::runtime.type: rust\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n`,
+      flowsYml: `main:\n  steps:\n    - r:\n        return: "ok"\nhelper:\n  steps:\n    - a:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: ok, label: OK }\n          as: d\n    - r:\n        return: v::d\nask_res:\n  resource:\n    uri: demo://via\n    description: bad\n  steps:\n    - sub:\n        call: helper\n        result: ans\n    - r:\n        return: v::ans\n`,
+    });
+    const viaRes = generateRust(viaDir);
+    expect(viaRes.code).toBe(1);
+    expect(`${viaRes.out}\n${viaRes.err}`).toContain('never called by another flow');
+    expect(`${viaRes.out}\n${viaRes.err}`).toContain('helper');
   }, 60_000);
 
   test('non-receive flow emits zero receive code and zero extra crates', () => {
