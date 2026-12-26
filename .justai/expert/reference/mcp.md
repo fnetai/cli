@@ -89,6 +89,7 @@ queries:
   - "PROMPT_CHANGED"
   - "is a tool and asks inside parallel"
   - "cli.mcp.session_idle"
+  - "Does session_idle remove a session while its call is still running?"
   - "Does an MCP tool of a flow report progress?"
   - "Can the client cancel a long tool call?"
   - "RUN_STOPPED"
@@ -720,8 +721,7 @@ asks), played with `frun mcp-11`.
     the server does not know. In a session the server can send it requests, such as the
     questions of a tool. A stream stays open however long it is quiet (a long tool call
     with its progress). A session is closed when it is idle for 30 minutes
-    (`cli.mcp.session_idle`, in seconds). It is not idle while a call runs or a stream is
-    open: the time starts when the last of them has ended. With the SDK v1 it is express,
+    (`cli.mcp.session_idle`, in seconds; see below). With the SDK v1 it is express,
     a server for each session.
   - **Who may reach it** (SDK v2): on a loopback address (`127.0.0.1`, `localhost`, `::1`)
     only local hosts and pages; a request with another `Host` or `Origin` header gets `403`,
@@ -745,6 +745,13 @@ asks), played with `frun mcp-11`.
   - `cli.mcp.http: true` adds `POST /<path>/input` (a JSON body in, the result as JSON out)
     and `cli.mcp.ws: true` `/<path>/ws` (a JSON message in, the result out), both running the
     project as the command line program does, behind the same guards. Reference: `mcp/06.yml`.
+
+## Does `session_idle` remove a session while its call is still running?
+
+No. On the HTTP transport (SDK v2), a 2025 session is closed only after it has been idle for
+`cli.mcp.session_idle` seconds (default `1800`, 30 minutes). It is not idle while a call runs,
+while a stream (`GET` or streaming `POST`) is open, or while the session holds resource
+subscriptions; the idle timer starts only after the last of them ends.
 
 ## The end of the input, and long messages
 
