@@ -25,10 +25,10 @@
    - The same guards as the MCP server: on a loopback address only local hosts
      and pages, and those the project file names (cli.a2a.hosts, origins).
    ============================================================================ #}
-{%- from "../serves.njk" import portOr, hostOr %}
+{%- from "../serves.njk" import parseServerPort, hostOr %}
 
 if (cliMode === 'a2a') {
-  const port = Number({{ portOr(cliView.serves) }});
+  const port = {{ parseServerPort(cliView.serves) }};
   const configuredHost = {{ hostOr(cliView.serves) }};
   const host = String(configuredHost || '0.0.0.0');
   const basePath = {{ cliView.a2a.path | dump | safe }};

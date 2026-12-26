@@ -3,7 +3,7 @@
    ============================================================================
    Event-driven HTTP webhook server with HMAC signature verification
    ============================================================================ #}
-{%- from "../serves.njk" import portFind, hostOr %}
+{%- from "../serves.njk" import parseServerPort, hostOr %}
 {%- from "../../core/invoke.njk" import runCore with context %}
 
 if (cliMode === 'webhook') {
@@ -22,7 +22,7 @@ if (cliMode === 'webhook') {
     }
     return undefined;
   };
-  const port = {{ portFind(cliView.serves) }};
+  const port = {{ parseServerPort(cliView.serves) }};
   const webhookPath = resolveWebhookFlag('webhook-path', 'webhook_path') || '/webhook';
   const webhookSecret = resolveWebhookFlag('webhook-secret', 'webhook_secret') || process.env.WEBHOOK_SECRET;
   const signatureHeader = resolveWebhookFlag('webhook-signature-header', 'webhook_signature_header') || 'x-hub-signature-256';

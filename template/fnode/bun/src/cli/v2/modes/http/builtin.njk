@@ -4,7 +4,7 @@
    Simple REST API server using Node.js built-in http module
    No external dependencies required
    ============================================================================ #}
-{%- from "../serves.njk" import portFind, hostOr %}
+{%- from "../serves.njk" import parseServerPort, hostOr %}
 {%- from "../../core/invoke.njk" import runCore with context %}
 
 const server = http.createServer(async (req, res) => {
@@ -72,7 +72,7 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-const port = {{ portFind(cliView.serves) }};
+const port = {{ parseServerPort(cliView.serves) }};
 // --cli-host: the address to listen on (127.0.0.1 for this machine alone); every address when it is not said, as before.
 const host = {{ hostOr(cliView.serves) }};
 server.listen(port, ...(host ? [host] : []), () => {

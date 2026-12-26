@@ -1,9 +1,110 @@
-{# Server port/host precedence chains: --cli-port/--cli-host > <BIN>_PORT/<BIN>_HOST > cli.port/cli.host > default; imported by modes/{http/builtin,webhook,websocket,mcp/transport-http,mcp/v2,a2a}. -#}
-{% macro portFind(serves) -%}
-[args['cli-port'], args.cli_port{% if serves %}, process.env[{{ serves.portEnv | dump | safe }}]{% if serves.port %}, {{ serves.port | dump | safe }}{% endif %}{% endif %}, 3000].find(v => v !== undefined && v !== null && v !== '' && v !== false)
+{# Server port/host precedence chains and strict validators: --cli-port/--cli-host > <BIN>_PORT/<BIN>_HOST > cli.port/cli.host > default; imported by modes/{http/builtin,webhook,websocket,mcp/transport-http,mcp/v2,a2a}. -#}
+{% macro parseServerPort(serves) -%}
+(() => {
+  const argv = process.argv.slice(2);
+  let rawArg;
+  let argFound = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--') break;
+    if (a === '--cli-port' || a === '--cli_port') {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
+        console.error(`Error: Missing value for ${a}`);
+        process.exit(1);
+      }
+      rawArg = argv[++i];
+      argFound = true;
+    } else if (a.startsWith('--cli-port=') || a.startsWith('--cli_port=')) {
+      rawArg = a.slice(a.indexOf('=') + 1);
+      argFound = true;
+    }
+  }
+  const checkInt = (raw, label, max) => {
+    const trimmed = String(raw).trim();
+    if (!/^\d+$/.test(trimmed)) {
+      console.error(`Error: ${label}: ${raw}`);
+      process.exit(1);
+    }
+    const n = Number(trimmed);
+    if (!Number.isSafeInteger(n) || n < 0 || (max !== undefined && n > max)) {
+      console.error(`Error: ${label}: ${raw}`);
+      process.exit(1);
+    }
+    return n;
+  };
+  if (argFound && String(rawArg).trim() !== '') return checkInt(rawArg, 'Invalid value for --cli-port', 65535);
+  for (const key of ['cli-port', 'cli_port']) {
+    if (!Object.prototype.hasOwnProperty.call(args, key)) continue;
+    let val = args[key];
+    if (Array.isArray(val)) val = val[val.length - 1];
+    if (val === true) {
+      console.error(`Error: Missing value for --${key}`);
+      process.exit(1);
+    }
+    if (val !== undefined && val !== null && val !== false && val !== '') {
+      return checkInt(val, 'Invalid value for --cli-port', 65535);
+    }
+  }
+{% if serves %}
+  const envVal = process.env[{{ serves.portEnv | dump | safe }}];
+  if (envVal !== undefined && String(envVal).trim() !== '') {
+    return checkInt(envVal, 'Invalid port in ' + {{ serves.portEnv | dump | safe }}, 65535);
+  }
+{% if serves.port is defined and serves.port !== null and serves.port !== '' %}
+  return checkInt({{ serves.port | dump | safe }}, 'Invalid port in cli.port', 65535);
+{% endif %}
+{% endif %}
+  return 3000;
+})()
 {%- endmacro %}
-{% macro portOr(serves) -%}
-args['cli-port'] || args.cli_port{% if serves %} || process.env[{{ serves.portEnv | dump | safe }}]{% if serves.port %} || {{ serves.port | dump | safe }}{% endif %}{% endif %} || 3000
+{% macro parseWsHeartbeat() -%}
+(() => {
+  const argv = process.argv.slice(2);
+  let rawArg;
+  let argFound = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--') break;
+    if (a === '--ws-heartbeat' || a === '--ws_heartbeat') {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
+        console.error(`Error: Missing value for ${a}`);
+        process.exit(1);
+      }
+      rawArg = argv[++i];
+      argFound = true;
+    } else if (a.startsWith('--ws-heartbeat=') || a.startsWith('--ws_heartbeat=')) {
+      rawArg = a.slice(a.indexOf('=') + 1);
+      argFound = true;
+    }
+  }
+  const checkMs = (raw) => {
+    const trimmed = String(raw).trim();
+    if (!/^\d+$/.test(trimmed)) {
+      console.error(`Error: Invalid value for --ws-heartbeat: ${raw}`);
+      process.exit(1);
+    }
+    const n = Number(trimmed);
+    if (!Number.isSafeInteger(n) || n < 0) {
+      console.error(`Error: Invalid value for --ws-heartbeat: ${raw}`);
+      process.exit(1);
+    }
+    return n;
+  };
+  if (argFound && String(rawArg).trim() !== '') return checkMs(rawArg);
+  for (const key of ['ws-heartbeat', 'ws_heartbeat']) {
+    if (!Object.prototype.hasOwnProperty.call(args, key)) continue;
+    let val = args[key];
+    if (Array.isArray(val)) val = val[val.length - 1];
+    if (val === true) {
+      console.error(`Error: Missing value for --${key}`);
+      process.exit(1);
+    }
+    if (val !== undefined && val !== null && val !== false && val !== '') {
+      return checkMs(val);
+    }
+  }
+  return 30000;
+})()
 {%- endmacro %}
 {% macro hostOr(serves) -%}
 args['cli-host'] || args.cli_host{% if serves %} || process.env[{{ serves.hostEnv | dump | safe }}]{% if serves.host %} || {{ serves.host | dump | safe }}{% endif %}{% endif %}

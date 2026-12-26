@@ -4,7 +4,7 @@
    Streamable HTTP transport for MCP protocol with session management
    Official transport as of MCP 2025-03-26
    ============================================================================ #}
-{%- from "../serves.njk" import portOr, hostOr %}
+{%- from "../serves.njk" import parseServerPort, hostOr %}
 {%- from "../../core/invoke.njk" import runCore with context %}
 
 // Use Streamable HTTP transport (official transport as of MCP 2025-03-26)
@@ -15,7 +15,7 @@ expressWs(app);
 {% endif %}
 app.use(express.json());
 
-const port = {{ portOr(cliView.serves) }};
+const port = {{ parseServerPort(cliView.serves) }};
 const configuredHost = {{ hostOr(cliView.serves) }};
 const host = configuredHost || '0.0.0.0';
 const basePath = {{ cliView.mcpBasePath | jsSingleString | safe }};
