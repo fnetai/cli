@@ -25,6 +25,31 @@
 
   const rpcError = (id, error) => ({ jsonrpc: '2.0', id, error: JsonRpcTransportHandler.mapToJSONRPCError(error) });
 
+  // If the streaming reader feeding the task store fails after the client disconnects,
+  // abort any live run and move the task out of SUBMITTED/WORKING so it never sticks.
+  const failIfWorking = async (taskId, safe, context) => {
+    if (!taskId) return;
+    const run = running.get(taskId);
+    if (run) {
+      running.delete(taskId);
+      run.controller.abort();
+    }
+    try {
+      const task = await taskStore.load(taskId, context);
+      if (task && (task.status?.state === TaskState.TASK_STATE_WORKING || task.status?.state === TaskState.TASK_STATE_SUBMITTED)) {
+        await taskStore.save({
+          ...task,
+          status: status(TaskState.TASK_STATE_FAILED, agentMessage({ taskId: task.id, contextId: task.contextId }, [textPart(`Error: ${safe?.message ?? safe}`)]))
+        }, context);
+      }
+    } catch (saveErr) {
+      const safeSave = {% if cliView.elicitRedaction %}redactError(saveErr){% else %}saveErr{% endif %};
+      log('stream fail save error', safeSave?.message ?? safeSave);
+    } finally {
+      requestHandler.eventBusManager?.cleanupByTaskId?.(taskId, context);
+    }
+  };
+
   const a2aServer = Bun.serve({
     port,
     hostname: host,
@@ -64,26 +89,78 @@
         if (answer && typeof answer[Symbol.asyncIterator] === 'function') {
           // A stream (SendStreamingMessage, SubscribeToTask): each event as an event of SSE. An
           // error before the first event is the answer (JSON-RPC), one later the last event.
+          // Choose drain vs return() by request method: SendStreamingMessage is the sole reader
+          // driving ResultManager -> TaskStore, while SubscribeToTask owns only its own queue.
+          const feedsStore = body?.method === 'SendStreamingMessage';
           const iterator = answer[Symbol.asyncIterator]();
           let first;
           try { first = await iterator.next(); } catch (error) { return Response.json(rpcError(id, error)); }
+          const firstResult = first?.value?.result;
+          const streamTaskId = firstResult?.task?.id ?? firstResult?.statusUpdate?.taskId ?? firstResult?.artifactUpdate?.taskId ?? sentTo;
           const encoder = new TextEncoder();
-          const send = (controller, value) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
+          let gone = request.signal?.aborted === true;
           let heartbeat;
-          return new Response(new ReadableStream({
-            async start(controller) {
-              heartbeat = setInterval(() => { try { controller.enqueue(encoder.encode(': keep-alive\n\n')); } catch {} }, 15000);
+          let streamController = null;
+          let draining = false;
+          const send = (value) => {
+            if (gone || !streamController) return;
+            try { streamController.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`)); }
+            catch { gone = true; clearInterval(heartbeat); }
+          };
+          const finishController = () => {
+            clearInterval(heartbeat);
+            if (!gone && streamController) {
+              gone = true;
+              try { streamController.close(); } catch {}
+            }
+          };
+          const startDrain = () => {
+            if (draining) return;
+            draining = true;
+            void (async () => {
               try {
-                if (!first.done) send(controller, first.value);
-                for (let next = await iterator.next(); !next.done; next = await iterator.next()) send(controller, next.value);
+                if (!first.done) {
+                  send(first.value);
+                  for (let next = await iterator.next(); !next.done; next = await iterator.next()) send(next.value);
+                }
               } catch (error) {
-                send(controller, rpcError(id, error));
+                const safe = {% if cliView.elicitRedaction %}redactError(error){% else %}error{% endif %};
+                if (!gone) send(rpcError(id, safe));
+                else log('stream error', safe?.message ?? safe);
+                if (feedsStore) await failIfWorking(streamTaskId, safe, context);
               } finally {
-                clearInterval(heartbeat);
-                controller.close();
+                request.signal?.removeEventListener('abort', onDrop);
+                finishController();
               }
+            })();
+          };
+          const onDrop = () => {
+            gone = true;
+            clearInterval(heartbeat);
+            if (feedsStore) startDrain();
+            else {
+              try { Promise.resolve(iterator.return?.()).catch(() => {}); } catch {}
+            }
+          };
+          if (gone) {
+            onDrop();
+            return new Response(null, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
+          }
+          request.signal?.addEventListener('abort', onDrop, { once: true });
+          return new Response(new ReadableStream({
+            start(controller) {
+              streamController = controller;
+              if (!gone) {
+                heartbeat = setInterval(() => {
+                  if (gone) { clearInterval(heartbeat); return; }
+                  try { controller.enqueue(encoder.encode(': keep-alive\n\n')); }
+                  catch { gone = true; clearInterval(heartbeat); }
+                }, 15000);
+                heartbeat.unref?.();
+              }
+              startDrain();
             },
-            cancel() { clearInterval(heartbeat); iterator.return?.(); }
+            cancel() { onDrop(); }
           }), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
         }
         return Response.json(answer);

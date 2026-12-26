@@ -234,6 +234,13 @@ so cancelling a later step leaves it alive until the program ends. Limit: inside
 `CANCELLED` while `filemap:` may continue afterwards. A message sent with `returnImmediately` is
 answered at once while its task runs on. Reference: `a2a/03.yml`.
 
+**A lost connection is not a cancel.** Dropping a `SendStreamingMessage` or `SubscribeToTask`
+SSE stream does not cancel the task: it keeps running and records its outcome in the store
+(`completed`, `failed`, or `input-required`), `GetTask` returns that outcome, and
+`SubscribeToTask` attaches to the events that remain. Dropping one subscriber does not disturb
+another. Only `CancelTask` cancels a task; stopping the agent (`SIGINT`/`SIGTERM`) ends the
+program and everything running under it.
+
 **The version.** The agent serves A2A 1.0. A request says its version with the `A2A-Version`
 header; one that says none is a 0.3 request, as A2A says, and gets `VersionNotSupportedError`
 (-32009) with the versions the agent serves. A body that is not JSON gets `-32700`.
