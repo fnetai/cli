@@ -1,0 +1,262 @@
+{# Line-atomic stdout mux and 5 s EOF-draining stdio transport wrapper for MCP SDK v2; mirrors Rust modes/mcp/transport-stdio.rs.njk; included by modes/mcp/v2/index.njk. #}
+const createProtocolStdoutMux = (rawStdout) => {
+  const queue = [];
+  let writing = false;
+  let broken = false;
+  let sdkBuf = [];
+  let flushWaiters = [];
+
+  const resolveFlushers = () => {
+    if (flushWaiters.length === 0) return;
+    const waiters = flushWaiters;
+    flushWaiters = [];
+    for (const fn of waiters) fn();
+  };
+
+  const pump = () => {
+    if (writing || broken) return;
+    if (queue.length === 0) {
+      resolveFlushers();
+      return;
+    }
+    writing = true;
+    const item = queue.shift();
+    try {
+      rawStdout.write(item, (err) => {
+        writing = false;
+        if (err) {
+          broken = true;
+          queue.length = 0;
+          resolveFlushers();
+          return;
+        }
+        pump();
+      });
+    } catch {
+      writing = false;
+      broken = true;
+      queue.length = 0;
+      resolveFlushers();
+    }
+  };
+
+  const writeLine = (line) => {
+    if (broken) return;
+    queue.push(Buffer.isBuffer(line) ? line : Buffer.from(line, 'utf8'));
+    pump();
+  };
+
+  const sdkStdout = new Writable({
+    write(chunk, _enc, cb) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      let start = 0;
+      for (let i = 0; i < buf.length; i += 1) {
+        if (buf[i] === 0x0a) {
+          const piece = buf.subarray(start, i + 1);
+          if (sdkBuf.length > 0) {
+            sdkBuf.push(piece);
+            writeLine(Buffer.concat(sdkBuf));
+            sdkBuf = [];
+          } else {
+            writeLine(piece);
+          }
+          start = i + 1;
+        }
+      }
+      if (start < buf.length) sdkBuf.push(Buffer.from(buf.subarray(start)));
+      cb();
+    },
+    final(cb) {
+      if (sdkBuf.length > 0) {
+        writeLine(Buffer.concat(sdkBuf));
+        sdkBuf = [];
+      }
+      cb();
+    },
+  });
+
+  sdkStdout.on('error', () => {
+    broken = true;
+    queue.length = 0;
+    resolveFlushers();
+  });
+
+  rawStdout.on?.('error', () => {
+    broken = true;
+    queue.length = 0;
+    resolveFlushers();
+  });
+
+  return {
+    sdkStdout,
+    writeLine,
+    flush() {
+      if (sdkBuf.length > 0) {
+        writeLine(Buffer.concat(sdkBuf));
+        sdkBuf = [];
+      }
+      if (broken || (!writing && queue.length === 0)) return Promise.resolve();
+      return new Promise((resolve) => flushWaiters.push(resolve));
+    },
+  };
+};
+
+const createDrainingStdioTransport = (baseTransport, input, guardedInput, stdoutMux, { drainMs = 5000 } = {}) => {
+  const inFlightClientReqs = new Set();
+  const pendingElicitations = new Map();
+  let drainWaiters = [];
+  let draining = false;
+  let userOnMessage;
+  let userOnClose;
+  let userOnError;
+  let suppressClose = false;
+
+  const eachMsg = (msg, fn) => {
+    if (Array.isArray(msg)) {
+      for (const item of msg) {
+        if (item && typeof item === 'object') fn(item);
+      }
+    } else if (msg && typeof msg === 'object') {
+      fn(msg);
+    }
+  };
+
+  const hasId = (m) => m.id !== undefined && m.id !== null;
+  const keyOf = (id) => JSON.stringify(id);
+
+  const checkDrained = () => {
+    if (inFlightClientReqs.size > 0 || drainWaiters.length === 0) return;
+    const waiters = drainWaiters;
+    drainWaiters = [];
+    for (const fn of waiters) fn();
+  };
+
+  baseTransport.onmessage = (message, extra) => {
+    eachMsg(message, (m) => {
+      if (hasId(m) && typeof m.method === 'string') {
+        inFlightClientReqs.add(keyOf(m.id));
+      } else if (hasId(m) && !('method' in m)) {
+        pendingElicitations.delete(keyOf(m.id));
+      }
+    });
+    userOnMessage?.(message, extra);
+  };
+
+  baseTransport.onclose = () => {
+    if (suppressClose) return;
+    userOnClose?.();
+  };
+
+  baseTransport.onerror = (err) => {
+    userOnError?.(err);
+  };
+
+  const onOversized = (scan) => {
+    try {
+      process.stderr.write('MCP stdio message exceeded 16 MiB limit; discarding\n');
+    } catch {}
+    if (scan?.found) {
+      stdoutMux.writeLine(
+        `${JSON.stringify({ jsonrpc: '2.0', id: scan.id, error: { code: -32600, message: 'Request too large' } })}\n`
+      );
+    }
+  };
+
+  const stopSchedules = () => {
+    const tasks = globalThis[Symbol.for('fnet.schedules')];
+    if (!tasks) return;
+    for (const task of Array.from(tasks)) {
+      tasks.delete(task);
+      try { task.stop?.(); } catch {}
+    }
+  };
+
+  const onEof = async () => {
+    if (draining) return;
+    draining = true;
+    try {
+      input.unpipe(guardedInput);
+      input.pause();
+    } catch {}
+
+    // Fail pending server->client elicitations immediately so waiting tools do not hang 5 s.
+    if (pendingElicitations.size > 0) {
+      const pending = Array.from(pendingElicitations.values());
+      pendingElicitations.clear();
+      for (const rawId of pending) {
+        try {
+          userOnMessage?.({
+            jsonrpc: '2.0',
+            id: rawId,
+            error: { code: -32000, message: 'Client disconnected (stdin EOF)' },
+          });
+        } catch {}
+      }
+    }
+
+    if (inFlightClientReqs.size > 0) {
+      // Keep the 5 s deadline timer ref'd during active drain so an unref'd promise cannot stall exit.
+      await new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          drainWaiters = drainWaiters.filter((fn) => fn !== done);
+          resolve();
+        };
+        const timer = setTimeout(done, drainMs);
+        drainWaiters.push(done);
+        checkDrained();
+      });
+    }
+
+    stopSchedules();
+    const endAll = globalThis[Symbol.for('fnet.endTree.endAll')];
+    if (typeof endAll === 'function') {
+      try { await endAll(); } catch {}
+    }
+    try { await stdoutMux.flush(); } catch {}
+    suppressClose = true;
+    try { await baseTransport.close?.(); } catch {}
+    process.exit(0);
+  };
+
+  const transport = {
+    get onmessage() { return userOnMessage; },
+    set onmessage(fn) { userOnMessage = fn; },
+    get onclose() { return userOnClose; },
+    set onclose(fn) { userOnClose = fn; },
+    get onerror() { return userOnError; },
+    set onerror(fn) { userOnError = fn; },
+    setProtocolVersion(version) {
+      baseTransport.setProtocolVersion?.(version);
+    },
+    start() {
+      return baseTransport.start();
+    },
+    async send(message, options) {
+      eachMsg(message, (m) => {
+        if (m.method === 'elicitation/create' && hasId(m)) {
+          pendingElicitations.set(keyOf(m.id), m.id);
+        }
+      });
+      try {
+        return await baseTransport.send(message, options);
+      } finally {
+        eachMsg(message, (m) => {
+          if (hasId(m) && !('method' in m)) {
+            inFlightClientReqs.delete(keyOf(m.id));
+          }
+        });
+        checkDrained();
+      }
+    },
+    close() {
+      if (draining) return Promise.resolve();
+      return baseTransport.close();
+    },
+  };
+
+  return { transport, onOversized, onEof };
+};

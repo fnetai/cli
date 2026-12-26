@@ -1,0 +1,81 @@
+{# Zero-copy SSE/request activity tracker keeping HTTP 2025 sessions alive while a call or stream is open; included by modes/mcp/v2/index.njk. #}
+const trackSessionActivity = async (getSessionId, request, run, activeCounts, lastSeen, legacySessions) => {
+  const startId = typeof getSessionId === 'function' ? getSessionId() : getSessionId;
+  if (startId) activeCounts.set(startId, (activeCounts.get(startId) || 0) + 1);
+  let trackedId = startId || null;
+  let released = false;
+  let onAbort;
+  const resolveId = () => trackedId || (typeof getSessionId === 'function' ? getSessionId() : getSessionId) || null;
+  const ensureCounted = () => {
+    if (trackedId) return;
+    const sid = resolveId();
+    if (!sid) return;
+    trackedId = sid;
+    activeCounts.set(sid, (activeCounts.get(sid) || 0) + 1);
+  };
+  const release = () => {
+    if (released) return;
+    released = true;
+    if (onAbort) request.signal?.removeEventListener?.('abort', onAbort);
+    const sid = resolveId();
+    if (!sid) return;
+    if (trackedId) {
+      const next = (activeCounts.get(sid) || 0) - 1;
+      if (next > 0) activeCounts.set(sid, next);
+      else activeCounts.delete(sid);
+    }
+    if (legacySessions.has(sid)) lastSeen.set(sid, Date.now());
+  };
+
+  let res;
+  try {
+    res = await run();
+  } catch (err) {
+    ensureCounted();
+    release();
+    throw err;
+  }
+
+  ensureCounted();
+  const ct = (res?.headers?.get?.('content-type') || '').toLowerCase();
+  if (res?.body && !res.body.locked && ct.includes('text/event-stream')) {
+    const reader = res.body.getReader();
+    onAbort = () => {
+      release();
+      reader.cancel().catch(() => {});
+    };
+    if (request.signal?.aborted) {
+      onAbort();
+    } else {
+      request.signal?.addEventListener?.('abort', onAbort, { once: true });
+    }
+    const body = new ReadableStream({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            release();
+            controller.close();
+          } else {
+            controller.enqueue(value);
+          }
+        } catch (err) {
+          release();
+          controller.error(err);
+        }
+      },
+      cancel(reason) {
+        release();
+        return reader.cancel(reason).catch(() => {});
+      },
+    });
+    return new Response(body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: res.headers,
+    });
+  }
+
+  release();
+  return res;
+};

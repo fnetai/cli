@@ -1,0 +1,175 @@
+{# Streaming O(1)-memory top-level JSON-RPC "id" scanner for discarded over-cap stdio lines; mirrors Rust modes/mcp/oversized-id.rs.njk; included by modes/mcp/v2/index.njk. #}
+const createOversizedIdScanner = () => {
+  const BEFORE_ROOT = 0;
+  const EXPECT_KEY_OR_END = 1;
+  const KEY = 2;
+  const EXPECT_COLON = 3;
+  const VALUE = 4;
+  const CLOSED = 5;
+  const INVALID = 6;
+  const SAFE_INT_RE = /^-?(?:0|[1-9]\d*)$/;
+  const utf8 = new TextDecoder('utf-8', { fatal: false });
+  const isWs = (b) => b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d;
+
+  let phase = BEFORE_ROOT;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let keyBuf = [];
+  let keyOverflow = false;
+  let readingId = false;
+  let idBuf = [];
+  let idOverflow = false;
+  let hasId = false;
+  let lastId = undefined;
+
+  const finishId = () => {
+    readingId = false;
+    if (idOverflow || idBuf.length === 0) return;
+    const trimmed = utf8.decode(Uint8Array.from(idBuf)).trim();
+    if (!trimmed) return;
+    let val;
+    try {
+      val = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (typeof val === 'string') {
+      hasId = true;
+      lastId = val;
+    } else if (
+      typeof val === 'number' &&
+      Number.isSafeInteger(val) &&
+      Math.abs(val) < 9007199254740992 &&
+      SAFE_INT_RE.test(trimmed)
+    ) {
+      hasId = true;
+      lastId = val;
+    }
+  };
+
+  const pushByte = (b) => {
+    if (inString) {
+      if (phase === KEY && depth === 1) {
+        if (keyBuf.length < 16) keyBuf.push(b);
+        else keyOverflow = true;
+      } else if (phase === VALUE && depth === 1 && readingId) {
+        if (idBuf.length < 256) idBuf.push(b);
+        else idOverflow = true;
+      }
+      if (escaped) {
+        escaped = false;
+      } else if (b === 0x5c) {
+        escaped = true;
+      } else if (b === 0x22) {
+        inString = false;
+      }
+      return;
+    }
+
+    if (phase === BEFORE_ROOT) {
+      if (isWs(b)) return;
+      if (b === 0x7b) {
+        depth = 1;
+        phase = EXPECT_KEY_OR_END;
+      } else {
+        phase = INVALID;
+      }
+      return;
+    }
+
+    if (phase === EXPECT_KEY_OR_END) {
+      if (isWs(b)) return;
+      if (b === 0x22) {
+        keyBuf = [];
+        keyOverflow = false;
+        readingId = false;
+        inString = true;
+        phase = KEY;
+      } else if (b === 0x7d) {
+        depth = 0;
+        phase = CLOSED;
+      } else {
+        phase = INVALID;
+      }
+      return;
+    }
+
+    if (phase === EXPECT_COLON) {
+      if (isWs(b)) return;
+      if (b === 0x3a) {
+        idBuf = [];
+        idOverflow = false;
+        phase = VALUE;
+      } else {
+        phase = INVALID;
+      }
+      return;
+    }
+
+    if (phase === VALUE) {
+      if (depth === 1) {
+        if (b === 0x2c) {
+          if (readingId) finishId();
+          phase = EXPECT_KEY_OR_END;
+        } else if (b === 0x7d) {
+          if (readingId) finishId();
+          depth = 0;
+          phase = CLOSED;
+        } else if (b === 0x22) {
+          inString = true;
+          if (readingId) {
+            if (idBuf.length < 256) idBuf.push(b);
+            else idOverflow = true;
+          }
+        } else if (b === 0x7b || b === 0x5b) {
+          depth += 1;
+          readingId = false;
+          idBuf = [];
+        } else if (readingId) {
+          if (!isWs(b) || idBuf.length > 0) {
+            if (idBuf.length < 256) idBuf.push(b);
+            else idOverflow = true;
+          }
+        }
+      } else {
+        if (b === 0x22) inString = true;
+        else if (b === 0x7b || b === 0x5b) depth += 1;
+        else if (b === 0x7d || b === 0x5d) depth -= 1;
+      }
+    }
+  };
+
+  // Correct closing quote capture in KEY phase cleanly using slice before quote.
+  const feed = (chunk) => {
+    if (phase === CLOSED || phase === INVALID) return;
+    const len = chunk.length;
+    for (let i = 0; i < len; i += 1) {
+      const b = chunk[i];
+      if (inString && phase === KEY && depth === 1 && !escaped && b === 0x22) {
+        inString = false;
+        if (!keyOverflow) {
+          try {
+            const rawKey = utf8.decode(Uint8Array.from(keyBuf));
+            readingId = JSON.parse(`"${rawKey}"`) === 'id';
+          } catch {
+            readingId = false;
+          }
+        } else {
+          readingId = false;
+        }
+        phase = EXPECT_COLON;
+        continue;
+      }
+      pushByte(b);
+      if (phase === CLOSED || phase === INVALID) break;
+    }
+  };
+
+  return {
+    feed,
+    takeId() {
+      return hasId ? { found: true, id: lastId } : { found: false };
+    },
+  };
+};
