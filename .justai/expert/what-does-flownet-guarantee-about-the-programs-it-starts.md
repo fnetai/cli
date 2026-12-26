@@ -158,7 +158,9 @@ binaries (never plain library imports or browser/app bundles).
   `/bin/sleep 60 &` is closed on both runtimes via inherited unit pipe descriptors in
   `FNET_RUN_FDS`: Rust flows have it natively, and Bun flows plus CLI starters — `shell:`,
   `call: bin:`, `pipeline:`, `play/`, and `runProcess()` — use `startIn` from
-  `@fnet/end-tree` `0.4.0` / `@fnet/shell-flow` `0.10.0`. `modernSession` in `play/` is started by
+  `@fnet/end-tree` `0.4.0` / `@fnet/shell-flow` `0.10.0`. Each running child on macOS holds one
+  extra inherited pipe file descriptor (e.g., 40 concurrent `pipeline:` steps used ~130 fds vs ~88
+  previously under a hard `ulimit -n`). `modernSession` in `play/` is started by
   `@modelcontextprotocol/client`'s `StdioClientTransport`, so the MCP server inside it ends its own
   programs.)
 
