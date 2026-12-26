@@ -17,6 +17,7 @@ queries:
   - "Can a flow return an object?"
   - "Can a flow return a list?"
   - "Can a flow return null?"
+  - "What does a flow print when its result is null?"
   - "Can a flow return a function?"
   - "How do I return a variable from a flow?"
   - "How do I return a calculated value from a flow?"
@@ -76,6 +77,10 @@ main:
   product: 200,
 }
 ```
+
+## What does a flow print when its result is null?
+
+With the default CLI output (no `--stdout-format`), a flow that returns `null` (for example `return: null` or `return: v::empty` where `empty` is `null`) prints `null` on both Bun and Rust. A flow with no `return:` (or whose `return:` is omitted) prints nothing. This matches across both runtimes since `fnetai/cli#569` (before that fix, Rust printed nothing for both `null` and no return).
 
 ## Related
 

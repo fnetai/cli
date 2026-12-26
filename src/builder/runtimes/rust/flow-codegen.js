@@ -1133,6 +1133,11 @@ function validateRustShellArgs(stepKey, args, warn = true) {
     throw shellUnsupportedError(stepKey, typeof args);
   }
   for (const [k] of entries) {
+    if (k === 'steps') {
+      throw new Error(
+        `Step ${stepKey}: shell: does not accept 'steps:' at the top level — write 'commands:' instead.`
+      );
+    }
     if (!ALLOWED_SHELL_TOP_KEYS.has(k)) {
       const idx = k.indexOf('::');
       if (idx > 0) {

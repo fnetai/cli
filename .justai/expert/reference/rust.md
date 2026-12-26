@@ -232,8 +232,8 @@ Known differences vs Bun in HTTP mode:
 - JSON parse error messages come from `serde_json` rather than JavaScriptCore.
 - A leading slash on `cli.http.path` or `cli.mcp.path` (e.g. `path: /custom`) is normalized to `/custom` in both Bun and Rust (since #402).
 - When `[::]` is already held by an IPv6-only socket, Bun falls back to IPv4 whereas Rust exits with `AddrInUse`.
-- On a truncated request body followed by TCP half-close, Bun returns `400` without CORS headers whereas Rust returns `500` with CORS headers.
-- Rust validates `--cli-port` strictly as a `u16` and rejects values like `abc` or `8808.0`, whereas Bun binds `8808.0` and interprets `abc` as a Unix socket path.
+- On a truncated request body followed by TCP half-close, both Bun (without CORS headers) and Rust (with CORS headers) return `400`.
+- Both Bun and Rust validate `--cli-port` strictly as a `0`–`65535` integer (trimmed whitespace accepted; non-numeric values like `abc`, floats, hex, and out-of-range values exit `1`), and `--ws-heartbeat` as a non-negative integer.
 
 ### Webhook server mode (`--cli-mode webhook`)
 
@@ -255,7 +255,7 @@ features:
   - `--cli-port` / `--cli-host`, `cli.port` / `cli.host`, `<BIN>_PORT` / `<BIN>_HOST`, dual-stack `[::]` default bind, `--cli-port 0`, default OS signal disposition, HTTP/1.1 `Host` check (`400`), `Content-Length`+`Transfer-Encoding` rejection (`400`), and 16 KiB header cap (`431`) are shared directly with HTTP mode.
 - Startup stdout prints three lines matching Bun: `Webhook server started on port <bound>`, `Webhook endpoint: <path>`, and `Signature verification: enabled (header: <header>)` (or `disabled (no secret provided)`).
 - Dispatch order matches Bun: `OPTIONS` (any path) → `200` empty body; non-`POST` → `405` `{"error":"Method not allowed. Use POST."}`; wrong request target (including query string or absolute-form URL) → `404` `{"error":"Not found. Use <path>"}`; HMAC-SHA256 verification over exact raw wire bytes **before** JSON parsing (strict lowercase `sha256=<64 hex>`, constant-time comparison via `hmac::Mac::verify_slice`) → missing `401` `{"error":"Missing signature header: <header>"}` or mismatch `401` `{"error":"Invalid signature"}`; JSON parse (no `input:` validation) → invalid/empty `400` `{"error":"Invalid JSON payload"}`; parallel Core execution (sync & async, panics caught) → `200` compact JSON or `500` `{"error":"<message>","type":"processing_error"}`.
-- Known differences vs Bun in webhook mode (in addition to HTTP mode's exact >`2^53` integers / `serde_json` input parsing, `[::]` `AddrInUse`, truncated body half-close, and strict `u16` `--cli-port`):
+- Known differences vs Bun in webhook mode (in addition to HTTP mode's exact >`2^53` integers / `serde_json` input parsing and `[::]` `AddrInUse` on Linux):
   - Rust refuses a non-ASCII `--webhook-signature-header` at startup (exits `1`).
   - JSON payloads with 128 or more nested containers (depth limit 128; 127 nested containers + leaf accepted, 128 refused) return `400` in both Rust (`serde_json`) and Bun (since #278).
 
@@ -328,12 +328,12 @@ features:
 - **Cancellation, progress tokens & malformed JSON:** `notifications/cancelled` aborts in-flight async Cores immediately (`tokio::task::JoinHandle::abort`); sync Cores run on `spawn_blocking` and finish in the background while the cancelled MCP call returns. `_meta.progressToken` is accepted cleanly on tool calls (single-node projects emit no step progress). Invalid UTF-8 bytes in incoming lines are decoded lossily (`U+FFFD`, matching Bun). Malformed JSON lines, JSON-RPC batches, non-`2.0` versions, and invalid JSON-RPC envelopes (missing `jsonrpc`/`method`, non-object `params`, invalid or out-of-`i64`-range `id`) are dropped before reaching `rmcp` without closing the stream, matching Bun. Lines exceeding 16 MiB are discarded with a single stderr notice (and answered with JSON-RPC `-32600` `"Request too large"` whenever a valid top-level `"id"` appears anywhere in the line) so clients fail fast instead of timing out.
 - Known differences vs Bun in MCP mode:
   - Requires Rust `1.89+` for MCP-enabled projects (`rmcp 3.15.0` pulls `uuid 1.29.3`, whose MSRV is `1.89`).
-  - Incoming stdio line cap: Rust caps lines at 16 MiB (discards, logs stderr, replies `-32600` `"Request too large"` when a valid top-level `"id"` is seen anywhere in the line, and stays open), whereas Bun's SDK caps at 10 MiB and exits.
+  - Incoming stdio line cap: both Bun (SDK v2) and Rust cap incoming stdio lines at 16 MiB, discard oversized lines with a single stderr notice, reply JSON-RPC `-32600` `"Request too large"` whenever a valid top-level `"id"` appears anywhere in the line, and stay open. (Legacy SDK v1 on Bun keeps its 10 MiB cap.)
   - Streamable HTTP (`--mcp-transport http`):
     - `DELETE` with a valid session returns `202` empty body in Rust (`rmcp`) vs `200` in Bun.
-    - Session eviction: `rmcp`'s `LocalSessionManager` keeps sessions alive while a standalone `GET` SSE stream or long tool call is open, whereas Bun evicts after `session_idle` regardless.
-    - `2026-07-28` details: `rmcp` accepts `initialize` with `2026-07-28`, omits Bun's `serverInfo` `_meta`, lists `2024-11-05`..`2026-07-28` in `server/discover` `supportedVersions` (vs Bun `["2026-07-28"]`), and differs in `-32020` `data.mismatch` shape.
-    - `--cli-host ::1` startup URLs print bracketed IPv6 (`http://[::1]:<port>/mcp`) in Rust vs unbracketed (`http://::1:<port>/mcp`) in Bun.
+    - Session eviction: both Rust (`rmcp`'s `LocalSessionManager`) and Bun SDK v2 keep sessions alive while a standalone `GET` SSE stream or active tool call is open (on Bun, `session_idle` starts once the last active call/stream ends).
+    - `2026-07-28` details: `rmcp` accepts `initialize` with `2026-07-28`, lists `2024-11-05`..`2026-07-28` in `server/discover` `supportedVersions` (vs Bun `["2026-07-28"]`), and omits `data.mismatch` on `-32020` (both include `_meta.io.modelcontextprotocol/serverInfo` on `server/discover`).
+    - `--cli-host ::1` startup URLs print bracketed IPv6 (`http://[::1]:<port>/mcp`) in both Rust and Bun SDK v2.
     - Host/Origin URL normalization: Bun's `new URL()` normalizes non-canonical IP literals (`127.1` → `127.0.0.1`, `[0:0:0:0:0:0:0:1]` → `[::1]`), whereas Rust's `hyper::Uri` does not.
     - Idle HTTP/1.1 keep-alive connections close at 12 s (`header_read_timeout`; open `GET` SSE streams are unaffected); `rmcp` prepends an SSE priming frame (`id: 0`, `retry: 3000`) and sends 15 s keep-alive comments.
     - Companion `/<path>/ws` upgrade edge cases: a `Sec-WebSocket-Version: 8` upgrade returns `404` in Rust vs `426` in Bun; an HTTP/1.0 upgrade returns `400` in Rust (matching `--cli-mode websocket`); and an upgrade with WebSocket frame data sent in the same TCP segment returns `400` in Rust vs `101` in Bun.
@@ -341,7 +341,7 @@ features:
   - A request arriving before `initialize` (without `2026-07-28` inline lifecycle metadata) receives an `rmcp` error.
   - Unknown method (`-32601`) error message wording (including `resources/subscribe` in the `2026-07-28` era) comes from `rmcp` rather than `@modelcontextprotocol/server`; unknown `completion/complete` `ref` types return `-32602` on both runtimes with Rust's message instead of Zod's union trace.
   - Cancelling an in-flight sync Core (`notifications/cancelled`) and then closing stdin waits for the blocking Core thread to finish before exiting.
-  - Closing stdin (`EOF`) while a tool call is still in-flight: Rust (`rmcp`) drains and answers in-flight calls (up to 5 s) before exiting, whereas Bun exits without answering.
+  - Closing stdin (`EOF`) while a tool call is still in-flight: both Rust (`rmcp`) and Bun SDK v2 drain and answer in-flight calls (up to 5 s) before exiting `0` (failing pending `elicitation/create` requests immediately, stopping `schedule:` tasks, and ending leftover child processes).
   - Lone UTF-16 surrogate escapes are dropped by Rust (`serde_json`), whereas Bun answers them. JSON nesting deeper than 128 levels is dropped in both Rust and Bun MCP stdio (and rejected with `400` `-32700` over MCP HTTP) since #278.
   - With a duplicate `"id"` key in a JSON-RPC object, Bun uses the last one.
   - A request with an unknown top-level field gets an answer from Rust, while Bun drops it.
@@ -472,6 +472,10 @@ Flow projects (`fnet.yml` + `src/index.yml` or `fnet/flows.yaml`) compile direct
 ### `shell:` in a Rust flow
 
 This is the single reference for `shell:` in Rust flows (linked from `write-a-flow-in-rust.md`).
+
+Top-level keys of a `shell:` object (both Bun and Rust):
+- Action key (at least one required to run anything): `commands`, `parallel`, or `fork` (`steps` belongs inside a command group under `commands:`, not directly under `shell:` — Bun warns and runs nothing; Rust refuses and tells you to write `commands:`).
+- Options: `context`, `retry`, `env`, `wdir`, `cwd`, `onError`, `timeout`, `captureName`, `gracefulTimeout`.
 
 #### Time limits and their units
 
