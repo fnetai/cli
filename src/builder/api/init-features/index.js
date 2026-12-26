@@ -209,7 +209,6 @@ export default async function initFeatures(apiContext) {
 
   // CLI binary configuration
   features.cli.bin = features.cli.bin || atom.doc.name;
-  features.cli.installable = features.cli.installable === true;
 
   // Where the program serves (http, webhook, websocket, mcp over http, a2a).
   normalizeCliServes(features.cli, features.cli.bin);

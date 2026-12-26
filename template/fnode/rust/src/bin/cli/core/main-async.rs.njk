@@ -86,26 +86,22 @@ async fn run_async_node_main() {
 {%- endif %}
 
     match opts.cli_mode.as_str() {
-{% if rust.validateInput %}        "default" => {
+        "default" => {
+{%- if rust.validateInput %}
             if let Err(e) = validate_input_value(&mut opts.input) {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
+{%- endif %}
 {% if rust.isFlow %}            match {{ mainMacros.call_default_flow(rust.libIdent, rust.flowNeedsReceiveAsk, rust.libIdent + '::call_checked_opt(opts.input)') }} {
-                Ok(Some(result)) => {
-                    write_output(&result, &opts.stdout_format);
-                    {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
-{%- if rust.flowNeedsProcess %}
-                    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
-{%- endif %}
-{%- if rust.flowNeedsShell %}
-                    let __shell_exit = {{ rust.libIdent }}::core::call_bin::get_shell_exit_code();
-                    if __shell_exit != 0 {
-                        std::process::exit(__shell_exit);
+                Ok(opt_result) => {
+                    if let Some(result) = opt_result {
+                        if result.is_null() {
+                            write_stdout_line("null");
+                        } else {
+                            write_output(&result, &opts.stdout_format);
+                        }
                     }
-{%- endif %}
-                }
-                Ok(None) => {
                     {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
 {%- if rust.flowNeedsProcess %}
                     {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
@@ -133,48 +129,7 @@ async fn run_async_node_main() {
                 }
             }
 {% endif %}        }
-{% else %}        "default" => {% if rust.isFlow %}match {{ mainMacros.call_default_flow(rust.libIdent, rust.flowNeedsReceiveAsk, rust.libIdent + '::call_checked_opt(opts.input)') }} {
-            Ok(Some(result)) => {
-                write_output(&result, &opts.stdout_format);
-                {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
-{%- if rust.flowNeedsProcess %}
-                {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
-{%- endif %}
-{%- if rust.flowNeedsShell %}
-                let __shell_exit = {{ rust.libIdent }}::core::call_bin::get_shell_exit_code();
-                if __shell_exit != 0 {
-                    std::process::exit(__shell_exit);
-                }
-{%- endif %}
-            }
-            Ok(None) => {
-                {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
-{%- if rust.flowNeedsProcess %}
-                {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
-{%- endif %}
-{%- if rust.flowNeedsShell %}
-                let __shell_exit = {{ rust.libIdent }}::core::call_bin::get_shell_exit_code();
-                if __shell_exit != 0 {
-                    std::process::exit(__shell_exit);
-                }
-{%- endif %}
-            }
-            Err(e) => {
-                eprintln!("{e}");
-{%- if rust.flowNeedsProcess %}
-                {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
-{%- endif %}
-                {{ mainMacros.flow_err_exit(rust.flowNeedsPromptWidgets, rust.libIdent, '                ') }}
-            }
-        },
-{% else %}match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
-            Ok(result) => write_output(&result, &opts.stdout_format),
-            Err(e) => {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
-        },
-{% endif %}{% endif %}        "call" => run_call_mode().await,
+        "call" => run_call_mode().await,
         "pipeline" => {
             run_pipeline_mode(
                 &opts.pipeline_mode,

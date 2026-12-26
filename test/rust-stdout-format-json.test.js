@@ -199,7 +199,13 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
   test(
     'Bun and Rust flows produce byte-identical 2-space pretty JSON under --stdout-format json (object, null, and no-return)',
     () => {
-      const flowYaml = `main:
+      const flowYaml = `quiet:
+  steps:
+    - noop:
+        assign:
+          - x: 1
+
+main:
   params:
     - kind: obj
   steps:
@@ -207,6 +213,12 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
         switch:
           - condition: e::v::kind == "nil"
             return: null
+          - condition: e::v::kind == "missing"
+            return: v::missing
+          - condition: e::v::kind == "quiet"
+            call: quiet
+            result: q
+            return: v::q
           - condition: e::v::kind == "none"
             assign:
               - done: true
@@ -266,6 +278,8 @@ features:
       for (const [kind, expected] of [
         ['obj', '{\n  "a": 1,\n  "b": "x"\n}\n'],
         ['nil', 'null\n'],
+        ['missing', ''],
+        ['quiet', ''],
         ['none', ''],
       ]) {
         const b = spawnSync(process.execPath, [bunCli, '--kind', kind, '--stdout-format', 'json'], {
@@ -278,6 +292,27 @@ features:
         });
         expect(b.status, `bun flow ${kind}: ${b.stderr}`).toBe(0);
         expect(r.status, `rust flow ${kind}: ${r.stderr}`).toBe(0);
+        expect(b.stdout).toBe(expected);
+        expect(r.stdout).toBe(b.stdout);
+      }
+
+      // Default pipe mode (without --stdout-format json): both runtimes agree on null vs empty results.
+      for (const [kind, expected] of [
+        ['nil', 'null\n'],
+        ['missing', ''],
+        ['quiet', ''],
+        ['none', ''],
+      ]) {
+        const b = spawnSync(process.execPath, [bunCli, '--kind', kind], {
+          encoding: 'utf8',
+          timeout: 15_000,
+        });
+        const r = spawnSync(rustBin, ['--kind', kind], {
+          encoding: 'utf8',
+          timeout: 15_000,
+        });
+        expect(b.status, `bun default flow ${kind}: ${b.stderr}`).toBe(0);
+        expect(r.status, `rust default flow ${kind}: ${r.stderr}`).toBe(0);
         expect(b.stdout).toBe(expected);
         expect(r.stdout).toBe(b.stdout);
       }

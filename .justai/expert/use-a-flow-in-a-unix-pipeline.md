@@ -85,7 +85,7 @@ of JSON.
 - Bare `--pipeline-mode`, `--pipeline-format`, `--pipeline-order`, or `--pipeline-concurrency`
   without a value exit `1` with `Error: Missing value for --<flag>` on both Bun and Rust.
 - `--pipeline-mode full` reads the whole input as one JSON value and runs once.
-- `--pipeline-format text` takes a line as it is, as the param `data`.
+- `--pipeline-format text` takes a line as it is, as the param `data`. In a pipe, text, numbers, and booleans print the same on Bun and Rust; objects use each runtime's human display (`Bun.inspect` on Bun, pretty JSON on Rust). Any script parsing structured output should use the default JSON format (`--pipeline-format json`).
 - Standard output carries only pipeline results. Flow `print:` steps, `print_steps`, Core logs (`console.log`, `process.stdout.write`, Rust `println!`), and inherited child-process stdout are diverted to standard error on Bun and Rust so downstream pipes (`jq`, etc.) never see log noise.
 
 Up to the Flownet CLI 1.37.0 the program ended as soon as its input ended, and a run that

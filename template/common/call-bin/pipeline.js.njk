@@ -336,6 +336,9 @@ export async function runPipeline({
       finish();
     });
 
+    // The system could not start it (EMFILE, EAGAIN): there are no streams, 'error' says why.
+    if (!proc.stdout) return;
+
     proc.stdout.on('data', (chunk) => {
       if (settled || abortError) return;
       stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
