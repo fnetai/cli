@@ -242,7 +242,9 @@ message alone, and an ask that asks for a secret (`writeOnly`), refused.
 
 A `receive:` step with `ask:` also runs where there is no Atom (fnetai/cli#221;
 `fnet-reference/fnet/host/07.yml`, `frun host-07`): terminal and MCP since 1.52.0, A2A
-`input-required` since 1.53.0.
+`input-required` since 1.53.0. Hostless `receive: { ask }` runs on both the bun runtime (SDK
+v2) and the rust runtime (`rmcp`, terminal, and A2A `input-required`); host-only `receive:`
+(`message:` or `until:` without `ask:`) requires a host such as an Atom (bun runtime).
 
 - **In the terminal (`fnet cli`, a built bin — since 1.52.0):** the program checks the ask
   (AS1/AS2), runs the secrets guard before showing anything, shows `say`, offers the answers

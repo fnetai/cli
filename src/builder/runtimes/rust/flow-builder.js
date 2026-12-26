@@ -19,7 +19,7 @@ import FlowFrontend from '../../flow-frontend/index.js';
 
 import { resolvePrintSteps } from '../../common/print-steps.js';
 import initFeaturesRust, { toRustStringLiteral } from './api/init-features.js';
-import { buildRustTemplateContext } from './api/template-context.js';
+import { buildRustTemplateContext, rustViewFlags } from './api/template-context.js';
 import initDependenciesRust from './api/init-dependencies.js';
 import createCargoToml from './api/create-cargo-toml.js';
 import createLibRs from './api/create-lib-rs.js';
@@ -456,19 +456,25 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsSchedule) {
       this.#atom.doc.features.rust.flowNeedsSchedule = true;
     }
-    if (this.#flowReqs.needsPromptStep) {
+    if (this.#flowReqs.needsPromptStep || this.#flowReqs.needsReceiveAsk) {
       if (this.#atom.doc.features.rust.mcpEnabled) {
         const hit = findUnsupportedMcpPromptStep(this.#ir, {
           mcpPrompts: this.#atom.doc.features.mcp_prompts,
           mcpResources: this.#atom.doc.features.mcp_resources,
         });
         if (hit) {
+          const what = hit.kind === 'receive' ? `'receive: { ask }'` : `'prompt:'`;
           throw new Error(
-            `MCP ${hit.triggerKey}: '${hit.entryName}' (flow '${hit.flowName}') uses a 'prompt:' step at '${hit.stepKey}', which is not supported in Rust MCP ${hit.method} yet. Move the interactive question into a tool: flow or use the Bun runtime.`
+            `MCP ${hit.triggerKey}: '${hit.entryName}' (flow '${hit.flowName}') uses a ${what} step at '${hit.stepKey}', which is not supported in Rust MCP ${hit.method} yet. Move the interactive question into a tool: flow or use the Bun runtime.`
           );
         }
       }
+    }
+    if (this.#flowReqs.needsPromptStep) {
       this.#atom.doc.features.rust.flowNeedsPromptStep = true;
+    }
+    if (this.#flowReqs.needsReceiveAsk) {
+      this.#atom.doc.features.rust.flowNeedsReceiveAsk = true;
     }
     if (this.#flowReqs.needsPromptSecret) {
       this.#atom.doc.features.rust.flowNeedsPromptSecret = true;
@@ -630,10 +636,10 @@ class RustFlowBuilder {
         flowNeedsParallel: Boolean(this.#flowReqs?.needsParallel),
         flowNeedsProcess: Boolean(this.#flowReqs?.needsProcess),
         a2aEnabled: Boolean(this.#atom.doc.features.rust.a2aEnabled),
-        promptReplay: Boolean(
-          this.#atom.doc.features.rust.a2aEnabled ||
-          (this.#atom.doc.features.rust.mcpEnabled && this.#flowReqs?.needsPromptStep)
-        ),
+        promptReplay: rustViewFlags(
+          this.#atom.doc.features.rust,
+          this.#atom.doc.features?.mcp_project_resources
+        ).flowNeedsPromptReplay,
         warn: false,
       });
       const flowsDir = path.join(this.#context.projectDir, 'src', 'flows');

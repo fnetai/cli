@@ -748,6 +748,31 @@ pub fn default(input: In) -> Result<(), Box<dyn std::error::Error>> {
                       message: "X?"
                   except:
                     return: 'e::error["code"].clone()'
+          - condition: e::v::mode == "validate_prefill"
+            steps:
+              - p:
+                  prompt:
+                    -
+                      - type: input
+                        name: inp_init
+                        message: "INPI?"
+                        initial: "ab"
+                        validate: "e::|v| if v.as_str().unwrap_or(\\"\\").len() >= 4 { Ok(()) } else { Err(\\"need4-i\\") }"
+                      - type: input
+                        name: inp_del
+                        message: "INPD?"
+                        initial: "ab"
+                        validate: "e::|v| if v.as_str().unwrap_or(\\"\\").len() >= 4 { Ok(()) } else { Err(\\"need4-d\\") }"
+                      - type: password
+                        name: pw_val
+                        message: "PWV?"
+                        validate: "e::|v| if v.as_str().unwrap_or(\\"\\").len() >= 4 { Ok(()) } else { Err(\\"need4-p\\") }"
+                      - type: invisible
+                        name: inv_val
+                        message: "INVV?"
+                        validate: "e::|v| if v.as_str().unwrap_or(\\"\\").len() >= 4 { Ok(()) } else { Err(\\"need4-v\\") }"
+                  result: ans
+              - r: { return: v::ans }
 `
     );
     const b = buildProject(dir);
@@ -890,5 +915,30 @@ print(json.dumps({"timed_out": timed_out, "stty_equal": before == after, "sent":
     expect(selTerm.sent).toBe(true);
     expect(selTerm.timed_out).toBe(false);
     expect(selTerm.stty_equal).toBe(true);
+
+    // Validation retry prefill: initial: is NOT prefilled when nothing was typed (or typed+deleted);
+    // password and invisible DO retain typed text while staying masked.
+    const vp = runPtySeq(bin, ['--mode', 'validate_prefill', '--stdout-format', 'json'], [
+      ['INPI?', ['\r']],
+      ['need4-i', ['c', 'd', 'e', 'f', '\r']],
+      ['INPD?', ['q', '\x7f', '\r']],
+      ['need4-d', ['c', 'd', 'e', 'f', '\r']],
+      ['PWV?', ['a', 'b', '\r']],
+      ['need4-p', ['c', 'd', 'e', 'f', '\r']],
+      ['INVV?', ['a', 'b', '\r']],
+      ['need4-v', ['c', 'd', 'e', 'f', '\r']],
+    ]);
+    expect(vp.timed_out).toBe(false);
+    expect(vp.rc).toBe(0);
+    expect(vp.stty_equal).toBe(true);
+    const vpBeforeJson = vp.out.slice(0, vp.out.indexOf('{'));
+    expect(vpBeforeJson).not.toContain('abcdef');
+    expect(vpBeforeJson).toContain('******');
+    expect(JSON.parse(vp.out.slice(vp.out.indexOf('{')))).toEqual({
+      inp_init: 'cdef',
+      inp_del: 'cdef',
+      pw_val: 'abcdef',
+      inv_val: 'abcdef',
+    });
   }, 240_000);
 });

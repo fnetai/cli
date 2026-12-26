@@ -653,4 +653,265 @@ main:
     expect(mcpPlay.out).toContain('All steps as written');
     expect(mcpPlay.out).not.toContain('sk-super-secret-9999');
   }, 180000);
+
+  test('already-expired until: followed by prompt: records timeout index on MCP 2025 and 2026', async () => {
+    const dir = makeProject('expired-then-prompt', {
+      fnetYml: `name: ask-expired-then-prompt
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    http:
+      enabled: true
+    mcp:
+      enabled: true
+flows: g::file://./flows.yml
+`,
+      flowsYml: `main:
+  tool:
+    description: Expired ask followed by prompt
+  steps:
+    - ask_old:
+        receive:
+          ask:
+            of: finance
+            say: "Approve?"
+            answers:
+              - { name: ok, label: OK }
+          until: "2020-01-01T00:00:00.000Z"
+          as: decision
+    - follow:
+        prompt:
+          type: input
+          name: note
+          message: "Note?"
+        result: note
+    - done:
+        return:
+          decision: e::v.decision
+          note: e::v.note
+`
+    });
+    built0(runFnet(dir, ['build']));
+    const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+
+    // MCP 2025-11-25 stdio: Note? must be asked exactly once (no infinite loop)
+    const mcp = spawn(process.execPath, [cli, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: ENV
+    });
+    const received = [];
+    const listeners = [];
+    const waitFor = (pred, ms = 5000) => new Promise((resolve, reject) => {
+      const hit = received.find(pred);
+      if (hit) { resolve(hit); return; }
+      const timer = setTimeout(() => reject(new Error(`Timeout: ${JSON.stringify(received)}`)), ms);
+      listeners.push(() => { const h = received.find(pred); if (h) { clearTimeout(timer); resolve(h); } });
+    });
+    let buf = '';
+    mcp.stdout.on('data', (c) => {
+      buf += c.toString();
+      for (;;) {
+        const nl = buf.indexOf('\n');
+        if (nl < 0) break;
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        try { received.push(JSON.parse(line)); for (const fn of listeners) fn(); } catch {}
+      }
+    });
+    let elicitCount = 0;
+    try {
+      const send = (msg) => mcp.stdin.write(`${JSON.stringify(msg)}\n`);
+      send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: { form: {} } }, clientInfo: { name: 'test', version: '1' } } });
+      await waitFor((m) => m.id === 1);
+      send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'main', arguments: {} } });
+      const q = await waitFor((m) => m.method === 'elicitation/create');
+      elicitCount++;
+      expect(q.params.message).toBe('Note?');
+      send({ jsonrpc: '2.0', id: q.id, result: { action: 'accept', content: { note: 'hello' } } });
+      const resp = await waitFor((m) => m.id === 2);
+      expect(resp.result?.isError).not.toBe(true);
+      expect(JSON.parse(resp.result.content[0].text)).toEqual({ decision: null, note: { note: 'hello' } });
+      expect(elicitCount).toBe(1);
+    } finally {
+      mcp.kill('SIGTERM');
+    }
+
+    // MCP 2026-07-28 HTTP
+    const httpProc = spawn(process.execPath, [cli, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: ENV
+    });
+    let port = null;
+    let out = '';
+    const waitPort = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`No port from MCP HTTP: ${out}`)), 8000);
+      const onData = (c) => {
+        out += c.toString();
+        const m = out.match(/127\.0\.0\.1:(\d+)/);
+        if (m) { clearTimeout(timer); resolve(Number(m[1])); }
+      };
+      httpProc.stdout.on('data', onData);
+      httpProc.stderr.on('data', onData);
+    });
+    try {
+      port = await waitPort;
+      const rpc = async (id, params) => {
+        const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-protocol-version': '2026-07-28',
+            'mcp-method': 'tools/call',
+            'mcp-name': params.name,
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params })
+        });
+        const txt = await res.text();
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('event-stream')) {
+          const dataLines = txt.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6));
+          return JSON.parse(dataLines.at(-1));
+        }
+        return JSON.parse(txt);
+      };
+      const meta = {
+        'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        'io.modelcontextprotocol/clientCapabilities': { elicitation: { form: {} } }
+      };
+      const r1 = await rpc(1, { name: 'main', arguments: {}, _meta: meta });
+      expect(r1.result?.resultType).toBe('input_required');
+      const reqKey = Object.keys(r1.result.inputRequests)[0];
+      expect(reqKey).toBe('q1');
+      const r2 = await rpc(2, {
+        name: 'main',
+        arguments: {},
+        requestState: r1.result.requestState,
+        inputResponses: { [reqKey]: { action: 'accept', content: { note: 'hello-26' } } },
+        _meta: meta
+      });
+      expect(r2.result?.isError).not.toBe(true);
+      expect(JSON.parse(r2.result.content[0].text)).toEqual({ decision: null, note: { note: 'hello-26' } });
+    } finally {
+      httpProc.kill('SIGTERM');
+    }
+  }, 180000);
+
+  const hasPty = process.platform !== 'win32' && Bun.spawnSync(['python3', '-c', 'import pty']).exitCode === 0;
+  if (hasPty) {
+    test('real PTY drops empty optional email/integer and (skip) optional select', async () => {
+      const dir = makeProject('pty-optional-fields', {
+        fnetYml: `name: ask-pty-opt
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+flows: g::file://./flows.yml
+`,
+        flowsYml: `main:
+  steps:
+    - ask_opt:
+        receive:
+          ask:
+            of: finance
+            say: "Fill optional form"
+            form:
+              type: object
+              properties:
+                s:
+                  type: string
+                  title: S
+                e:
+                  type: string
+                  title: E
+                  format: email
+                i:
+                  type: integer
+                  title: I
+                z:
+                  type: integer
+                  title: Z
+                b_opt:
+                  type: boolean
+                  title: BOpt
+                opt_sel:
+                  type: string
+                  title: OptSel
+                  enum: [a, b]
+              required: [s]
+            answers:
+              - { name: submit, label: Submit }
+          as: decision
+    - done:
+        return: e::v.decision
+`
+      });
+      built0(runFnet(dir, ['build']));
+      const cli = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+      const py = `
+import json, os, pty, select, subprocess, sys, time
+exe, args_json = sys.argv[1], sys.argv[2]
+args = json.loads(args_json)
+master, slave = pty.openpty()
+err_r, err_w = os.pipe()
+proc = subprocess.Popen([exe, *args, "--stdout-format", "json"], stdin=slave, stdout=slave, stderr=err_w, close_fds=True)
+os.close(slave)
+os.close(err_w)
+out = b""
+def drain(dur):
+    global out
+    end = time.time() + dur
+    while time.time() < end:
+        r, _, _ = select.select([master], [], [], 0.05)
+        if r:
+            try:
+                d = os.read(master, 4096)
+                if not d: break
+                out += d
+            except OSError:
+                break
+drain(0.6)
+os.write(master, b"ok\\r")
+drain(0.25)
+os.write(master, b"\\r")
+drain(0.25)
+os.write(master, b"\\r")
+drain(0.25)
+os.write(master, b"0\\r")
+drain(0.25)
+# b_opt choices: yes, no, (skip) -> Down, Down, Enter
+os.write(master, b"\\x1b[B\\x1b[B\\r")
+drain(0.25)
+# opt_sel choices: a, b, (skip) -> Down, Down, Enter
+os.write(master, b"\\x1b[B\\x1b[B\\r")
+drain(0.5)
+code = proc.wait(timeout=5)
+drain(0.1)
+err = os.read(err_r, 8192)
+os.close(err_r)
+os.close(master)
+print(json.dumps({"code": code, "out": out.decode("utf-8", "replace"), "err": err.decode("utf-8", "replace")}))
+`;
+      const res = Bun.spawnSync(['python3', '-c', py, process.execPath, JSON.stringify([cli])], {
+        env: ENV,
+        encoding: 'utf8',
+        timeout: 30_000
+      });
+      expect(res.exitCode).toBe(0);
+      const parsed = JSON.parse(res.stdout.toString().trim());
+      expect(parsed.code).toBe(0);
+      const stripped = parsed.out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+      const jsonMatch = stripped.match(/\{\s*"name":\s*"submit"[\s\S]*\}\s*$/);
+      expect(jsonMatch).toBeTruthy();
+      const body = JSON.parse(jsonMatch[0]);
+      expect(body.name).toBe('submit');
+      expect(body.data).toEqual({ s: 'ok', z: 0 });
+      expect(body.asked).toBe(true);
+    }, 180000);
+  }
 });

@@ -24,7 +24,8 @@ $meta:
       progress also after the cancel, so it sees that serve never starts.
     - |
       With the SDK v2 (the bun runtime); a server built with the SDK v1 sends
-      no progress and runs a cancelled call to its end.
+      no progress and runs a cancelled call to its end, and the rust runtime
+      does not send per-step notifications/progress over MCP yet.
     - |
       The same stop ends a run that a question left (mcp/07): the steps beside
       the question do not go on.

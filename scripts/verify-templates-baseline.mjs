@@ -1364,6 +1364,26 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  tool:\n    description: Asking tool that changes resource\n  changes:\n    - "item://status"\n  steps:\n    - q:\n        prompt:\n          type: input\n          name: val\n          message: "Val?"\n        result: ans\n    - r:\n        return: v::ans\nstatus:\n  resource:\n    uri: item://status\n    description: Status resource\n    updates: true\n  steps:\n    - r:\n        return: "ok"\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  addSynth('rf-receive-ask-cli-sec', 'fnet', {
+    'fnet.yml': `name: rf-rcv-cli-sec\nsecrets:\n  rcv_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - approval:\n        receive:\n          message: approve\n          tell:\n            run: "r1"\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: approve, label: Approve }\n    - r:\n        return: "ok"\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-receive-ask-mcp', 'fnet', {
+    'fnet.yml': `name: rf-rcv-mcp\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  tool: true\n  steps:\n    - approval:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: approve, label: Approve }\n              - { name: reject, label: Reject }\n          until: "2099-01-01T00:00:00.000Z"\n          as: decision\n    - r:\n        return: v::decision\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-receive-ask-a2a', 'fnet', {
+    'fnet.yml': `name: rf-rcv-a2a\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    a2a:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  skill: true\n  steps:\n    - approval:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: approve, label: Approve }\n          until: "2099-01-01T00:00:00.000Z"\n          as: decision\n    - r:\n        return: v::decision\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-receive-ask-both', 'fnet', {
+    'fnet.yml': `name: rf-rcv-both\nsecrets:\n  rb_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n    a2a:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  tool: true\n  skill: true\n  steps:\n    - q:\n        prompt:\n          type: input\n          name: note\n          message: "Note?"\n        result: note\n    - approval:\n        receive:\n          ask:\n            of: finance\n            say: "Approve?"\n            answers:\n              - { name: approve, label: Approve }\n          as: decision\n    - r:\n        return: v::decision\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('rf-shell-prompt-secrets', 'fnet', {
     'fnet.yml': `name: rf-sps\nsecrets:\n  sp_tok:\n    description: token\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - prompt::text::who: "Name?"\n        result: out\n    - d:\n        return: v::out\n`,

@@ -356,9 +356,7 @@ async fn prompt_choice_widget(
         .await;
     }
 
-    let (term_cols, term_rows) = crossterm::terminal::size()
-        .map(|(c, r)| ((c as usize).max(1), (r as usize).max(1)))
-        .unwrap_or((80, 24));
+    let (term_cols, term_rows) = prompt_terminal_size();
     let limit = requested_limit.min(term_rows.saturating_sub(2).max(1)).max(1);
 
     let mut offset = 0usize;
@@ -370,7 +368,14 @@ async fn prompt_choice_widget(
     draw_choice_list(message, &choices, focused, multiple, limit, offset, term_cols, term_rows, err_msg, &mut prev_rows);
 
     loop {
-        let key = next_key(cancel).await?;
+        let key = match next_key(cancel).await {
+            Ok(k) => k,
+            Err(err) => {
+                drop(guard);
+                clear_tty_prompt(prev_rows);
+                return Err(err);
+            }
+        };
 
         match from_crossterm_key(key) {
             LineEditKey::Enter => {

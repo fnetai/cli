@@ -792,6 +792,41 @@ function buildScheduleView(ctx) {
   }
 }
 
+function buildReceiveView(ctx) {
+  const { node, opts, helpers, view } = ctx;
+  const p = node.payload || {};
+  const flowName = String(node.indexKey || '').split('/')[1] || 'main';
+  const hasFor = p.for !== undefined;
+  const hasUntil = p.until !== undefined;
+  const hasTell = p.tell !== undefined;
+  const hasAsk = p.ask !== undefined;
+  const hasAs = typeof p.as === 'string' && p.as.length > 0;
+  view.receiveBlock = {
+    stepNameLit: toRustStringLiteral(node.name || node.indexKey),
+    stepKeyLit: toRustStringLiteral(node.indexKey),
+    workflowNameLit: toRustStringLiteral(flowName),
+    hasFor,
+    forExpr: hasFor ? helpers.expr(p.for, opts) : null,
+    hasUntil,
+    untilExpr: hasUntil ? helpers.expr(p.until, opts) : null,
+    hasTell,
+    tellExpr: hasTell ? helpers.expr(p.tell, opts) : null,
+    hasAsk,
+    askExpr: hasAsk ? helpers.expr(p.ask, opts) : null,
+    hasAs,
+    asNameLit: hasAs ? toRustStringLiteral(p.as) : null,
+  };
+  view.after = {
+    resultTargets: [],
+    assigns: [],
+    signalNameLit: null,
+    printExpr: null,
+    assertExpr: null,
+    returnExpr: null,
+  };
+  view.nextBlock = buildNextBlockView(node, opts, helpers);
+}
+
 const BLOCK_BUILDERS = {
   simple: buildSimpleView,
   raise: buildRaiseView,
@@ -805,6 +840,7 @@ const BLOCK_BUILDERS = {
   http: buildHttpView,
   call: buildCallView,
   schedule: buildScheduleView,
+  receive: buildReceiveView,
 };
 
 function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) {

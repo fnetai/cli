@@ -1,0 +1,56 @@
+{# MCP elicitation until: expiry and 2025 stepped-timer cancellation helpers; included when rust.mcpNeedsReceiveAsk #}
+
+fn mcp_until_is_expired(until_iso: &str) -> bool {
+    {{ rust.libIdent }}::core::flow_engine::parse_until_iso_ms(until_iso)
+        .is_some_and(|ms| ms <= {{ rust.libIdent }}::core::flow_engine::rcv_now_epoch_ms())
+}
+
+async fn mcp_wait_until_or_never(until_iso: Option<&str>) {
+    if let Some(u) = until_iso {
+        if let Some(ms) = {{ rust.libIdent }}::core::flow_engine::parse_until_iso_ms(u) {
+            {{ rust.libIdent }}::core::flow_engine::until_sleep_stepped(ms).await;
+            return;
+        }
+    }
+    std::future::pending::<()>().await;
+}
+
+enum McpElicitAwaitOutcome {
+    Response(Result<rmcp::model::ClientResult, rmcp::ServiceError>),
+    Cancelled,
+    TimedOut,
+}
+
+async fn mcp_await_elicit_with_until(
+    server: &FlownetMcpServer,
+    context: &rmcp::service::RequestContext<rmcp::RoleServer>,
+    req_handle: rmcp::service::RequestHandle<rmcp::RoleServer>,
+    elicit_id: rmcp::model::RequestId,
+    until_iso: Option<&str>,
+) -> McpElicitAwaitOutcome {
+    tokio::select! {
+        biased;
+        _ = context.ct.cancelled() => {
+            let reason = mcp_cancel_reason(server, &context.id).await;
+            let _ = context
+                .peer
+                .notify_cancelled(rmcp::model::CancelledNotificationParam::new(
+                    Some(elicit_id),
+                    reason,
+                ))
+                .await;
+            McpElicitAwaitOutcome::Cancelled
+        }
+        _ = mcp_wait_until_or_never(until_iso) => {
+            let _ = context
+                .peer
+                .notify_cancelled(rmcp::model::CancelledNotificationParam::new(
+                    Some(elicit_id),
+                    None,
+                ))
+                .await;
+            McpElicitAwaitOutcome::TimedOut
+        }
+        r = req_handle.await_response() => McpElicitAwaitOutcome::Response(r),
+    }
+}

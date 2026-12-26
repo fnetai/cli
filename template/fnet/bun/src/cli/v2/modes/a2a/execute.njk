@@ -89,7 +89,7 @@
             taskId: ctx.taskId,
             contextId: ctx.contextId,
             status: status(TaskState.TASK_STATE_INPUT_REQUIRED, agentMessage(ctx, [textPart(shown), schemaPart(requestedSchema)])),
-            metadata: { answers: record(), asking: message, ...(until !== undefined ? { askingUntil: until } : {}) }
+            metadata: { answers: record(), asking: message, askingUntil: until }
           }));
           if (until !== undefined) {
             const fire = async () => {

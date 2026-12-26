@@ -17,7 +17,9 @@ $meta:
       --mcp-transport http --cli-port 8791 serves the MCP endpoint at /mcp
       (cli.mcp.path names another). Under the bun runtime it is Bun.serve with
       the handler of the SDK v2, stateless: a request is served by a server of
-      its own, for a 2025 client and a 2026-07-28 one alike.
+      its own, for a 2025 client and a 2026-07-28 one alike. The rust runtime
+      serves the same HTTP /mcp endpoint natively (2025 and 2026-07-28, with
+      loopback Host/Origin 403 checks).
     - |
       On a loopback address (--cli-host 127.0.0.1) the endpoint answers only
       local hosts and pages: a request with another Host or Origin header is

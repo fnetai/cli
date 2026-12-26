@@ -1,4 +1,4 @@
-{# Tag-free shared prompt replay step runner; included by prompt/index.rs.njk. #}
+{# Shared prompt replay step runner; included by prompt/index.rs.njk. #}
 
 async fn a2a_run_prompt_replay<'a>(
     asker: Arc<A2aReplayAsker>,
@@ -137,6 +137,10 @@ async fn a2a_run_prompt_replay<'a>(
                     message: reply.message.clone().unwrap_or_else(|| cmp_msg.clone()),
                     action,
                     content: reply.content.clone(),
+{%- if rust.flowNeedsReceiveAsk %}
+                    until: None,
+                    timed_out: false,
+{%- endif %}
                 },
             );
             return Err(a2a_question_error(
@@ -158,6 +162,10 @@ async fn a2a_run_prompt_replay<'a>(
                                 .clone()
                                 .unwrap_or_else(|| "accept".to_string()),
                             content: reply.content.clone(),
+{%- if rust.flowNeedsReceiveAsk %}
+                            until: None,
+                            timed_out: false,
+{%- endif %}
                         },
                     );
                     return Err(a2a_question_error(
@@ -191,6 +199,10 @@ async fn a2a_run_prompt_replay<'a>(
                             .clone()
                             .unwrap_or_else(|| "accept".to_string()),
                         content: reply.content.clone(),
+{%- if rust.flowNeedsReceiveAsk %}
+                        until: None,
+                        timed_out: false,
+{%- endif %}
                     },
                 );
                 return Err(a2a_question_error(
@@ -229,6 +241,10 @@ async fn a2a_run_prompt_replay<'a>(
             let stored = A2aStoredAnswer {
                 question: kept_msg.clone(),
                 answer: Value::Object(filled.clone()),
+{%- if rust.flowNeedsReceiveAsk %}
+                until: None,
+                timed_out: false,
+{%- endif %}
             };
             if index < st.accepted.len() {
                 st.accepted[index] = stored;
@@ -239,6 +255,10 @@ async fn a2a_run_prompt_replay<'a>(
                 message: kept_msg,
                 action: "accept".to_string(),
                 content: filled,
+{%- if rust.flowNeedsReceiveAsk %}
+                until: None,
+                timed_out: false,
+{%- endif %}
             };
             if index < st.consumed.len() {
                 st.consumed[index] = consumed;

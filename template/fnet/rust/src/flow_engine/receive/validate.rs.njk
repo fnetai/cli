@@ -1,0 +1,541 @@
+{# Tag-free AS1/AS2/AS8 validation and normalization helpers for receive: { ask }. #}
+
+#[derive(Debug, Clone)]
+struct RcvAnswerDef {
+    name: String,
+    label: String,
+    form: bool,
+}
+
+#[derive(Debug, Clone)]
+struct RcvValidatedAsk {
+    ask: Map<String, Value>,
+    say: String,
+    form: Option<Map<String, Value>>,
+    answers: Vec<RcvAnswerDef>,
+}
+
+#[derive(Debug, Clone)]
+struct RcvIssue {
+    path: String,
+    code: &'static str,
+}
+
+fn rcv_only_extra_keys(map: &Map<String, Value>, allowed: &[&str]) -> Vec<String> {
+    map.keys()
+        .filter(|k| !allowed.contains(&k.as_str()))
+        .cloned()
+        .collect()
+}
+
+fn rcv_is_safe_int(n: &serde_json::Number) -> bool {
+    const MAX_SAFE: i64 = 9_007_199_254_740_991;
+    if let Some(i) = n.as_i64() {
+        (-MAX_SAFE..=MAX_SAFE).contains(&i)
+    } else if let Some(u) = n.as_u64() {
+        u <= MAX_SAFE as u64
+    } else if let Some(f) = n.as_f64() {
+        f.is_finite() && f.fract() == 0.0 && f.abs() <= MAX_SAFE as f64
+    } else {
+        false
+    }
+}
+
+fn rcv_number_as_f64(v: &Value, is_int: bool) -> Option<f64> {
+    let Value::Number(n) = v else { return None };
+    if is_int && !rcv_is_safe_int(n) {
+        return None;
+    }
+    let f = n.as_f64()?;
+    f.is_finite().then_some(f)
+}
+
+fn rcv_value_issue(field: &Map<String, Value>, value: &Value) -> Option<&'static str> {
+    let ty = field.get("type").and_then(Value::as_str).unwrap_or("");
+    match ty {
+        "boolean" => if value.is_boolean() { None } else { Some("type") },
+        "number" | "integer" => {
+            let is_int = ty == "integer";
+            let Some(num) = rcv_number_as_f64(value, is_int) else {
+                return Some("type");
+            };
+            if let Some(min) = field.get("minimum").and_then(Value::as_f64) {
+                if num < min {
+                    return Some("minimum");
+                }
+            }
+            if let Some(max) = field.get("maximum").and_then(Value::as_f64) {
+                if num > max {
+                    return Some("maximum");
+                }
+            }
+            None
+        }
+        _ => {
+            let Some(s) = value.as_str() else {
+                return Some("type");
+            };
+            if let Some(Value::Array(en)) = field.get("enum") {
+                return if en.iter().any(|e| e.as_str() == Some(s)) { None } else { Some("enum") };
+            }
+            if let Some(Value::Array(one_of)) = field.get("oneOf") {
+                return if one_of.iter().any(|o| o.get("const").and_then(Value::as_str) == Some(s)) {
+                    None
+                } else {
+                    Some("enum")
+                };
+            }
+            let len = s.chars().count();
+            if let Some(min_l) = field.get("minLength").and_then(Value::as_u64) {
+                if len < min_l as usize {
+                    return Some("minLength");
+                }
+            }
+            let max_l = field.get("maxLength").and_then(Value::as_u64).unwrap_or(RCV_STRING_MOST as u64) as usize;
+            if len > max_l {
+                return Some("maxLength");
+            }
+            if let Some(fmt) = field.get("format").and_then(Value::as_str) {
+                if !rcv_format_ok(fmt, s) {
+                    return Some("format");
+                }
+            }
+            None
+        }
+    }
+}
+
+fn rcv_describe_issue(field: Option<&Map<String, Value>>, code: &str, name: &str) -> String {
+    let label = field
+        .and_then(|f| f.get("title"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| (!name.is_empty()).then_some(name))
+        .unwrap_or("value");
+    match code {
+        "required" => format!("{label} is required."),
+        "unknown" => "Contains a field the form does not define.".to_string(),
+        "unexpected" => "This answer takes no form data.".to_string(),
+        "minimum" => format!(
+            "{label} must be at least {}.",
+            field.and_then(|f| f.get("minimum")).map(|v| v.to_string()).unwrap_or_default()
+        ),
+        "maximum" => format!(
+            "{label} must be at most {}.",
+            field.and_then(|f| f.get("maximum")).map(|v| v.to_string()).unwrap_or_default()
+        ),
+        "minLength" => format!(
+            "{label} must be at least {} characters.",
+            field.and_then(|f| f.get("minLength")).map(|v| v.to_string()).unwrap_or_default()
+        ),
+        "maxLength" => format!(
+            "{label} must be at most {} characters.",
+            field
+                .and_then(|f| f.get("maxLength"))
+                .and_then(Value::as_u64)
+                .unwrap_or(RCV_STRING_MOST as u64)
+        ),
+        "format" => format!(
+            "{label} must be a valid {}.",
+            field.and_then(|f| f.get("format")).and_then(Value::as_str).unwrap_or("")
+        ),
+        "enum" => {
+            let mut opts: Vec<String> = Vec::new();
+            if let Some(f) = field {
+                if let Some(Value::Array(arr)) = f.get("enum") {
+                    opts = arr.iter().filter_map(Value::as_str).map(String::from).collect();
+                } else if let Some(Value::Array(arr)) = f.get("oneOf") {
+                    opts = arr
+                        .iter()
+                        .filter_map(|o| o.get("const").and_then(Value::as_str))
+                        .map(String::from)
+                        .collect();
+                }
+            }
+            format!("{label} must be one of: {}.", opts.join(", "))
+        }
+        _ => format!(
+            "{label} must be a valid {}.",
+            field.and_then(|f| f.get("type")).and_then(Value::as_str).unwrap_or("value")
+        ),
+    }
+}
+
+fn rcv_field_problem(field_val: &Value) -> Option<String> {
+    let Some(field) = field_val.as_object() else {
+        return Some("is a map, such as { type: string, title: Reason }".to_string());
+    };
+    let ty_val = field.get("type");
+    let ty = ty_val.and_then(Value::as_str).unwrap_or("");
+    if !matches!(ty, "string" | "number" | "integer" | "boolean") {
+        let shown = ty_val.map(|v| v.to_string()).unwrap_or_else(|| "undefined".to_string());
+        return Some(format!(
+            "has type {shown}: a field is a string, a number, an integer or a boolean (a form is flat: no object, list or null)"
+        ));
+    }
+    let mut allowed: Vec<&str> = vec!["type", "title", "description", "default"];
+    if ty == "number" || ty == "integer" {
+        allowed.extend(["minimum", "maximum"]);
+    } else if ty == "string" {
+        if field.contains_key("enum") {
+            allowed.extend(["enum", "enumNames"]);
+        } else if field.contains_key("oneOf") {
+            allowed.push("oneOf");
+        } else {
+            allowed.extend(["minLength", "maxLength", "format"]);
+        }
+    }
+    let extra = rcv_only_extra_keys(field, &allowed);
+    if !extra.is_empty() {
+        let note = if ty == "string" {
+            " (enum or oneOf, or minLength, maxLength and format: one way, not both)"
+        } else {
+            ""
+        };
+        return Some(format!(
+            "says {}: a {ty} field takes {}{note}. A form never asks for a secret (no writeOnly, no password, no pattern)",
+            extra.join(", "),
+            allowed.join(", ")
+        ));
+    }
+    if let Some(t) = field.get("title") {
+        if !t.as_str().is_some_and(|s| rcv_is_plain(s, 100, None)) {
+            return Some(format!("has a title that is not {RCV_PLAIN}, of 1 to 100 characters"));
+        }
+    }
+    if let Some(d) = field.get("description") {
+        if !d.as_str().is_some_and(|s| rcv_is_plain(s, 300, None)) {
+            return Some(format!("has a description that is not {RCV_PLAIN}, of 1 to 300 characters"));
+        }
+    }
+    if ty == "number" || ty == "integer" {
+        let is_int = ty == "integer";
+        let min_v = field.get("minimum");
+        let max_v = field.get("maximum");
+        let min_ok = min_v.is_none_or(|v| rcv_number_as_f64(v, is_int).is_some());
+        let max_ok = max_v.is_none_or(|v| rcv_number_as_f64(v, is_int).is_some());
+        let order_ok = match (min_v.and_then(|v| rcv_number_as_f64(v, is_int)), max_v.and_then(|v| rcv_number_as_f64(v, is_int))) {
+            (Some(a), Some(b)) => a <= b,
+            _ => true,
+        };
+        if !min_ok || !max_ok || !order_ok {
+            let kind = if is_int { " whole" } else { "" };
+            return Some(format!("has a minimum or a maximum that is not a{kind} number, or a minimum above its maximum"));
+        }
+    }
+    if ty == "string" {
+        if let Some(en_v) = field.get("enum") {
+            let Some(en) = en_v.as_array() else {
+                return Some(format!("has an enum that is not a list of 1 to 64 choices, each once, each {RCV_PLAIN}"));
+            };
+            let mut seen = std::collections::HashSet::new();
+            if en.is_empty() || en.len() > 64 || !en.iter().all(|o| o.as_str().is_some_and(|s| rcv_is_plain(s, 200, None) && seen.insert(s))) {
+                return Some(format!("has an enum that is not a list of 1 to 64 choices, each once, each {RCV_PLAIN}"));
+            }
+            if let Some(names_v) = field.get("enumNames") {
+                if !names_v.as_array().is_some_and(|a| a.len() == en.len() && a.iter().all(|o| o.as_str().is_some_and(|s| rcv_is_plain(s, 100, None)))) {
+                    return Some("has enumNames that are not one name for each choice of its enum, each plain text of 1 to 100 characters".to_string());
+                }
+            }
+        } else if let Some(oo_v) = field.get("oneOf") {
+            let Some(oo) = oo_v.as_array() else {
+                return Some("has a oneOf that is not a list of 1 to 64 choices { const, title }, each const once".to_string());
+            };
+            let mut seen = std::collections::HashSet::new();
+            let ok = !oo.is_empty()
+                && oo.len() <= 64
+                && oo.iter().all(|item| {
+                    let Some(m) = item.as_object() else { return false };
+                    if !rcv_only_extra_keys(m, &["const", "title"]).is_empty() {
+                        return false;
+                    }
+                    let c_ok = m.get("const").and_then(Value::as_str).is_some_and(|s| rcv_is_plain(s, 200, None) && seen.insert(s));
+                    let t_ok = m.get("title").and_then(Value::as_str).is_some_and(|s| rcv_is_plain(s, 100, None));
+                    c_ok && t_ok
+                });
+            if !ok {
+                return Some("has a oneOf that is not a list of 1 to 64 choices { const, title }, each const once".to_string());
+            }
+        } else {
+            let min_l = field.get("minLength").map(|v| v.as_u64().filter(|&n| n <= RCV_STRING_MOST as u64));
+            if let Some(None) = min_l {
+                return Some(format!("has a minLength that is not a whole number from 0 to {RCV_STRING_MOST}"));
+            }
+            let max_l = field.get("maxLength").map(|v| v.as_u64().filter(|&n| (1..=RCV_STRING_MOST as u64).contains(&n)));
+            if let Some(None) = max_l {
+                return Some(format!("has a maxLength that is not a whole number from 1 to {RCV_STRING_MOST}"));
+            }
+            if let (Some(Some(a)), Some(Some(b))) = (min_l, max_l) {
+                if a > b {
+                    return Some("has a minLength above its maxLength".to_string());
+                }
+            }
+            if let Some(fmt_v) = field.get("format") {
+                if !fmt_v.as_str().is_some_and(|f| RCV_FORMATS.contains(&f)) {
+                    return Some(format!("has format {fmt_v}: a format is one of {}", RCV_FORMATS.join(", ")));
+                }
+            }
+        }
+    }
+    if let Some(def) = field.get("default") {
+        if let Some(issue) = rcv_value_issue(field, def) {
+            return Some(format!("has a default its own field would refuse ({issue})"));
+        }
+    }
+    None
+}
+
+fn rcv_normalize_names(raw_for: Option<&Value>) -> Result<Option<Vec<String>>, FlowStepError> {
+    let Some(val) = raw_for else { return Ok(None) };
+    if val.is_null() {
+        return Ok(None);
+    }
+    let list: Vec<&Value> = match val {
+        Value::Array(arr) => arr.iter().collect(),
+        other => vec![other],
+    };
+    let mut out = Vec::with_capacity(list.len());
+    let mut seen = std::collections::HashSet::new();
+    for item in list {
+        let Some(s) = item.as_str() else {
+            return Err(FlowStepError::new("wait: for is a name, or a list of one to eight names, each once: 1 to 64 of a-z 0-9 . _ -").with_name("TypeError"));
+        };
+        if !rcv_is_name(s) || !seen.insert(s) {
+            return Err(FlowStepError::new("wait: for is a name, or a list of one to eight names, each once: 1 to 64 of a-z 0-9 . _ -").with_name("TypeError"));
+        }
+        out.push(s.to_string());
+    }
+    if out.is_empty() || out.len() > 8 {
+        return Err(FlowStepError::new("wait: for is a name, or a list of one to eight names, each once: 1 to 64 of a-z 0-9 . _ -").with_name("TypeError"));
+    }
+    Ok(Some(out))
+}
+
+fn rcv_ask_problem(raw_ask: &Value, names: Option<&[String]>) -> Option<String> {
+    let Some(ask) = raw_ask.as_object() else {
+        return Some("ask is { of, say, form, answers, about }: an object".to_string());
+    };
+    let extra = rcv_only_extra_keys(ask, &["of", "say", "form", "answers", "about"]);
+    if !extra.is_empty() {
+        return Some(format!("ask takes of, say, form, answers and about, not {}", extra.join(", ")));
+    }
+    let of_list: Vec<&Value> = match ask.get("of") {
+        Some(Value::String(_)) => vec![ask.get("of").unwrap()],
+        Some(Value::Array(arr)) => arr.iter().collect(),
+        _ => return Some("ask.of is who answers: a role (1 to 64 of a-z 0-9 . _ -, such as finance), or a list of 1 to 16, each once; user:<id> and group:<id> only where an administrator lets the flow name them".to_string()),
+    };
+    let mut of_seen = std::collections::HashSet::new();
+    if of_list.is_empty()
+        || of_list.len() > 16
+        || !of_list.iter().all(|v| v.as_str().is_some_and(|s| rcv_is_target(s) && of_seen.insert(s)))
+    {
+        return Some("ask.of is who answers: a role (1 to 64 of a-z 0-9 . _ -, such as finance), or a list of 1 to 16, each once; user:<id> and group:<id> only where an administrator lets the flow name them".to_string());
+    }
+    if !ask.get("say").and_then(Value::as_str).is_some_and(|s| rcv_is_plain(s, 200, Some(800))) {
+        return Some(format!("ask.say is what the person is asked: {RCV_PLAIN}, of 1 to 200 characters"));
+    }
+    if let Some(about) = ask.get("about") {
+        if !about.as_str().is_some_and(|s| !s.is_empty() && !rcv_has_control(s) && !s.contains('/') && s.len() <= 255) {
+            return Some("ask.about is the id of an atom the ask is about: 1 to 255 bytes of text, with no / and no control character".to_string());
+        }
+    }
+    let has_form = ask.contains_key("form");
+    if let Some(form_v) = ask.get("form") {
+        let Some(form) = form_v.as_object() else {
+            return Some("ask.form is a flat form: { type: object, properties, required }".to_string());
+        };
+        let more = rcv_only_extra_keys(form, &["type", "properties", "required", "additionalProperties"]);
+        if !more.is_empty() {
+            return Some(format!("ask.form takes type, properties, required and additionalProperties: false, not {}", more.join(", ")));
+        }
+        if form.get("type").and_then(Value::as_str) != Some("object") {
+            return Some("ask.form has type: object".to_string());
+        }
+        if let Some(ap) = form.get("additionalProperties") {
+            if ap != &Value::Bool(false) {
+                return Some("ask.form takes additionalProperties: false only: an answer never holds a field the form does not have".to_string());
+            }
+        }
+        let Some(props) = form.get("properties").and_then(Value::as_object) else {
+            return Some("ask.form.properties holds the fields of the form: 1 to 32".to_string());
+        };
+        if props.is_empty() || props.len() > 32 {
+            return Some("ask.form.properties holds the fields of the form: 1 to 32".to_string());
+        }
+        for (name, field) in props {
+            if !rcv_is_property(name) || RCV_RESERVED.contains(&name.as_str()) {
+                let name_json = serde_json::to_string(name).unwrap_or_default();
+                return Some(format!("ask.form.properties has a field named {name_json}: a name is 1 to 64 of A-Z a-z 0-9 . _ -"));
+            }
+            if let Some(problem) = rcv_field_problem(field) {
+                return Some(format!("ask.form.properties.{name} {problem}"));
+            }
+        }
+        if let Some(req_v) = form.get("required") {
+            let mut rseen = std::collections::HashSet::new();
+            if !req_v.as_array().is_some_and(|arr| arr.iter().all(|o| o.as_str().is_some_and(|s| props.contains_key(s) && rseen.insert(s)))) {
+                return Some("ask.form.required is a list of the names of its fields, each once".to_string());
+            }
+        }
+        if serde_json::to_vec(form_v).map(|b| b.len()).unwrap_or(usize::MAX) > 16 * 1024 {
+            return Some("ask.form is 16 KiB at most, written as JSON".to_string());
+        }
+    }
+    if let Some(ans_v) = ask.get("answers") {
+        let Some(answers) = ans_v.as_array() else {
+            return Some("ask.answers is a list of 1 to 8 answers, each { name, label }".to_string());
+        };
+        if answers.is_empty() || answers.len() > 8 {
+            return Some("ask.answers is a list of 1 to 8 answers, each { name, label }".to_string());
+        }
+        let mut aseen = std::collections::HashSet::new();
+        let mut anames: Vec<&str> = Vec::new();
+        for ans in answers {
+            let Some(m) = ans.as_object() else {
+                return Some("an answer of ask.answers is { name, label, form }".to_string());
+            };
+            if !rcv_only_extra_keys(m, &["name", "label", "form"]).is_empty() {
+                return Some("an answer of ask.answers is { name, label, form }".to_string());
+            }
+            let Some(name) = m.get("name").and_then(Value::as_str) else {
+                let shown = m.get("name").map(|v| v.to_string()).unwrap_or_else(|| "undefined".to_string());
+                return Some(format!("ask.answers has the name {shown}: a name is 1 to 64 of a-z 0-9 . _ -"));
+            };
+            if !rcv_is_name(name) {
+                let name_json = serde_json::to_string(name).unwrap_or_default();
+                return Some(format!("ask.answers has the name {name_json}: a name is 1 to 64 of a-z 0-9 . _ -"));
+            }
+            if !m.get("label").and_then(Value::as_str).is_some_and(|s| rcv_is_plain(s, 64, None)) {
+                return Some(format!("ask.answers: the label of {name} is what its button says: {RCV_PLAIN}, of 1 to 64 characters"));
+            }
+            if let Some(fv) = m.get("form") {
+                if fv != &Value::Bool(false) || !has_form {
+                    return Some(format!("ask.answers: form on {name} is only false, where the ask has a form: that answer takes no form (a reject)"));
+                }
+            }
+            aseen.insert(name);
+            anames.push(name);
+        }
+        if aseen.len() != anames.len() {
+            return Some("ask.answers names each answer once".to_string());
+        }
+        if let Some(waited) = names {
+            let outside: Vec<&str> = anames.into_iter().filter(|n| !waited.iter().any(|w| w == n)).collect();
+            if !outside.is_empty() {
+                return Some(format!(
+                    "ask.answers has {}, which the wait is not for (for: {}): an answer ends the wait with its name",
+                    outside.join(", "),
+                    serde_json::to_string(waited).unwrap_or_default()
+                ));
+            }
+        }
+    } else if names.is_none() {
+        return Some("an ask is answered with a name: give for, or ask.answers (a wait for a time alone asks nobody)".to_string());
+    }
+    if serde_json::to_vec(raw_ask).map(|b| b.len()).unwrap_or(usize::MAX) > 32 * 1024 {
+        return Some("ask is 32 KiB at most, written as JSON".to_string());
+    }
+    None
+}
+
+fn rcv_validate_and_normalize_ask(
+    raw_for: Option<&Value>,
+    raw_ask: Option<&Value>,
+) -> Result<RcvValidatedAsk, FlowStepError> {
+    let Some(ask_val) = raw_ask else {
+        return Err(FlowStepError::new("receive: ask step received an invalid wait object.").with_name("TypeError"));
+    };
+    let names = rcv_normalize_names(raw_for)?;
+    if let Some(problem) = rcv_ask_problem(ask_val, names.as_deref()) {
+        return Err(FlowStepError::new(format!("wait: {problem}")).with_name("TypeError"));
+    }
+    let mut ask = ask_val.as_object().cloned().unwrap_or_default();
+    if let Some(Value::String(s)) = ask.get("of").cloned() {
+        ask.insert("of".to_string(), Value::Array(vec![Value::String(s)]));
+    }
+    let say = ask.get("say").and_then(Value::as_str).unwrap_or("").to_string();
+    let form = ask.get("form").and_then(Value::as_object).cloned();
+    let answers: Vec<RcvAnswerDef> = if let Some(Value::Array(arr)) = ask.get("answers") {
+        arr.iter()
+            .filter_map(Value::as_object)
+            .map(|m| RcvAnswerDef {
+                name: m.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                label: m.get("label").and_then(Value::as_str).unwrap_or("").to_string(),
+                form: m.get("form") != Some(&Value::Bool(false)),
+            })
+            .collect()
+    } else {
+        names
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| RcvAnswerDef { label: name.clone(), name, form: true })
+            .collect()
+    };
+    Ok(RcvValidatedAsk { ask, say, form, answers })
+}
+
+fn rcv_answer_issues(validated: &RcvValidatedAsk, name: &str, data: Option<&Value>) -> Vec<RcvIssue> {
+    let chosen = validated.answers.iter().find(|a| a.name == name);
+    let Some(form) = validated.form.as_ref().filter(|_| chosen.is_some_and(|c| c.form)) else {
+        return match data {
+            None => Vec::new(),
+            Some(_) => vec![RcvIssue { path: String::new(), code: "unexpected" }],
+        };
+    };
+    let Some(obj) = data.and_then(Value::as_object) else {
+        return vec![RcvIssue { path: String::new(), code: "type" }];
+    };
+    let props = form.get("properties").and_then(Value::as_object);
+    let mut issues = Vec::new();
+    for k in obj.keys() {
+        if !props.is_some_and(|p| p.contains_key(k)) {
+            issues.push(RcvIssue { path: String::new(), code: "unknown" });
+        }
+    }
+    if let Some(Value::Array(reqs)) = form.get("required") {
+        for r in reqs.iter().filter_map(Value::as_str) {
+            if !obj.contains_key(r) {
+                issues.push(RcvIssue { path: r.to_string(), code: "required" });
+            }
+        }
+    }
+    if let Some(p) = props {
+        for (k, fv) in p {
+            if let (Some(val), Some(fm)) = (obj.get(k), fv.as_object()) {
+                if let Some(code) = rcv_value_issue(fm, val) {
+                    issues.push(RcvIssue { path: k.clone(), code });
+                }
+            }
+        }
+    }
+    issues.truncate(64);
+    issues
+}
+
+fn rcv_normalize_data(mut data: Map<String, Value>) -> Map<String, Value> {
+    for val in data.values_mut() {
+        if let Value::Number(n) = val {
+            if n.as_f64() == Some(0.0) && n.is_f64() {
+                *val = Value::Number(0.into());
+            }
+        }
+    }
+    data
+}
+
+fn rcv_validate_until(step_name: &str, raw_until: Option<&Value>) -> Result<Option<(String, i64)>, FlowStepError> {
+    let Some(val) = raw_until else { return Ok(None) };
+    if val.is_null() {
+        return Ok(None);
+    }
+    if let Some(s) = val.as_str() {
+        if let Some(ms) = parse_until_iso_ms(s) {
+            return Ok(Some((s.to_string(), ms)));
+        }
+    }
+    let shown = serde_json::to_string(val).unwrap_or_else(|_| val.to_string());
+    Err(FlowStepError::new(format!(
+        "receive: until of step {step_name} is a Date, or a time as toISOString writes it (2026-12-14T12:00:00.000Z), not {shown}."
+    ))
+    .with_name("TypeError"))
+}

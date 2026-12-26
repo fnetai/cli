@@ -16,7 +16,7 @@ $meta:
       The café counter as an A2A agent (Agent2Agent). A flow that says skill:
       is a skill of the agent of the project; what follows skill: is what it
       does. The project file needs nothing: a flow that is a skill switches the
-      A2A mode on (the bun runtime). fnet cli --cli-mode a2a --cli-port 8791
+      A2A mode on (the bun and rust runtimes). fnet cli --cli-mode a2a --cli-port 8791
       serves the agent card at /.well-known/agent-card.json and the JSON-RPC
       endpoint at /a2a (A2A v1.0).
     - |

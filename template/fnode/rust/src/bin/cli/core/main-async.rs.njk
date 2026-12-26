@@ -91,7 +91,7 @@ async fn run_async_node_main() {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
-{% if rust.isFlow %}            match {{ rust.libIdent }}::call_checked_opt(opts.input).await {
+{% if rust.isFlow %}            match {{ mainMacros.call_default_flow(rust.libIdent, rust.flowNeedsReceiveAsk, rust.libIdent + '::call_checked_opt(opts.input)') }} {
                 Ok(Some(result)) => {
                     write_output(&result, &opts.stdout_format);
                     {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
@@ -122,7 +122,7 @@ async fn run_async_node_main() {
 {%- if rust.flowNeedsProcess %}
                     {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
 {%- endif %}
-                    {{ mainMacros.flow_err_exit(rust.flowNeedsPromptStep, rust.libIdent, '                    ') }}
+                    {{ mainMacros.flow_err_exit(rust.flowNeedsPromptWidgets, rust.libIdent, '                    ') }}
                 }
             }
 {% else %}            match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {
@@ -133,7 +133,7 @@ async fn run_async_node_main() {
                 }
             }
 {% endif %}        }
-{% else %}        "default" => {% if rust.isFlow %}match {{ rust.libIdent }}::call_checked_opt(opts.input).await {
+{% else %}        "default" => {% if rust.isFlow %}match {{ mainMacros.call_default_flow(rust.libIdent, rust.flowNeedsReceiveAsk, rust.libIdent + '::call_checked_opt(opts.input)') }} {
             Ok(Some(result)) => {
                 write_output(&result, &opts.stdout_format);
                 {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
@@ -164,7 +164,7 @@ async fn run_async_node_main() {
 {%- if rust.flowNeedsProcess %}
                 {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
 {%- endif %}
-                {{ mainMacros.flow_err_exit(rust.flowNeedsPromptStep, rust.libIdent, '                ') }}
+                {{ mainMacros.flow_err_exit(rust.flowNeedsPromptWidgets, rust.libIdent, '                ') }}
             }
         },
 {% else %}match invoke_with_fallback(opts.input, opts.raw_fallback_input).await {

@@ -1,0 +1,216 @@
+{# A2A waiting-task until: deadline tracking, timer arming/cancellation, and timeout re-drive; included by a2a/index.rs.njk when rust.flowNeedsReceiveAsk #}
+
+fn a2a_until_is_expired(until_iso: &str) -> bool {
+    {{ rust.libIdent }}::core::flow_engine::parse_until_iso_ms(until_iso)
+        .is_some_and(|ms| ms <= {{ rust.libIdent }}::core::flow_engine::rcv_now_epoch_ms())
+}
+
+fn a2a_answers_json_with_meta(
+    answers: &[(String, Value)],
+    meta: &[(Option<String>, bool)],
+) -> Value {
+    if meta.is_empty() {
+        return a2a_answers_json(answers);
+    }
+    Value::Array(
+        answers
+            .iter()
+            .enumerate()
+            .map(|(i, (q, a))| {
+                let mut obj = Map::new();
+                obj.insert("question".to_string(), Value::String(q.clone()));
+                if let Some((until_opt, timed_out)) = meta.get(i) {
+                    if *timed_out {
+                        obj.insert("timeout".to_string(), Value::Bool(true));
+                    } else {
+                        obj.insert("answer".to_string(), a.clone());
+                    }
+                    if let Some(u) = until_opt {
+                        obj.insert("until".to_string(), Value::String(u.clone()));
+                    }
+                } else {
+                    obj.insert("answer".to_string(), a.clone());
+                }
+                Value::Object(obj)
+            })
+            .collect(),
+    )
+}
+
+#[derive(Default)]
+struct A2aUntilState {
+    next_gen: u64,
+    asking_until: std::collections::HashMap<String, Option<String>>,
+    pending_resume_until: std::collections::HashMap<String, Option<String>>,
+    stored_meta: std::collections::HashMap<String, Vec<(Option<String>, bool)>>,
+    timers: std::collections::HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
+}
+
+impl A2aTaskStore {
+    fn clear_until_timer(&self, task_id: &str) {
+        let mut st = self.until_state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, h)) = st.timers.remove(task_id) {
+            h.abort();
+        }
+        st.asking_until.remove(task_id);
+        st.pending_resume_until.remove(task_id);
+        st.stored_meta.remove(task_id);
+    }
+
+    fn clear_all_until_timers(&self) {
+        let mut st = self.until_state.lock().unwrap_or_else(|e| e.into_inner());
+        for (_, (_, h)) in st.timers.drain() {
+            h.abort();
+        }
+        st.asking_until.clear();
+        st.pending_resume_until.clear();
+        st.stored_meta.clear();
+    }
+
+    fn prepare_resume_until(&self, task_id: &str) {
+        let mut st = self.until_state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, h)) = st.timers.remove(task_id) {
+            h.abort();
+        }
+        let prev = st.asking_until.remove(task_id).flatten();
+        st.pending_resume_until.insert(task_id.to_string(), prev);
+    }
+
+    fn take_resume_until_and_meta(&self, task_id: &str) -> (Option<String>, Vec<(Option<String>, bool)>) {
+        let mut st = self.until_state.lock().unwrap_or_else(|e| e.into_inner());
+        let until = st.pending_resume_until.remove(task_id).flatten();
+        let meta = st.stored_meta.get(task_id).cloned().unwrap_or_default();
+        (until, meta)
+    }
+
+    fn record_stored_meta(&self, task_id: &str, meta: Vec<(Option<String>, bool)>) {
+        let mut st = self.until_state.lock().unwrap_or_else(|e| e.into_inner());
+        st.stored_meta.insert(task_id.to_string(), meta);
+    }
+
+    fn get_stored_meta(&self, task_id: &str) -> Vec<(Option<String>, bool)> {
+        let st = self.until_state.lock().unwrap_or_else(|e| e.into_inner());
+        st.stored_meta.get(task_id).cloned().unwrap_or_default()
+    }
+
+    fn arm_until_timer_locked(
+        self: &std::sync::Arc<Self>,
+        task_id: String,
+        until_iso: Option<String>,
+        verbose: bool,
+    ) {
+        let mut st = self.until_state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, h)) = st.timers.remove(&task_id) {
+            h.abort();
+        }
+        st.asking_until.insert(task_id.clone(), until_iso.clone());
+        let Some(iso) = until_iso else { return };
+        let Some(until_ms) = {{ rust.libIdent }}::core::flow_engine::parse_until_iso_ms(&iso) else {
+            return;
+        };
+        st.next_gen = st.next_gen.wrapping_add(1);
+        let gen = st.next_gen;
+        let store = std::sync::Arc::clone(self);
+        let tid = task_id.clone();
+        let handle = tokio::spawn(async move {
+            {{ rust.libIdent }}::core::flow_engine::until_sleep_stepped(until_ms).await;
+            let resume_opt = store.begin_timeout_resume(&tid, gen, &iso);
+            if let Some((resume, stored_meta)) = resume_opt {
+                let mut known_replies: Vec<{{ rust.libIdent }}::core::flow_engine::A2aKnownReply> = resume
+                    .previous_answers
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (q, a))| {
+                        let (u, t_out) = stored_meta.get(i).cloned().unwrap_or((None, false));
+                        let content = a.as_object().cloned().unwrap_or_default();
+                        {{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                            message: Some(q),
+                            action: if t_out { Some("timeout".to_string()) } else { None },
+                            content,
+                            text: None,
+                            cancelled: false,
+                            until: u,
+                            timed_out: t_out,
+                        }
+                    })
+                    .collect();
+                if let Some(asking) = resume.prev_asking {
+                    known_replies.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                        message: Some(asking),
+                        action: Some("timeout".to_string()),
+                        content: Map::new(),
+                        text: None,
+                        cancelled: false,
+                        until: Some(iso),
+                        timed_out: true,
+                    });
+                }
+                let _ = a2a_run_task_loop_with_known(
+                    store,
+                    tid,
+                    resume.context_id,
+                    resume.started_message,
+                    resume.target,
+                    known_replies,
+                    verbose,
+                );
+            }
+        });
+        st.timers.insert(task_id, (gen, handle));
+    }
+
+    fn begin_timeout_resume(
+        &self,
+        task_id: &str,
+        gen: u64,
+        _until_iso: &str,
+    ) -> Option<(A2aResumeInfo, Vec<(Option<String>, bool)>)> {
+        {
+            let mut st = self.until_state.lock().unwrap_or_else(|e| e.into_inner());
+            let matches = st.timers.get(task_id).is_some_and(|(g, _)| *g == gen);
+            if !matches {
+                return None;
+            }
+            st.timers.remove(task_id);
+            st.asking_until.remove(task_id);
+            st.pending_resume_until.remove(task_id);
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = inner.tasks.get(task_id)?;
+        if entry.state != A2A_STATE_INPUT_REQUIRED || inner.running.contains_key(task_id) {
+            return None;
+        }
+        let context_id = entry.context_id.clone();
+        let (status, ts_str, ts_ms) = a2a_status_value(A2A_STATE_WORKING, None);
+        let entry = inner.tasks.get_mut(task_id)?;
+        entry.state = A2A_STATE_WORKING.to_string();
+        entry.status_ts_str = ts_str;
+        entry.status_ts_ms = ts_ms;
+        let previous_answers = entry.stored_answers.clone();
+        let prev_asking = entry.asking.take();
+        if let Some(obj) = entry.task.as_object_mut() {
+            obj.insert("status".to_string(), status);
+        }
+        let meta = self
+            .until_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stored_meta
+            .get(task_id)
+            .cloned()
+            .unwrap_or_default();
+        Some((
+            A2aResumeInfo {
+                context_id,
+                started_message: entry.started_message.clone(),
+                target: A2aTarget {
+                    flow_name: entry.target_flow_name,
+                    skill_id: entry.target_skill_id,
+                },
+                previous_answers,
+                prev_asking,
+            },
+            meta,
+        ))
+    }
+}

@@ -28,7 +28,7 @@ $meta:
       The input schema is the one the program checks its arguments against.
     - |
       Off unless the project file says so: the flows and the diagram show how
-      the project works. With the SDK v2 (the bun runtime).
+      the project works. Works on the bun runtime (SDK v2) and the rust runtime.
 
 $play:
   entry: mcp

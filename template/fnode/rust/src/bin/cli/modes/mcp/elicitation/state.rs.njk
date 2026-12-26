@@ -66,12 +66,20 @@ struct McpStoredAnswer {
     message: String,
     action: String,
     content: Map<String, Value>,
+{%- if rust.mcpNeedsReceiveAsk %}
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    until: Option<String>,
+{%- endif %}
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct McpRequestStatePayload {
     answers: Vec<McpStoredAnswer>,
     asking: String,
+{%- if rust.mcpNeedsReceiveAsk %}
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asking_until: Option<String>,
+{%- endif %}
 }
 
 fn mcp_canonical_json(v: &Value) -> Value {

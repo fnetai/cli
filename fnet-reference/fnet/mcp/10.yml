@@ -33,8 +33,9 @@ $meta:
       for a name.
     - |
       A flow can be a resource and a tool at once (menu). A resource switches
-      the MCP mode on, as a tool does; the server is built with the SDK v2
-      (the bun runtime).
+      the MCP mode on, as a tool does; works on both the bun runtime (SDK v2)
+      and the rust runtime, except a prompt: step inside a resource: flow is
+      bun-only and refused at build time on rust.
 
 $play:
   entry: mcp

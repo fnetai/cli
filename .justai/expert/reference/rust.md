@@ -537,6 +537,7 @@ All 10 non-interactive families are supported natively and gated per family/per 
 - `pause:` on an unfinished final line (no trailing newline): Rust accepts the line consistently with `prompt::`, whereas Bun's POSIX `pause:` (`read REPLY`) exits `1` (`fnetai/shell-flow#39`).
 - A leading space in a piped `multiselect` line (e.g. `" cyan "`) is trimmed in Rust, whereas Bun treats the leading space as a raw key press.
 - In raw mode on a terminal, `Ctrl+Z` is ignored (matching Enquirer).
+- In raw mode on a terminal, `Ctrl+U` clears the current line on Rust (Enquirer ignores it).
 
 ### A2A agent flows (`skill:`, `agent:`, `--cli-mode a2a`)
 
@@ -565,6 +566,27 @@ Run `fnode build --update` (or `fnet build --update`) to run `cargo update` in `
      - Print/side-effect interleaving immediately after signal release (e.g., `B1 A1 C1 B2 A2` vs `C1 A1 B1 A2 B2`) and between a `for:` loop and a sibling `steps:` branch (`O1 O2 1 O3 2 3 4 5` vs `1 O1 2 O2 3 O3 4 5`) differ in turn granularity.
      - Non-signal `parallel:` blocks still spawn branches on the multi-thread Tokio runtime, so zero-sleep branch completion order is nondeterministic compared to Bun.
   8. **Cancellation in process-free flows:** a Rust flow without a process step (`call: bin:`, `pipeline:`, `shell:`) carries no `CancelToken`, so MCP `notifications/cancelled` does nothing between two `src:` steps while Bun stops. Flows that include a process step check `CancelToken` at the start of every step and interrupt `retry:` backoff immediately.
+
+## `receive: { ask }` without a host
+
+Hostless `receive: { ask }` runs natively in Rust across:
+
+- **Terminal (`default` mode):** prompts interactively on a TTY (using the shared `prompt:` widgets, zero env/fd backdoors), sets `by` to the OS username (`libc::getpwuid_r` on Unix with `USER` / `LOGNAME` / `USERNAME` / `"local"` fallback; `USERNAME` / `USER` / `"local"` on Windows) and `asked: true`, honors `until:` with a stepped timer (>24.8 days safe) that restores raw mode and cursor visibility before continuing with `as: null`, and keeps background `shell:` `fork:` children alive until the run ends. Piped stdin reads answers line-by-line via the shared prompt pipe reader (matching Bun); empty/EOF stdin exits 1 with `"The input ended before the question ... was answered. A prompt needs a terminal."` (`PROMPT_INPUT_ENDED`).
+- **MCP (`2025-06-18`, `2025-11-25`, `2026-07-28`):** uses 1-step (single answer + form, or multi-answer without form) and 2-step (multi-answer + form so `form: false` skips the form) elicitation for both `tool:` flows and the single project tool (including alongside `resource:` flows) with `by: "mcp"` and `asked: true`. On `2026-07-28`, `asking_until` and per-answer `until` are included inside the HMAC-signed `requestState` (returning `-32602` on tampering or corruption). On `2025-*`, a live `until:` timer sends `notifications/cancelled` (reason omitted) and returns `null`.
+- **A2A (`1.0`):** pauses in `input-required` with `metadata.askingUntil`, re-asks on AS8/misfit errors, clears the live `until:` timer on `CancelTask` or resume, completes with `null` on `until:` expiry (late `SendMessage` gets `-32004`), and returns `by: "a2a"` with `asked: true`.
+- **Secrets guard:** a secret read in this run found inside `ask` (`of`, `say`, `about`, `answers`, or `form` names/titles/descriptions/defaults/choices) is refused before anything is shown or sent (not redacted).
+- **Host-only forms stay refused at build time:** `receive:` with `message:` and no `ask:`, and `receive:` with `until:` alone, are refused at build time on Rust (they need a host that keeps runs, such as an Atom; use a Bun project). `receive: { ask }` inside (or called from) an MCP `prompt-template:` or `resource:` flow — including a flow that is both `tool:` and `resource:` — is also refused.
+- **Hostless invocation modes:** invoking a `receive: { ask }` flow via `--cli-mode http`, `call`, or `pipeline` fails at runtime with Bun's refusal message (`run it in an Atom, in a terminal, as an MCP tool, or as an A2A skill`).
+- **Computing `until:` in a Rust flow:** `e::` expressions are Rust (not JS `new Date(...)`). With `dependencies: { chrono: "0.4" }`, a deadline 7 days from now is:
+  ```yaml
+  until: "e::(chrono::Utc::now() + chrono::Duration::days(7)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)"
+  ```
+- **Accepted differences vs Bun:**
+  - `additionalProperties: false` is omitted from the MCP `requestedSchema` (it is not part of MCP's form schema; the server still refuses unknown fields).
+  - Error wording for an answer of the wrong JSON type comes from Rust `jsonschema`.
+  - No `reason` field is sent in `notifications/cancelled` when a live `until:` deadline expires over MCP `2025-*`.
+  - `0x10` is not accepted as a number.
+  - Exiting via terminal cancel returns exit code `130` (Bun exits `1`), matching `prompt:`.
 
 ## Related
 

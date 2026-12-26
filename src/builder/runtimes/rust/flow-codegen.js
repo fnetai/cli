@@ -310,6 +310,16 @@ export function findUnsupportedMcpPromptStep(ir, { mcpPrompts = [], mcpResources
         visitedNodes.add(nk);
         const node = nodes[nk];
         if (!node) continue;
+        if (node.kind === 'receive') {
+          return {
+            triggerKey: entry.triggerKey,
+            method: entry.method,
+            entryName: entry.entryName,
+            flowName: entry.flow,
+            stepKey: node.indexKey || nk,
+            kind: 'receive',
+          };
+        }
         if (node.kind === 'call') {
           const p = node.payload || {};
           if (isPromptStepCall(p)) {
@@ -319,6 +329,7 @@ export function findUnsupportedMcpPromptStep(ir, { mcpPrompts = [], mcpResources
               entryName: entry.entryName,
               flowName: entry.flow,
               stepKey: node.indexKey || nk,
+              kind: 'prompt',
             };
           }
           if (p.callKind === 'subworkflow') {
@@ -489,6 +500,7 @@ export function detectRustFlowRequirements(ir) {
   let needsShellPause = false;
   let needsPromptStep = false;
   let needsPromptSecret = false;
+  let needsReceiveAsk = false;
   let needsHttp = false;
   let needsSignals = false;
   let needsParallel = false;
@@ -505,6 +517,12 @@ export function detectRustFlowRequirements(ir) {
     }
     if (node.kind === 'schedule') {
       needsSchedule = true;
+    }
+    if (node.kind === 'receive') {
+      if (node.payload?.ask !== undefined) {
+        needsReceiveAsk = true;
+      }
+      continue;
     }
     if (node.kind === 'pipeline') {
       needsProcess = true;
@@ -604,6 +622,7 @@ export function detectRustFlowRequirements(ir) {
     needsShellPause,
     needsPromptStep,
     needsPromptSecret,
+    needsReceiveAsk,
     needsHttp,
     needsSignals,
     needsParallel,
@@ -1275,6 +1294,16 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
           enabled: node.payload?.enabled,
           warnFn,
         });
+        break;
+      }
+      case 'receive': {
+        const p = node.payload || {};
+        if (p.ask === undefined) {
+          const flowName = String(key).split('/')[1] || 'main';
+          throw new Error(
+            `Step ${key} of flow ${flowName} uses 'receive:' without 'ask:'. Waiting for a keyed message or a time alone needs a host that keeps runs (such as an Atom), which the Rust flow runtime does not have yet; use a Bun project to run it there.`
+          );
+        }
         break;
       }
       case 'pipeline':

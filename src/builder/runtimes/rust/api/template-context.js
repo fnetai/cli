@@ -56,9 +56,12 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     base.mcpCompletions &&
     ((base.mcpCompletions.resources?.length || 0) > 0 || (base.mcpCompletions.prompts?.length || 0) > 0)
   );
+  const flowNeedsReceiveAsk = Boolean(base.flowNeedsReceiveAsk);
   const flowNeedsPromptStep = Boolean(base.flowNeedsPromptStep);
+  const flowNeedsPromptWidgets = Boolean(flowNeedsPromptStep || flowNeedsReceiveAsk);
   const flowNeedsPromptSecret = Boolean(base.flowNeedsPromptSecret);
-  const mcpNeedsElicitation = Boolean(base.mcpEnabled && flowNeedsPromptStep);
+  const mcpNeedsElicitation = Boolean(base.mcpEnabled && flowNeedsPromptWidgets);
+  const mcpNeedsReceiveAsk = Boolean(mcpNeedsElicitation && flowNeedsReceiveAsk);
   const mcpNeedsValidation = Boolean(
     base.mcpEnabled &&
     (base.mcpToolHasInputSchema || base.mcpToolOutputSchemaJson || base.mcpFlowTools || mcpNeedsElicitation)
@@ -114,11 +117,12 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   const shellNeedsRegress = Boolean(base.flowNeedsShell && base.flowNeedsShellRegress);
   const shellNeedsPrompt = Boolean(base.flowNeedsShell && base.flowNeedsShellPrompt);
   const shellNeedsPause = Boolean(base.flowNeedsShell && base.flowNeedsShellPause);
-  const flowNeedsPromptReplay = Boolean(flowNeedsPromptStep && (base.a2aEnabled || mcpNeedsElicitation));
+  const flowNeedsPromptReplay = Boolean(flowNeedsPromptWidgets && (base.a2aEnabled || mcpNeedsElicitation));
+  const flowNeedsPromptStepReplay = Boolean(flowNeedsPromptStep && flowNeedsPromptReplay);
   // Matches init-dependencies.js: webhook and mcpNeedsElicitation pin sha2@0.10, so call: bin: aliases sha2@0.11 as sha2_callbin.
   const callBinSha2Crate = (base.webhookEnabled || mcpNeedsElicitation) ? 'sha2_callbin' : 'sha2';
-  const flowNeedsPrompt = Boolean(shellNeedsPrompt || shellNeedsPause || flowNeedsPromptStep);
-  const flowNeedsCrossterm = Boolean(shellNeedsPrompt || flowNeedsPromptStep);
+  const flowNeedsPrompt = Boolean(shellNeedsPrompt || shellNeedsPause || flowNeedsPromptWidgets);
+  const flowNeedsCrossterm = Boolean(shellNeedsPrompt || flowNeedsPromptWidgets);
   const needsRedaction = Boolean(base.secretsEnabled || flowNeedsPromptSecret);
   const needsPanicHook = Boolean(needsRedaction || flowNeedsCrossterm);
   const shellNeedsProcs = Boolean(
@@ -126,7 +130,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     shellNeedsTime || shellNeedsAssert || shellNeedsEnv || shellNeedsFile || shellNeedsHttp
   );
   const flowNeedsSha2 = Boolean(base.flowNeedsCallBin || shellNeedsSha256);
-  const flowNeedsCancel = Boolean(base.flowNeedsProcess || base.flowNeedsSchedule || flowNeedsPromptStep || base.a2aEnabled);
+  const flowNeedsCancel = Boolean(base.flowNeedsProcess || base.flowNeedsSchedule || flowNeedsPromptWidgets || base.a2aEnabled);
   const flowNeedsJiff = Boolean(shellNeedsTime || base.flowNeedsSchedule);
 
   return {
@@ -173,10 +177,14 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     shellNeedsRegress,
     shellNeedsPrompt,
     shellNeedsPause,
+    flowNeedsReceiveAsk,
     flowNeedsPromptStep,
+    flowNeedsPromptWidgets,
     flowNeedsPromptSecret,
     mcpNeedsElicitation,
+    mcpNeedsReceiveAsk,
     flowNeedsPromptReplay,
+    flowNeedsPromptStepReplay,
     flowNeedsPrompt,
     flowNeedsCrossterm,
     needsRedaction,
