@@ -391,10 +391,17 @@ a cancelled call to its end.
   its path: `/grade/band/elseif-1`, `/grade/kind/case-2` (`reference/flows.md`, "Seeing the
   path"). Nothing is written in the flow for it.
 - **Cancel.** A client that cancels the call stops the flow: no step starts after it, not even
-  the steps of an `except` or of a `retry` (a stopped run is not tried again). A step that runs
-  ends as it would, and the one after it does not start. The client gets no answer to a
-  cancelled call, as MCP says. An engine used as a library takes a `signal` too (`new
-  Engine({ signal })`): its `run()` then ends with an error whose code is `RUN_STOPPED`.
+  the steps of an `except` or of a `retry` (a stopped run is not tried again). A function step
+  that runs ends as it would, whereas steps that start external programs (`pipeline:`,
+  `call: bin:`, `shell:`) stop their process trees (`SIGTERM`, the step's grace period, then
+  `SIGKILL`), and the one after it does not start. The same abort runs when a tool pauses at a
+  question. A background program left behind by an earlier finished step belongs to the program
+  root (each step hands surviving background programs to the program root on normal exit), so
+  cancelling a later step leaves it alive until the program ends. Limit: inside `shell:`, a
+  `filemap:` operation cannot be aborted mid-way — the step stops waiting and rejects with
+  `CANCELLED` while `filemap:` may continue afterwards. The client gets no answer to a cancelled
+  call, as MCP says. An engine used as a library takes a `signal` too (`new Engine({ signal })`):
+  its `run()` then ends with an error whose code is `RUN_STOPPED`.
 
 Reference: `mcp/09.yml` (each step as progress, and a cancel in the middle of a long step;
 that no step starts after the cancel is seen by the 2025 stdio client of `fnet play`, which
