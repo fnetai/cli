@@ -139,6 +139,8 @@ const TAG_FREE_PARTIALS = [
   'template/fnode/rust/src/bin/cli/core/validate/validator.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/call/json-tokens.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/http/run.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/elicitation/schema.rs.njk',
+  'template/fnode/rust/src/bin/cli/modes/mcp/transport-http/sse-cancel.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/mcp/args.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/mcp/completions/handler.rs.njk',
   'template/fnode/rust/src/bin/cli/modes/mcp/completions/server-methods.rs.njk',

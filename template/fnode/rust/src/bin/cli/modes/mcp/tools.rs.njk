@@ -44,6 +44,12 @@ struct FlownetMcpServer {
 {%- if rust.mcpSubscriptions %}
     subscriptions: std::sync::Arc<McpSubscriptionHub>,
 {%- endif %}
+{%- if rust.mcpNeedsElicitation %}
+    state_codec: McpRequestStateCodec,
+    cancel_reasons: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<rmcp::model::RequestId, Option<String>>>,
+    >,
+{%- endif %}
 }
 
 impl FlownetMcpServer {
@@ -88,10 +94,27 @@ impl FlownetMcpServer {
 {%- endif %}
             });
         }
-{%- if rust.mcpSubscriptions %}
+{%- if rust.mcpSubscriptions and rust.mcpNeedsElicitation %}
         Ok(Self {
             tools,
             subscriptions: std::sync::Arc::new(McpSubscriptionHub::new()),
+            state_codec: McpRequestStateCodec::new(),
+            cancel_reasons: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
+        })
+{%- elif rust.mcpSubscriptions %}
+        Ok(Self {
+            tools,
+            subscriptions: std::sync::Arc::new(McpSubscriptionHub::new()),
+        })
+{%- elif rust.mcpNeedsElicitation %}
+        Ok(Self {
+            tools,
+            state_codec: McpRequestStateCodec::new(),
+            cancel_reasons: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
         })
 {%- else %}
         Ok(Self { tools })
@@ -142,7 +165,9 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                 return Ok(rmcp::model::CallToolResponse::from(res));
             }
 
+{%- if not rust.mcpNeedsElicitation %}
             let flow_name = entry.flow_name;
+{%- endif %}
 {%- if rust.mcpSubscriptions %}
             if context.meta.protocol_version().is_none() {
                 self.subscriptions.register_legacy_peer(context.peer.clone());
@@ -151,6 +176,27 @@ impl rmcp::ServerHandler for FlownetMcpServer {
 {%- if rust.mcpHasToolChanges %}
             let changes_args = input.clone();
 {%- endif %}
+{%- if rust.mcpNeedsElicitation %}
+            let target = McpElicitTarget {
+                name: entry.name,
+                flow_name: entry.flow_name,
+                output_validator: entry.output_validator.as_ref(),
+{%- if rust.mcpHasToolChanges %}
+                changes: entry.changes,
+{%- endif %}
+            };
+            return run_mcp_eliciting_tool(
+                self,
+                &target,
+                input,
+                request.request_state,
+                request.input_responses,
+                context,
+            )
+            .await;
+        }
+    }
+{%- else %}
 {%- if rust.flowNeedsCancel %}
             let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
             let cancel_for_task = cancel.clone();
@@ -275,5 +321,6 @@ impl rmcp::ServerHandler for FlownetMcpServer {
             }
         }
     }
+{%- endif %}
 {%- include "./server-extensions.rs.njk" %}
 }

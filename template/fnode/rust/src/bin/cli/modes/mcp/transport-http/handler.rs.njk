@@ -219,6 +219,8 @@ async fn handle_mcp_http_request(
                             continue;
                         }
                     }
+{%- elif rust.mcpNeedsElicitation %}
+                for (idx, item_bytes) in serialized_items.into_iter().enumerate() {
 {%- else %}
                 for item_bytes in serialized_items {
 {%- endif %}
@@ -240,6 +242,59 @@ async fn handle_mcp_http_request(
                     if status == hyper::StatusCode::ACCEPTED {
                         continue;
                     }
+{%- if rust.mcpNeedsElicitation %}
+                    if items[idx].get("method").and_then(Value::as_str) == Some("tools/call") {
+                        let mut body = resp.into_body();
+                        let mut sse_buf: Vec<u8> = Vec::new();
+                        let mut saw_elicit = false;
+                        while let Some(Ok(frame)) = body.frame().await {
+                            let Some(chunk) = frame.data_ref() else { continue };
+                            sse_buf.extend_from_slice(chunk);
+                            let text = String::from_utf8_lossy(&sse_buf);
+                            for line in text.lines() {
+                                if let Some(data) = line.strip_prefix("data:") {
+                                    let payload = data.trim();
+                                    if let Ok(msg) = serde_json::from_str::<Value>(payload) {
+                                        if msg.get("method").and_then(Value::as_str) == Some("elicitation/create") {
+                                            saw_elicit = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if saw_elicit {
+                                if let Some(item_id) = items[idx].get("id").cloned() {
+                                    let sid_arc: std::sync::Arc<str> = session_id.into();
+                                    let cancel_msg = mcp_build_cancel_message(
+                                        item_id.clone(),
+                                        Some("batch requests cannot ask interactively"),
+                                    );
+                                    let _ = state.session_manager.accept_message(&sid_arc, cancel_msg).await;
+                                    let err_line = serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": item_id,
+                                        "result": {
+                                            "content": [{
+                                                "type": "text",
+                                                "text": "Error: This tool asks a question and cannot run inside a JSON-RPC batch; send it as a request of its own."
+                                            }],
+                                            "isError": true
+                                        }
+                                    })
+                                    .to_string();
+                                    combined_sse.extend_from_slice(b"event: message\ndata: ");
+                                    combined_sse.extend_from_slice(err_line.as_bytes());
+                                    combined_sse.extend_from_slice(b"\n\n");
+                                }
+                                break;
+                            }
+                        }
+                        if !saw_elicit {
+                            combined_sse.extend_from_slice(&sse_buf);
+                        }
+                        continue;
+                    }
+{%- endif %}
                     let Ok(collected) = resp.into_body().collect().await;
                     combined_sse.extend_from_slice(&collected.to_bytes());
                 }
@@ -333,6 +388,12 @@ async fn handle_mcp_http_request(
             let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(bytes));
             let resp = state.mcp_service.handle(rebuilt).await;
             let mapped = map_rmcp_http_response(resp, req_session_id.as_deref()).await;
+            {# On 2025 HTTP, disconnection MUST NOT cancel the request ("Disconnection SHOULD NOT be
+               interpreted as the client cancelling its request"); clients cancel via
+               notifications/cancelled or DELETE /mcp, and may resume with GET + Last-Event-ID.
+               On 2026-07-28, rmcp's serve_negotiated_request_directly drops request_ct if the
+               client disconnects before the first message (no question stays open because a
+               paused tool returns input_required and ends the call). -#}
             if is_init && req_session_id.is_none() && mapped.status().is_success() && state.verbose {
                 if let Some(new_sid) = mapped
                     .headers()

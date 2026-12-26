@@ -29,6 +29,7 @@ import runCargoBuild from './api/run-cargo-build.js';
 import { resolveProjectPaths } from '../../../utils/project-paths.js';
 import {
   detectRustFlowRequirements,
+  findUnsupportedMcpPromptStep,
   generateRustFlowsFromIR,
   toRustIdent,
   validateRustFlowIR,
@@ -456,6 +457,17 @@ class RustFlowBuilder {
       this.#atom.doc.features.rust.flowNeedsSchedule = true;
     }
     if (this.#flowReqs.needsPromptStep) {
+      if (this.#atom.doc.features.rust.mcpEnabled) {
+        const hit = findUnsupportedMcpPromptStep(this.#ir, {
+          mcpPrompts: this.#atom.doc.features.mcp_prompts,
+          mcpResources: this.#atom.doc.features.mcp_resources,
+        });
+        if (hit) {
+          throw new Error(
+            `MCP ${hit.triggerKey}: '${hit.entryName}' (flow '${hit.flowName}') uses a 'prompt:' step at '${hit.stepKey}', which is not supported in Rust MCP ${hit.method} yet. Move the interactive question into a tool: flow or use the Bun runtime.`
+          );
+        }
+      }
       this.#atom.doc.features.rust.flowNeedsPromptStep = true;
     }
     if (this.#flowReqs.needsPromptSecret) {
@@ -618,6 +630,10 @@ class RustFlowBuilder {
         flowNeedsParallel: Boolean(this.#flowReqs?.needsParallel),
         flowNeedsProcess: Boolean(this.#flowReqs?.needsProcess),
         a2aEnabled: Boolean(this.#atom.doc.features.rust.a2aEnabled),
+        promptReplay: Boolean(
+          this.#atom.doc.features.rust.a2aEnabled ||
+          (this.#atom.doc.features.rust.mcpEnabled && this.#flowReqs?.needsPromptStep)
+        ),
         warn: false,
       });
       const flowsDir = path.join(this.#context.projectDir, 'src', 'flows');

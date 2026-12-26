@@ -1,0 +1,149 @@
+{# MCP elicitation redaction, OS CSPRNG, canonical-args SHA-256, and stateless HMAC requestState codec; included by cli/modes/mcp/index.rs.njk when rust.mcpNeedsElicitation #}
+
+fn mcp_redact_str(s: &str) -> String {
+{%- if rust.needsRedaction %}
+    {{ rust.libIdent }}::redact(s)
+{%- else %}
+    s.to_string()
+{%- endif %}
+}
+
+fn mcp_redact_value(v: Value) -> Value {
+{%- if rust.needsRedaction %}
+    match v {
+        Value::String(s) => Value::String({{ rust.libIdent }}::redact(&s)),
+        Value::Array(arr) => Value::Array(arr.into_iter().map(mcp_redact_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, val)| ({{ rust.libIdent }}::redact(&k), mcp_redact_value(val)))
+                .collect(),
+        ),
+        other => other,
+    }
+{%- else %}
+    v
+{%- endif %}
+}
+
+fn mcp_fill_os_random(bytes: &mut [u8]) {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(bytes))
+            .expect("OS CSPRNG (/dev/urandom) failed for MCP requestState key");
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                h_algorithm: *mut std::ffi::c_void,
+                pb_buffer: *mut u8,
+                cb_buffer: u32,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        assert!(status == 0, "OS CSPRNG (BCryptGenRandom) failed: {status}");
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        panic!("No OS CSPRNG available for MCP requestState key generation");
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct McpStoredAnswer {
+    message: String,
+    action: String,
+    content: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct McpRequestStatePayload {
+    answers: Vec<McpStoredAnswer>,
+    asking: String,
+}
+
+fn mcp_canonical_json(v: &Value) -> Value {
+    match v {
+        Value::Object(map) => {
+            let mut sorted: std::collections::BTreeMap<&String, Value> =
+                std::collections::BTreeMap::new();
+            for (k, val) in map {
+                sorted.insert(k, mcp_canonical_json(val));
+            }
+            let mut out = Map::new();
+            for (k, val) in sorted {
+                out.insert(k.clone(), val);
+            }
+            Value::Object(out)
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(mcp_canonical_json).collect()),
+        other => other.clone(),
+    }
+}
+
+fn mcp_request_state_ad(tool_name: &str, args: &Value) -> Vec<u8> {
+    use sha2::Digest;
+    let canonical = mcp_canonical_json(args);
+    let canonical_bytes = serde_json::to_vec(&canonical).unwrap_or_default();
+    let digest = sha2::Sha256::digest(&canonical_bytes);
+    let mut ad = Vec::with_capacity(tool_name.len() + 1 + digest.len());
+    ad.extend_from_slice(tool_name.as_bytes());
+    ad.push(0);
+    ad.extend_from_slice(&digest);
+    ad
+}
+
+struct McpRequestStateCodec {
+    codec: rmcp::model::RequestStateCodec,
+}
+
+impl McpRequestStateCodec {
+    fn new() -> Self {
+        let mut key = [0u8; 32];
+        mcp_fill_os_random(&mut key);
+        let codec = rmcp::model::RequestStateCodec::try_new(key.to_vec())
+            .expect("32-byte OS random key is valid for RequestStateCodec");
+        Self { codec }
+    }
+
+    fn seal(
+        &self,
+        tool_name: &str,
+        args: &Value,
+        payload: &McpRequestStatePayload,
+    ) -> Result<String, rmcp::ErrorData> {
+        let ad = mcp_request_state_ad(tool_name, args);
+        self.codec
+            .seal_json_with(payload, &rmcp::model::SealOptions::new().associated_data(&ad))
+            .map_err(|_| {
+                rmcp::ErrorData::internal_error("Failed to seal requestState", None)
+            })
+    }
+
+    fn open(
+        &self,
+        tool_name: &str,
+        args: &Value,
+        token: &str,
+    ) -> Result<McpRequestStatePayload, rmcp::ErrorData> {
+        let ad = mcp_request_state_ad(tool_name, args);
+        self.codec.open_json_with(token, &ad).map_err(|_| {
+            rmcp::ErrorData::invalid_params(
+                "Invalid or expired requestState; call the tool again without requestState.",
+                None,
+            )
+        })
+    }
+}

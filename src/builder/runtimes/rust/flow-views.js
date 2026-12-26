@@ -938,6 +938,7 @@ export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
     flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
     flowNeedsProcess: Boolean(codegenCtx.flowNeedsProcess),
     a2aEnabled: Boolean(codegenCtx.a2aEnabled),
+    promptReplay: Boolean(codegenCtx.promptReplay),
     secretsEnabled: Boolean(codegenCtx.secretsEnabled),
     needsRedaction: Boolean(codegenCtx.needsRedaction || codegenCtx.secretsEnabled),
     modules,

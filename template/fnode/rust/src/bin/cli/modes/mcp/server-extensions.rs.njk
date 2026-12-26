@@ -13,3 +13,23 @@
 {%- if rust.mcpHasCompletions %}
 {%- include "./completions/server-methods.rs.njk" %}
 {%- endif %}
+{%- if rust.mcpNeedsElicitation %}
+
+    fn on_cancelled(
+        &self,
+        notification: rmcp::model::CancelledNotificationParam,
+        _context: rmcp::service::NotificationContext<rmcp::RoleServer>,
+    ) -> impl std::future::Future<Output = ()> + Send + '_ {
+        if let Some(req_id) = notification.request_id {
+            let mut map = self
+                .cancel_reasons
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if map.len() > 1024 {
+                map.clear();
+            }
+            map.insert(req_id, notification.reason);
+        }
+        std::future::ready(())
+    }
+{%- endif %}

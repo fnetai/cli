@@ -17,7 +17,7 @@
 {%- include "./widget-bool.rs.njk" %}
 {%- include "./widget-choice.rs.njk" %}
 {%- include "./step-runner.rs.njk" %}
-{%- if rust.a2aEnabled %}
+{%- if rust.a2aEnabled or rust.mcpNeedsElicitation %}
 {%- include "./replay/asker.rs.njk" %}
 {%- include "./replay/schema.rs.njk" %}
 {%- include "./replay/runner.rs.njk" %}

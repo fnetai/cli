@@ -167,7 +167,13 @@ export default async function initDependenciesRust(apiContext) {
   if (rust.mcpEnabled) {
     const tokioMcpSpec = { version: '1', features: ['rt-multi-thread', 'macros', 'net', 'time', 'io-std', 'io-util', 'fs', 'sync'] };
     depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), tokioMcpSpec) : tokioMcpSpec);
-    depMap.set('rmcp', { version: '=3.15.0', defaultFeatures: false, features: ['server', 'transport-io', 'transport-streamable-http-server'] });
+    const rmcpFeatures = views.mcpNeedsElicitation
+      ? ['server', 'transport-io', 'transport-streamable-http-server', 'elicitation', 'request-state']
+      : ['server', 'transport-io', 'transport-streamable-http-server'];
+    depMap.set('rmcp', { version: '=3.15.0', defaultFeatures: false, features: rmcpFeatures });
+    if (views.mcpNeedsElicitation) {
+      depMap.set('sha2', '0.10');
+    }
     depMap.set('libc', '0.2');
     depMap.set('socket2', '0.6');
     depMap.set('hyper', { version: '1', features: ['http1', 'server'] });
