@@ -17,8 +17,8 @@ $meta:
   notes:
     - |
       A prompt: step asks the terminal when the flow runs in one, and the
-      client when the flow runs as a tool of an MCP server (SDK v2, the bun
-      runtime): the same flow asks a person at a terminal, or an assistant
+      client when the flow runs as a tool of an MCP server (the bun runtime with
+      SDK v2, and the rust runtime): the same flow asks a person at a terminal, or an assistant
       and the person behind it. The tool answers that it needs input
       (input_required, an elicitation form), the client asks and calls again
       with the answer, and the flow runs again from the start with the

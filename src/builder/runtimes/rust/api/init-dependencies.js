@@ -201,7 +201,7 @@ export default async function initDependenciesRust(apiContext) {
     depMap.set('regex', '1');
   }
 
-  if (views.mcpHasFlowResources) {
+  if (views.mcpHasFlowResources || views.flowNeedsReceiveAsk) {
     depMap.set('url', '2');
   }
 

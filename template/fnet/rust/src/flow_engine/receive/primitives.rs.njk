@@ -112,7 +112,7 @@ fn rcv_parse_ascii_u32(s: &str) -> Option<u32> {
 }
 
 fn rcv_format_email(text: &str) -> bool {
-    if text.len() > 254 {
+    if !text.is_ascii() || text.len() > 254 {
         return false;
     }
     let Some(at) = text.find('@') else { return false };
@@ -152,29 +152,23 @@ fn rcv_format_email(text: &str) -> bool {
 }
 
 fn rcv_format_uri(text: &str) -> bool {
-    if text.is_empty() || text.chars().any(|c| c.is_whitespace() || (c as u32) <= 0x20 || ((c as u32) >= 0x7f && (c as u32) <= 0x9f)) {
+    if text.is_empty()
+        || text.chars().any(|c| {
+            c.is_whitespace() || (c as u32) <= 0x20 || ((c as u32) >= 0x7f && (c as u32) <= 0x9f)
+        })
+    {
         return false;
     }
-    let Some(colon) = text.find(':') else { return false };
-    if colon == 0 {
+    let Ok(parsed) = url::Url::parse(text) else {
         return false;
-    }
-    let scheme = &text[..colon];
-    let mut chars = scheme.bytes();
-    if !chars.next().is_some_and(|b| b.is_ascii_alphabetic()) {
-        return false;
-    }
-    if !chars.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')) {
-        return false;
-    }
-    let lower = scheme.to_ascii_lowercase();
-    if matches!(lower.as_str(), "javascript" | "data" | "vbscript") {
-        return false;
-    }
-    colon + 1 < text.len()
+    };
+    !matches!(parsed.scheme(), "javascript" | "data" | "vbscript")
 }
 
 fn rcv_format_date(text: &str) -> bool {
+    if !text.is_ascii() {
+        return false;
+    }
     let b = text.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return false;
@@ -190,6 +184,9 @@ fn rcv_format_date(text: &str) -> bool {
 }
 
 fn rcv_format_date_time(text: &str) -> bool {
+    if !text.is_ascii() {
+        return false;
+    }
     let b = text.as_bytes();
     if b.len() < 20 || (b[10] != b'T' && b[10] != b't') || b[13] != b':' || b[16] != b':' {
         return false;
@@ -244,6 +241,9 @@ fn rcv_format_ok(format: &str, text: &str) -> bool {
 
 /// Strictly parses `Date.prototype.toISOString()` format (`YYYY-MM-DDTHH:MM:SS.sssZ`).
 pub fn parse_until_iso_ms(until: &str) -> Option<i64> {
+    if !until.is_ascii() {
+        return None;
+    }
     let b = until.as_bytes();
     if b.len() != 24
         || b[4] != b'-'

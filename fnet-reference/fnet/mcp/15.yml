@@ -28,8 +28,8 @@ $meta:
       while the server runs, also when nobody listens.
     - |
       A resource read again does not ask. The server declares subscriptions
-      when a resource says updates: (or a tool says changes:). With the SDK
-      v2 (the bun runtime).
+      when a resource says updates: (or a tool says changes:). Works on the bun
+      runtime (SDK v2) and the rust runtime.
 
 $play:
   entry: mcp

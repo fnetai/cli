@@ -27,11 +27,11 @@ pub async fn run_receive_ask_step(
 ) -> Result<Value, FlowStepError> {
 {%- if rust.flowNeedsPromptReplay %}
     if let Ok(asker) = A2A_ASKER.try_with(Arc::clone) {
+        let until_pair = rcv_validate_until(step_name, raw_until.as_ref())?;
 {%- if rust.secretsEnabled %}
         guard_receive_ask_secrets(step_key, flow_name, raw_ask.as_ref(), ctx)?;
 {%- endif %}
         let validated = rcv_validate_and_normalize_ask(raw_for.as_ref(), raw_ask.as_ref())?;
-        let until_pair = rcv_validate_until(step_name, raw_until.as_ref())?;
         return run_receive_ask_replay(
             asker,
             &validated,
@@ -42,11 +42,11 @@ pub async fn run_receive_ask_step(
 {%- endif %}
     let in_terminal = RECEIVE_ASK_TERMINAL.try_with(|&v| v).unwrap_or(false);
     if in_terminal {
+        let until_pair = rcv_validate_until(step_name, raw_until.as_ref())?;
 {%- if rust.secretsEnabled %}
         guard_receive_ask_secrets(step_key, flow_name, raw_ask.as_ref(), ctx)?;
 {%- endif %}
         let validated = rcv_validate_and_normalize_ask(raw_for.as_ref(), raw_ask.as_ref())?;
-        let until_pair = rcv_validate_until(step_name, raw_until.as_ref())?;
         return run_receive_ask_terminal(
             &validated,
             until_pair.as_ref().map(|(_, ms)| *ms),

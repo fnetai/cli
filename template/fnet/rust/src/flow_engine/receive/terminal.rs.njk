@@ -168,6 +168,7 @@ async fn rcv_ask_form_field_terminal(
     guard: &RcvPromptTimerGuard,
 ) -> Result<(bool, Option<Value>), FlowStepError> {
     let mut err_msg: Option<String> = None;
+    let mut prev_text: Option<String> = None;
     loop {
         let val_opt = match &spec.kind {
             RcvFormFieldKind::BoolSelectOptional => {
@@ -226,7 +227,7 @@ async fn rcv_ask_form_field_terminal(
                     until_ms,
                     &guard.prompt_cancel,
                     &guard.timed_out,
-                    prompt_text_widget("input", &m, &spec.message, err_msg.as_deref(), Some(&guard.prompt_cancel)),
+                    prompt_text_widget("input", &m, &spec.message, err_msg.as_deref(), prev_text.as_deref(), Some(&guard.prompt_cancel)),
                 )
                 .await?
             }
@@ -240,7 +241,7 @@ async fn rcv_ask_form_field_terminal(
                     until_ms,
                     &guard.prompt_cancel,
                     &guard.timed_out,
-                    prompt_text_widget("input", &m, &spec.message, err_msg.as_deref(), Some(&guard.prompt_cancel)),
+                    prompt_text_widget("input", &m, &spec.message, err_msg.as_deref(), prev_text.as_deref(), Some(&guard.prompt_cancel)),
                 )
                 .await?
             }
@@ -279,16 +280,19 @@ async fn rcv_ask_form_field_terminal(
                 let s = raw.as_str().unwrap_or("");
                 if s.trim().is_empty() {
                     if *is_req {
+                        prev_text = Some(s.to_string());
                         err_msg = Some(rcv_describe_issue(Some(&spec.field), "required", &spec.name));
                         continue;
                     }
                     return Ok((false, None));
                 }
                 let Some(num) = rcv_parse_form_number(s) else {
+                    prev_text = Some(s.to_string());
                     err_msg = Some(rcv_describe_issue(Some(&spec.field), "type", &spec.name));
                     continue;
                 };
                 if let Some(code) = rcv_value_issue(&spec.field, &num) {
+                    prev_text = Some(s.to_string());
                     err_msg = Some(rcv_describe_issue(Some(&spec.field), code, &spec.name));
                     continue;
                 }
@@ -300,6 +304,7 @@ async fn rcv_ask_form_field_terminal(
                     return Ok((false, None));
                 }
                 if let Some(code) = rcv_value_issue(&spec.field, &raw) {
+                    prev_text = Some(s.to_string());
                     err_msg = Some(rcv_describe_issue(Some(&spec.field), code, &spec.name));
                     continue;
                 }
@@ -361,8 +366,9 @@ async fn run_receive_ask_terminal(
     };
 
     let Some(chosen) = validated.answers.iter().find(|a| a.name == chosen_name) else {
+        let chosen_json = serde_json::to_string(&chosen_name).unwrap_or_default();
         return Err(FlowStepError::new(format!(
-            "Unknown answer {chosen_name:?} (expected one of: {}).",
+            "Unknown answer {chosen_json} (expected one of: {}).",
             validated.answers.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
         )));
     };

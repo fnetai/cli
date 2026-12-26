@@ -185,7 +185,7 @@ async fn run_mcp_eliciting_tool(
         if let Some(ref token) = request_state {
             let state = server.state_codec.open(target.name, &input, token)?;
             for ans in state.answers {
-                let cancelled = ans.action != "accept";
+                let cancelled = ans.action != "accept"{% if rust.mcpNeedsReceiveAsk %} && ans.action != "timeout"{% endif %};
 {%- if rust.mcpNeedsReceiveAsk %}
                 let timed_out = ans.action == "timeout";
 {%- endif %}
@@ -400,7 +400,19 @@ async fn run_mcp_eliciting_tool(
                         ));
                     }
                     McpElicitAwaitOutcome::TimedOut => {
-                        known.truncate(q_index);
+                        known = q
+                            .consumed_replies
+                            .into_iter()
+                            .map(|a| {{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                                message: Some(mcp_redact_str(&a.message)),
+                                action: Some(a.action.clone()),
+                                content: a.content,
+                                text: None,
+                                cancelled: a.action != "accept" && a.action != "timeout",
+                                until: a.until,
+                                timed_out: a.timed_out || a.action == "timeout",
+                            })
+                            .collect();
                         known.push({{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
                             message: Some(msg_redacted),
                             action: Some("timeout".to_string()),
@@ -443,7 +455,21 @@ async fn run_mcp_eliciting_tool(
 
                 match elicit_resp {
                     Ok(rmcp::model::ClientResult::ElicitResult(elicit_res)) => {
-                        known.truncate(q_index);
+                        known = q
+                            .consumed_replies
+                            .into_iter()
+                            .map(|a| {{ rust.libIdent }}::core::flow_engine::A2aKnownReply {
+                                message: Some(mcp_redact_str(&a.message)),
+                                action: Some(a.action.clone()),
+                                content: a.content,
+                                text: None,
+                                cancelled: a.action != "accept"{% if rust.mcpNeedsReceiveAsk %} && a.action != "timeout"{% endif %},
+{%- if rust.mcpNeedsReceiveAsk %}
+                                until: a.until,
+                                timed_out: a.timed_out || a.action == "timeout",
+{%- endif %}
+                            })
+                            .collect();
                         let (action_str, cancelled) = match elicit_res.action {
                             rmcp::model::ElicitationAction::Accept => ("accept", false),
                             rmcp::model::ElicitationAction::Decline => ("decline", true),

@@ -127,6 +127,48 @@ impl A2aReplayAsker {
         st.accepted.clone()
     }
 
+    pub fn recorded_known_answers(&self) -> Vec<A2aStoredAnswer> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = st.accepted.clone();
+        for rep in st.known.iter().skip(out.len()) {
+{%- if rust.flowNeedsReceiveAsk %}
+            let is_timed_out = rep.timed_out || rep.action.as_deref() == Some("timeout");
+            let answer = if is_timed_out {
+                Value::Null
+            } else if rep.content.is_empty() {
+                if let Some(ref t) = rep.text {
+                    Value::String(t.clone())
+                } else {
+                    Value::Object(Map::new())
+                }
+            } else {
+                Value::Object(rep.content.clone())
+            };
+            out.push(A2aStoredAnswer {
+                question: rep.message.clone().unwrap_or_default(),
+                answer,
+                until: rep.until.clone(),
+                timed_out: is_timed_out,
+            });
+{%- else %}
+            let answer = if rep.content.is_empty() {
+                if let Some(ref t) = rep.text {
+                    Value::String(t.clone())
+                } else {
+                    Value::Object(Map::new())
+                }
+            } else {
+                Value::Object(rep.content.clone())
+            };
+            out.push(A2aStoredAnswer {
+                question: rep.message.clone().unwrap_or_default(),
+                answer,
+            });
+{%- endif %}
+        }
+        out
+    }
+
     fn leave(&self, message: String, shown: String, requested_schema: Value, truncate_to: Option<usize>) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(n) = truncate_to {

@@ -509,15 +509,15 @@ impl A2aTaskStore {
                             arr.push(msg);
                         }
                     }
-                    if let Some(Value::Object(ref am)) = answers_meta {
-                        let meta = obj
-                            .entry("metadata".to_string())
-                            .or_insert_with(|| Value::Object(Map::new()));
-                        if let Some(mobj) = meta.as_object_mut() {
-                            mobj.remove("asking");
+                    let meta = obj
+                        .entry("metadata".to_string())
+                        .or_insert_with(|| Value::Object(Map::new()));
+                    if let Some(mobj) = meta.as_object_mut() {
+                        mobj.remove("asking");
 {%- if rust.flowNeedsReceiveAsk %}
-                            mobj.remove("askingUntil");
+                        mobj.remove("askingUntil");
 {%- endif %}
+                        if let Some(Value::Object(ref am)) = answers_meta {
                             if let Some(av) = am.get("answers") {
                                 mobj.insert("answers".to_string(), av.clone());
                             }

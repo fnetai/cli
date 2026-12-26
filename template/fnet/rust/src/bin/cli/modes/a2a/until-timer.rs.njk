@@ -19,14 +19,17 @@ fn a2a_answers_json_with_meta(
             .map(|(i, (q, a))| {
                 let mut obj = Map::new();
                 obj.insert("question".to_string(), Value::String(q.clone()));
-                obj.insert("answer".to_string(), a.clone());
                 if let Some((until_opt, timed_out)) = meta.get(i) {
                     if *timed_out {
                         obj.insert("timeout".to_string(), Value::Bool(true));
+                    } else {
+                        obj.insert("answer".to_string(), a.clone());
                     }
                     if let Some(u) = until_opt {
                         obj.insert("until".to_string(), Value::String(u.clone()));
                     }
+                } else {
+                    obj.insert("answer".to_string(), a.clone());
                 }
                 Value::Object(obj)
             })

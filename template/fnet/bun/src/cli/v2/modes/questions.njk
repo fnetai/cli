@@ -251,7 +251,10 @@ const createAsking = ({ known, checkAnswer, misfit = 'throw', asker }) => {
     }
     if (meta?.until !== undefined) {
       const untilMs = Date.parse(meta.until);
-      if (Number.isFinite(untilMs) && untilMs <= Date.now()) return { timedOut: true, until: meta.until };
+      if (Number.isFinite(untilMs) && untilMs <= Date.now()) {
+        known[index] = { message, action: 'timeout', until: meta.until };
+        return { timedOut: true, until: meta.until };
+      }
     }
     return leave({ index, message, shown: message, requestedSchema, ...(meta?.until !== undefined ? { until: meta.until } : {}) });
   };

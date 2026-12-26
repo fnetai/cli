@@ -119,6 +119,7 @@ pub async fn run_prompt_step<'a>(
             default_value_for_skipped_prompt(&ty, &spec_obj)
         } else {
             let mut err_msg: Option<String> = None;
+            let mut prev_text: Option<String> = None;
             loop {
                 let candidate = match ty.as_str() {
                     "confirm" => {
@@ -138,12 +139,40 @@ pub async fn run_prompt_step<'a>(
                             .await?
                     }
                     other => {
-                        prompt_text_widget(other, &spec_obj, &message, err_msg.as_deref(), cancel)
-                            .await?
+                        prompt_text_widget(
+                            other,
+                            &spec_obj,
+                            &message,
+                            err_msg.as_deref(),
+                            prev_text.as_deref(),
+                            cancel,
+                        )
+                        .await?
                     }
                 };
                 if let Some(ref validate_fn) = q.validate {
                     if let Err(msg) = validate_fn(&candidate) {
+                        prev_text = if matches!(ty.as_str(), "password" | "invisible") {
+                            None
+                        } else {
+                            match &candidate {
+                                Value::String(s) => Some(s.clone()),
+                                Value::Number(n) => Some(n.to_string()),
+                                Value::Array(arr) => {
+                                    let sep = spec_obj
+                                        .get("separator")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or(",");
+                                    Some(
+                                        arr.iter()
+                                            .filter_map(Value::as_str)
+                                            .collect::<Vec<_>>()
+                                            .join(sep),
+                                    )
+                                }
+                                _ => None,
+                            }
+                        };
                         err_msg = Some(msg);
                         continue;
                     }

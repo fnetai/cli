@@ -91,6 +91,12 @@ export function createTerminalAnswerAsk({ promptFn, transcript, now = Date.now, 
 
     const withHook = (q) => ({
       ...q,
+      ...(typeof q.result === 'function' ? {
+        result(val) {
+          const out = q.result(val);
+          return out === undefined ? OPTIONAL_SKIP : out;
+        },
+      } : {}),
       onRun(instance) {
         activePrompt = instance;
         if (timedOut) {
@@ -103,9 +109,13 @@ export function createTerminalAnswerAsk({ promptFn, transcript, now = Date.now, 
       const list = Array.isArray(questions) ? questions.map(withHook) : withHook(questions);
       const result = await prompt(list);
       if (timedOut || (untilMs !== undefined && untilMs <= now())) return { timedOut: true };
+      const byName = new Map((Array.isArray(questions) ? questions : [questions]).map((q) => [q.name, q]));
       const cleaned = {};
       for (const [k, v] of Object.entries(result || {})) {
-        if (v !== undefined) cleaned[k] = v;
+        if (v === undefined || v === OPTIONAL_SKIP) continue;
+        const q = byName.get(k);
+        const mapped = typeof q?.result === 'function' ? q.result(v) : v;
+        if (mapped !== undefined && mapped !== OPTIONAL_SKIP) cleaned[k] = mapped;
       }
       return { values: cleaned };
     } catch (error) {

@@ -576,6 +576,16 @@ Hostless `receive: { ask }` runs natively in Rust across:
 - **Secrets guard:** a secret read in this run found inside `ask` (`of`, `say`, `about`, `answers`, or `form` names/titles/descriptions/defaults/choices) is refused before anything is shown or sent (not redacted).
 - **Host-only forms stay refused at build time:** `receive:` with `message:` and no `ask:`, and `receive:` with `until:` alone, are refused at build time on Rust (they need a host that keeps runs, such as an Atom; use a Bun project). `receive: { ask }` inside (or called from) an MCP `prompt-template:` or `resource:` flow — including a flow that is both `tool:` and `resource:` — is also refused.
 - **Hostless invocation modes:** invoking a `receive: { ask }` flow via `--cli-mode http`, `call`, or `pipeline` fails at runtime with Bun's refusal message (`run it in an Atom, in a terminal, as an MCP tool, or as an A2A skill`).
+- **Computing `until:` in a Rust flow:** `e::` expressions are Rust (not JS `new Date(...)`). With `dependencies: { chrono: "0.4" }`, a deadline 7 days from now is:
+  ```yaml
+  until: "e::(chrono::Utc::now() + chrono::Duration::days(7)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)"
+  ```
+- **Accepted differences vs Bun:**
+  - `additionalProperties: false` is omitted from the MCP `requestedSchema` (it is not part of MCP's form schema; the server still refuses unknown fields).
+  - Error wording for an answer of the wrong JSON type comes from Rust `jsonschema`.
+  - No `reason` field is sent in `notifications/cancelled` when a live `until:` deadline expires over MCP `2025-*`.
+  - `0x10` is not accepted as a number.
+  - Exiting via terminal cancel returns exit code `130` (Bun exits `1`), matching `prompt:`.
 
 ## Related
 

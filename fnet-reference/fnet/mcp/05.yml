@@ -14,8 +14,8 @@ $meta:
     - Does a Flownet MCP server speak the 2026-07-28 protocol?
   notes:
     - |
-      Under the bun runtime the server is built with the SDK v2. It checks the
-      arguments of every call against the input schema of the tool before the
+      Under both the bun runtime (SDK v2) and the rust runtime the server checks
+      the arguments of every call against the input schema of the tool before the
       flow runs: a call that does not fit gets a result marked as an error,
       "Input validation error: ...", which says what is wrong, so the model can
       call again with better arguments. The flow never sees such a call.

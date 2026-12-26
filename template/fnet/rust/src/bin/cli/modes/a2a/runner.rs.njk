@@ -221,7 +221,11 @@ fn a2a_run_task_loop_with_known(
             }
         };
         let accepted_pairs: Option<Vec<(String, Value)>> = {
-            let raw_accepted = asker.accepted_answers();
+            let raw_accepted = if matches!(join_res, Ok(Err(_))) {
+                asker.recorded_known_answers()
+            } else {
+                asker.accepted_answers()
+            };
 {%- if rust.flowNeedsReceiveAsk %}
             let meta: Vec<(Option<String>, bool)> = raw_accepted
                 .iter()

@@ -47,6 +47,34 @@ impl A2aReplayAsker {
             if let Some(u) = meta_until {
                 if let Some(ms) = parse_until_iso_ms(u) {
                     if ms <= rcv_now_epoch_ms() {
+                        let kept_msg = redact_fn
+                            .map(|f| f(message))
+                            .unwrap_or_else(|| message.to_string());
+                        let kept_until = Some(u.to_string());
+                        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        let stored = A2aStoredAnswer {
+                            question: kept_msg.clone(),
+                            answer: Value::Null,
+                            until: kept_until.clone(),
+                            timed_out: true,
+                        };
+                        if index < st.accepted.len() {
+                            st.accepted[index] = stored;
+                        } else {
+                            st.accepted.push(stored);
+                        }
+                        let consumed = ReplayConsumedReply {
+                            message: kept_msg,
+                            action: "timeout".to_string(),
+                            content: Map::new(),
+                            until: kept_until,
+                            timed_out: true,
+                        };
+                        if index < st.consumed.len() {
+                            st.consumed[index] = consumed;
+                        } else {
+                            st.consumed.push(consumed);
+                        }
                         return Ok(RcvElicitOutcome::TimedOut);
                     }
                 }
@@ -270,7 +298,8 @@ async fn run_receive_ask_replay(
     };
 
     let Some(chosen) = validated.answers.iter().find(|a| a.name == chosen_name) else {
-        return Err(FlowStepError::new(format!("Invalid answer {chosen_name:?}.")));
+        let chosen_json = serde_json::to_string(&chosen_name).unwrap_or_default();
+        return Err(FlowStepError::new(format!("Invalid answer {chosen_json}.")));
     };
 
     let mut out = Map::new();

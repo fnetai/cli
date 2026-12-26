@@ -24,7 +24,7 @@ $meta:
       arguments } (arguments: what else was given already) and returns a list,
       or { values, total, hasMore } (sizes, order-ids). At most 100 go out.
     - |
-      With the SDK v2 (the bun runtime); the server declares completions.
+      Works on the bun runtime (SDK v2) and the rust runtime; the server declares completions.
 
 $play:
   entry: mcp

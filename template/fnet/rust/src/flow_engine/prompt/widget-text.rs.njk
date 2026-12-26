@@ -78,6 +78,7 @@ async fn prompt_text_tty(
     initial: &str,
     separator: Option<&str>,
     err_msg: Option<&str>,
+    prefill: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<Value, FlowStepError> {
     use std::io::Write;
@@ -91,7 +92,14 @@ async fn prompt_text_tty(
     let guard = RawModeGuard::enter()
         .map_err(|e| FlowStepError::new(format!("Failed to enter terminal raw mode: {e}")))?;
 
-    let mut state = LineEditState::default();
+    let mut state = match prefill {
+        Some(prev) if !matches!(ty, "password" | "invisible") => LineEditState {
+            chars: prev.chars().collect(),
+            cursor: prev.chars().count(),
+            kill_buf: Vec::new(),
+        },
+        _ => LineEditState::default(),
+    };
     let mut prev_cursor_row = 0usize;
     let mut prev_end_row = 0usize;
 
@@ -264,6 +272,7 @@ async fn prompt_number_widget(
     map: &Map<String, Value>,
     message: &str,
     err_msg: Option<&str>,
+    prefill: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<Value, FlowStepError> {
     use std::io::IsTerminal;
@@ -336,12 +345,19 @@ async fn prompt_number_widget(
     let prefix = prompt_prefix_line(message, "");
     let guard = RawModeGuard::enter()
         .map_err(|e| FlowStepError::new(format!("Failed to enter terminal raw mode: {e}")))?;
-    let mut state = LineEditState {
-        chars: initial.chars().collect(),
-        cursor: initial.chars().count(),
-        kill_buf: Vec::new(),
+    let mut state = match prefill {
+        Some(prev) => LineEditState {
+            chars: prev.chars().collect(),
+            cursor: prev.chars().count(),
+            kill_buf: Vec::new(),
+        },
+        None => LineEditState {
+            chars: initial.chars().collect(),
+            cursor: initial.chars().count(),
+            kill_buf: Vec::new(),
+        },
     };
-    let mut edited = false;
+    let mut edited = prefill.is_some();
     let mut prev_cursor_row = 0usize;
     let mut prev_end_row = 0usize;
     render_text_widget(
@@ -455,16 +471,17 @@ async fn prompt_text_widget(
     map: &Map<String, Value>,
     message: &str,
     err_msg: Option<&str>,
+    prefill: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<Value, FlowStepError> {
     use std::io::IsTerminal;
     if ty == "number" || ty == "numeral" {
-        return prompt_number_widget(map, message, err_msg, cancel).await;
+        return prompt_number_widget(map, message, err_msg, prefill, cancel).await;
     }
     let initial = prompt_initial_text(map);
     let separator = map.get("separator").and_then(Value::as_str);
     if std::io::stdin().is_terminal() {
-        prompt_text_tty(ty, message, &initial, separator, err_msg, cancel).await
+        prompt_text_tty(ty, message, &initial, separator, err_msg, prefill, cancel).await
     } else {
         prompt_text_pipe(ty, message, &initial, separator, err_msg, cancel).await
     }

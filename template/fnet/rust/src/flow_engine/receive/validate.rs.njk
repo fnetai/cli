@@ -364,7 +364,8 @@ fn rcv_ask_problem(raw_ask: &Value, names: Option<&[String]>) -> Option<String> 
         }
         for (name, field) in props {
             if !rcv_is_property(name) || RCV_RESERVED.contains(&name.as_str()) {
-                return Some(format!("ask.form.properties has a field named {name:?}: a name is 1 to 64 of A-Z a-z 0-9 . _ -"));
+                let name_json = serde_json::to_string(name).unwrap_or_default();
+                return Some(format!("ask.form.properties has a field named {name_json}: a name is 1 to 64 of A-Z a-z 0-9 . _ -"));
             }
             if let Some(problem) = rcv_field_problem(field) {
                 return Some(format!("ask.form.properties.{name} {problem}"));
@@ -401,7 +402,8 @@ fn rcv_ask_problem(raw_ask: &Value, names: Option<&[String]>) -> Option<String> 
                 return Some(format!("ask.answers has the name {shown}: a name is 1 to 64 of a-z 0-9 . _ -"));
             };
             if !rcv_is_name(name) {
-                return Some(format!("ask.answers has the name {name:?}: a name is 1 to 64 of a-z 0-9 . _ -"));
+                let name_json = serde_json::to_string(name).unwrap_or_default();
+                return Some(format!("ask.answers has the name {name_json}: a name is 1 to 64 of a-z 0-9 . _ -"));
             }
             if !m.get("label").and_then(Value::as_str).is_some_and(|s| rcv_is_plain(s, 64, None)) {
                 return Some(format!("ask.answers: the label of {name} is what its button says: {RCV_PLAIN}, of 1 to 64 characters"));
@@ -411,10 +413,11 @@ fn rcv_ask_problem(raw_ask: &Value, names: Option<&[String]>) -> Option<String> 
                     return Some(format!("ask.answers: form on {name} is only false, where the ask has a form: that answer takes no form (a reject)"));
                 }
             }
-            if !aseen.insert(name) {
-                return Some("ask.answers names each answer once".to_string());
-            }
+            aseen.insert(name);
             anames.push(name);
+        }
+        if aseen.len() != anames.len() {
+            return Some("ask.answers names each answer once".to_string());
         }
         if let Some(waited) = names {
             let outside: Vec<&str> = anames.into_iter().filter(|n| !waited.iter().any(|w| w == n)).collect();

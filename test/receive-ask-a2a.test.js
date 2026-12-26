@@ -461,4 +461,149 @@ flows: g::file://./flows.yml
       agent.stop();
     }
   }, 180000);
+
+  test('already-expired until: followed by prompt: completes without PROMPT_CHANGED', async () => {
+    const expDir = makeProject('a2a-expired-then-prompt', {
+      fnetYml: `name: ask-a2a-expired-follow
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    a2a:
+      enabled: true
+flows: g::file://./flows.yml
+`,
+      flowsYml: `main:
+  skill:
+    description: Expired ask followed by prompt
+  steps:
+    - ask_old:
+        receive:
+          ask:
+            of: finance
+            say: "Approve?"
+            answers:
+              - { name: ok, label: OK }
+          until: "2020-01-01T00:00:00.000Z"
+          as: decision
+    - follow:
+        prompt:
+          type: input
+          name: note
+          message: "Note?"
+        result: note
+    - done:
+        return:
+          decision: e::v.decision
+          note: e::v.note
+`
+    });
+    const built = runFnet(expDir, ['build']);
+    if (built.code !== 0) throw new Error(`build failed:\n${built.out}\n${built.err}`);
+    const expCli = path.join(expDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+
+    const agent = await startAgent(expCli);
+    try {
+      const m1 = await agent.rpc('SendMessage', {
+        message: { messageId: 'ep1', role: 'ROLE_USER', parts: [{ data: {} }], metadata: { skill: 'main' } }
+      });
+      expect(stateOf(m1.result.task)).toBe('input-required');
+      const m2 = await agent.rpc('SendMessage', {
+        message: {
+          messageId: 'ep2',
+          role: 'ROLE_USER',
+          taskId: m1.result.task.id,
+          contextId: m1.result.task.contextId,
+          parts: [{ text: 'hello' }]
+        }
+      });
+      expect(stateOf(m2.result.task)).toBe('completed');
+      expect(artifactOf(m2.result.task)).toEqual({ decision: null, note: { note: 'hello' } });
+    } finally {
+      agent.stop();
+    }
+  }, 180000);
+
+  test('askingUntil from an answered receive: is cleared before a follow-up prompt: with no until:', async () => {
+    const clrDir = makeProject('a2a-clear-asking-until', {
+      fnetYml: `name: ask-a2a-clear-until
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    a2a:
+      enabled: true
+flows: g::file://./flows.yml
+`,
+      flowsYml: `main:
+  skill:
+    description: Timed ask followed by untimed prompt
+  steps:
+    - ask_timed:
+        receive:
+          ask:
+            of: finance
+            say: "Approve?"
+            answers:
+              - { name: ok, label: OK }
+          until: e::new Date(Date.now() + 250).toISOString()
+          as: decision
+    - follow:
+        prompt:
+          type: input
+          name: note
+          message: "Note?"
+        result: note
+    - done:
+        return:
+          decision: e::v.decision
+          note: e::v.note
+`
+    });
+    const built = runFnet(clrDir, ['build']);
+    if (built.code !== 0) throw new Error(`build failed:\n${built.out}\n${built.err}`);
+    const clrCli = path.join(clrDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+
+    const agent = await startAgent(clrCli);
+    try {
+      const m1 = await agent.rpc('SendMessage', {
+        message: { messageId: 'cu1', role: 'ROLE_USER', parts: [{ data: {} }], metadata: { skill: 'main' } }
+      });
+      expect(stateOf(m1.result.task)).toBe('input-required');
+      expect(typeof m1.result.task.metadata?.askingUntil).toBe('string');
+
+      const m2 = await agent.rpc('SendMessage', {
+        message: {
+          messageId: 'cu2',
+          role: 'ROLE_USER',
+          taskId: m1.result.task.id,
+          contextId: m1.result.task.contextId,
+          parts: [{ data: { answer: 'ok' } }]
+        }
+      });
+      expect(stateOf(m2.result.task)).toBe('input-required');
+      expect(m2.result.task.metadata?.askingUntil ?? null).toBeNull();
+
+      // Wait strictly past the first ask's 250ms deadline before answering the untimed follow-up prompt.
+      const deadline = Date.now() + 350;
+      while (Date.now() < deadline) await new Promise((r) => setTimeout(r, Math.min(25, deadline - Date.now())));
+
+      const m3 = await agent.rpc('SendMessage', {
+        message: {
+          messageId: 'cu3',
+          role: 'ROLE_USER',
+          taskId: m1.result.task.id,
+          contextId: m1.result.task.contextId,
+          parts: [{ text: 'late-ok' }]
+        }
+      });
+      expect(stateOf(m3.result.task)).toBe('completed');
+      expect(artifactOf(m3.result.task).decision.name).toBe('ok');
+      expect(artifactOf(m3.result.task).note).toEqual({ note: 'late-ok' });
+    } finally {
+      agent.stop();
+    }
+  }, 180000);
 });

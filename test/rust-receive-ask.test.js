@@ -1108,4 +1108,419 @@ print(json.dumps({"code": code, "out": out.decode("utf-8", "replace"), "err": er
       srv.close();
     }
   }, 120_000);
+
+  test('regression: expired-until+prompt, non-ASCII formats, WHATWG uri, PTY prefill, validation order/quoting, and A2A metadata', async () => {
+    const reg = buildRustBin('rcv-regress', {
+      fnetYml: `name: rcv-regress
+secrets:
+  tok:
+    description: Token
+features:
+  s::runtime.type: rust
+  app: false
+  cli:
+    enabled: true
+    mcp:
+      enabled: true
+    a2a:
+      enabled: true
+`,
+      extraFiles: {
+        'src/flip.rs': `
+use std::sync::atomic::{AtomicUsize, Ordering};
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+pub fn next_label() -> String {
+    if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
+        "Q1-first".to_string()
+    } else {
+        "Q1-second".to_string()
+    }
+}
+`,
+      },
+      flowsYml: `main:
+  params:
+    - which: ""
+  steps:
+    - ask_prompt:
+        if::e::v::which.as_str() == Some("prompt_retry_pty"):
+          prompt:
+            type: input
+            name: word
+            message: "Word?"
+            validate: "e::|v| { let s = v.as_str().unwrap_or(\\"\\"); if s.len() >= 2 { Ok(()) } else { Err(\\"too short\\".to_string()) } }"
+          result: out
+    - ret_prompt:
+        if::e::v::which.as_str() == Some("prompt_retry_pty"):
+          return: v::out
+    - ask_dyn:
+        receive:
+          ask: "e::match v::which.as_str().unwrap_or(\\"\\") { \\"fmt_uri\\" => serde_json::json!({ \\"of\\": \\"finance\\", \\"say\\": \\"Link?\\", \\"form\\": { \\"type\\": \\"object\\", \\"properties\\": { \\"u\\": { \\"type\\": \\"string\\", \\"title\\": \\"U\\", \\"format\\": \\"uri\\" } }, \\"required\\": [\\"u\\"] }, \\"answers\\": [{ \\"name\\": \\"submit\\", \\"label\\": \\"Submit\\" }] }), \\"fmt_dt\\" => serde_json::json!({ \\"of\\": \\"finance\\", \\"say\\": \\"When?\\", \\"form\\": { \\"type\\": \\"object\\", \\"properties\\": { \\"dt\\": { \\"type\\": \\"string\\", \\"title\\": \\"DT\\", \\"format\\": \\"date-time\\" } }, \\"required\\": [\\"dt\\"] }, \\"answers\\": [{ \\"name\\": \\"submit\\", \\"label\\": \\"Submit\\" }] }), _ => serde_json::json!({ \\"of\\": \\"finance\\", \\"say\\": \\"Word?\\", \\"form\\": { \\"type\\": \\"object\\", \\"properties\\": { \\"word\\": { \\"type\\": \\"string\\", \\"title\\": \\"Word\\", \\"minLength\\": 2 } }, \\"required\\": [\\"word\\"] }, \\"answers\\": [{ \\"name\\": \\"submit\\", \\"label\\": \\"Submit\\" }] }) }"
+          as: r
+    - ret_dyn:
+        return: v::r
+
+expired_then_prompt:
+  tool:
+    description: Expired ask followed by prompt
+  skill:
+    description: Expired ask followed by prompt
+  steps:
+    - ask_old:
+        receive:
+          ask:
+            of: finance
+            say: "Approve?"
+            answers:
+              - { name: ok, label: OK }
+          until: "2020-01-01T00:00:00.000Z"
+          as: decision
+    - follow:
+        prompt:
+          type: input
+          name: note
+          message: "Note?"
+        result: note
+    - done:
+        return:
+          decision: v::decision
+          note: v::note
+
+fmt_uri:
+  tool:
+    description: URI format check
+  steps:
+    - ask_uri:
+        receive:
+          ask:
+            of: finance
+            say: "Link?"
+            form:
+              type: object
+              properties:
+                u:
+                  type: string
+                  title: U
+                  format: uri
+              required: [u]
+            answers:
+              - { name: submit, label: Submit }
+          as: r
+    - done:
+        return: v::r
+
+fmt_dt:
+  tool:
+    description: Date-time format check
+  steps:
+    - ask_dt:
+        receive:
+          ask:
+            of: finance
+            say: "When?"
+            form:
+              type: object
+              properties:
+                dt:
+                  type: string
+                  title: DT
+                  format: date-time
+              required: [dt]
+            answers:
+              - { name: submit, label: Submit }
+          as: r
+    - done:
+        return: v::r
+
+until_before_secret:
+  tool:
+    description: Invalid until checked before secret guard
+  steps:
+    - read:
+        assign:
+          - k: "e::ctx.secret(\\"tok\\")?"
+    - ask_bad:
+        receive:
+          ask:
+            of: finance
+            say: "e::format!(\\"Use {}?\\", v::k.as_str().unwrap_or(\\"\\"))"
+            answers:
+              - { name: ok, label: OK }
+          until: "e::serde_json::json!(\\"not-a-date\\")"
+          as: r
+    - done:
+        return: v::r
+
+ctrl_name:
+  tool:
+    description: Control char JSON quoting
+  steps:
+    - ask_bad:
+        receive:
+          ask: "e::serde_json::json!({ \\"of\\": \\"finance\\", \\"say\\": \\"Pick?\\", \\"answers\\": [{ \\"name\\": \\"a\\\\u{1}b\\", \\"label\\": \\"Bad\\" }] })"
+          as: r
+    - done:
+        return: v::r
+
+dup_after_invalid:
+  tool:
+    description: Duplicate answer reported after invalid label
+  steps:
+    - ask_bad:
+        receive:
+          ask: "e::serde_json::json!({ \\"of\\": \\"finance\\", \\"say\\": \\"Pick?\\", \\"answers\\": [{ \\"name\\": \\"ok\\", \\"label\\": \\"OK\\" }, { \\"name\\": \\"ok\\", \\"label\\": \\"\\" }] })"
+          as: r
+    - done:
+        return: v::r
+
+prompt_changed_a2a:
+  skill:
+    description: Question changes on second call
+  steps:
+    - label:
+        import: src:flip
+        call: next_label
+        result: qlabel
+    - first:
+        receive:
+          ask:
+            of: finance
+            say: v::qlabel
+            answers:
+              - { name: ok, label: OK }
+          as: a1
+    - done:
+        return: v::a1
+
+prompt_retry_pty:
+  steps:
+    - ask_val:
+        prompt:
+          type: input
+          name: word
+          message: "Word?"
+          validate: "e::|v| { let s = v.as_str().unwrap_or(\\"\\"); if s.len() >= 2 { Ok(()) } else { Err(\\"too short\\".to_string()) } }"
+        result: word
+    - done:
+        return: v::word
+
+rcv_retry_pty:
+  steps:
+    - ask_form:
+        receive:
+          ask:
+            of: finance
+            say: "Word?"
+            form:
+              type: object
+              properties:
+                word:
+                  type: string
+                  title: Word
+                  minLength: 2
+              required: [word]
+            answers:
+              - { name: submit, label: Submit }
+          as: r
+    - done:
+        return: v::r
+`,
+    });
+
+    // 1. Expired until: + follow-up prompt: on MCP 2025, MCP 2026, and A2A
+    const m25 = createMcpStdio(reg.bin, { TOK: 'sk-reg-secret-1234' });
+    try {
+      await m25.init('2025-11-25');
+      let prompts = 0;
+      m25.setOnServerReq((msg) => {
+        prompts++;
+        m25.send({ jsonrpc: '2.0', id: msg.id, result: { action: 'accept', content: { note: 'hello' } } });
+      });
+      const rExp = await m25.req('tools/call', { name: 'expired_then_prompt', arguments: {} });
+      expect(prompts).toBe(1);
+      expect(JSON.parse(rExp.result.content[0].text)).toEqual({ decision: null, note: { note: 'hello' } });
+
+      // 4. Non-ASCII date-time must refuse cleanly (no panic)
+      m25.setOnServerReq((msg) => {
+        m25.send({ jsonrpc: '2.0', id: msg.id, result: { action: 'accept', content: { dt: '2026-01-01T10:00:0éZ' } } });
+      });
+      const rDt = await m25.req('tools/call', { name: 'fmt_dt', arguments: {} });
+      expect(rDt.result.isError).toBe(true);
+      expect(rDt.result._meta['ai.flownet/error'].code).toBe('PROMPT_INVALID');
+      expect(rDt.result.content[0].text).not.toContain('byte index');
+
+      // 5. format: uri matches WHATWG URL rules + refuses javascript/data/vbscript
+      const badUris = [
+        'http://', 'ftp://', 'http://a:99999', 'http://a:65536', 'http://1.2.3.999',
+        'http://xn--', 'http://a%2fb', 'foo://h:99999', 'http://a<b', 'http://[::1',
+        'javascript:alert(1)', 'data:text/plain,x', 'vbscript:msgbox(1)',
+      ];
+      for (const u of badUris) {
+        let tries = 0;
+        let seenMsg = '';
+        m25.setOnServerReq((msg) => {
+          tries++;
+          if (tries === 1) {
+            m25.send({ jsonrpc: '2.0', id: msg.id, result: { action: 'accept', content: { u } } });
+          } else {
+            seenMsg = msg.params.message || '';
+            m25.send({ jsonrpc: '2.0', id: msg.id, result: { action: 'accept', content: { u: 'https://ok.example/a' } } });
+          }
+        });
+        const ru = await m25.req('tools/call', { name: 'fmt_uri', arguments: {} });
+        if (tries === 1) {
+          expect(ru.result.isError).toBe(true);
+          expect(ru.result._meta['ai.flownet/error'].code).toBe('PROMPT_INVALID');
+          expect(ru.result.content[0].text).toMatch(/uri/i);
+        } else {
+          expect(ru.result.isError).not.toBe(true);
+          expect(tries).toBe(2);
+          expect(seenMsg).toContain('U must be a valid uri');
+        }
+      }
+      for (const u of ['https://example.com/a']) {
+        m25.setOnServerReq((msg) => {
+          m25.send({ jsonrpc: '2.0', id: msg.id, result: { action: 'accept', content: { u } } });
+        });
+        const ru = await m25.req('tools/call', { name: 'fmt_uri', arguments: {} });
+        expect(ru.result.isError).not.toBe(true);
+        expect(JSON.parse(ru.result.content[0].text).data).toEqual({ u });
+      }
+
+      // 7. until: checked before secret guard/ask, JSON quoting for \u0001, dup-answer after validation
+      const rOrd = await m25.req('tools/call', { name: 'until_before_secret', arguments: {} });
+      expect(rOrd.result.isError).toBe(true);
+      expect(rOrd.result.content[0].text).toMatch(/until/i);
+      expect(rOrd.result.content[0].text).not.toContain('would show the value of the secret');
+
+      const rCtrl = await m25.req('tools/call', { name: 'ctrl_name', arguments: {} });
+      expect(rCtrl.result.isError).toBe(true);
+      expect(rCtrl.result.content[0].text).toContain('"a\\u0001b"');
+      expect(rCtrl.result.content[0].text).not.toContain('\\u{1}');
+
+      const rDup = await m25.req('tools/call', { name: 'dup_after_invalid', arguments: {} });
+      expect(rDup.result.isError).toBe(true);
+      expect(rDup.result.content[0].text).toContain('the label of ok');
+      expect(rDup.result.content[0].text).not.toContain('names each answer once');
+    } finally {
+      m25.close();
+    }
+
+    // 4 & 5. Piped terminal directly exercises rcv_format_uri ("foo:") and rcv_format_date_time (non-ASCII without panic)
+    const pipeFoo = runBin(reg.bin, ['--which', 'fmt_uri', '--stdout-format', 'json'], { input: 'foo:\n' });
+    expect(pipeFoo.code).toBe(0);
+    expect(JSON.parse(pipeFoo.out.slice(pipeFoo.out.indexOf('{'))).data).toEqual({ u: 'foo:' });
+
+    const pipeDt = runBin(reg.bin, ['--which', 'fmt_dt', '--stdout-format', 'json'], { input: '2026-01-01T10:00:0éZ\n2026-01-01T10:00:00Z\n' });
+    expect(pipeDt.code).toBe(0);
+    expect(pipeDt.err).not.toContain('byte index');
+    expect(JSON.parse(pipeDt.out.slice(pipeDt.out.indexOf('{'))).data).toEqual({ dt: '2026-01-01T10:00:00Z' });
+
+    // 1. MCP 2026-07-28 HTTP expired until: + follow-up prompt:
+    const srv = await startMcpHttp(reg.bin, { TOK: 'sk-reg-secret-1234' });
+    try {
+      const s1 = await srv.callTool('expired_then_prompt', {});
+      expect(s1.result.resultType).toBe('input_required');
+      const reqKey = Object.keys(s1.result.inputRequests)[0];
+      expect(reqKey).toBe('q1');
+      const s2 = await srv.callTool('expired_then_prompt', {}, {
+        requestState: s1.result.requestState,
+        inputResponses: { [reqKey]: { action: 'accept', content: { note: 'hello-26' } } },
+      });
+      expect(JSON.parse(s2.result.content[0].text)).toEqual({ decision: null, note: { note: 'hello-26' } });
+    } finally {
+      srv.close();
+    }
+
+    // 1 & 8. A2A: expired until: omits "answer" key + follow-up prompt works; PROMPT_CHANGED drops "asking" and keeps answers
+    const a2a = await startA2aHttp(reg.bin, { TOK: 'sk-reg-secret-1234' });
+    try {
+      const e1 = await a2a.rpc('SendMessage', {
+        message: { messageId: 're1', role: 'ROLE_USER', parts: [{ data: {} }], metadata: { skill: 'expired_then_prompt' } },
+      });
+      expect(stateOf(e1.result.task)).toBe('input-required');
+      const firstAns = e1.result.task.metadata?.answers?.[0];
+      expect(firstAns?.timeout).toBe(true);
+      expect('answer' in firstAns).toBe(false);
+
+      const e2 = await a2a.rpc('SendMessage', {
+        message: {
+          messageId: 're2',
+          role: 'ROLE_USER',
+          taskId: e1.result.task.id,
+          contextId: e1.result.task.contextId,
+          parts: [{ text: 'hello-a2a' }],
+        },
+      });
+      expect(stateOf(e2.result.task)).toBe('completed');
+      expect(artifactOf(e2.result.task)).toEqual({ decision: null, note: { note: 'hello-a2a' } });
+
+      // PROMPT_CHANGED drops "asking" and keeps the recorded answer(s)
+      const pc1 = await a2a.rpc('SendMessage', {
+        message: { messageId: 'pc1', role: 'ROLE_USER', parts: [{ data: {} }], metadata: { skill: 'prompt_changed_a2a' } },
+      });
+      expect(stateOf(pc1.result.task)).toBe('input-required');
+      expect(pc1.result.task.metadata?.asking).toBe('Q1-first');
+      const pc2 = await a2a.rpc('SendMessage', {
+        message: {
+          messageId: 'pc2',
+          role: 'ROLE_USER',
+          taskId: pc1.result.task.id,
+          contextId: pc1.result.task.contextId,
+          parts: [{ data: { answer: 'ok' } }],
+        },
+      });
+      expect(stateOf(pc2.result.task)).toBe('failed');
+      expect(textOf(pc2.result.task.status.message)).toContain('Q1-second');
+      expect('asking' in (pc2.result.task.metadata || {})).toBe(false);
+      expect(pc2.result.task.metadata?.answers?.length).toBe(1);
+    } finally {
+      a2a.close();
+    }
+
+    // 6. Real PTY keeps typed text on validation refusal ("a" -> Enter -> "nn" -> Enter => "ann")
+    if (!IS_WIN) {
+      const pyRetry = `
+import json, os, pty, select, subprocess, sys, time
+exe, args_json = sys.argv[1], sys.argv[2]
+args = json.loads(args_json)
+master, slave = pty.openpty()
+err_r, err_w = os.pipe()
+proc = subprocess.Popen([exe, *args], stdin=slave, stdout=slave, stderr=err_w, close_fds=True)
+os.close(slave)
+os.close(err_w)
+out = b""
+def drain(dur):
+    global out
+    end = time.time() + dur
+    while time.time() < end:
+        r, _, _ = select.select([master], [], [], 0.05)
+        if r:
+            try:
+                d = os.read(master, 4096)
+                if not d: break
+                out += d
+            except OSError:
+                break
+drain(0.35)
+os.write(master, b"a\\r")
+drain(0.25)
+os.write(master, b"nn\\r")
+drain(0.4)
+code = proc.wait(timeout=5)
+drain(0.1)
+err = os.read(err_r, 8192)
+os.close(err_r)
+os.close(master)
+print(json.dumps({"code": code, "out": out.decode("utf-8", "replace"), "err": err.decode("utf-8", "replace")}))
+`;
+      const pPrompt = runPtyScript(pyRetry, { bin: reg.bin, args: ['--which', 'prompt_retry_pty', '--stdout-format', 'json'] });
+      expect(pPrompt.code).toBe(0);
+      expect(pPrompt.out).toContain('"word": "ann"');
+
+      const pRcv = runPtyScript(pyRetry, { bin: reg.bin, args: ['--which', 'rcv_retry_pty', '--stdout-format', 'json'] });
+      expect(pRcv.code).toBe(0);
+      expect(pRcv.out).toContain('"word": "ann"');
+    }
+  }, 180_000);
 });
