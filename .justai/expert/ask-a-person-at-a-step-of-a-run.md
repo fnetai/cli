@@ -277,6 +277,17 @@ v2) and the rust runtime (`rmcp`, terminal, and A2A `input-required`); host-only
 - **Still needing a host:** a keyed `message:` without `ask:`, an `until:` alone without
   `ask:`, and a `receive: { ask }` run with neither `engine.wait` nor a terminal/MCP/A2A
   answerer (such as a direct library call or an HTTP/webhook server) still throw clearly.
+- **Interactive questions in server and non-interactive modes (`PROMPT_NOT_ASKED`):**
+  On Bun, `http`, `webhook`, `websocket`, MCP over HTTP, and `a2a` keep asking `prompt:`,
+  `prompt::`, and `pause:` when started in a terminal (`process.stdin.isTTY`); without a
+  terminal they refuse immediately with `code: "PROMPT_NOT_ASKED"` without touching stdin
+  (piped answers like `echo Ada | server` are no longer read). `pipeline`, `call`, and MCP
+  over `stdio` always refuse immediately because stdin carries data or protocol frames.
+  `default` CLI mode and direct `new Engine()` calls are unchanged. In MCP (SDK v2) and A2A,
+  `prompt:` keeps asking the client via `engine.ask` first. An `except:` block catches
+  `error.code === "PROMPT_NOT_ASKED"` for all three kinds (`prompt:`, `prompt::`, `pause:`).
+  On Rust, `prompt::` and `pause:` refuse with `PROMPT_NOT_ASKED` in all 7 modes (`http`,
+  `webhook`, `websocket`, `mcp`, `a2a`, `pipeline`, `call`) even in a terminal.
 - **Play it locally:** `entry: program` accepts `answers:` on `run:` (injected in-process by
   the `play/` runner via `globalThis[Symbol.for('fnet.play.askAnswers')]`, so shipped programs
   keep no environment-variable or fd reader, while going through the same AS1/AS2/AS8 and prompt

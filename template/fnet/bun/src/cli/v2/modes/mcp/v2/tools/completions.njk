@@ -27,7 +27,7 @@ const completionOf = async (spec, value, given, signal) => {
   }
   else {
     const ask = async () => { throw new Error('A flow that completes does not ask: it has nobody to answer.'); };
-    const out = await new spec.Engine({ ask, signal }).run({ value: String(value ?? ''), arguments: given || {} });
+    const out = await new spec.Engine({ ask, signal, interactive: false }).run({ value: String(value ?? ''), arguments: given || {} });
     const list = typeof out === 'string' ? [out] : Array.isArray(out) ? out : (out && Array.isArray(out.values) ? out.values : []);
     values = list.filter((one) => ['string', 'number', 'boolean'].includes(typeof one)).map(String);
     if (out && !Array.isArray(out) && typeof out === 'object') { total = out.total; hasMore = out.hasMore; }

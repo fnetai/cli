@@ -264,6 +264,41 @@ setTimeout(() => {}, 30000);
     expect(cliRs).toContain('#[cfg(any(unix, windows))]\n    let (mcp_out_writer, stdout_mux_handle)');
   }, 60_000);
 
+  test('Rust flow with prompt: compiles with zero warnings on host and Windows (#553)', () => {
+    const dir = makeTempDir('fnet-win-prompt-warn-');
+    fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'fnet.yml'),
+      `name: win-prompt-warn\nfeatures:\n  app: false\n  s::runtime.type: rust\n`,
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(dir, 'fnet', 'flows.yaml'),
+      `main:\n  steps:\n    - ask:\n        prompt: { type: input, name: who, message: "Who?" }\n        result: ans\n    - done:\n        return: v::ans\n`,
+      'utf8'
+    );
+    const gen = spawnSync('bun', [FNET_CLI, 'build', '--mode', 'file'], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(gen.status, gen.stderr).toBe(0);
+    const cargo = spawnSync('cargo', ['build', '--message-format=json'], {
+      cwd: path.join(dir, '.workspace', 'rust'),
+      encoding: 'utf8',
+      env: { ...process.env, CARGO_TARGET_DIR: SHARED_TARGET_DIR },
+      timeout: 180_000,
+    });
+    expect(cargo.status, cargo.stderr).toBe(0);
+    const warnings = (cargo.stdout || '')
+      .split('\n')
+      .filter((l) => l.trim().startsWith('{'))
+      .map((l) => { try { return JSON.parse(l); } catch { return null; } })
+      .filter((m) => m?.reason === 'compiler-message' && m.message?.level === 'warning')
+      .map((m) => m.message.rendered || m.message.message);
+    expect(warnings).toEqual([]);
+  }, 240_000);
+
   test.if(IS_WIN)('Windows Rust MCP stdio diverts Core println! to stderr without corrupting JSON-RPC stdout', () => {
     const { binPath: mcpBin } = buildRustProject(
       FNODE_CLI,

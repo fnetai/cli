@@ -64,7 +64,7 @@
         };
         // The engine of the flow, with the signal that stops it, the asker of its questions and
         // the hearer of its steps.
-        const Engine = class extends target.Engine { constructor(context) { super({ ...(context || {}), signal: controller.signal, ask, {% if cliView.receiveAsk %}answerAsk, {% endif %}step }); } };
+        const Engine = class extends target.Engine { constructor(context) { super({ ...(cliInteractive ? {} : { interactive: false }), ...(context || {}), signal: controller.signal, ask, {% if cliView.receiveAsk %}answerAsk, {% endif %}step }); } };
         {% if cliView.cliExtend %}
         const run = target.extended ? runExtended(params, { Engine }) : new Engine().run(params);
         {% else %}

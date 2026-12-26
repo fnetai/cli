@@ -444,6 +444,38 @@ describe('Rust shell: prompt:: and pause: (#460 PR 1)', () => {
     }
   }, 240_000);
 
+  test('nested fork: in non-interactive mode records PROMPT_NOT_ASKED with exitCode 1 (#553)', () => {
+    const dir = writeProject(
+      'fnet-spp-fork-',
+      `name: spp-fork\nfeatures:\n  s::runtime.type: rust\n  app: false\n  print_steps: false\n  cli:\n    enabled: true\n`,
+      `main:
+  steps:
+    - s:
+        shell:
+          commands:
+            - fork:
+                - 'prompt::text::name': 'Name?'
+            - 'sleep 0.3 && echo after'
+        result: out
+    - r: { return: v::out }
+`
+    );
+    const b = buildProject(dir);
+    if (b.status !== 0) throw new Error(`build failed:\n${b.stderr}\n${b.stdout}`);
+    const bin = workspaceBin(dir, 'spp-fork');
+    const rCall = spawnSync(bin, ['--cli-mode', 'call'], {
+      input: JSON.stringify({ protocol: 'call/1', input: {} }) + '\n',
+      encoding: 'utf8',
+    });
+    expect(rCall.status, rCall.stderr).toBe(0);
+    const envelope = JSON.parse(rCall.stdout.trim().split('\n').pop());
+    expect(envelope.exitCode).toBe(1);
+    expect(envelope.error.code).toBe('PROMPT_NOT_ASKED');
+    expect(envelope.error.command).toBe('prompt::text');
+    expect(envelope.errors.map((e) => e.code)).toEqual(['PROMPT_NOT_ASKED']);
+    expect(envelope.error.message).toBe("Cannot ask 'prompt::text' in a non-interactive mode; run the flow in a terminal.");
+  }, 240_000);
+
   test.skipIf(!HAS_PYTHON || IS_WIN)('PTY stty -a identical before/after on all exit paths + arrow edit + parallel serialization', async () => {
     const dir = writeProject(
       'fnet-spp-pty-',

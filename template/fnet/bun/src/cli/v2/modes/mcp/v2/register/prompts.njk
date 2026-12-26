@@ -4,7 +4,7 @@
 for (const prompt of mcpPrompts) {
   const get = async (args, ctx) => {
     const outcome = await runAsking(async (given) => {
-      const Engine = class extends prompt.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
+      const Engine = class extends prompt.Engine { constructor(context) { super({ ...(cliInteractive ? {} : { interactive: false }), ...(context || {}), ...given }); } };
       {% if cliView.cliExtend %}
       return prompt.extended ? await runExtended({ ...(args || {}) }, { Engine }) : await new Engine().run({ ...(args || {}) });
       {% else %}

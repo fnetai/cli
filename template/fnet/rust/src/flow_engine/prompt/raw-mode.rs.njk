@@ -242,12 +242,14 @@ async fn read_tty_text_line(
                 finish_tty_line(prev_cursor_row, prev_end_row);
                 if on_ctrl_c_sigint {
                     #[cfg(unix)]
-                    unsafe {
-                        libc::raise(libc::SIGINT);
+                    {
+                        unsafe {
+                            libc::raise(libc::SIGINT);
+                        }
+                        std::future::pending::<()>().await;
                     }
                     #[cfg(windows)]
                     std::process::exit(130);
-                    std::future::pending::<()>().await;
                 }
                 return Err(
                     FlowStepError::new("The question was cancelled.")

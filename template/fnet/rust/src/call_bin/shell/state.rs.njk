@@ -75,15 +75,18 @@ impl From<crate::core::flow_engine::FlowStepError> for ShellRunErr {
 /// Applies `onError` policy (`throw`, `stop`, `continue`, ...) to a shell error, recording
 /// at every level with that level's `onError` to match `@fnet/shell-flow`.
 /// Returns `Ok(true)` when the caller should stop processing further commands (`onError: "stop"`).
+/// Inside a nested `fork:` (`in_fork == true`) nothing awaits the task, so a refused question
+/// (`InputError`) is recorded like any other fork failure instead of disappearing.
 fn handle_shell_error(
     state: &ShellSharedState,
     err: ShellRunErr,
     on_error: &str,
+    in_fork: bool,
 ) -> Result<bool, ShellRunErr> {
     if err.is_cancelled() || program().is_leaving() {
         return Err(err);
     }
-    if err.err.name.as_deref() == Some("InputError") {
+    if err.err.name.as_deref() == Some("InputError") && !in_fork {
         return Err(err);
     }
     if err.err.name.as_deref() == Some("StepFormError") {
@@ -157,6 +160,7 @@ struct ShellExecScope {
     loop_ctx: Map<String, Value>,
     timeout_ms: Option<u64>,
     filled: bool,
+    in_fork: bool,
     ending: ShellEnding,
 }
 

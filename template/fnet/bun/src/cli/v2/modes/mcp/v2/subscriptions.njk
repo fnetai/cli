@@ -45,7 +45,7 @@
   const readAgain = async (resource, variables, ms) => {
     const ask = async () => { throw new Error('A resource read again to see a change does not ask.'); };
     // A flow that does not end in time is stopped, so that its resource is read again next time.
-    return keyOf(await new resource.Engine({ ask, signal: AbortSignal.timeout(ms) }).run({ ...variables }));
+    return keyOf(await new resource.Engine({ ask, signal: AbortSignal.timeout(ms), interactive: false }).run({ ...variables }));
   };
   const startUpdates = async () => {
     const { watch, existsSync, statSync } = await import('node:fs');

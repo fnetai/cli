@@ -28,13 +28,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const tool = tools.find((one) => one.definition.name === request.params.name);
   if (!tool) throw new Error(`Tool not found: ${request.params.name}`);
   try {
+    const ToolEngine = cliInteractive ? tool.Engine : class extends tool.Engine { constructor(context) { super({ interactive: false, ...(context || {}) }); } };
     {% if cliView.cliExtend %}
     // The flow the program runs goes through cli/index.js of the project, as its own runs do.
     const result = tool.extended
-      ? await runExtended(request.params.arguments || {}, { Engine: tool.Engine })
-      : await new tool.Engine().run(request.params.arguments || {});
+      ? await runExtended(request.params.arguments || {}, { Engine: ToolEngine })
+      : await new ToolEngine().run(request.params.arguments || {});
     {% else %}
-    const result = await new tool.Engine().run(request.params.arguments || {});
+    const result = await new ToolEngine().run(request.params.arguments || {});
     {% endif %}
     if (tool.structured && (result === null || typeof result !== 'object' || Array.isArray(result))) {
       return {
@@ -79,11 +80,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   if (request.params.name === {{ mcpView.projectTool.name | jsDoubleString | safe }}) {
     try {
       {% if cliView.cliExtend %}{% if cliView.receiveAsk %}
-      const Sdk1Engine = class extends Engine { constructor(context) { super({ answerAsk: async () => { throw new Error('Answering receive: { ask } over MCP requires MCP SDK v2 (cli.mcp.sdk: 2, the default).'); }, ...(context || {}) }); } };
+      const Sdk1Engine = class extends Engine { constructor(context) { super({ ...(cliInteractive ? {} : { interactive: false }), answerAsk: async () => { throw new Error('Answering receive: { ask } over MCP requires MCP SDK v2 (cli.mcp.sdk: 2, the default).'); }, ...(context || {}) }); } };
       const result = await runExtended(request.params.arguments, { Engine: Sdk1Engine });{% else %}
-      const result = await runExtended(request.params.arguments, { Engine });{% endif %}
+      const Sdk1Engine = cliInteractive ? Engine : class extends Engine { constructor(context) { super({ interactive: false, ...(context || {}) }); } };
+      const result = await runExtended(request.params.arguments, { Engine: Sdk1Engine });{% endif %}
       {% else %}
-      const engine = new Engine({% if cliView.receiveAsk %}{ answerAsk: async () => { throw new Error('Answering receive: { ask } over MCP requires MCP SDK v2 (cli.mcp.sdk: 2, the default).'); } }{% endif %});
+      const engine = new Engine({ ...(cliInteractive ? {} : { interactive: false }){% if cliView.receiveAsk %}, answerAsk: async () => { throw new Error('Answering receive: { ask } over MCP requires MCP SDK v2 (cli.mcp.sdk: 2, the default).'); }{% endif %} });
       const result = await engine.run(request.params.arguments);
       {% endif %}
       if (mcpToolStructured && (result === null || typeof result !== 'object' || Array.isArray(result))) {

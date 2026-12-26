@@ -4,7 +4,7 @@
 for (const resource of mcpResources) {
   const read = async (uri, variables, ctx) => {
     const outcome = await runAsking(async (given) => {
-      const Engine = class extends resource.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
+      const Engine = class extends resource.Engine { constructor(context) { super({ ...(cliInteractive ? {} : { interactive: false }), ...(context || {}), ...given }); } };
       {% if cliView.cliExtend %}
       // The flow the program runs goes through cli/index.js of the project, as its own runs do.
       return resource.extended ? await runExtended({ ...(variables || {}) }, { Engine }) : await new Engine().run({ ...(variables || {}) });

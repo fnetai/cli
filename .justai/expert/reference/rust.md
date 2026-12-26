@@ -511,7 +511,7 @@ All 10 non-interactive families are supported natively and gated per family/per 
 
 - `prompt::` (`prompt::<name>`, `prompt::confirm::<name>`, `prompt::text::<name>`) — uses a shared single-byte line reader on pipes (preserving remaining stdin for later questions and commands, collapsing `\r\n`, submitting an unfinished final line on EOF) and `crossterm` raw mode on terminals (arrow editing works, `Ctrl+C` raises `SIGINT` → exit `130`, `Ctrl+D` → code `1`, `Ctrl+Z` is ignored in raw mode; raw mode is restored on normal exit, error, `timeout:`, `parallel:` drop, panic, `SIGINT`/`SIGTERM`, and `std::process::exit`).
 - `pause:` — waits for Enter in normal (cooked) terminal mode or reads one line from a pipe (preserving remaining stdin, code `1` on EOF).
-- In all 6 non-interactive modes (`http`, `webhook`, `websocket`, `mcp`, `pipeline`, `call`), `prompt::` and `pause:` refuse immediately with `code: "PROMPT_NOT_ASKED"` without touching stdin.
+- In all 7 non-interactive modes (`http`, `webhook`, `websocket`, `mcp`, `a2a`, `pipeline`, `call`), `prompt::` and `pause:` refuse immediately with `code: "PROMPT_NOT_ASKED"` without touching stdin. Inside a nested `fork:`, the refusal is recorded in `error`/`errors` with run exit code `1` (matching `@fnet/shell-flow` 0.12.0).
 
 `filemap:` stays refused at build time (and dynamically at runtime).
 
@@ -538,7 +538,7 @@ All 10 non-interactive families are supported natively and gated per family/per 
 - `http::` refuses `file:` and `data:` URLs cleanly whereas Bun's `fetch` supports them.
 - `http::` joins duplicate `Set-Cookie` response headers with `", "` (whereas Bun's `Object.fromEntries(headers.entries())` keeps the last one) and checks `Content-Type` case-insensitively before adding `application/json` (whereas Bun's `shell-flow` may send both).
 - `filemap:` remains refused at build time on Rust.
-- `prompt::` and `pause:` refuse immediately with `PROMPT_NOT_ASKED` in all 6 non-interactive modes (`http`, `webhook`, `websocket`, `mcp`, `pipeline`, `call`), whereas Bun currently tries to read stdin (`fnetai/cli#553`).
+- `prompt::` and `pause:` refuse immediately with `PROMPT_NOT_ASKED` in all 7 non-interactive modes (`http`, `webhook`, `websocket`, `mcp`, `a2a`, `pipeline`, `call`) even when started in a terminal; on Bun, `http`, `webhook`, `websocket`, `mcp` over HTTP, and `a2a` keep asking when `stdin.isTTY` and refuse with `PROMPT_NOT_ASKED` without a terminal, while `pipeline`, `call`, and `mcp` over stdio refuse always.
 - `pause:` on an unfinished final line (no trailing newline): Rust accepts the line consistently with `prompt::`, whereas Bun's POSIX `pause:` (`read REPLY`) exits `1` (`fnetai/shell-flow#39`).
 - A leading space in a piped `multiselect` line (e.g. `" cyan "`) is trimmed in Rust, whereas Bun treats the leading space as a raw key press.
 - In raw mode on a terminal, `Ctrl+Z` is ignored (matching Enquirer).

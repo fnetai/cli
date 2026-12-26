@@ -92,6 +92,13 @@ import crypto from 'crypto';
 const run = async () => {
   const args = parseArgs();
   const cliMode = args['cli-mode'] || args.cli_mode || 'default';
+{% if cliView.isFlow %}
+  const cliInteractive = cliMode === 'default' || (
+    cliMode !== 'pipeline' && cliMode !== 'call' &&
+    !(cliMode === 'mcp' && (args['mcp-transport'] || args.mcp_transport || 'stdio') === 'stdio') &&
+    Boolean(process.stdin?.isTTY)
+  );
+{% endif %}
 
   {# --------------------------------------------------------------------------
      DEFAULT MODE

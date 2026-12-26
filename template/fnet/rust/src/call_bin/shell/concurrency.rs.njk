@@ -85,6 +85,7 @@ fn handle_shell_fork(
         child_scope.step_env = Arc::new(Mutex::new(branch_env));
         child_scope.capture_name = None;
         child_scope.mirror_capture_to_runtime = false;
+        child_scope.in_fork = true;
         // Whoever waits for this block does not wait for its forks: they end with the step.
         child_scope.ending.waited_for = vec![Arc::clone(&state.forks)];
         let handle = tokio::spawn(async move {

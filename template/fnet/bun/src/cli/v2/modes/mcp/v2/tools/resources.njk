@@ -16,7 +16,7 @@ const listOf = async (resource, signal) => {
   const ask = async () => { throw new Error('A flow that lists resources does not ask: it has nobody to answer.'); };
   let out;
   try {
-    out = await new resource.List({ ask, signal }).run({});
+    out = await new resource.List({ ask, signal, interactive: false }).run({});
   } catch (error) {
     // One list that fails leaves out its own resources, not those of the others.
     console.error(`The resources of ${resource.uri} cannot be listed: ${error?.message ?? error}`);
