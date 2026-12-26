@@ -11,6 +11,7 @@ import { findProjectReadme } from '../utils/readme-file.js';
 import { loadTargets } from '../utils/project-targets.js';
 import { resolveWorkspaceContext, resolveWorkspaceFromCwd } from '../utils/workspace.js';
 import RuntimeFactory from '../builder/runtime-factory.js';
+import { describeValueShape } from '../builder/common/report.js';
 
 // Where the flows are when fnet.yml names no place (no flows:, no main:), in this order.
 // The first two are the older layouts and keep their rank; src/ is where a new project has
@@ -168,6 +169,11 @@ async function loadProject({ tags, flowsPath, report }) {
     const defaultFlowsFile =
       DEFAULT_FLOWS_FILES.find(file => fs.existsSync(path.join(projectDir, file))) || 'flow.main.yaml';
 
+    if (projectFileParsed.main && typeof projectFileParsed.main !== 'string') {
+      throw new Error(
+        `main: in ${path.basename(projectFilePath)} must be a flows file path (such as "flow.main.yaml"), but found ${describeValueShape(projectFileParsed.main)}. Inline flows belong under flows: in ${path.basename(projectFilePath)} or in a separate flows file.`
+      );
+    }
     const mainFileName = projectFileParsed.main || defaultFlowsFile;
     let projectMainFilePath = path.resolve(projectDir, mainFileName);
     const found = fs.existsSync(projectMainFilePath);

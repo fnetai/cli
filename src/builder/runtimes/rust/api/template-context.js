@@ -25,10 +25,11 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     base.a2aEnabled
   );
 
-  // Exact Rust `--cli-mode` help/error order: default, [http], pipeline, [webhook], [websocket], [mcp], [a2a], call
+  const pipelineEnabled = base.pipelineDisabled !== true;
+  // Exact Rust `--cli-mode` help/error order: default, [http], [pipeline], [webhook], [websocket], [mcp], [a2a], call
   const availableModes = ['default'];
   if (base.httpEnabled) availableModes.push('http');
-  availableModes.push('pipeline');
+  if (pipelineEnabled) availableModes.push('pipeline');
   if (base.webhookEnabled) availableModes.push('webhook');
   if (base.websocketEnabled) availableModes.push('websocket');
   if (base.mcpEnabled) availableModes.push('mcp');
@@ -140,6 +141,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
 
   return {
     anyServerEnabled,
+    pipelineEnabled,
     availableModes,
     serverModes,
     mcpNeedsValidation,

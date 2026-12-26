@@ -55,12 +55,14 @@ fn main() {
             }
         },
 {% endif %}        "call" => run_call_mode(),
+{%- if rust.pipelineEnabled %}
         "pipeline" => run_pipeline_mode(
             &opts.pipeline_mode,
             &opts.pipeline_format,
             opts.pipeline_order.as_deref(),
             opts.pipeline_concurrency.as_deref(),
         ),
+{%- endif %}
 {%- if rust.httpEnabled %}
         "http" => {
             let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {

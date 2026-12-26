@@ -155,6 +155,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
 
         return Err(format!("Unexpected positional argument: {arg}"));
     }
+{%- if rust.pipelineEnabled %}
 
     let (pipeline_mode, pipeline_format, pipeline_order, pipeline_concurrency) =
         if cli_mode == "pipeline" {
@@ -162,6 +163,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         } else {
             (String::from("lines"), String::from("json"), None, None)
         };
+{%- endif %}
 {%- if rust.mcpEnabled %}
 
     let mcp_transport = if cli_mode == "mcp" {
@@ -216,10 +218,12 @@ fn parse_cli_args() -> Result<CliOptions, String> {
 
     Ok(CliOptions {
         cli_mode,
+{%- if rust.pipelineEnabled %}
         pipeline_mode,
         pipeline_format,
         pipeline_order,
         pipeline_concurrency,
+{%- endif %}
 {%- if rust.anyServerEnabled %}
         cli_port,
         cli_host,

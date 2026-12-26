@@ -20,8 +20,9 @@ $meta:
       The pipeline mode: the program reads its standard input and writes
       its results on its standard output, so a flow stands between two
       programs of a shell (cat orders.jsonl | fnet cli --cli-mode pipeline
-      | jq ...). The project file switches it on: features: cli: pipeline:
-      enabled: true.
+      | jq ...). On Bun the project file switches it on: features: cli:
+      pipeline: enabled: true. On Rust pipeline mode is on by default
+      (opt out with features: cli: pipeline: false or enabled: false).
     - |
       By default every line is one run: the line is JSON, the params of
       the flow, and the result is printed as one line of JSON. A line that

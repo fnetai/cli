@@ -23,6 +23,17 @@ function list(keys) {
   return keys.join(', ');
 }
 
+// Describe the kind and top-level keys of a value without ever printing its values.
+export function describeValueShape(value) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'a list';
+  if (typeof value === 'object') {
+    const keys = Object.keys(value);
+    return keys.length > 0 ? `a map with keys ${list(keys)}` : 'an empty map';
+  }
+  return `a ${typeof value}`;
+}
+
 // ONE ITEM OF A LIST OF STEPS: `- name:` with the keys of the step under it.
 //
 //   returns { name, definition }, or nothing for an empty item (it is skipped, as it always was)

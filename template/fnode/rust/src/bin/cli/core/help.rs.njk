@@ -8,7 +8,9 @@ fn print_help() {
     println!();
     println!("Usage:");
     println!("  {NAME} [--<key> <value> ...]{% if not rust.disableJsonFlag %} [--json '<object>']{% endif %} [--stdout-format json|pretty]");
+{%- if rust.pipelineEnabled %}
     println!("  {% raw %}echo '{{\"key\":\"value\"}}'{% endraw %} | {NAME} --cli-mode pipeline");
+{%- endif %}
     println!();
 {%- if rust.inputSchemaHelpLiterals %}
     println!("Input:");
@@ -38,10 +40,12 @@ fn print_help() {
 {%- elif rust.a2aEnabled %}
     println!("  --cli-verbose               Log A2A requests");
 {%- endif %}
+{%- if rust.pipelineEnabled %}
     println!("  --pipeline-mode <mode>      Pipeline input mode: lines (default) or full");
     println!("  --pipeline-format <format>  Pipeline format: json (default) or text");
     println!("  --pipeline-order <order>    Pipeline output order: input (default) or completion");
     println!("  --pipeline-concurrency <n>  Pipeline max concurrent lines (default: 256)");
+{%- endif %}
 {%- if not rust.disableJsonFlag %}
     println!("  --json <json>               Pass raw JSON object as input");
 {%- endif %}

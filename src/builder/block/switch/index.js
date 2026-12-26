@@ -1,7 +1,7 @@
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
 import hasEndModifiers from '../common/end-modifiers.js';
-import { stepPath } from '../../common/report.js';
+import { describeValueShape, stepPath } from '../../common/report.js';
 
 async function hits({ node }) {
   const hit = node.definition.hasOwnProperty('switch');
@@ -13,9 +13,17 @@ async function hits({ node }) {
 async function init({ node, initNode }) {
   node.type = "switch";
 
-  const switchChilds = node.definition.switch || [];
+  const raw = node.definition.switch;
+  if (raw !== undefined && raw !== null && !Array.isArray(raw)) {
+    throw new Error(
+      `switch: in step ${stepPath(node)} must be a list of cases (start each case with "- condition:" or "- default:"), but found ${describeValueShape(raw)}.`
+    );
+  }
+  const switchChilds = raw || [];
 
-  const check = switchChilds.every(w => w.hasOwnProperty('condition') || w.hasOwnProperty('default'));
+  const check = switchChilds.every(
+    w => w !== null && typeof w === 'object' && !Array.isArray(w) && (Object.hasOwn(w, 'condition') || Object.hasOwn(w, 'default'))
+  );
   if (!check) throw new Error(`Switch must have condition or default`);
 
   const conditionChilds = switchChilds.filter(w => w.hasOwnProperty('condition'));

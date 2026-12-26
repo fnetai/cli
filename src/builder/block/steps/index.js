@@ -1,7 +1,7 @@
 import initCommonResolve from '../common/init-common-resolve.js';
 import stepEnabled from '../common/step-enabled.js';
 import hasEndModifiers from '../common/end-modifiers.js';
-import { readStepItem, stepPath } from '../../common/report.js';
+import { describeValueShape, readStepItem, stepPath } from '../../common/report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('steps');
@@ -14,7 +14,13 @@ async function init({ node, initNode }) {
   // (A flow is built here too; its own keys are not modifiers of a step.)
   node.hasEndModifiers = node.type === 'steps' && hasEndModifiers(node.definition);
 
-  const steps = node.definition.steps || [];
+  const raw = node.definition.steps;
+  if (raw && !Array.isArray(raw)) {
+    throw new Error(
+      `steps: in step ${stepPath(node)} must be a list of steps (start each step with "- "), but found ${describeValueShape(raw)}.`
+    );
+  }
+  const steps = raw || [];
   
   for await (const step of steps) {
     const item = readStepItem({ item: step, where: stepPath(node) });
