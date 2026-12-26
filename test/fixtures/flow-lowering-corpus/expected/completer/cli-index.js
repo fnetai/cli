@@ -481,13 +481,16 @@ const run = async () => {
       }
     };
 
-    const failureOf = (error) => ({
-      content: [{ type: "text", text: `Error: ${error?.message ?? error}` }],
-      isError: true,
-      ...(errorFactsOf(error)
-        ? { _meta: { "ai.flownet/error": errorFactsOf(error) } }
-        : {}),
-    });
+    const failureOf = (error) => {
+      const safe = error;
+      return {
+        content: [{ type: "text", text: `Error: ${safe?.message ?? safe}` }],
+        isError: true,
+        ...(errorFactsOf(safe)
+          ? { _meta: { "ai.flownet/error": errorFactsOf(safe) } }
+          : {}),
+      };
+    };
 
     // QUESTIONS. A flow that runs as a tool asks its prompt: steps through the client, with
     // the elicitation of MCP: a form of flat fields. The tool answers that it needs input
@@ -498,6 +501,118 @@ const run = async () => {
 
     const questionError = (message, code) =>
       Object.assign(new Error(message), { code });
+
+    const HIDDEN_DEFAULT_HINT = "Leave empty to keep the default.";
+
+    const redactTextOf = (redact, value) =>
+      typeof redact === "function" && typeof value === "string"
+        ? redact(value)
+        : value;
+
+    const holdsSecret = (redact, value) => {
+      if (typeof redact !== "function" || value === undefined || value === null)
+        return false;
+      if (typeof value === "string") return redact(value) !== value;
+      if (typeof value === "number") {
+        const text = String(value);
+        return redact(text) !== text;
+      }
+      if (Array.isArray(value))
+        return value.some((item) => holdsSecret(redact, item));
+      return false;
+    };
+
+    const choiceCollisionError = (stepPath, fieldName) =>
+      questionError(
+        stepPath
+          ? `Step ${stepPath}, field "${fieldName}" has choices that become identical after secret redaction and cannot be asked.`
+          : `Field "${fieldName}" has choices that become identical after secret redaction and cannot be asked.`,
+        "PROMPT_NOT_ASKED",
+      );
+
+    const redactChoices = (redact, rawNames, stepPath, fieldName) => {
+      const redactedNames = rawNames.map((name) => redactTextOf(redact, name));
+      for (let i = 0; i < redactedNames.length; i++) {
+        for (let j = i + 1; j < redactedNames.length; j++) {
+          if (
+            redactedNames[i] === redactedNames[j] &&
+            rawNames[i] !== rawNames[j]
+          ) {
+            throw choiceCollisionError(stepPath, fieldName);
+          }
+        }
+      }
+      return {
+        redactedNames,
+        restore: (value) => {
+          const idx = redactedNames.indexOf(value);
+          return idx !== -1 ? rawNames[idx] : value;
+        },
+      };
+    };
+
+    const redactFormParts = (redact, parts, stepPath, fieldName) => {
+      const rawNames = parts.map((part) => String(part.name));
+      const redactedNames = rawNames.map((name) => redactTextOf(redact, name));
+      for (let i = 0; i < redactedNames.length; i++) {
+        for (let j = i + 1; j < redactedNames.length; j++) {
+          if (
+            redactedNames[i] === redactedNames[j] &&
+            rawNames[i] !== rawNames[j]
+          ) {
+            throw choiceCollisionError(stepPath, fieldName);
+          }
+        }
+      }
+      return parts.map((part, idx) => ({
+        part,
+        wireKey: `${fieldName}.${redactedNames[idx]}`,
+        wireTitle: redactTextOf(redact, part.message ?? part.name),
+        hiddenDefault:
+          part.initial !== undefined &&
+          holdsSecret(redact, String(part.initial)),
+      }));
+    };
+
+    // If an enum choice was answered before the secret was read in this process, the stored
+    // reply still holds the raw value while the replayed schema holds its redacted label.
+    // Normalize only enum-constrained fields (never free text) before the fit check.
+    const normalizeEnumReply = (schema, content, redact) => {
+      if (typeof redact !== "function" || !schema?.properties || !content)
+        return content;
+      let out = content;
+      const set = (key, val) => {
+        if (out === content) out = { ...content };
+        out[key] = val;
+      };
+      for (const [key, field] of Object.entries(schema.properties)) {
+        const val = content[key];
+        if (field?.type === "string" && Array.isArray(field.enum)) {
+          if (typeof val === "string" && !field.enum.includes(val)) {
+            const redacted = redact(val);
+            if (field.enum.includes(redacted)) set(key, redacted);
+          }
+        } else if (
+          field?.type === "array" &&
+          Array.isArray(field.items?.enum) &&
+          Array.isArray(val)
+        ) {
+          let changed = false;
+          const mapped = val.map((item) => {
+            if (typeof item === "string" && !field.items.enum.includes(item)) {
+              const redacted = redact(item);
+              if (field.items.enum.includes(redacted)) {
+                changed = true;
+                return redacted;
+              }
+            }
+            return item;
+          });
+          if (changed) set(key, mapped);
+        }
+      }
+      return out;
+    };
 
     // The questions of a prompt: step, named as @fnet/prompt names them: a question alone is
     // input when it has no name, the questions of a list input_0, input_1 ...
@@ -541,9 +656,10 @@ const run = async () => {
 
     // One question as fields of a form: what it asks, and how the content becomes its answer.
     // `asker` says who asks, in the words of a question that cannot be asked.
-    const fieldsOf = (one, answers, asker) => {
+    const fieldsOf = (one, answers, asker, redact, stepPath) => {
       const type = one.type || "input";
-      const text = typeof one.message === "string" ? one.message : one.name;
+      const rawText = typeof one.message === "string" ? one.message : one.name;
+      const text = redactTextOf(redact, rawText);
       if (["password", "invisible", "basicauth"].includes(type)) {
         throw questionError(
           `The question "${text}" asks for a secret (${type}); ${asker.secret}`,
@@ -554,6 +670,13 @@ const run = async () => {
         ? valueOfKey(one, "choices", answers)
         : [];
       const names = choices.map(choiceName);
+      const { redactedNames, restore } = [
+        "select",
+        "autocomplete",
+        "multiselect",
+      ].includes(type)
+        ? redactChoices(redact, names, stepPath, one.name)
+        : { redactedNames: names, restore: (v) => v };
       let initial = valueOfKey(one, "initial", answers);
       // A number as the initial of a choice is its index, as in enquirer.
       if (
@@ -571,10 +694,15 @@ const run = async () => {
         typeof initial !== "string"
       )
         initial = Array.isArray(initial) ? initial.join(", ") : String(initial);
+      const hiddenDefault =
+        initial !== undefined && holdsSecret(redact, initial);
       const field = (schema) => ({
         title: text,
+        ...(hiddenDefault ? { description: HIDDEN_DEFAULT_HINT } : {}),
         ...schema,
-        ...(initial !== undefined ? { default: initial } : {}),
+        ...(initial !== undefined && !hiddenDefault
+          ? { default: initial }
+          : {}),
       });
 
       if (type === "form") {
@@ -582,29 +710,41 @@ const run = async () => {
         const parts = choices.map((choice) =>
           typeof choice === "string" ? { name: choice } : choice,
         );
+        const wireParts = redactFormParts(redact, parts, stepPath, one.name);
         return {
           properties: Object.fromEntries(
-            parts.map((part) => [
-              `${one.name}.${part.name}`,
-              {
-                type: "string",
-                title: part.message ?? part.name,
-                ...(part.initial !== undefined
-                  ? { default: String(part.initial) }
-                  : {}),
-              },
-            ]),
+            wireParts.map(
+              ({ part, wireKey, wireTitle, hiddenDefault: partHidden }) => [
+                wireKey,
+                {
+                  type: "string",
+                  title: wireTitle,
+                  ...(partHidden ? { description: HIDDEN_DEFAULT_HINT } : {}),
+                  ...(part.initial !== undefined && !partHidden
+                    ? { default: String(part.initial) }
+                    : {}),
+                },
+              ],
+            ),
           ),
-          required: parts
-            .filter((part) => part.initial === undefined)
-            .map((part) => `${one.name}.${part.name}`),
+          required: wireParts
+            .filter(({ part }) => part.initial === undefined)
+            .map(({ wireKey }) => wireKey),
           valueOf: (content) =>
             Object.fromEntries(
-              parts.map((part) => [
-                part.name,
-                content[`${one.name}.${part.name}`] ??
-                  (part.initial !== undefined ? String(part.initial) : ""),
-              ]),
+              wireParts.map(({ part, wireKey, hiddenDefault: partHidden }) => {
+                const given = content[wireKey];
+                const useInit =
+                  given === undefined || (partHidden && given === "");
+                return [
+                  part.name,
+                  useInit
+                    ? part.initial !== undefined
+                      ? String(part.initial)
+                      : ""
+                    : given,
+                ];
+              }),
             ),
         };
       }
@@ -619,9 +759,12 @@ const run = async () => {
       else if (["confirm", "toggle"].includes(type))
         schema = { type: "boolean" };
       else if (["select", "autocomplete"].includes(type))
-        schema = { type: "string", enum: names };
+        schema = { type: "string", enum: redactedNames };
       else if (type === "multiselect")
-        schema = { type: "array", items: { type: "string", enum: names } };
+        schema = {
+          type: "array",
+          items: { type: "string", enum: redactedNames },
+        };
       else
         throw questionError(
           `The question "${text}" is a ${type}, ${asker.flat} (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form).`,
@@ -631,7 +774,21 @@ const run = async () => {
         properties: { [one.name]: field(schema) },
         required: initial === undefined ? [one.name] : [],
         valueOf: (content) => {
-          const value = content[one.name] ?? initial;
+          const given = content[one.name];
+          const useInit =
+            given === undefined ||
+            (hiddenDefault &&
+              ((["input", "text", "list"].includes(type) && given === "") ||
+                (type === "multiselect" &&
+                  Array.isArray(given) &&
+                  given.length === 0)));
+          const value = useInit
+            ? initial
+            : ["select", "autocomplete"].includes(type)
+              ? restore(given)
+              : type === "multiselect" && Array.isArray(given)
+                ? given.map(restore)
+                : given;
           return type === "list"
             ? String(value ?? "")
                 .split(",")
@@ -785,9 +942,16 @@ const run = async () => {
     // (`waiting` gives the question: index, message, what is shown, the schema). A reply that does
     // not pass validate is asked again; one that does not fit the question fails the step
     // (misfit: 'throw') or is asked again (misfit: 'ask').
-    const createAsking = ({ known, checkAnswer, misfit = "throw", asker }) => {
+    const createAsking = ({
+      known,
+      checkAnswer,
+      misfit = "throw",
+      asker,
+      redact,
+    }) => {
       let asked = 0;
       let pending;
+      const safe = (text) => redactTextOf(redact, text);
       const waiting = new Promise((done) => {
         pending = done;
       });
@@ -798,11 +962,15 @@ const run = async () => {
 
       const elicit = async (message, requestedSchema, check) => {
         const index = asked++;
+        const safeMsg = safe(message);
         if (index < known.length) {
           const response = known[index];
-          if (response.message !== undefined && response.message !== message) {
+          if (
+            response.message !== undefined &&
+            safe(response.message) !== safeMsg
+          ) {
             throw questionError(
-              `The flow asked "${message}" where it asked "${response.message}" when it ran before. ${asker.again}, so its questions have to be the same each time.`,
+              `The flow asked "${safeMsg}" where it asked "${safe(response.message)}" when it ran before. ${asker.again}, so its questions have to be the same each time.`,
               "PROMPT_CHANGED",
             );
           }
@@ -812,25 +980,33 @@ const run = async () => {
               "PROMPT_CANCELLED",
             );
           const filled = contentOfReply(response, requestedSchema);
+          if (!filled.problem)
+            filled.content = normalizeEnumReply(
+              requestedSchema,
+              filled.content,
+              redact,
+            );
           const wrong =
             filled.problem ?? checkAnswer(requestedSchema, filled.content);
           if (wrong) {
             if (misfit === "throw")
               throw questionError(
-                `The answer to "${message}" does not fit the question: ${wrong}`,
+                `The answer to "${safeMsg}" does not fit the question: ${safe(wrong)}`,
                 "PROMPT_INVALID",
               );
             known.length = index;
             return leave({
               index,
-              message,
-              shown: `That answer does not fit the question: ${wrong}.\n${message}`,
+              message: safeMsg,
+              shown: safe(
+                `That answer does not fit the question: ${wrong}.\n${safeMsg}`,
+              ),
               requestedSchema,
             });
           }
           // The reply as the content it became: the runs after this one read it so.
           known[index] = {
-            message: response.message ?? message,
+            message: safeMsg,
             action: "accept",
             content: filled.content,
           };
@@ -839,15 +1015,20 @@ const run = async () => {
           known.length = index;
           return leave({
             index,
-            message,
-            shown: `${problem}\n${message}`,
+            message: safeMsg,
+            shown: safe(`${problem}\n${safeMsg}`),
             requestedSchema,
           });
         }
-        return leave({ index, message, shown: message, requestedSchema });
+        return leave({
+          index,
+          message: safeMsg,
+          shown: safeMsg,
+          requestedSchema,
+        });
       };
 
-      const ask = async (question) => {
+      const ask = async (question, stepPath) => {
         const questions = questionsOf(question);
         const answers = {};
         const dynamic = questions.some((one) =>
@@ -866,7 +1047,10 @@ const run = async () => {
               answers[one.name] = initial === undefined ? "" : initial;
               continue;
             }
-            asking.push({ one, fields: fieldsOf(one, answers, asker) });
+            asking.push({
+              one,
+              fields: fieldsOf(one, answers, asker, redact, stepPath),
+            });
           }
           if (asking.length === 0) continue;
           const message = asking
@@ -916,7 +1100,7 @@ const run = async () => {
     const answerChecks = new Map();
     const checkAnswer = (schema, content) => {
       const key = JSON.stringify(schema, (name, value) =>
-        name === "title" ? undefined : value,
+        name === "title" || name === "description" ? undefined : value,
       );
       if (!answerChecks.has(key)) {
         if (answerChecks.size >= 256) answerChecks.clear();

@@ -149,7 +149,8 @@ fn a2a_run_task_loop_with_known(
             });
         }
 {%- endif %}
-        let (asker, question_rx) = {{ rust.libIdent }}::core::flow_engine::A2aReplayAsker::new(known_replies);
+        let redact_fn: Option<fn(&str) -> String> = {% if rust.needsRedaction %}Some({{ rust.libIdent }}::redact){% else %}None{% endif %};
+        let (asker, question_rx) = {{ rust.libIdent }}::core::flow_engine::A2aReplayAsker::new(known_replies, redact_fn);
         let asker_for_run = std::sync::Arc::clone(&asker);
         let mut flow_handle = tokio::spawn(async move {
             {{ rust.libIdent }}::core::flow_engine::A2A_ASKER

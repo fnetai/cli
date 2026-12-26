@@ -377,6 +377,17 @@ A question is asked as `@fnet/prompt` asks it in a terminal:
 - **The same each time.** A tool runs its flow again with each answer, so its questions have
   to be the same each time: one that is not (its text changed) fails with `PROMPT_CHANGED`,
   and an answer that no longer fits (choices made from the time) with `PROMPT_INVALID`.
+- **Secrets in questions (Bun and Rust).** Any declared secret read in the process is replaced
+  by `[secret <name>]` in outbound `message`/`shown`, `requestedSchema` (`title`, `enum`, and
+  `form` field titles/keys on Bun), `validate` error text, and `requestState` (`asking`,
+  `answers[].message`); `PROMPT_CHANGED` compares redacted texts. When `initial` (or a `form`
+  part's `initial`, or a `multiselect` `initial` item) holds a secret, `default` is omitted
+  from `requestedSchema`, the field gets `description: "Leave empty to keep the default."`,
+  and an omitted or empty reply falls back to the raw `initial`. Redacted choices are
+  validated against the redacted schema sent and mapped back to raw values by position; two
+  distinct choices that redact identically fail before asking with `PROMPT_NOT_ASKED` (naming
+  the step and field only). Client-written `answers[].content` is not redacted. Local terminal
+  `prompt:` remains unredacted.
 
 Reference: `mcp/07.yml` (a question only for what was not given, multiselect, confirm,
 decline), `mcp/08.yml` (several questions in one form, `validate`, unnamed questions).

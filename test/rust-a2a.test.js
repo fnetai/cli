@@ -761,7 +761,8 @@ features:
       expect(st.message.metadata.error.code).toBe('ERR_[secret a2a_tok]');
 
       // Replay with secret value in BOTH question text AND user answer:
-      // outbound metadata/status must redact, replay must see raw question (no PROMPT_CHANGED) & raw answer (same: true).
+      // outbound metadata.asking/question, status, history, and artifacts redact,
+      // while client-written metadata.answers[].answer stays unredacted for replay (same: true).
       const rp1 = await srv.rpc('SendMessage', {
         message: { messageId: 'm-rp-1', role: 'ROLE_USER', parts: [{ data: { mode: 'replay_sec' } }] },
       });
@@ -775,7 +776,7 @@ features:
       });
       expect(rp2.json.result.task.status.state).toBe('TASK_STATE_INPUT_REQUIRED');
       expect(rp2.json.result.task.metadata.answers[0].question).toBe('Ask1 [secret a2a_tok]');
-      expect(rp2.json.result.task.metadata.answers[0].answer).toEqual({ a1: '[secret a2a_tok]' });
+      expect(rp2.json.result.task.metadata.answers[0].answer).toEqual({ a1: secretVal });
 
       const rp3 = await srv.rpc('SendMessage', {
         message: { messageId: 'm-rp-3', role: 'ROLE_USER', taskId: rpTid, parts: [{ text: 'done' }] },
@@ -788,7 +789,7 @@ features:
       });
       expect(rp3.json.result.task.metadata.answers[0]).toEqual({
         question: 'Ask1 [secret a2a_tok]',
-        answer: { a1: '[secret a2a_tok]' },
+        answer: { a1: secretVal },
       });
     } finally {
       await srv.stop();

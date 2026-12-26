@@ -396,7 +396,7 @@ impl A2aTaskStore {
                 let redacted_asking = a2a_redact_str(&asking);
                 let redacted_answers: Vec<(String, Value)> = answers
                     .iter()
-                    .map(|(q, a)| (a2a_redact_str(q), a2a_redact_value(a.clone())))
+                    .map(|(q, a)| (a2a_redact_str(q), a.clone()))
                     .collect();
 {%- if rust.flowNeedsReceiveAsk %}
                 let answers_json = a2a_answers_json_with_meta(&redacted_answers, &answer_meta);
@@ -487,7 +487,7 @@ impl A2aTaskStore {
                         entry.stored_answers = a.clone();
                         let redacted: Vec<(String, Value)> = a
                             .iter()
-                            .map(|(q, v)| (a2a_redact_str(q), a2a_redact_value(v.clone())))
+                            .map(|(q, v)| (a2a_redact_str(q), v.clone()))
                             .collect();
 {%- if rust.flowNeedsReceiveAsk %}
                         let meta = self.get_stored_meta(task_id);

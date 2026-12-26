@@ -12,6 +12,7 @@
    ============================================================================ #}
 
 const questionError = (message, code) => Object.assign(new Error(message), { code });
+{% include "./questions-redact.njk" %}
 
 // The questions of a prompt: step, named as @fnet/prompt names them: a question alone is
 // input when it has no name, the questions of a list input_0, input_1 ...
@@ -27,42 +28,71 @@ const choiceName = (choice) => (typeof choice === 'string' ? choice : String(cho
 
 // One question as fields of a form: what it asks, and how the content becomes its answer.
 // `asker` says who asks, in the words of a question that cannot be asked.
-const fieldsOf = (one, answers, asker) => {
+const fieldsOf = (one, answers, asker, redact, stepPath) => {
   const type = one.type || 'input';
-  const text = typeof one.message === 'string' ? one.message : one.name;
+  const rawText = typeof one.message === 'string' ? one.message : one.name;
+  const text = redactTextOf(redact, rawText);
   if (['password', 'invisible', 'basicauth'].includes(type)) {
     throw questionError(`The question "${text}" asks for a secret (${type}); ${asker.secret}`, 'PROMPT_NOT_ASKED');
   }
   const choices = Array.isArray(valueOfKey(one, 'choices', answers)) ? valueOfKey(one, 'choices', answers) : [];
   const names = choices.map(choiceName);
+  const { redactedNames, restore } = ['select', 'autocomplete', 'multiselect'].includes(type)
+    ? redactChoices(redact, names, stepPath, one.name)
+    : { redactedNames: names, restore: (v) => v };
   let initial = valueOfKey(one, 'initial', answers);
   // A number as the initial of a choice is its index, as in enquirer.
   if (['select', 'autocomplete'].includes(type) && typeof initial === 'number') initial = names[initial];
   if (type === 'multiselect' && initial !== undefined) initial = (Array.isArray(initial) ? initial : [initial]).map((item) => (typeof item === 'number' ? names[item] : choiceName(item)));
   if (['input', 'text', 'list'].includes(type) && initial !== undefined && typeof initial !== 'string') initial = Array.isArray(initial) ? initial.join(', ') : String(initial);
-  const field = (schema) => ({ title: text, ...schema, ...(initial !== undefined ? { default: initial } : {}) });
+  const hiddenDefault = initial !== undefined && holdsSecret(redact, initial);
+  const field = (schema) => ({
+    title: text,
+    ...(hiddenDefault ? { description: HIDDEN_DEFAULT_HINT } : {}),
+    ...schema,
+    ...(initial !== undefined && !hiddenDefault ? { default: initial } : {})
+  });
 
   if (type === 'form') {
     // Several fields of one answer: one field of the form each, given back as one object.
     const parts = choices.map((choice) => (typeof choice === 'string' ? { name: choice } : choice));
+    const wireParts = redactFormParts(redact, parts, stepPath, one.name);
     return {
-      properties: Object.fromEntries(parts.map((part) => [`${one.name}.${part.name}`, { type: 'string', title: part.message ?? part.name, ...(part.initial !== undefined ? { default: String(part.initial) } : {}) }])),
-      required: parts.filter((part) => part.initial === undefined).map((part) => `${one.name}.${part.name}`),
-      valueOf: (content) => Object.fromEntries(parts.map((part) => [part.name, content[`${one.name}.${part.name}`] ?? (part.initial !== undefined ? String(part.initial) : '')]))
+      properties: Object.fromEntries(wireParts.map(({ part, wireKey, wireTitle, hiddenDefault: partHidden }) => [
+        wireKey,
+        {
+          type: 'string',
+          title: wireTitle,
+          ...(partHidden ? { description: HIDDEN_DEFAULT_HINT } : {}),
+          ...(part.initial !== undefined && !partHidden ? { default: String(part.initial) } : {})
+        }
+      ])),
+      required: wireParts.filter(({ part }) => part.initial === undefined).map(({ wireKey }) => wireKey),
+      valueOf: (content) => Object.fromEntries(wireParts.map(({ part, wireKey, hiddenDefault: partHidden }) => {
+        const given = content[wireKey];
+        const useInit = given === undefined || (partHidden && given === '');
+        return [part.name, useInit ? (part.initial !== undefined ? String(part.initial) : '') : given];
+      }))
     };
   }
   let schema;
   if (['input', 'text', 'list'].includes(type)) schema = { type: 'string' };
   else if (['numeral', 'number'].includes(type)) schema = { type: one.float === false ? 'integer' : 'number', ...(one.min !== undefined ? { minimum: one.min } : {}), ...(one.max !== undefined ? { maximum: one.max } : {}) };
   else if (['confirm', 'toggle'].includes(type)) schema = { type: 'boolean' };
-  else if (['select', 'autocomplete'].includes(type)) schema = { type: 'string', enum: names };
-  else if (type === 'multiselect') schema = { type: 'array', items: { type: 'string', enum: names } };
+  else if (['select', 'autocomplete'].includes(type)) schema = { type: 'string', enum: redactedNames };
+  else if (type === 'multiselect') schema = { type: 'array', items: { type: 'string', enum: redactedNames } };
   else throw questionError(`The question "${text}" is a ${type}, ${asker.flat} (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form).`, 'PROMPT_NOT_ASKED');
   return {
     properties: { [one.name]: field(schema) },
     required: initial === undefined ? [one.name] : [],
     valueOf: (content) => {
-      const value = content[one.name] ?? initial;
+      const given = content[one.name];
+      const useInit = given === undefined || (hiddenDefault && ((['input', 'text', 'list'].includes(type) && given === '') || (type === 'multiselect' && Array.isArray(given) && given.length === 0)));
+      const value = useInit
+        ? initial
+        : (['select', 'autocomplete'].includes(type)
+            ? restore(given)
+            : (type === 'multiselect' && Array.isArray(given) ? given.map(restore) : given));
       return type === 'list' ? String(value ?? '').split(',').map((item) => item.trim()).filter(Boolean) : value;
     }
   };
@@ -153,38 +183,41 @@ const fitOfAnswer = (schema, content) => {
 // (`waiting` gives the question: index, message, what is shown, the schema). A reply that does
 // not pass validate is asked again; one that does not fit the question fails the step
 // (misfit: 'throw') or is asked again (misfit: 'ask').
-const createAsking = ({ known, checkAnswer, misfit = 'throw', asker }) => {
+const createAsking = ({ known, checkAnswer, misfit = 'throw', asker, redact }) => {
   let asked = 0;
   let pending;
+  const safe = (text) => redactTextOf(redact, text);
   const waiting = new Promise((done) => { pending = done; });
   const leave = (question) => { pending(question); return new Promise(() => {}); };
 
   const elicit = async (message, requestedSchema, check) => {
     const index = asked++;
+    const safeMsg = safe(message);
     if (index < known.length) {
       const response = known[index];
-      if (response.message !== undefined && response.message !== message) {
-        throw questionError(`The flow asked "${message}" where it asked "${response.message}" when it ran before. ${asker.again}, so its questions have to be the same each time.`, 'PROMPT_CHANGED');
+      if (response.message !== undefined && safe(response.message) !== safeMsg) {
+        throw questionError(`The flow asked "${safeMsg}" where it asked "${safe(response.message)}" when it ran before. ${asker.again}, so its questions have to be the same each time.`, 'PROMPT_CHANGED');
       }
       if (response.action !== 'accept') throw questionError('The question was cancelled.', 'PROMPT_CANCELLED');
       const filled = contentOfReply(response, requestedSchema);
+      if (!filled.problem) filled.content = normalizeEnumReply(requestedSchema, filled.content, redact);
       const wrong = filled.problem ?? checkAnswer(requestedSchema, filled.content);
       if (wrong) {
-        if (misfit === 'throw') throw questionError(`The answer to "${message}" does not fit the question: ${wrong}`, 'PROMPT_INVALID');
+        if (misfit === 'throw') throw questionError(`The answer to "${safeMsg}" does not fit the question: ${safe(wrong)}`, 'PROMPT_INVALID');
         known.length = index;
-        return leave({ index, message, shown: `That answer does not fit the question: ${wrong}.\n${message}`, requestedSchema });
+        return leave({ index, message: safeMsg, shown: safe(`That answer does not fit the question: ${wrong}.\n${safeMsg}`), requestedSchema });
       }
       // The reply as the content it became: the runs after this one read it so.
-      known[index] = { message: response.message ?? message, action: 'accept', content: filled.content };
+      known[index] = { message: safeMsg, action: 'accept', content: filled.content };
       const problem = check(filled.content);
       if (!problem) return filled.content;
       known.length = index;
-      return leave({ index, message, shown: `${problem}\n${message}`, requestedSchema });
+      return leave({ index, message: safeMsg, shown: safe(`${problem}\n${safeMsg}`), requestedSchema });
     }
-    return leave({ index, message, shown: message, requestedSchema });
+    return leave({ index, message: safeMsg, shown: safeMsg, requestedSchema });
   };
 
-  const ask = async (question) => {
+  const ask = async (question, stepPath) => {
     const questions = questionsOf(question);
     const answers = {};
     const dynamic = questions.some((one) => ['skip', 'initial', 'choices'].some((key) => typeof one[key] === 'function'));
@@ -199,7 +232,7 @@ const createAsking = ({ known, checkAnswer, misfit = 'throw', asker }) => {
           answers[one.name] = initial === undefined ? '' : initial;
           continue;
         }
-        asking.push({ one, fields: fieldsOf(one, answers, asker) });
+        asking.push({ one, fields: fieldsOf(one, answers, asker, redact, stepPath) });
       }
       if (asking.length === 0) continue;
       const message = asking.map(({ one }) => (typeof one.message === 'string' ? one.message : one.name)).join('\n');
@@ -228,35 +261,36 @@ const createAsking = ({ known, checkAnswer, misfit = 'throw', asker }) => {
   // and returns { timedOut: true } when until expired before or while waiting for the reply.
   const elicitAsk = async (message, requestedSchema, check, meta) => {
     const index = asked++;
+    const safeMsg = safe(message);
     if (index < known.length) {
       const response = known[index];
       if (response.action === 'timeout') return { timedOut: true, until: response.until };
-      if (response.message !== undefined && response.message !== message) {
-        throw questionError(`The flow asked "${message}" where it asked "${response.message}" when it ran before. ${asker.again}, so its questions have to be the same each time.`, 'PROMPT_CHANGED');
+      if (response.message !== undefined && safe(response.message) !== safeMsg) {
+        throw questionError(`The flow asked "${safeMsg}" where it asked "${safe(response.message)}" when it ran before. ${asker.again}, so its questions have to be the same each time.`, 'PROMPT_CHANGED');
       }
       if (response.action !== 'accept') throw questionError('The question was cancelled.', 'PROMPT_CANCELLED');
       const filled = contentOfReply(response, requestedSchema);
       const wrong = filled.problem ?? checkAnswer(requestedSchema, filled.content);
       if (wrong) {
-        if (misfit === 'throw') throw questionError(`The answer to "${message}" does not fit the question: ${wrong}`, 'PROMPT_INVALID');
+        if (misfit === 'throw') throw questionError(`The answer to "${safeMsg}" does not fit the question: ${safe(wrong)}`, 'PROMPT_INVALID');
         known.length = index;
-        return leave({ index, message, shown: `That answer does not fit the question: ${wrong}.\n${message}`, requestedSchema, ...(response.until !== undefined || meta?.until !== undefined ? { until: response.until ?? meta?.until } : {}) });
+        return leave({ index, message: safeMsg, shown: safe(`That answer does not fit the question: ${wrong}.\n${safeMsg}`), requestedSchema, ...(response.until !== undefined || meta?.until !== undefined ? { until: response.until ?? meta?.until } : {}) });
       }
       const keptUntil = response.until ?? meta?.until;
-      known[index] = { message: response.message ?? message, action: 'accept', content: filled.content, ...(keptUntil !== undefined ? { until: keptUntil } : {}) };
+      known[index] = { message: safeMsg, action: 'accept', content: filled.content, ...(keptUntil !== undefined ? { until: keptUntil } : {}) };
       const problem = check(filled.content);
       if (!problem) return { content: filled.content, until: keptUntil };
       known.length = index;
-      return leave({ index, message, shown: `${problem}\n${message}`, requestedSchema, ...(keptUntil !== undefined ? { until: keptUntil } : {}) });
+      return leave({ index, message: safeMsg, shown: safe(`${problem}\n${safeMsg}`), requestedSchema, ...(keptUntil !== undefined ? { until: keptUntil } : {}) });
     }
     if (meta?.until !== undefined) {
       const untilMs = Date.parse(meta.until);
       if (Number.isFinite(untilMs) && untilMs <= Date.now()) {
-        known[index] = { message, action: 'timeout', until: meta.until };
+        known[index] = { message: safeMsg, action: 'timeout', until: meta.until };
         return { timedOut: true, until: meta.until };
       }
     }
-    return leave({ index, message, shown: message, requestedSchema, ...(meta?.until !== undefined ? { until: meta.until } : {}) });
+    return leave({ index, message: safeMsg, shown: safeMsg, requestedSchema, ...(meta?.until !== undefined ? { until: meta.until } : {}) });
   };
   {% endif %}
 

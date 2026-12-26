@@ -1,0 +1,93 @@
+{# Tag-free secret redaction, hidden-default hint, and choice collision/reverse-map helpers for questions.njk. #}
+const HIDDEN_DEFAULT_HINT = 'Leave empty to keep the default.';
+
+const redactTextOf = (redact, value) => (typeof redact === 'function' && typeof value === 'string' ? redact(value) : value);
+
+const holdsSecret = (redact, value) => {
+  if (typeof redact !== 'function' || value === undefined || value === null) return false;
+  if (typeof value === 'string') return redact(value) !== value;
+  if (typeof value === 'number') {
+    const text = String(value);
+    return redact(text) !== text;
+  }
+  if (Array.isArray(value)) return value.some((item) => holdsSecret(redact, item));
+  return false;
+};
+
+const choiceCollisionError = (stepPath, fieldName) => questionError(
+  stepPath
+    ? `Step ${stepPath}, field "${fieldName}" has choices that become identical after secret redaction and cannot be asked.`
+    : `Field "${fieldName}" has choices that become identical after secret redaction and cannot be asked.`,
+  'PROMPT_NOT_ASKED'
+);
+
+const redactChoices = (redact, rawNames, stepPath, fieldName) => {
+  const redactedNames = rawNames.map((name) => redactTextOf(redact, name));
+  for (let i = 0; i < redactedNames.length; i++) {
+    for (let j = i + 1; j < redactedNames.length; j++) {
+      if (redactedNames[i] === redactedNames[j] && rawNames[i] !== rawNames[j]) {
+        throw choiceCollisionError(stepPath, fieldName);
+      }
+    }
+  }
+  return {
+    redactedNames,
+    restore: (value) => {
+      const idx = redactedNames.indexOf(value);
+      return idx !== -1 ? rawNames[idx] : value;
+    }
+  };
+};
+
+const redactFormParts = (redact, parts, stepPath, fieldName) => {
+  const rawNames = parts.map((part) => String(part.name));
+  const redactedNames = rawNames.map((name) => redactTextOf(redact, name));
+  for (let i = 0; i < redactedNames.length; i++) {
+    for (let j = i + 1; j < redactedNames.length; j++) {
+      if (redactedNames[i] === redactedNames[j] && rawNames[i] !== rawNames[j]) {
+        throw choiceCollisionError(stepPath, fieldName);
+      }
+    }
+  }
+  return parts.map((part, idx) => ({
+    part,
+    wireKey: `${fieldName}.${redactedNames[idx]}`,
+    wireTitle: redactTextOf(redact, part.message ?? part.name),
+    hiddenDefault: part.initial !== undefined && holdsSecret(redact, String(part.initial))
+  }));
+};
+
+// If an enum choice was answered before the secret was read in this process, the stored
+// reply still holds the raw value while the replayed schema holds its redacted label.
+// Normalize only enum-constrained fields (never free text) before the fit check.
+const normalizeEnumReply = (schema, content, redact) => {
+  if (typeof redact !== 'function' || !schema?.properties || !content) return content;
+  let out = content;
+  const set = (key, val) => {
+    if (out === content) out = { ...content };
+    out[key] = val;
+  };
+  for (const [key, field] of Object.entries(schema.properties)) {
+    const val = content[key];
+    if (field?.type === 'string' && Array.isArray(field.enum)) {
+      if (typeof val === 'string' && !field.enum.includes(val)) {
+        const redacted = redact(val);
+        if (field.enum.includes(redacted)) set(key, redacted);
+      }
+    } else if (field?.type === 'array' && Array.isArray(field.items?.enum) && Array.isArray(val)) {
+      let changed = false;
+      const mapped = val.map((item) => {
+        if (typeof item === 'string' && !field.items.enum.includes(item)) {
+          const redacted = redact(item);
+          if (field.items.enum.includes(redacted)) {
+            changed = true;
+            return redacted;
+          }
+        }
+        return item;
+      });
+      if (changed) set(key, mapped);
+    }
+  }
+  return out;
+};

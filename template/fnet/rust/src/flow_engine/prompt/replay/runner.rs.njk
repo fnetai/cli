@@ -4,6 +4,7 @@ async fn a2a_run_prompt_replay<'a>(
     asker: Arc<A2aReplayAsker>,
     questions: Vec<PromptQuestionInput<'a>>,
     is_array: bool,
+    step_path: &str,
 ) -> Result<Value, FlowStepError> {
     let (mode, redact_fn, fit_validator) = asker.mode_hooks();
     let mut answers = Map::new();
@@ -69,7 +70,7 @@ async fn a2a_run_prompt_replay<'a>(
                 .and_then(Value::as_str)
                 .unwrap_or(&name)
                 .to_string();
-            let def = a2a_fields_of(&name, &spec_obj, mode)?;
+            let def = a2a_fields_of(&name, &spec_obj, mode, redact_fn, step_path)?;
             msg_parts.push(text);
             asking.push((def, q));
         }
@@ -77,6 +78,7 @@ async fn a2a_run_prompt_replay<'a>(
             continue;
         }
         let message = msg_parts.join("\n");
+        let safe_msg = a2a_redact_text(redact_fn, &message);
         let mut props = Map::new();
         let mut required = Vec::new();
         for (def, _) in &asking {
@@ -104,24 +106,23 @@ async fn a2a_run_prompt_replay<'a>(
         };
 
         let Some(reply) = maybe_reply else {
-            asker.leave(message.clone(), message, requested_schema, None);
+            asker.leave(safe_msg.clone(), safe_msg, requested_schema, None);
             std::future::pending::<()>().await;
             unreachable!();
         };
 
-        // For MCP, comparing redacted with redacted keeps secrets out of requestState; a change
-        // of only a secret's value is intentionally not detected.
-        let cmp_msg = redact_fn
-            .map(|f| f(&message))
-            .unwrap_or_else(|| message.clone());
+        // Comparing redacted with redacted keeps secrets out of requestState and A2A task
+        // metadata; a change of only a secret's value is intentionally not detected.
+        let cmp_msg = safe_msg;
         if let Some(ref prev_msg) = reply.message {
-            if prev_msg != &cmp_msg {
+            let safe_prev = a2a_redact_text(redact_fn, prev_msg);
+            if safe_prev != cmp_msg {
                 let tail = match mode {
                     ReplayAskerMode::A2a => "A skill runs its flow again with each answer, so its questions have to be the same each time.",
                     ReplayAskerMode::Mcp => "A tool runs its flow again with each answer, so its questions have to be the same each time.",
                 };
                 return Err(a2a_question_error(
-                    format!("The flow asked \"{cmp_msg}\" where it asked \"{prev_msg}\" when it ran before. {tail}"),
+                    format!("The flow asked \"{cmp_msg}\" where it asked \"{safe_prev}\" when it ran before. {tail}"),
                     "PROMPT_CHANGED",
                 ));
             }
@@ -149,7 +150,7 @@ async fn a2a_run_prompt_replay<'a>(
             ));
         }
 
-        let filled = match a2a_content_of_reply(&reply, &requested_schema) {
+        let mut filled = match a2a_content_of_reply(&reply, &requested_schema) {
             Ok(c) => c,
             Err(problem) => {
                 if mode == ReplayAskerMode::Mcp {
@@ -169,16 +170,21 @@ async fn a2a_run_prompt_replay<'a>(
                         },
                     );
                     return Err(a2a_question_error(
-                        format!("The answer to \"{cmp_msg}\" does not fit the question: {problem}"),
+                        format!(
+                            "The answer to \"{cmp_msg}\" does not fit the question: {}",
+                            a2a_redact_text(redact_fn, &problem)
+                        ),
                         "PROMPT_INVALID",
                     ));
                 }
-                let shown = format!("That answer does not fit the question: {problem}.\n{message}");
-                asker.leave(message, shown, requested_schema, Some(index));
+                let safe_problem = a2a_redact_text(redact_fn, &problem);
+                let shown = format!("That answer does not fit the question: {safe_problem}.\n{cmp_msg}");
+                asker.leave(cmp_msg, shown, requested_schema, Some(index));
                 std::future::pending::<()>().await;
                 unreachable!();
             }
         };
+        a2a_normalize_enum_reply(&requested_schema, &mut filled, redact_fn);
         let fit_err = if mode == ReplayAskerMode::Mcp {
             if let Some(vf) = fit_validator {
                 vf(&requested_schema, &filled)
@@ -206,12 +212,16 @@ async fn a2a_run_prompt_replay<'a>(
                     },
                 );
                 return Err(a2a_question_error(
-                    format!("The answer to \"{cmp_msg}\" does not fit the question: {wrong}"),
+                    format!(
+                        "The answer to \"{cmp_msg}\" does not fit the question: {}",
+                        a2a_redact_text(redact_fn, &wrong)
+                    ),
                     "PROMPT_INVALID",
                 ));
             }
-            let shown = format!("That answer does not fit the question: {wrong}.\n{message}");
-            asker.leave(message, shown, requested_schema, Some(index));
+            let safe_wrong = a2a_redact_text(redact_fn, &wrong);
+            let shown = format!("That answer does not fit the question: {safe_wrong}.\n{cmp_msg}");
+            asker.leave(cmp_msg, shown, requested_schema, Some(index));
             std::future::pending::<()>().await;
             unreachable!();
         }
@@ -229,15 +239,16 @@ async fn a2a_run_prompt_replay<'a>(
             finished.insert(def.name.clone(), val);
         }
         if let Some(problem) = validate_err {
-            let shown = format!("{problem}\n{message}");
-            asker.leave(message, shown, requested_schema, Some(index));
+            let safe_problem = a2a_redact_text(redact_fn, &problem);
+            let shown = format!("{safe_problem}\n{cmp_msg}");
+            asker.leave(cmp_msg, shown, requested_schema, Some(index));
             std::future::pending::<()>().await;
             unreachable!();
         }
 
         {
             let mut st = asker.state.lock().unwrap_or_else(|e| e.into_inner());
-            let kept_msg = reply.message.unwrap_or_else(|| cmp_msg);
+            let kept_msg = cmp_msg;
             let stored = A2aStoredAnswer {
                 question: kept_msg.clone(),
                 answer: Value::Object(filled.clone()),
@@ -279,9 +290,10 @@ pub async fn run_prompt_step_a2a<'a>(
     is_array: bool,
     cancel: Option<&CancelToken>,
     register_secret: fn(&str, &str),
+    step_path: &str,
 ) -> Result<Value, FlowStepError> {
     if let Ok(asker) = A2A_ASKER.try_with(Arc::clone) {
-        return a2a_run_prompt_replay(asker, questions, is_array).await;
+        return a2a_run_prompt_replay(asker, questions, is_array, step_path).await;
     }
     run_prompt_step(questions, is_array, cancel, register_secret).await
 }
@@ -291,6 +303,7 @@ pub async fn run_prompt_step_dynamic_a2a(
     is_arg_list: bool,
     cancel: Option<&CancelToken>,
     register_secret: fn(&str, &str),
+    step_path: &str,
 ) -> Result<Value, FlowStepError> {
     if let Ok(asker) = A2A_ASKER.try_with(Arc::clone) {
         let (items, is_array) = match raw {
@@ -318,7 +331,7 @@ pub async fn run_prompt_step_dynamic_a2a(
                 skip: None,
             })
             .collect();
-        return a2a_run_prompt_replay(asker, questions, is_array).await;
+        return a2a_run_prompt_replay(asker, questions, is_array, step_path).await;
     }
     run_prompt_step_dynamic(raw, is_arg_list, cancel, register_secret).await
 }

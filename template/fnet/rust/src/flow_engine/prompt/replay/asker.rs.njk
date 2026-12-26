@@ -74,8 +74,11 @@ tokio::task_local! {
 }
 
 impl A2aReplayAsker {
-    pub fn new(known: Vec<A2aKnownReply>) -> (Arc<Self>, tokio::sync::oneshot::Receiver<A2aAskQuestion>) {
-        Self::new_with_mode(known, ReplayAskerMode::A2a, None, None)
+    pub fn new(
+        known: Vec<A2aKnownReply>,
+        redact_for_compare: Option<fn(&str) -> String>,
+    ) -> (Arc<Self>, tokio::sync::oneshot::Receiver<A2aAskQuestion>) {
+        Self::new_with_mode(known, ReplayAskerMode::A2a, redact_for_compare, None)
     }
 
     pub fn new_mcp(
