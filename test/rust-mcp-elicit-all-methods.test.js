@@ -547,11 +547,10 @@ describe.skipIf(!HAS_CARGO)('fnetai/cli#563: single-table MCP elicitation parity
         SPAWNED_PIDS.add(ppid);
         const pq = await cPar.recv();
         expect(pq.method, `${rt} parallel_ask_shell elicitation`).toBe('elicitation/create');
-        if (rt === 'bun') {
-          expect(isAlive(ppid), `${rt} parallel_ask_shell pid alive before cancel`).toBe(true);
-        }
+        // Both Bun (controller.abort()) and Rust (replay cancel/abort) end the parallel shell:
+        // child as soon as the question opens, before any client cancel arrives.
+        await waitForCondition(() => !isAlive(ppid), 5_000, `${rt} parallel_ask_shell pid ended on question`);
         cPar.send({ method: 'notifications/cancelled', params: { requestId: 90, reason: 'stop' } });
-        await waitForCondition(() => !isAlive(ppid), 5_000, `${rt} parallel_ask_shell pid killed after cancel`);
         cPar.send({ id: 91, method: 'ping', params: {} });
         let pingMsg = null;
         for (let i = 0; i < 4; i++) {
