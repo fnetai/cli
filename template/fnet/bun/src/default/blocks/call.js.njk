@@ -104,6 +104,12 @@
   {% if stepView.payload.hasArgs %}
     {% if stepView.library.type === 'subworkflow' %}
       const callArgs ={ params: {{ stepView.payload.args | safe }} };
+    {% elseif stepView.payload.isShell %}
+      const rawCallArgs = {{ stepView.payload.args | safe }};
+      const callArgs = rawCallArgs && typeof rawCallArgs === 'object' && !Array.isArray(rawCallArgs)
+        && !Object.hasOwn(rawCallArgs, 'signal') && engine?.signal !== undefined
+        ? { ...rawCallArgs, signal: engine.signal }
+        : rawCallArgs;
     {% else %}
       const callArgs ={{ stepView.payload.args | safe }} ;
     {% endif %}
