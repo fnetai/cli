@@ -11,7 +11,7 @@
    - http: Bun.serve, the MCP endpoint at /<path> (mcp), with the Host and
      Origin guards of a local server; optional /<path>/input and /<path>/ws.
    ============================================================================ #}
-{%- from "../../serves.njk" import portFind, hostOr %}
+{%- from "../../serves.njk" import parseServerPort, hostOr %}
 {%- from "../../../core/invoke.njk" import runCore with context %}
 
 if (cliMode === 'mcp') {
@@ -45,15 +45,31 @@ if (cliMode === 'mcp') {
     {% if mcpView.updates %}
     await startUpdates();
     {% endif %}
+    {% include "./oversized-id.njk" %}
     {% include "./stdio-guard.njk" %}
-    const guardedStdin = createDepthGuardedStdioInput(process.stdin);
-    serveStdio(createMcpServer, { transport: new StdioServerTransport(guardedStdin, protocolStdout) });
+    {% include "./stdio-transport.njk" %}
+    const stdoutMux = createProtocolStdoutMux(protocolStdout);
+    let onOversizedRef = () => {};
+    let onEofRef = () => {};
+    const guardedStdin = createDepthGuardedStdioInput(process.stdin, {
+      createScanner: createOversizedIdScanner,
+      onOversized: (scan) => onOversizedRef(scan),
+      onEof: () => onEofRef(),
+    });
+    const baseTransport = new StdioServerTransport(guardedStdin, stdoutMux.sdkStdout, {
+      // stdio-guard.njk is the single 16 MiB cap enforcer; prevent ReadBuffer from throwing on 16 MiB + "\n" / "\r\n" or multi-line chunks.
+      maxBufferSize: Number.MAX_SAFE_INTEGER,
+    });
+    const draining = createDrainingStdioTransport(baseTransport, process.stdin, guardedStdin, stdoutMux);
+    onOversizedRef = draining.onOversized;
+    onEofRef = draining.onEof;
+    serveStdio(createMcpServer, { transport: draining.transport });
 
     return;
   }
 
   if (transportType === 'http') {
-    const port = Number({{ portFind(cliView.serves) }});
+    const port = {{ parseServerPort(cliView.serves) }};
     const configuredHost = {{ hostOr(cliView.serves) }};
     const host = String(configuredHost || '0.0.0.0');
     const basePath = {{ cliView.mcpBasePath | dump | safe }};
@@ -82,50 +98,63 @@ if (cliMode === 'mcp') {
     {% if mcpView.updates %}
     await startUpdates();
     {% endif %}
+    {% include "./session-stream.njk" %}
     const legacySessions = new Map();
     // A session nobody has asked for a while is closed (cli.mcp.session_idle, in seconds; 1800):
     // a client that never ends its session does not keep it for the life of the server.
     const sessionIdle = Number({{ mcpView.sessionIdle | dump | safe }}) * 1000;
     const lastSeen = new Map();
+    const activeCounts = new Map();
+    const dropSession = (id) => {
+      legacySessions.delete(id);
+      lastSeen.delete(id);
+      activeCounts.delete(id);
+      {% if mcpView.subscriptions %}
+      listeners.sessions.delete(id);
+      {% endif %}
+    };
     setInterval(() => {
       const now = Date.now();
       for (const [id, transport] of legacySessions) {
+        if ((activeCounts.get(id) || 0) > 0) continue;
         {% if mcpView.subscriptions %}
         // A session that subscribes listens without asking: it is not idle while it holds them.
         if (listeners.sessions.get(id)?.uris.size) continue;
-        if (now - (lastSeen.get(id) || 0) > sessionIdle) { legacySessions.delete(id); lastSeen.delete(id); listeners.sessions.delete(id); transport.close().catch(() => {}); log('session idle, closed', id); }
-        {% else %}
-        if (now - (lastSeen.get(id) || 0) > sessionIdle) { legacySessions.delete(id); lastSeen.delete(id); transport.close().catch(() => {}); log('session idle, closed', id); }
         {% endif %}
+        if (now - (lastSeen.get(id) || 0) > sessionIdle) { dropSession(id); transport.close().catch(() => {}); log('session idle, closed', id); }
       }
     }, Math.min(sessionIdle, 60000)).unref?.();
     const serveLegacy = async (request) => {
       const sessionId = request.headers.get('mcp-session-id');
       if (sessionId) {
         const session = legacySessions.get(sessionId);
-        if (session) { lastSeen.set(sessionId, Date.now()); return session.handleRequest(request); }
+        if (session) {
+          lastSeen.set(sessionId, Date.now());
+          return trackSessionActivity(sessionId, request, () => session.handleRequest(request), activeCounts, lastSeen, legacySessions);
+        }
         return Response.json({ jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null }, { status: 404 });
       }
+      let initSessionId = null;
       {% if mcpView.subscriptions %}
       // The server of the session is made first: the session keeps it, to tell its subscribers.
       const mcp = createMcpServer();
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: () => crypto.randomUUID(),
-        onsessioninitialized: (id) => { legacySessions.set(id, transport); lastSeen.set(id, Date.now()); listeners.sessions.set(id, { mcp, uris: new Set() }); log('session', id); },
-        onsessionclosed: (id) => { legacySessions.delete(id); lastSeen.delete(id); listeners.sessions.delete(id); log('session closed', id); }
+        onsessioninitialized: (id) => { initSessionId = id; legacySessions.set(id, transport); lastSeen.set(id, Date.now()); listeners.sessions.set(id, { mcp, uris: new Set() }); log('session', id); },
+        onsessionclosed: (id) => { dropSession(id); log('session closed', id); }
       });
-      transport.onclose = () => { if (transport.sessionId) { legacySessions.delete(transport.sessionId); listeners.sessions.delete(transport.sessionId); } };
+      transport.onclose = () => { if (transport.sessionId) dropSession(transport.sessionId); };
       await mcp.connect(transport);
       {% else %}
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: () => crypto.randomUUID(),
-        onsessioninitialized: (id) => { legacySessions.set(id, transport); lastSeen.set(id, Date.now()); log('session', id); },
-        onsessionclosed: (id) => { legacySessions.delete(id); lastSeen.delete(id); log('session closed', id); }
+        onsessioninitialized: (id) => { initSessionId = id; legacySessions.set(id, transport); lastSeen.set(id, Date.now()); log('session', id); },
+        onsessionclosed: (id) => { dropSession(id); log('session closed', id); }
       });
-      transport.onclose = () => { if (transport.sessionId) legacySessions.delete(transport.sessionId); };
+      transport.onclose = () => { if (transport.sessionId) dropSession(transport.sessionId); };
       await createMcpServer().connect(transport);
       {% endif %}
-      return transport.handleRequest(request);
+      return trackSessionActivity(() => initSessionId, request, () => transport.handleRequest(request), activeCounts, lastSeen, legacySessions);
     };
 
     {% if mcpView.httpEnabled %}

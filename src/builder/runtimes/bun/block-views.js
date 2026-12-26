@@ -305,6 +305,21 @@ export function buildLibraryView(node, flowView) {
           importName = need(t, 'call', node, 'call export name');
         }
       } else {
+        if (
+          hasFrom &&
+          node.type === 'call' &&
+          !hasLibExp &&
+          !hasNew &&
+          typeof t.call === 'string' &&
+          t.call.trim() &&
+          !t.call.startsWith('use:')
+        ) {
+          console.warn(
+            `Warning: Step ${node.indexKey} uses 'from: ${t.from}' with 'call: ${t.call}' without 'import:'. ` +
+            `The name '${t.call}' is not used and the module's default export is called instead. ` +
+            `Use 'import: ${t.from}' with 'call: ${t.call}' to call the named export.`
+          );
+        }
         importKind = 'default';
       }
     }

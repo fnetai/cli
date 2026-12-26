@@ -458,9 +458,12 @@ Reference: `schedule/01.yml`.
   failed for a package without one (`does not provide an export named 'default'`), and the
   CommonJS library of bun read what `require()` gives and failed for a member of the default
   (fnetai/cli#157). A named export can also be taken by its name alone
-  (`import: npm:dot-prop` with `call: getProperty`). With a non-empty `from:` or `import:`,
-  `call:` names something in that module, never a flow of the same name; an empty `from:`
-  (null) or `import: ''` counts as not written, so `call:` still calls the flow.
+  (`import: npm:dot-prop` with `call: getProperty`). With a non-empty `import:`,
+  `call:` names something in that module (never a flow of the same name). With `from:` alone
+  (no `import:`, and not `call: use:e::<member>`, `new:`, or a `form:` step), the Bun build
+  ignores the name in `call:`, calls the module's default export, and prints a warning
+  advising `import: <module>` with `call: <name>`; the Rust build refuses that form. An empty
+  `from:` (null) or `import: ''` counts as not written, so `call:` still calls the flow.
 
 - What follows `use:e::` is a JavaScript expression that gives a function: a name
   (`use:e::Math.max`, `call/01.yml`) or a function written in place

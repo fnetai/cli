@@ -116,6 +116,20 @@ function lowerNodeToBun(node) {
             ? emitJsExpr({ $expr: 'e', source: `LIBRARY.${t.libExp.source}` })
             : emitJsExpr(t.libExp);
         }
+        if (node.context?.shorthand === 'shell' && t.args && typeof t.args === 'object' && !Array.isArray(t.args)) {
+          const shellKeys = isExprIR(t.args)
+            ? (t.args.$expr === 'object' && Array.isArray(t.args.entries) ? t.args.entries.map(([k]) => k) : null)
+            : Object.keys(t.args);
+          if (shellKeys && !shellKeys.some((k) => k === 'commands' || k === 'parallel' || k === 'fork')) {
+            const got = shellKeys.length > 0 ? shellKeys.join(', ') : 'empty object';
+            const hint = shellKeys.includes('steps')
+              ? " 'steps:' is only valid inside a command group under 'commands:' — write 'commands:' at the top level of 'shell:'."
+              : " Write 'commands:', 'parallel:', or 'fork:' at the top level of 'shell:'.";
+            console.warn(
+              `Warning: Step ${node.indexKey} has a 'shell:' object with nothing to run (got ${got}).${hint}`
+            );
+          }
+        }
         if (t.args) t.args = emitJsExpr(t.args);
         if (t.new) t.new = emitJsExpr(t.new);
         if (t.context) t.context = emitJsExpr(t.context);

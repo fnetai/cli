@@ -8,4 +8,4 @@
 import { McpServer, ResourceTemplate, UriTemplate, ProtocolError, ProtocolErrorCode, fromJsonSchema, inputRequired, createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTransport, hostHeaderValidationResponse, originValidationResponse, localhostAllowedHostnames, localhostAllowedOrigins } from "@modelcontextprotocol/server";
 
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { Transform } from "node:stream";
+import { Transform, Writable } from "node:stream";

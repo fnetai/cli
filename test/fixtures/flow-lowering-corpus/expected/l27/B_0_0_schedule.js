@@ -98,6 +98,17 @@ export default function Block(context) {
 
             // Start the scheduled task
             task.start();
+            const activeSchedules = (globalThis[
+              Symbol.for("fnet.schedules")
+            ] ||= new Set());
+            activeSchedules.add(task);
+            const origStop = task.stop?.bind(task);
+            if (origStop) {
+              task.stop = (...stopArgs) => {
+                activeSchedules.delete(task);
+                return origStop(...stopArgs);
+              };
+            }
             engine?.signal?.addEventListener?.("abort", () => task.stop(), {
               once: true,
             });

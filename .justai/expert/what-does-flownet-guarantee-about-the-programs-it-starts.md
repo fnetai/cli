@@ -27,12 +27,14 @@ queries:
   - "Does a timeout stop filemap?"
   - "What is the boundary between Flownet and avioos for process cleanup?"
   - "What exit codes do Flownet signals and timeouts return?"
+  - "What error does a flow give when a program cannot start because too many files are open?"
 
   # Noun/keyword phrases
   - "Process tree contract"
   - "G1 G2 G3 G4 G5 G6 G7 G8 G9 G10"
   - "FNET_RUNS"
   - "gracefulTimeout"
+  - "EMFILE too many open files ulimit -n"
   - "detached: true"
   - "exit code 124 130 143 129 131"
 
@@ -163,6 +165,22 @@ binaries (never plain library imports or browser/app bundles).
   previously under a hard `ulimit -n`). `modernSession` in `play/` is started by
   `@modelcontextprotocol/client`'s `StdioClientTransport`, so the MCP server inside it ends its own
   programs.)
+
+## Too many open files (`EMFILE`, `ulimit -n`)
+
+Each running child process holds several file descriptors (stdin, stdout, stderr, and on macOS one extra unit pipe descriptor for `FNET_RUN_FDS`). Running many programs at once under a low `ulimit -n` can exhaust the process descriptor limit.
+
+When a step cannot start its program because too many files are open, it fails instead of hanging on a missing pipe (since `fnetai/cli#567`):
+
+| Step | Bun | Rust |
+| --- | --- | --- |
+| `pipeline:` | `PipelineError`, `code: "EMFILE"`, message includes `EMFILE` / `too many open files` | `PipelineError`, `code: "EMFILE"` (mapped from errno `24`) |
+| `call: bin:` | `BinaryCallError`, `code: "EMFILE"`, message includes `EMFILE` / `too many open files` | `BinaryCallError`, `code: "EMFILE"` (mapped from errno `24`) |
+| `shell:` (captured commands) | `Error: EMFILE: too many open files, socketpair` (`code: "EMFILE"`) | `ShellError` with `code: "SPAWN_ERROR"` and message `Failed to execute shell command: <os error>` |
+
+- On both runtimes, `try:` / `except:` catches `EMFILE` failures from `pipeline:` and `call: bin:` (`error.name` and `error.code`).
+- Rust maps `EAGAIN` (Linux `11`, macOS/BSD `35`), `ENOMEM` (`12`), `ENFILE` (`23`), and `EMFILE` (`24`) cleanly onto `error.code`.
+- If a flow runs many concurrent steps, raise the open-file limit (for example `ulimit -n 1024` or higher) or bound concurrency.
 
 ## Windows (`fnetai/cli#527`)
 
