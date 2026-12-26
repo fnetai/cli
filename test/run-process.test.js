@@ -3,7 +3,7 @@ import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { ProcessManager } from '@fnet/shell-flow';
 import { runProcess, splitArgs } from '../src/utils/run-process.js';
 
@@ -26,6 +26,16 @@ async function waitUntilDead(pid, timeoutMs = 4000) {
     await new Promise((r) => setTimeout(r, 40));
   }
   return !isAlive(pid);
+}
+
+async function waitUntilReparented(pid, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const out = spawnSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+    if (out === '1') return true;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return false;
 }
 
 function forceCleanup(pids) {
@@ -138,4 +148,106 @@ describe('run-process (ProcessManager / @fnet/end-tree)', () => {
     expect(splitArgs(`--flag="a b" 'c d' e\\ f`)).toEqual(['--flag=a b', 'c d', 'e f']);
     expect(() => splitArgs('--unclosed "abc')).toThrow(/Unclosed quote/);
   }, 15_000);
+
+  test('runProcess merges partial env with process.env', async () => {
+    const res = await runProcess(
+      process.execPath,
+      ['-e', 'console.log(JSON.stringify({ hasPath: Boolean(process.env.PATH), custom: process.env.FNET_PARTIAL_ENV_TEST }))'],
+      { env: { FNET_PARTIAL_ENV_TEST: 'ok' } }
+    );
+    expect(res.code).toBe(0);
+    expect(JSON.parse(res.stdout.trim())).toEqual({ hasPath: true, custom: 'ok' });
+  }, 15_000);
+
+  test.skipIf(process.platform !== 'darwin')('dual-copy shared state: vendored startIn pipe is ended by @fnet/end-tree follow/endChildren', async () => {
+    const { startIn } = await import('../template/common/end-tree.js');
+    const { follow, endChildren } = await import('@fnet/end-tree');
+    const pidFile = path.join(os.tmpdir(), `fnet-rp-dual-${Date.now()}-${Math.random().toString(16).slice(2)}.pid`);
+    const mark = `dual-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    let sleepPid = null;
+    let release = () => {};
+    let child = null;
+    try {
+      child = startIn(
+        mark,
+        { stdio: 'ignore' },
+        (opts) => spawn('/bin/sh', ['-c', '/bin/sh -c "/bin/sleep 47 </dev/null >/dev/null 2>&1 & echo \\$! > \\"$1\\"" && /bin/sleep 5', '_', pidFile], opts)
+      );
+      release = follow(child, { mark });
+
+      const deadline = Date.now() + 4000;
+      while ((!fs.existsSync(pidFile) || !fs.readFileSync(pidFile, 'utf8').trim()) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(fs.existsSync(pidFile)).toBe(true);
+      sleepPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+      expect(sleepPid).toBeGreaterThan(1);
+      expect(await waitUntilReparented(sleepPid, 4000)).toBe(true);
+      expect(isAlive(sleepPid)).toBe(true);
+
+      await endChildren([child], { mark, silent: false });
+      release();
+      expect(await waitUntilDead(sleepPid, 4000)).toBe(true);
+    } finally {
+      try { release(); } catch {}
+      forceCleanup([sleepPid, child?.pid]);
+      try { fs.rmSync(pidFile, { force: true }); } catch {}
+    }
+  }, 30_000);
+
+  test.skipIf(process.platform !== 'darwin')('bundled runProcess + ProcessManager ends fast-exit SIP grandchild on SIGTERM', async () => {
+    const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-bundled-startin-')));
+    const entrySrc = path.join(tmpDir, 'entry.js');
+    const outDir = path.join(tmpDir, 'out');
+    const pidFile = path.join(tmpDir, 'sleep.pid');
+    const runProcessPath = path.resolve(import.meta.dir, '..', 'src', 'utils', 'run-process.js');
+    fs.writeFileSync(
+      entrySrc,
+      [
+        `import { ProcessManager } from '@fnet/shell-flow';`,
+        `import { runProcess, setCliProcessManager } from ${JSON.stringify(runProcessPath)};`,
+        `const pm = new ProcessManager({ leaves: true });`,
+        `setCliProcessManager(pm);`,
+        `await runProcess('/bin/sh', ['-c', '/bin/sh -c "/bin/sleep 47 </dev/null >/dev/null 2>&1 & echo \\\\$! > \\\\"$1\\\\"" && /bin/sleep 5', '_', ${JSON.stringify(pidFile)}]);`,
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    let proc = null;
+    let sleepPid = null;
+    try {
+      const built = await Bun.build({
+        entrypoints: [entrySrc],
+        outdir: outDir,
+        target: 'bun',
+        format: 'esm',
+        minify: true,
+        external: ['@fnet/end-tree', '@fnet/shell-flow'],
+      });
+      expect(built.success, built.logs.map((l) => l.message || String(l)).join('\n')).toBe(true);
+      const bundleEntry = path.join(outDir, 'entry.js');
+      proc = spawn(process.execPath, [bundleEntry], {
+        cwd: path.resolve(import.meta.dir, '..'),
+        stdio: 'ignore',
+      });
+      const exited = new Promise((resolve) => proc.once('exit', () => resolve()));
+
+      const deadline = Date.now() + 8000;
+      while ((!fs.existsSync(pidFile) || !fs.readFileSync(pidFile, 'utf8').trim()) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(fs.existsSync(pidFile)).toBe(true);
+      sleepPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+      expect(sleepPid).toBeGreaterThan(1);
+      expect(await waitUntilReparented(sleepPid, 4000)).toBe(true);
+      expect(isAlive(sleepPid)).toBe(true);
+
+      proc.kill('SIGTERM');
+      await exited;
+      expect(await waitUntilDead(sleepPid, 4000)).toBe(true);
+    } finally {
+      forceCleanup([sleepPid, proc?.pid]);
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    }
+  }, 30_000);
 });

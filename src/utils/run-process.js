@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { childEnv } from '@fnet/shell-flow';
+import { startIn } from '@fnet/end-tree';
 
 const newMark = () => crypto.randomBytes(12).toString('hex');
 
@@ -178,19 +178,22 @@ export function runProcess(command, args = [], {
         : ['ignore', 'pipe', 'pipe'];
   const prepared = prepareSpawn(command, args, shell);
   const mark = newMark();
-  const childEnvironment = childEnv(env, mark);
-
+  const mergedEnv = env ? { ...process.env, ...env } : process.env;
   return new Promise((resolve, reject) => {
     let stdout = '';
     let stderr = '';
-    const child = spawn(prepared.file, prepared.argv, {
-      cwd,
-      env: childEnvironment,
-      stdio: spawnStdio,
-      shell: prepared.shell,
-      windowsHide,
-      ...(prepared.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-    });
+    const child = startIn(
+      mark,
+      {
+        cwd,
+        env: mergedEnv,
+        stdio: spawnStdio,
+        shell: prepared.shell,
+        windowsHide,
+        ...(prepared.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      },
+      (opts) => spawn(prepared.file, prepared.argv, opts)
+    );
 
     if (processManager) {
       const trackOpts = grace !== undefined ? { mark, grace, silent: false } : { mark, silent: false };

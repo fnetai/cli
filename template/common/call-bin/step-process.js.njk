@@ -3,7 +3,7 @@
 /**
  * Follows the program of a step. How it ends at Ctrl+C, SIGTERM and `process.exit` is the business of
  * ./end-tree.js, which waits for all steps together; a step asks here when it wants its program to end.
- * @param {object} proc - The program. It was started with `stepEnv(env, mark)`.
+ * @param {object} proc - The program. It was started with `startIn(mark, spawnOpts, ...)`.
  * @param {object} options - `mark` of the step, its `stepLabel`, and `group`: does it lead a process group?
  */
 function followStep(proc, { mark, stepLabel, group }) {
@@ -31,5 +31,3 @@ function followStep(proc, { mark, stepLabel, group }) {
     end: () => endChildren([proc], { mark, silent: false }).catch(() => {}),
   };
 }
-
-const stepEnv = (env, mark) => ({ ...env, FNET_RUNS: marks(mark) });

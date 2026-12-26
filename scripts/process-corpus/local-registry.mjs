@@ -1,7 +1,7 @@
 /**
  * Ephemeral local npm proxy registry for proof harness ONLY (fnetai/cli#531).
  *
- * Serves packed `@fnet/end-tree@0.3.0` and `@fnet/shell-flow@0.8.0` from temp copies
+ * Serves packed `@fnet/end-tree` and `@fnet/shell-flow` from temp copies
  * of the local worktrees (never mutating the worktrees) and passes every other request
  * transparently to https://registry.npmjs.org.
  *
@@ -158,8 +158,8 @@ server.listen(0, '127.0.0.1', () => {
 export async function startLocalRegistry({
   endTreeDir,
   shellFlowDir,
-  endTreeVersion = '0.3.0',
-  shellFlowVersion = '0.8.0',
+  endTreeVersion,
+  shellFlowVersion,
 }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-local-reg-'));
   const resolvePkgDir = (rootDir) => {
@@ -174,8 +174,22 @@ export async function startLocalRegistry({
     }
     return rootDir;
   };
+  const readPkgVersion = (wsDir, label, override) => {
+    if (override) return override;
+    const pkgPath = path.join(wsDir, 'package.json');
+    if (!fs.existsSync(pkgPath)) {
+      throw new Error(`Cannot determine ${label} version: missing ${pkgPath}`);
+    }
+    const ver = JSON.parse(fs.readFileSync(pkgPath, 'utf8')).version;
+    if (typeof ver !== 'string' || !ver.trim()) {
+      throw new Error(`Cannot determine ${label} version: invalid "version" in ${pkgPath}`);
+    }
+    return ver.trim();
+  };
   const etWs = resolvePkgDir(endTreeDir);
   const sfWs = resolvePkgDir(shellFlowDir);
+  endTreeVersion = readPkgVersion(etWs, '@fnet/end-tree', endTreeVersion);
+  shellFlowVersion = readPkgVersion(sfWs, '@fnet/shell-flow', shellFlowVersion);
   console.error(`[local-registry] packed @fnet/end-tree@${endTreeVersion} from ${etWs}`);
   console.error(`[local-registry] packed @fnet/shell-flow@${shellFlowVersion} from ${sfWs}`);
 

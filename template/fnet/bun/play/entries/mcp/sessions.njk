@@ -3,8 +3,7 @@
   // A 2025 client of its own, one JSON-RPC message per line each way. It sees every line the
   // server writes on standard output, so it can say when one is not an MCP message.
   const legacySession = async (version) => {
-    const mcp = spawn(process.execPath, [PROGRAM, '--cli-mode', 'mcp'], { stdio: ['pipe', 'pipe', 'inherit'], env: childEnv() });
-    follow(mcp);
+    const mcp = startPlayChild([PROGRAM, '--cli-mode', 'mcp'], { stdio: ['pipe', 'pipe', 'inherit'] });
     const waiting = new Map();
     const stray = [];
     let buffer = '';
@@ -59,7 +58,7 @@
       }
     });
     const hello = await ask('initialize', { protocolVersion: version, capabilities: { elicitation: { form: {} } }, clientInfo: { name: 'fnet-play', version: '1' } });
-    if (hello.error) return { error: hello.error.message, close: () => endChildren([mcp], { silent: false }) };
+    if (hello.error) return { error: hello.error.message, close: () => endPlayChild(mcp) };
     mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     return {
       list: async () => { const answer = await ask('tools/list', {}); return answer.error ? { error: answer.error.message } : { tools: answer.result.tools || [] }; },
@@ -67,7 +66,7 @@
       request: (method, params) => ask(method, params),
       subscribe: async (uri) => { const answer = await ask('resources/subscribe', { uri }); return answer.error ? { error: answer.error } : { result: {} }; },
       stray,
-      close: () => endChildren([mcp], { silent: false }),
+      close: () => endPlayChild(mcp),
     };
   };
 
@@ -113,9 +112,8 @@
   // An HTTP server, and the SDK's client at its endpoint: as a 2025 client (no negotiation) or
   // pinned to 2026-07-28.
   const httpSession = async (version) => {
-    const server = spawn(process.execPath, [PROGRAM, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', String(port), '--cli-host', '127.0.0.1'], { stdio: ['ignore', 'ignore', 'inherit'], env: childEnv() });
-    follow(server);
-    const stop = async () => { await endChildren([server], { silent: false }); };
+    const server = startPlayChild([PROGRAM, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', String(port), '--cli-host', '127.0.0.1'], { stdio: ['ignore', 'ignore', 'inherit'] });
+    const stop = async () => { await endPlayChild(server); };
     const up = await until(() => fetch(endpoint, { method: 'GET' }).then(() => true, () => false), 10000);
     if (!up) return { error: `the server did not answer at ${endpoint}`, close: stop };
     let client;

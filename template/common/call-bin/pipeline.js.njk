@@ -108,14 +108,14 @@ export async function runPipeline({
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: isolated && process.platform !== 'win32',
     windowsHide: !hasWindowsConsole(),
-    env: stepEnv(mergedEnv, mark),
+    env: mergedEnv,
     ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
   };
 
   return new Promise((resolve, reject) => {
     let proc;
     try {
-      proc = mods.spawn(resolvedBinary, strArgs, spawnOpts);
+      proc = startIn(mark, spawnOpts, (opts) => mods.spawn(resolvedBinary, strArgs, opts));
     } catch (err) {
       reject(makeFlowError(`Failed to execute pipeline '${binary}': ${err.message}`, {
         name: 'PipelineError',

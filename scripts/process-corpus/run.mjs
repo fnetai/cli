@@ -209,25 +209,26 @@ function cliArgv(entry, args) {
 }
 
 function assertBuiltFlowPackageVersions(ws, name, { usesShell = false } = {}) {
-  if (!activeRegistry) return;
   const sfPkgPath = path.join(ws, 'node_modules', '@fnet', 'shell-flow', 'package.json');
-  if (usesShell && !fs.existsSync(sfPkgPath)) {
+  const etCandidates = [
+    path.join(ws, 'node_modules', '@fnet', 'end-tree', 'package.json'),
+    path.join(ws, 'node_modules', '@fnet', 'shell-flow', 'node_modules', '@fnet', 'end-tree', 'package.json'),
+  ];
+  const sfVer = fs.existsSync(sfPkgPath) ? JSON.parse(fs.readFileSync(sfPkgPath, 'utf8')).version : null;
+  const etPkgPath = etCandidates.find((p) => fs.existsSync(p));
+  const etVer = etPkgPath ? JSON.parse(fs.readFileSync(etPkgPath, 'utf8')).version : null;
+  console.log(`[packages] ${name}: @fnet/shell-flow@${sfVer ?? 'none'}, @fnet/end-tree@${etVer ?? 'none'}`);
+  if (!activeRegistry) return;
+  if (usesShell && !sfVer) {
     throw new Error(`Built flow ${name} has a shell: step but is missing ${sfPkgPath}!`);
   }
-  if (fs.existsSync(sfPkgPath)) {
-    const sfVer = JSON.parse(fs.readFileSync(sfPkgPath, 'utf8')).version;
+  if (sfVer) {
     if (sfVer !== activeRegistry.shellFlowVersion) {
       throw new Error(`Built flow ${name} resolved @fnet/shell-flow@${sfVer} (expected ${activeRegistry.shellFlowVersion})!`);
     }
-    const etCandidates = [
-      path.join(ws, 'node_modules', '@fnet', 'end-tree', 'package.json'),
-      path.join(ws, 'node_modules', '@fnet', 'shell-flow', 'node_modules', '@fnet', 'end-tree', 'package.json'),
-    ];
-    const etPkgPath = etCandidates.find((p) => fs.existsSync(p));
-    if (!etPkgPath) {
+    if (!etVer) {
       throw new Error(`Built flow ${name} has @fnet/shell-flow@${sfVer} but no resolvable @fnet/end-tree package.json!`);
     }
-    const etVer = JSON.parse(fs.readFileSync(etPkgPath, 'utf8')).version;
     if (etVer !== activeRegistry.endTreeVersion) {
       throw new Error(`Built flow ${name} resolved @fnet/end-tree@${etVer} (expected ${activeRegistry.endTreeVersion})!`);
     }

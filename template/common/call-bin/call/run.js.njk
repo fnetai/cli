@@ -118,14 +118,14 @@ export async function callBin({
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: !hasWindowsConsole(),
-    env: stepEnv(mergedEnv, mark),
+    env: mergedEnv,
     ...(cwd !== undefined ? { cwd } : {}),
   };
 
   return new Promise((resolve, reject) => {
     let proc;
     try {
-      proc = spawnCallBinary(name, record, spawnOpts, mods);
+      proc = spawnCallBinary(name, record, spawnOpts, mark, mods);
     } catch (err) {
       if (err && (err.name === 'BinaryNotCallable' || err.name === 'BinaryCallError')) {
         reject(err);

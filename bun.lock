@@ -8,6 +8,7 @@
         "@babel/parser": "^7.28.4",
         "@fnet/atom-registry": "^0.1.5",
         "@fnet/config": "^0.3.2",
+        "@fnet/end-tree": "0.4.0",
         "@fnet/files-to-gcs": "^0.3.12",
         "@fnet/is-redis-online": "^0.1.16",
         "@fnet/key-value-transformer": "^0.1.4",
@@ -19,7 +20,7 @@
         "@fnet/parse-npm-path": "^0.1.10",
         "@fnet/prompt": "^0.2.17",
         "@fnet/service": "^0.2.0",
-        "@fnet/shell-flow": "^0.9.1",
+        "@fnet/shell-flow": "^0.10.0",
         "@fnet/up-list-files": "^0.1.14",
         "@fnet/yaml": "^0.1.52",
         "ajv": "^8.20.0",
@@ -33,7 +34,6 @@
         "yargs": "^18.0.0",
       },
       "devDependencies": {
-        "@fnet/end-tree": "0.3.0",
         "typescript": "5.9.3",
       },
     },
@@ -145,7 +145,7 @@
 
     "@fnet/config": ["@fnet/config@0.3.2", "", { "dependencies": { "@fnet/yaml": "^0.1" } }, "sha512-6CbjnTgCBjpUIJpkEblsfgvI4waTxpCT5x/5wJzqsmflPgq39C2ZWnbH2xpMflkU4V2UABEcAaAUwcf+tEMrxQ=="],
 
-    "@fnet/end-tree": ["@fnet/end-tree@0.3.0", "", {}, "sha512-LNHVW8hHzVToiczA82M/19lLfdQHjTh2HmsdRwD9f/SoCz5X2Y5P1niuCnpr6YCwuGBg0uqutKygjbibStc8Sw=="],
+    "@fnet/end-tree": ["@fnet/end-tree@0.4.0", "", {}, "sha512-qM171Li/xe4JARzhMJLIfFaBDS5DEcFuDsbIj6vwe+uncRZ3hlXkfXgVOklPDiYjUmKLyFN199TvD/CWNoYZBw=="],
 
     "@fnet/expression": ["@fnet/expression@0.1.30", "", {}, "sha512-7kyCff9WeWEkFrP3kzQwQj3I+R+6x+YrkLEuuS6Cuebchy6P2YPr6mWcCAXY7hu7F0DmXHEXiLuy4+NJ5P80Hw=="],
 
@@ -175,7 +175,7 @@
 
     "@fnet/service": ["@fnet/service@0.2.0", "", {}, "sha512-0rFgP68eTzRUtehNZtoIwwliaLQNp8sJYA02WE509zX+ZzhhhGugsTyiV2TH9OuAd2pLcKBvbiYFFikk8e6mGg=="],
 
-    "@fnet/shell-flow": ["@fnet/shell-flow@0.9.1", "", { "dependencies": { "@fnet/end-tree": "^0.3", "@fnet/expression": "^0.1", "@fnet/filemap": "^0.1", "nanoid": "^6.0", "tree-kill": "^1.2" } }, "sha512-oYrffpiytxwG8mWG9mBSInpo4DzlHT9AYK1DYBRfIDyqGS9YbzPX3g/lZse0xKnb/AIyGOa8eQDeDQHoT7Z63Q=="],
+    "@fnet/shell-flow": ["@fnet/shell-flow@0.10.0", "", { "dependencies": { "@fnet/end-tree": "^0.4", "@fnet/expression": "^0.1", "@fnet/filemap": "^0.1", "nanoid": "^6.0", "tree-kill": "^1.2" } }, "sha512-coRgjbDXhnWgmLZud7RbIGaSrx/eN2DYZ4lyWN2k8WsqEAbznedob79aJpRp00BqRnsvwhwi4Pzgx2MzoTDaOQ=="],
 
     "@fnet/up-list-files": ["@fnet/up-list-files@0.1.14", "", { "dependencies": { "@fnet/args": "^0.1", "@fnet/list-files": "^0.1" }, "bin": { "fnet-up-list-files": "dist/cli/esm/index.js" } }, "sha512-Y7GrNnY29SkNppZQ7d35zMrtj/8uU7yJJuAGfylqAcabl/L63JEuiaJVUEY/j4IOW1RVpPQ6EDv8NTmVYeVgWg=="],
 

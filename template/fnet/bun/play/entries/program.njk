@@ -33,8 +33,7 @@ if (play.entry === 'program') {
     const withAnswers = answers !== undefined;
     const argv = withAnswers ? ['-e', PLAY_ASK_BOOTSTRAP, PROGRAM, ...given] : [PROGRAM, ...given];
     const stdio = withAnswers ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'];
-    const child = spawn(process.execPath, argv, { stdio, env: childEnv() });
-    follow(child);
+    const child = startPlayChild(argv, { stdio });
     let out = '';
     let err = '';
     child.stdout.on('data', (chunk) => { out += chunk; });
@@ -42,7 +41,7 @@ if (play.entry === 'program') {
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      endChildren([child], { silent: false }).then(() => done({ out, err, code: null, late: true }));
+      endPlayChild(child).then(() => done({ out, err, code: null, late: true }));
     }, listTimeout * 1000);
     child.on('close', (code) => { clearTimeout(timer); if (!timedOut) done({ out, err, code }); });
     child.stdin.on('error', () => {});
@@ -67,8 +66,7 @@ if (play.entry === 'program') {
       process.exit(2);
     }
     const started = [PROGRAM, '--cli-mode', mode, '--cli-port', String(port), '--cli-host', '127.0.0.1', ...(mode === 'webhook' && secret !== undefined ? ['--webhook-secret', secret] : []), ...more];
-    server = spawn(process.execPath, started, { stdio: ['ignore', 'ignore', 'inherit'], env: childEnv() });
-    follow(server);
+    server = startPlayChild(started, { stdio: ['ignore', 'ignore', 'inherit'] });
     // A program that ends (the mode is not switched on, the port is taken) is not waited for.
     let ended = null;
     server.on('exit', (code) => { ended = code ?? 1; });
@@ -83,7 +81,7 @@ if (play.entry === 'program') {
       console.error(ended !== null
         ? `The program (--cli-mode ${mode}) ended with ${ended} before it answered: see what it said above (a mode is switched on in the project file: features: cli: ${mode}: enabled: true).`
         : `The program (--cli-mode ${mode}) did not answer at ${base}`);
-      await endChildren([server], { silent: false });
+      await endPlayChild(server);
       process.exit(2);
     }
   }
@@ -155,7 +153,7 @@ if (play.entry === 'program') {
   }
 
   try { socket?.close(); } catch {}
-  if (server) await endChildren([server], { silent: false });
+  if (server) await endPlayChild(server);
   console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
   process.exit(failed ? 1 : 0);
 }

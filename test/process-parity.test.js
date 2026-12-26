@@ -31,6 +31,15 @@ describe('Process parity (GAP-8)', () => {
     expect(rendered).toContain(`const EXIT_SIGTERM: i32 = ${processSpec.SIGNALS.SIGTERM};`);
     expect(rendered).toContain(`const EXIT_SIGHUP: i32 = ${processSpec.SIGNALS.SIGHUP};`);
     expect(rendered).toContain(`const EXIT_SIGQUIT: i32 = ${processSpec.SIGNALS.SIGQUIT};`);
+
+    const pipesTpl = fs.readFileSync(
+      path.join(ROOT, 'template', 'fnet', 'rust', 'src', 'call_bin', 'process', 'pipes.rs.njk'),
+      'utf8'
+    );
+    const renderedPipes = nunjucks.renderString(pipesTpl, { rust: { processSpec } });
+    expect(renderedPipes).toContain(`const FNET_RUN_FDS_ENV: &str = "${processSpec.FNET_RUN_FDS_ENV}";`);
+    expect(renderedPipes).toContain(`const FNET_RUN_FDS_SEP: &str = "${processSpec.FNET_RUN_FDS_SEP}";`);
+    expect(renderedPipes).toContain(`const FNET_RUN_FD_KV: char = '${processSpec.FNET_RUN_FD_KV}';`);
   });
 
   test('FNET_RUNS deduplicates repeated marks and preserves topmost order', () => {
