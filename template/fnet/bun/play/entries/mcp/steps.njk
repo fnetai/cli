@@ -15,13 +15,15 @@
       }
     };
 
-    const session = await (transport === 'http' ? httpSession(era) : (era === MODERN ? modernSession(era) : legacySession(era)));
-    if (session.error) {
-      console.error(`The MCP server did not answer a ${era} client: ${session.error}`);
-      session.close();
-      unplayed = true;
-      continue;
-    }
+    const round = beginPlayRound();
+    let session = null;
+    try {
+      session = await (transport === 'http' ? httpSession(era, round.env) : (era === MODERN ? modernSession(era, round.env) : legacySession(era, round.env)));
+      if (session.error) {
+        console.error(`The MCP server did not answer a ${era} client: ${session.error}`);
+        unplayed = true;
+        continue;
+      }
     const toolOf = async (name) => {
       const { tools, error } = await session.list();
       if (error) return { error: `tools/list failed: ${error}` };
@@ -207,7 +209,10 @@
       report(session.stray.length === 0, 'standard output: MCP messages only',
         `the server wrote ${session.stray.length} line(s) that are not MCP messages, which a client cannot read; the first: ${JSON.stringify(session.stray[0])}`);
     }
-    await session.close();
+    } finally {
+      if (session) await session.close();
+      round.cleanup();
+    }
   }
 
   console.log(failed ? `${failed} step(s) differ` : (unplayed ? 'Not every protocol could be played' : 'All steps as written'));

@@ -35,6 +35,8 @@ queries:
   - "Can a play list give a file to a file input?"
   - "How do I test the MCP server of a flow?"
   - "Can fnet play call the tools of an MCP server?"
+  - "How do I set environment variables in a play list?"
+  - "How do I isolate a play list with a temporary directory?"
 
   # Noun/keyword phrases
   - "fnet play"
@@ -50,6 +52,7 @@ queries:
   - "tools call returns structured fails"
   - "includes partial match returns ignore time"
   - "server port args <tmp>"
+  - "env: <tmp> in $play"
   - "fnet play --no-build"
   - "end to end test of a form flow"
 
@@ -219,6 +222,45 @@ stand-ins, and each value read in its process, as `[secret <name>]`. The stand-i
 into `play/lists.json` of the build: never give a list a real secret. (`secret:` of a list of
 `entry: program` with `mode: webhook` is the secret of the webhook, another thing.)
 
+### Environment for the run (`env:`)
+
+Every entry that starts a program (`mcp`, `a2a`, `program`, and `app` with `server:`) accepts
+an `env:` map on the play list:
+
+```yaml
+$play:
+  entry: mcp
+  env:
+    AGENT_BOARD_DIR: "<tmp>"
+    LOG_LEVEL: info
+    RETRIES: 3
+    DEBUG: false
+    HOST_OVERRIDE: null
+  steps:
+    - ...
+```
+
+- **Precedence:** The list **always wins** over the caller's environment, including `<tmp>`.
+  An exported `AGENT_BOARD_DIR` pointing at a live directory can never leak into `fnet play`.
+- **`<tmp>`:** Uses the same helper as `server.args` and gives each **round** its own fresh,
+  empty folder. For `entry: mcp` with SDK v2 (which plays both 2025 and 2026-07-28 rounds),
+  each round starts with a clean empty folder; restarting a server within one round keeps that
+  round's folder. Two variables set to `<tmp>` receive two distinct folders.
+- **Cleanup:** Created `<tmp>` folders are deleted **after** the started programs have ended
+  (important on Windows, where running processes hold open files), on success, failure,
+  `SIGINT`, and `SIGTERM`.
+- **Values:** Strings, numbers, and booleans become text (`String(value)`). `null` unsets an
+  inherited variable. A list or a map stops the play with exit code `2`, naming the variable
+  key only (never its value). An invalid variable name (empty or containing `=`) stops with exit
+  code `2`, naming the key. No value of `env:` is ever printed in any player message.
+- **No secrets:** `env:` is written into `play/lists.json` of the build, so never put a real
+  secret there (use `secrets:` for stand-in values instead).
+- **Entries:** `env:` on a list that starts no program (`entry: library`, `entry: app` without
+  `server:`, or `entry: host`) stops before the first step with exit code `2`, naming the entry.
+- **Interaction with `secrets:`:** `secrets:` stand-ins take precedence over `env:`. If a
+  variable name appears in both `env:` and `secrets:` (case-insensitively), the player prints
+  a warning at the start of the play naming the variable only.
+
 ## An MCP server
 
 With `entry: mcp` the player is an MCP client. It starts the command line program of the
@@ -280,9 +322,11 @@ as a 2025 client (`initialize`) and as a 2026-07-28 client (the SDK's own, pinne
 revision, so a server that does not offer it differs instead of falling back). `protocol:
 2026-07-28` (or a 2025 revision) on the list plays one. `transport: http` with `port:`
 (8791 when not given) starts the program with `--mcp-transport http` on `127.0.0.1` and talks
-to its endpoint, in both revisions. Both servers get the environment of `fnet play`, so a
-server that reads a variable of its own (`AGENT_BOARD_DIR=/tmp/board fnet play`) runs the same
-in both (since 1.46.0; before, the 2026-07-28 server got only the SDK's default variables).
+to its endpoint, in both revisions. Both servers get the environment of `fnet play`, overridden
+by the list's `env:` map when present (so putting `AGENT_BOARD_DIR: "<tmp>"` in the list keeps
+`fnet play` isolated even if the caller has `AGENT_BOARD_DIR` exported; since 1.46.0 the
+2026-07-28 server also receives the full environment rather than only the SDK's default
+variables).
 
 A call may take ten seconds; `timeout:` on the list, or on a `call` step, gives it more
 (in seconds). At the end the list checks that the server wrote only MCP messages on its

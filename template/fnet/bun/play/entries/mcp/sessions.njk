@@ -2,8 +2,8 @@
 
   // A 2025 client of its own, one JSON-RPC message per line each way. It sees every line the
   // server writes on standard output, so it can say when one is not an MCP message.
-  const legacySession = async (version) => {
-    const mcp = startPlayChild([PROGRAM, '--cli-mode', 'mcp'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const legacySession = async (version, env) => {
+    const mcp = startPlayChild([PROGRAM, '--cli-mode', 'mcp'], { stdio: ['pipe', 'pipe', 'inherit'], env });
     const waiting = new Map();
     const stray = [];
     let buffer = '';
@@ -72,21 +72,29 @@
 
   // A 2026-07-28 client: the SDK's own, pinned to the revision, so a server that does not
   // offer it fails here instead of falling back.
-  const modernSession = async (version) => {
+  const modernSession = async (version, env) => {
     let client;
+    let tracked = false;
+    const endTracked = () => {
+      if (!tracked) return;
+      tracked = false;
+      trackPlayChildEnd();
+    };
     try {
       const { Client } = await import('@modelcontextprotocol/client');
       const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
       client = new Client({ name: 'fnet-play', version: '1' }, { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: version } } });
       client.setRequestHandler('elicitation/create', async (request) => answerQuestion(request.params));
-      // env: the server gets this process's environment, as the 2025 session's spawn gives it;
+      // env: the server gets the resolved round environment (caller env overridden by env: and secrets:);
       // without it the SDK passes only a few variables (HOME, PATH, ...) and drops the rest.
-      const transport = new StdioClientTransport({ command: process.execPath, args: [PROGRAM, '--cli-mode', 'mcp'], env: process.env, stderr: 'inherit' });
+      trackPlayChildStart();
+      tracked = true;
+      const transport = new StdioClientTransport({ command: process.execPath, args: [PROGRAM, '--cli-mode', 'mcp'], env, stderr: 'inherit' });
       await client.connect(transport);
       hearProgress(transport);
       hearResources(client);
     } catch (error) {
-      return { error: error.message, close: () => client?.close().catch(() => {}) };
+      return { error: error.message, close: async () => { await client?.close().catch(() => {}); endTracked(); } };
     }
     return {
       list: async () => { try { return { tools: (await client.listTools()).tools || [] }; } catch (error) { return { error: error.message }; } },
@@ -105,14 +113,14 @@
       },
       subscribe: subscribeWith(client, true),
       stray: null,
-      close: () => client.close().catch(() => {}),
+      close: async () => { await client.close().catch(() => {}); endTracked(); },
     };
   };
 
   // An HTTP server, and the SDK's client at its endpoint: as a 2025 client (no negotiation) or
   // pinned to 2026-07-28.
-  const httpSession = async (version) => {
-    const server = startPlayChild([PROGRAM, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', String(port), '--cli-host', '127.0.0.1'], { stdio: ['ignore', 'ignore', 'inherit'] });
+  const httpSession = async (version, env) => {
+    const server = startPlayChild([PROGRAM, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', String(port), '--cli-host', '127.0.0.1'], { stdio: ['ignore', 'ignore', 'inherit'], env });
     const stop = async () => { await endPlayChild(server); };
     const up = await until(() => fetch(endpoint, { method: 'GET' }).then(() => true, () => false), 10000);
     if (!up) return { error: `the server did not answer at ${endpoint}`, close: stop };
