@@ -1073,6 +1073,7 @@ async function endTree(tree, options) {
     }
   } finally {
     endings.delete(tree);
+    tree.release?.();
   }
 }
 function block(ms) {
@@ -1082,16 +1083,20 @@ function block(ms) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function endTreeNow(tree, options) {
-  if (process.platform === "win32") {
-    endOnWindowsNow(tree.roots, { whole: options?.whole === true, mark: options?.mark ?? null });
-    return;
-  }
-  const all = steps(tree, options);
-  for (let step = all.next();!step.done; ) {
-    const what = step.value;
-    if (what !== TABLE)
-      block(what);
-    step = all.next(what === TABLE ? readTable() : undefined);
+  try {
+    if (process.platform === "win32") {
+      endOnWindowsNow(tree.roots, { whole: options?.whole === true, mark: options?.mark ?? null });
+      return;
+    }
+    const all = steps(tree, options);
+    for (let step = all.next();!step.done; ) {
+      const what = step.value;
+      if (what !== TABLE)
+        block(what);
+      step = all.next(what === TABLE ? readTable() : undefined);
+    }
+  } finally {
+    tree.release?.();
   }
 }
 
@@ -1155,6 +1160,8 @@ function prunePipes(shared) {
   if (!hasPipeSupport() || !shared.pipes || shared.pipes.size === 0)
     return;
   for (const entry of [...shared.pipes]) {
+    if ((entry.held ?? 0) > 0)
+      continue;
     if (!unitPipeHasReader(entry)) {
       closeUnitPipe(entry);
       shared.pipes.delete(entry);
@@ -1178,12 +1185,41 @@ function handlesFor(shared, step, whole = false) {
   }
   return out;
 }
+function holdHandlesFor(shared, step, whole = false) {
+  const handles = new Set;
+  const taken = [];
+  if (hasPipeSupport() && shared.pipes && shared.pipes.size > 0 && (whole || step)) {
+    for (const entry of shared.pipes) {
+      if (whole || entry.marks.has(step)) {
+        entry.held = (entry.held ?? 0) + 1;
+        handles.add(entry.handle);
+        taken.push(entry);
+      }
+    }
+  }
+  let released = false;
+  const release = () => {
+    if (released)
+      return;
+    released = true;
+    if (taken.length === 0)
+      return;
+    for (const entry of taken) {
+      entry.held = Math.max(0, (entry.held ?? 1) - 1);
+    }
+    prunePipes(shared);
+  };
+  return { handles, release };
+}
 function closeAllPipes(shared) {
   if (!shared.pipes || shared.pipes.size === 0)
     return;
-  for (const entry of shared.pipes)
+  for (const entry of [...shared.pipes]) {
+    if ((entry.held ?? 0) > 0)
+      continue;
     closeUnitPipe(entry);
-  shared.pipes.clear();
+    shared.pipes.delete(entry);
+  }
 }
 function startWithPipe(shared, { step, programMark, marksFn, options = {}, spawnFn }) {
   prunePipes(shared);
@@ -1230,7 +1266,8 @@ function startWithPipe(shared, { step, programMark, marksFn, options = {}, spawn
           handle: pipe.handle,
           wfd: pipe.wfd,
           rfd: -1,
-          marks: new Set([programMark, ...stepList(step)])
+          marks: new Set([programMark, ...stepList(step)]),
+          held: 0
         };
         shared.pipes.add(entry);
         if (typeof child.once === "function") {
@@ -1256,10 +1293,12 @@ class Tree {
   #whole;
   #own;
   #handles;
-  constructor({ roots, starts = [], mark = null, handles = null, allGroups = new Set, whole = false, own = whole }) {
+  #releaseHandles;
+  constructor({ roots, starts = [], mark = null, handles = null, releaseHandles = null, allGroups = new Set, whole = false, own = whole }) {
     this.roots = roots;
     this.#mark = mark;
     this.#handles = handles && handles.size > 0 ? handles : null;
+    this.#releaseHandles = releaseHandles;
     this.#groups = new Set(roots.filter((root) => root.group).map((root) => root.pid));
     this.#allGroups = allGroups;
     this.#whole = whole;
@@ -1368,6 +1407,11 @@ class Tree {
   }
   has(pid) {
     return this.#members.has(pid);
+  }
+  release() {
+    const fn = this.#releaseHandles;
+    this.#releaseHandles = null;
+    fn?.();
   }
   get pids() {
     return [...this.#members.keys()];
@@ -1485,15 +1529,19 @@ var hasEnded = (child) => (child.exitCode ?? child.signalCode ?? null) !== null;
 var rootOf = (child, group = false) => ({ pid: child.pid, started: hasEnded(child) ? null : startOf(child.pid), group, get ended() {
   return hasEnded(child);
 } });
-var treeOf = (children, { starts: before = [], mark: one = null, others = [], whole = false, own = whole } = {}) => new Tree({
-  roots: [...children.map((child) => running.get(child)?.root ?? rootOf(child)), ...others],
-  starts: [...before, ...children.flatMap((child) => [...running.get(child)?.seen?.starts ?? []])],
-  mark: one,
-  handles: handlesFor(shared, one, whole),
-  allGroups: shared.groups,
-  whole,
-  own
-});
+var treeOf = (children, { starts: before = [], mark: one = null, others = [], whole = false, own = whole, hold = false } = {}) => {
+  const held = hold ? holdHandlesFor(shared, one, whole) : null;
+  return new Tree({
+    roots: [...children.map((child) => running.get(child)?.root ?? rootOf(child)), ...others],
+    starts: [...before, ...children.flatMap((child) => [...running.get(child)?.seen?.starts ?? []])],
+    mark: one,
+    handles: held ? held.handles : handlesFor(shared, one, whole),
+    releaseHandles: held ? held.release : null,
+    allGroups: shared.groups,
+    whole,
+    own
+  });
+};
 var graceOf = (children) => children.length > 0 ? Math.max(...children.map((child) => running.get(child).grace)) : lastGrace;
 var blind = (children) => () => children.forEach((child) => running.get(child)?.blind?.());
 async function endAll({ heard, signalled, signalName = null }) {
@@ -1506,7 +1554,7 @@ async function endAll({ heard, signalled, signalName = null }) {
     return isSignalExit(exitCode, signalCode);
   };
   const whole = leaving && isProgram();
-  await endTree(treeOf(children, { starts: shared.starts, mark: mark(), whole }), { grace: graceOf(children), heard, told: shared.told, signalled, signalName, endedBySignal, speakers, hurry: shared.hurry, blind: blind(children), whole });
+  await endTree(treeOf(children, { starts: shared.starts, mark: mark(), whole, hold: true }), { grace: graceOf(children), heard, told: shared.told, signalled, signalName, endedBySignal, speakers, hurry: shared.hurry, blind: blind(children), whole });
   for (const child of children) {
     const entry = running.get(child);
     if (entry?.seen) {
@@ -1794,13 +1842,13 @@ function nobodyIsLeft({ own = isProgram() } = {}) {
   }
   return true;
 }
-var wholeTree = (others = [], own = isProgram()) => treeOf([...running.keys()], { starts: shared.starts, mark: mark(), others, whole: isProgram(), own });
+var wholeTree = (others = [], own = isProgram(), hold = false) => treeOf([...running.keys()], { starts: shared.starts, mark: mark(), others, whole: isProgram(), own, hold });
 function onExit() {
   if (done)
     return;
   try {
     const children = [...running.keys()];
-    const tree = wholeTree([...endings].flatMap((one) => one.roots));
+    const tree = wholeTree([...endings].flatMap((one) => one.roots), isProgram(), true);
     const grace = first === null ? graceOf(children) : Math.max(0, graceOf(children) - (Date.now() - since));
     endTreeNow(tree, { grace, told: shared.told, speakers, blind: blind(children), whole: isProgram() });
   } catch (error) {
@@ -1888,7 +1936,7 @@ async function endChildren(children, { grace = GRACE, mark: step = null, starts 
       child.removeAllListeners();
   watchExit();
   listen();
-  const ended = endTree(treeOf(children, { mark: step, starts: [...starts] }), { grace, mark: step, told: shared.told, speakers, hurry: shared.hurry, blind: blind(children) });
+  const ended = endTree(treeOf(children, { mark: step, starts: [...starts], hold: true }), { grace, mark: step, told: shared.told, speakers, hurry: shared.hurry, blind: blind(children) });
   const kept = ended.catch(() => {});
   shared.ending.add(kept);
   await ended.finally(() => {
@@ -2010,4 +2058,4 @@ export {
   windowsJobStats
 };
 
-//# debugId=DC0B22B65F9DF2E464756E2164756E21
+//# debugId=5D437688DD7B6ADD64756E2164756E21

@@ -8,7 +8,7 @@
         "@babel/parser": "^7.28.4",
         "@fnet/atom-registry": "^0.1.5",
         "@fnet/config": "^0.3.2",
-        "@fnet/end-tree": "0.4.0",
+        "@fnet/end-tree": "0.4.1",
         "@fnet/files-to-gcs": "^0.3.12",
         "@fnet/is-redis-online": "^0.1.16",
         "@fnet/key-value-transformer": "^0.1.4",
@@ -145,7 +145,7 @@
 
     "@fnet/config": ["@fnet/config@0.3.2", "", { "dependencies": { "@fnet/yaml": "^0.1" } }, "sha512-6CbjnTgCBjpUIJpkEblsfgvI4waTxpCT5x/5wJzqsmflPgq39C2ZWnbH2xpMflkU4V2UABEcAaAUwcf+tEMrxQ=="],
 
-    "@fnet/end-tree": ["@fnet/end-tree@0.4.0", "", {}, "sha512-qM171Li/xe4JARzhMJLIfFaBDS5DEcFuDsbIj6vwe+uncRZ3hlXkfXgVOklPDiYjUmKLyFN199TvD/CWNoYZBw=="],
+    "@fnet/end-tree": ["@fnet/end-tree@0.4.1", "", {}, "sha512-/jjMPzJe02o+S0LLES3rq165KsdjM3ZH1zEWkKOzTvmEndDb236RYfaqEuL4mWjtFRhPtou+tiAWTBcrsoq/nQ=="],
 
     "@fnet/expression": ["@fnet/expression@0.1.30", "", {}, "sha512-7kyCff9WeWEkFrP3kzQwQj3I+R+6x+YrkLEuuS6Cuebchy6P2YPr6mWcCAXY7hu7F0DmXHEXiLuy4+NJ5P80Hw=="],
 
