@@ -88,7 +88,7 @@ function seededRng(seed) {
   };
 }
 
-function buildMultiProject(runtime, name, { slowMarker, slowPidFile }) {
+function buildMultiProject(runtime, name, { slowMarker, slowPidFile, parMarker, parPidFile }) {
   const isRust = runtime === 'rust';
   const dir = makeTempDir(`fnet-563-${runtime}-${name}-`);
   fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
@@ -113,6 +113,7 @@ function buildMultiProject(runtime, name, { slowMarker, slowPidFile }) {
     ? 'e::format!("doc:{}:{}", flow.get_var("id").as_str().unwrap_or(""), flow.get_var("a").get("ans").and_then(|x| x.as_str()).unwrap_or(""))'
     : 'e::`doc:${v.id}:${v.a.ans}`';
   const slowCmd = `echo $$ > "${slowPidFile}"; sleep 1.2; echo done > "${slowMarker}"`;
+  const parCmd = `echo $$ > "${parPidFile}"; sleep 20; echo done > "${parMarker}"`;
   const flowsYaml = `
 main:
   steps:
@@ -281,6 +282,26 @@ slow_prompt:
         shell:
           commands: ['${slowCmd}']
     - out: { return: slow-done }
+
+parallel_ask_shell:
+  prompt-template:
+    name: parallel_ask_shell
+    description: Runs a shell program beside an open question for cancel verification.
+  steps:
+    - p:
+        parallel:
+          - bg:
+              shell:
+                commands: ['${parCmd}']
+          - ask:
+              steps:
+                - wait:
+                    assign: { ready: true }
+                    sleep: 350
+                - q:
+                    prompt: { type: input, name: ans, message: Still open? }
+                    result: a
+    - out: { return: parallel-done }
 `;
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
   const env = makeEnv({ CARGO_TARGET_DIR: SHARED_CARGO_TARGET });
@@ -383,10 +404,12 @@ function startStdio(built) {
       waiters.push((v) => { clearTimeout(t); resolve(v); });
     }),
     close: async () => {
+      const t0 = Date.now();
       try { proc.stdin.end(); } catch {}
       await waitForCondition(() => proc.exitCode !== null, 5_000, 'stdio close').catch(() => {
         try { proc.kill('SIGKILL'); } catch {}
       });
+      return { exitCode: proc.exitCode, elapsedMs: Date.now() - t0 };
     },
   };
 }
@@ -448,14 +471,18 @@ describe.skipIf(!HAS_CARGO)('fnetai/cli#563: single-table MCP elicitation parity
     const markerDir = makeTempDir('fnet-563-markers-');
     const bunSlowMarker = path.join(markerDir, 'bun-slow.txt');
     const bunSlowPid = path.join(markerDir, 'bun-slow.pid');
+    const bunParMarker = path.join(markerDir, 'bun-par.txt');
+    const bunParPid = path.join(markerDir, 'bun-par.pid');
     const rustSlowMarker = path.join(markerDir, 'rust-slow.txt');
     const rustSlowPid = path.join(markerDir, 'rust-slow.pid');
+    const rustParMarker = path.join(markerDir, 'rust-par.txt');
+    const rustParPid = path.join(markerDir, 'rust-par.pid');
 
-    const bun = buildMultiProject('bun', 'm563bun', { slowMarker: bunSlowMarker, slowPidFile: bunSlowPid });
-    const rust = buildMultiProject('rust', 'm563rust', { slowMarker: rustSlowMarker, slowPidFile: rustSlowPid });
+    const bun = buildMultiProject('bun', 'm563bun', { slowMarker: bunSlowMarker, slowPidFile: bunSlowPid, parMarker: bunParMarker, parPidFile: bunParPid });
+    const rust = buildMultiProject('rust', 'm563rust', { slowMarker: rustSlowMarker, slowPidFile: rustSlowPid, parMarker: rustParMarker, parPidFile: rustParPid });
     const single = buildSingleToolWithResourceAndPrompt();
 
-    for (const [rt, built] of [['bun', bun], ['rust', rust]]) {
+    for (const [rt, built, parPidFile, parMarker] of [['bun', bun, bunParPid, bunParMarker], ['rust', rust, rustParPid, rustParMarker]]) {
       // 1. 2025-06-18 and 2025-11-25 WITH elicitation: two questions, decline, cancel, try/except
       for (const pv of ['2025-06-18', '2025-11-25']) {
         const c = startStdio(built);
@@ -503,6 +530,43 @@ describe.skipIf(!HAS_CARGO)('fnetai/cli#563: single-table MCP elicitation parity
         } finally {
           await c.close();
         }
+      }
+
+      // 1b. Cancel with a question open beside a parallel: shell: program (program gone & call ended)
+      const cPar = startStdio(built);
+      let cParClosed = false;
+      try {
+        cPar.send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: { elicitation: {} }, clientInfo: { name: 't', version: '1' } } });
+        await cPar.recv();
+        cPar.send({ method: 'notifications/initialized' });
+        cPar.send({ id: 90, method: 'prompts/get', params: { name: 'parallel_ask_shell', arguments: {} } });
+        let ppid = 0;
+        await waitForCondition(() => {
+          try { const t = fs.readFileSync(parPidFile, 'utf8').trim(); ppid = Number(t); return ppid > 1; } catch { return false; }
+        }, 5_000, `${rt} parallel_ask_shell pid file`);
+        SPAWNED_PIDS.add(ppid);
+        const pq = await cPar.recv();
+        expect(pq.method, `${rt} parallel_ask_shell elicitation`).toBe('elicitation/create');
+        if (rt === 'bun') {
+          expect(isAlive(ppid), `${rt} parallel_ask_shell pid alive before cancel`).toBe(true);
+        }
+        cPar.send({ method: 'notifications/cancelled', params: { requestId: 90, reason: 'stop' } });
+        await waitForCondition(() => !isAlive(ppid), 5_000, `${rt} parallel_ask_shell pid killed after cancel`);
+        cPar.send({ id: 91, method: 'ping', params: {} });
+        let pingMsg = null;
+        for (let i = 0; i < 4; i++) {
+          const msg = await cPar.recv(5_000);
+          if (msg.id === 91) { pingMsg = msg; break; }
+        }
+        expect(pingMsg?.result, `${rt} parallel_ask_shell ping after cancel`).toEqual({});
+        const closed = await cPar.close();
+        cParClosed = true;
+        expect(closed.exitCode, `${rt} parallel_ask_shell exitCode`).toBe(0);
+        expect(closed.elapsedMs, `${rt} parallel_ask_shell close elapsedMs`).toBeLessThan(3_000);
+        expect(fs.existsSync(parMarker), `${rt} parallel_ask_shell marker absent`).toBe(false);
+        expect(isAlive(ppid), `${rt} parallel_ask_shell pid stays gone`).toBe(false);
+      } finally {
+        if (!cParClosed) await cPar.close();
       }
 
       // 2. 2025-06-18 WITHOUT elicitation and WITH url-only elicitation
