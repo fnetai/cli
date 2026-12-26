@@ -69,7 +69,7 @@ async fn execute_shell_string_with_options(
     };
 
     if let Some(ref rcfg) = eff_retry {
-        with_shell_retry(rcfg, &state.cancel, run_once).await?;
+        with_shell_retry(rcfg, run_once).await?;
     } else {
         run_once().await?;
     }

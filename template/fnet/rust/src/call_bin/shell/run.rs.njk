@@ -145,7 +145,7 @@ pub async fn run_shell(
         }
     };
 
-    let root_res: Result<(), ShellRunErr> = with_shell_timeout(base_timeout_spec, &root_group, grace, root_fut).await;
+    let root_res: Result<(), ShellRunErr> = with_shell_group_limit(base_timeout_spec, &state.cancel, &root_group, Some(&state), grace, root_fut).await;
 
     state.end_forks().await;
 
