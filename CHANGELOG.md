@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.74.0](https://github.com/fnetai/cli/compare/v1.73.0...v1.74.0) (2026-12-26)
+
+
+### Features
+
+* a question that nobody can answer is refused on Bun, and a prompt: list with several questions warns ([#553](https://github.com/fnetai/cli/issues/553), [#554](https://github.com/fnetai/cli/issues/554)) ([#579](https://github.com/fnetai/cli/issues/579)) ([74ad52e](https://github.com/fnetai/cli/commit/74ad52ec11de7ce2d92e100190cfb8e9cfdd6475))
+* **rust-flow:** a prompt: step in an MCP tool asks the client ([#565](https://github.com/fnetai/cli/issues/565)) ([c84961b](https://github.com/fnetai/cli/commit/c84961ba7deb5d7188b9bf9c413b44bac8515532))
+* **rust-flow:** A2A, skill: and agent: in a Rust flow ([#564](https://github.com/fnetai/cli/issues/564)) ([51b2464](https://github.com/fnetai/cli/commit/51b2464aed9f0e095c74ca8c617f9c554b6bd054))
+* **rust-flow:** prompt: steps, eleven types with validate: and skip: ([#561](https://github.com/fnetai/cli/issues/561)) ([d0b3ebe](https://github.com/fnetai/cli/commit/d0b3ebe6e927a9e08ed6ebbee68c309f9d05cd33))
+* **rust-flow:** prompt:: and pause: in a shell: step ([#560](https://github.com/fnetai/cli/issues/560)) ([37d193a](https://github.com/fnetai/cli/commit/37d193a1ec905cc0c912b1c2dc7dfb1293a7df4d))
+* **rust-flow:** receive: { ask } without a host asks in the terminal, through MCP and A2A ([#566](https://github.com/fnetai/cli/issues/566)) ([1251f35](https://github.com/fnetai/cli/commit/1251f35029e9156813dc25043836f4f69c28171a))
+* **rust-flow:** schedule: in a Rust flow, and timezone: and enabled: that work on Bun ([#559](https://github.com/fnetai/cli/issues/559)) ([db88ae9](https://github.com/fnetai/cli/commit/db88ae9eeb2fb564c52085d565f08b038f567ebc))
+* **rust-flow:** the built-in operations of a shell: step, and env: that adds up ([#558](https://github.com/fnetai/cli/issues/558)) ([01bb9d4](https://github.com/fnetai/cli/commit/01bb9d4320e0bf1b53513f0fc41bc3679fd423f2))
+* **rust:** a prompt: step asks the MCP client in resource: and prompt-template: flows too ([#577](https://github.com/fnetai/cli/issues/577)) ([cce1d9a](https://github.com/fnetai/cli/commit/cce1d9a62844b7c9009671295362c2b1a117a2de))
+* **rust:** v:: reads ?. and s[0], and what is not a path stops the build ([#578](https://github.com/fnetai/cli/issues/578)) ([#580](https://github.com/fnetai/cli/issues/580)) ([1245867](https://github.com/fnetai/cli/commit/124586734122e9164ced0388546c568781f69703))
+* the branches of parallel: run in a fixed order, unordered: true turns that off ([#550](https://github.com/fnetai/cli/issues/550)) ([db0ec8c](https://github.com/fnetai/cli/commit/db0ec8c4614e396ee079e946a193a3291366e859))
+
+
+### Bug Fixes
+
+* a cancelled run ends the programs of its shell: step, and no program of another run ([#555](https://github.com/fnetai/cli/issues/555), [#575](https://github.com/fnetai/cli/issues/575)) ([#576](https://github.com/fnetai/cli/issues/576)) ([1e2bb24](https://github.com/fnetai/cli/commit/1e2bb24c57f843cd46880431500c8996421048f9))
+* a step with a module calls that module, not the flow of the same name ([#548](https://github.com/fnetai/cli/issues/548)) ([64b91c3](https://github.com/fnetai/cli/commit/64b91c3c8cf077ce78ce45e919512b53440734df))
+* five small faults found while 1.73.0 was made ([#547](https://github.com/fnetai/cli/issues/547)) ([03743b2](https://github.com/fnetai/cli/commit/03743b2e3efb6af76e86b1286cec3a4b66980615))
+* **flow:** page: { title } on a step sets the title of the browser page ([#549](https://github.com/fnetai/cli/issues/549)) ([ebe6899](https://github.com/fnetai/cli/commit/ebe689961a5d16331691e88e14e605bcdae62607)), refs [#546](https://github.com/fnetai/cli/issues/546)
+* on macOS no program outlives a step whose shell ends at once (pipeline:, call: bin:, play, build) ([#568](https://github.com/fnetai/cli/issues/568)) ([97e8208](https://github.com/fnetai/cli/commit/97e8208a21dec89189f40132a727f66bba5b5e11))
+* return: null prints null in a Rust flow, and a step names the error when a program cannot start ([#569](https://github.com/fnetai/cli/issues/569)) ([e18a0ed](https://github.com/fnetai/cli/commit/e18a0edc3bd9655b59519604c94b8ffbc94cde67))
+* **rust:** a run that is cancelled between two steps stops ([#552](https://github.com/fnetai/cli/issues/552)) ([b40ea8e](https://github.com/fnetai/cli/commit/b40ea8e679bdb449c9da7f5c299ab73e5d8a2f25))
+* **rust:** a system program left in the background ends with the flow on macOS ([#551](https://github.com/fnetai/cli/issues/551)) ([d9600a9](https://github.com/fnetai/cli/commit/d9600a9dd18cebf09e5d770cc74cef78c8cfa77b))
+* the MCP server of a Bun project answers what runs before it ends, and stays open on a long line ([#570](https://github.com/fnetai/cli/issues/570), [#571](https://github.com/fnetai/cli/issues/571), [#572](https://github.com/fnetai/cli/issues/572), [#573](https://github.com/fnetai/cli/issues/573)) ([#574](https://github.com/fnetai/cli/issues/574)) ([c248b64](https://github.com/fnetai/cli/commit/c248b6485f63c1727b3f052c6c88382dc65d66fd))
+
+
+### Documentation
+
+* **changelog:** add upgrade, fixed-issue and limit notes to 1.73.0 ([#541](https://github.com/fnetai/cli/issues/541)) ([cf76abd](https://github.com/fnetai/cli/commit/cf76abd73f40ed9b80a368b11b9ce6a256d62e64))
+* **expert:** answer four questions about templates, forks and picked versions ([#542](https://github.com/fnetai/cli/issues/542)) ([f5a4283](https://github.com/fnetai/cli/commit/f5a428393ffeb4ad2b055159b5b19724daaa8e64))
+
 ## [1.73.0](https://github.com/fnetai/cli/compare/v1.72.0...v1.73.0) (2026-12-24)
 
 This release makes every program started by Flownet end cleanly when its step finishes or times out, gives each runtime its own `.workspace/<name>/` folder, and removes silent differences between Bun and Rust. Projects that already match their declared settings keep working; where something was quietly ignored before, the CLI now says so clearly or refuses to build.
