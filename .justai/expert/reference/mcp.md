@@ -357,6 +357,13 @@ order:
 | `password`, `invisible`, `basicauth` | not asked: the step fails, as MCP keeps secrets out of its forms |
 | `sort`, `scale`, `survey`, `snippet`, `quiz` | not asked: the step fails (`PROMPT_NOT_ASKED`) |
 
+In MCP mode on Bun, `prompt::` and `pause:` inside `shell:` refuse immediately with
+`PROMPT_NOT_ASKED` without touching stdin when running over `stdio` (always, so they never
+swallow client JSON-RPC frames) or over HTTP without a terminal (`!process.stdin.isTTY`). With
+`cli.mcp.sdk: 1`, `prompt:` also refuses immediately with `PROMPT_NOT_ASKED` instead of reading
+stdin frames. Over SDK v2 (`mcp`) and A2A (`a2a`), `prompt:` keeps asking the client via
+`engine.ask` first. An `except:` block catches `error.code === "PROMPT_NOT_ASKED"`.
+
 A question is asked as `@fnet/prompt` asks it in a terminal:
 - **Names.** An unnamed question is `input`; in a list, `input_0`, `input_1` ...
 - **`initial`** is the default of a field, and a field with one is not required. A number as the

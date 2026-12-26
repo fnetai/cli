@@ -40,6 +40,7 @@ export function buildCliView(atom, opts = {}) {
   );
   return {
     enabled: project.cliEnabled,
+    isFlow: project.isFlow,
     validateInput,
     httpEnabled,
     httpPath: `/${rawHttpPath}`,

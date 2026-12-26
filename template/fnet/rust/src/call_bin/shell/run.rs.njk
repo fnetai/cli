@@ -94,6 +94,7 @@ pub async fn run_shell(
         loop_ctx: Map::new(),
         timeout_ms: None,
         filled: false,
+        in_fork: false,
         ending: ShellEnding {
             grace,
             waited_for: vec![Arc::clone(&root_group.programs)],
@@ -150,7 +151,7 @@ pub async fn run_shell(
     state.end_forks().await;
 
     if let Err(err) = root_res {
-        if let Err(fatal) = handle_shell_error(&state, err, &on_error) {
+        if let Err(fatal) = handle_shell_error(&state, err, &on_error, false) {
             return Err(fatal.err);
         }
     }

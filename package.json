@@ -39,7 +39,7 @@
     "@fnet/parse-npm-path": "^0.1.10",
     "@fnet/prompt": "^0.2.17",
     "@fnet/service": "^0.2.0",
-    "@fnet/shell-flow": "^0.11.0",
+    "@fnet/shell-flow": "^0.12.0",
     "@fnet/up-list-files": "^0.1.14",
     "@fnet/yaml": "^0.1.52",
     "ajv": "^8.20.0",

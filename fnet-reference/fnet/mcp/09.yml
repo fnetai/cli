@@ -18,10 +18,12 @@ $meta:
       the flow for it.
     - |
       A client that cancels the call stops the flow: no step starts after it,
-      not even the steps of an except or a retry. A step that runs ends as it
-      would (here the brewing goes on to its end), and the one after it does
-      not start (serve is not reported). The 2025 client of the play hears the
-      progress also after the cancel, so it sees that serve never starts.
+      not even the steps of an except or a retry. A function step that runs
+      ends as it would (here the brewing goes on to its end), while the
+      program of a shell: (or pipeline: or call: bin:) step is ended, and the
+      step after it does not start (serve is not reported). The 2025 client
+      of the play hears the progress also after the cancel, so it sees that
+      serve never starts.
     - |
       With the SDK v2 (the bun runtime); a server built with the SDK v1 sends
       no progress and runs a cancelled call to its end, and the rust runtime

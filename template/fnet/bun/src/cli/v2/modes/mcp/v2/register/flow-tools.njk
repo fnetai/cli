@@ -5,7 +5,7 @@ for (const tool of mcpTools) {
       const outcome = await runAsking(async (given) => {
         // The engine of the flow, with what the tool gives it: its prompt: steps ask the client,
         // a cancelled call stops it, and each step it starts is progress.
-        const Engine = class extends tool.Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
+        const Engine = class extends tool.Engine { constructor(context) { super({ ...(cliInteractive ? {} : { interactive: false }), ...(context || {}), ...given }); } };
         {% if cliView.cliExtend %}
         // The flow the program runs goes through cli/index.js of the project, as its own runs do.
         return tool.extended ? await runExtended(args || {}, { Engine }) : await new Engine().run(args || {});

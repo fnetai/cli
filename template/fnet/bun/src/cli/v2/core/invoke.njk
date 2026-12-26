@@ -5,15 +5,17 @@
    - runDefault() declares `const engine` and `const result` for default standard mode.
    - runDefaultExtend() returns `await runExtended(...)` for default extend mode. #}
 {% macro runCore(arg) -%}
-{% if cliView.cliExtend %}const result = await runExtended({{ arg }}, { Engine });{% else %}const engine = new Engine();
+{% if cliView.cliExtend %}const RunEngine = cliInteractive ? Engine : class extends Engine { constructor(context) { super({ interactive: false, ...(context || {}) }); } };
+const result = await runExtended({{ arg }}, { Engine: RunEngine });{% else %}const engine = new Engine(cliInteractive ? undefined : { interactive: false });
 const result = await engine.run({{ arg }});{% endif %}
 {% endmacro %}
 {% macro pipelineInvoke() -%}
     invoke: async (input) => {
       {% if cliView.cliExtend %}
-      return await runExtended(input, { Engine });
+      const PipelineEngine = class extends Engine { constructor(context) { super({ interactive: false, ...(context || {}) }); } };
+      return await runExtended(input, { Engine: PipelineEngine });
       {% else %}
-      const engine = new Engine();
+      const engine = new Engine({ interactive: false });
       return await engine.run(input);
       {% endif %}
     },

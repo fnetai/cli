@@ -232,7 +232,9 @@ main:
     const joined = blockFiles.map((f) => fs.readFileSync(path.join(blocksDir, f), 'utf8')).join('\n');
     expect(joined).toMatch(/Object\.hasOwn\(rawCallArgs,\s*['"]signal['"]\)/);
     expect(joined).toContain('engine?.signal !== undefined');
-    expect(joined).toContain('{ ...rawCallArgs, signal: engine.signal }');
+    expect(joined).toContain('...rawCallArgs');
+    expect(joined).toMatch(/needSignal \? \{ signal: engine\.signal \} : \{\}/);
+    expect(joined).toMatch(/needInteractive \? \{ interactive: false \} : \{\}/);
 
     // Run real Bun Engine({ signal }) checks directly on generated flow classes via a tiny helper script
     const runCheck = (flowDirName, code) => {

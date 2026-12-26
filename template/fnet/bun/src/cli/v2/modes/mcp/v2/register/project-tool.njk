@@ -2,7 +2,7 @@
 server.registerTool(mcpToolName, mcpToolConfig, async (args, ctx) => {
   try {
     const outcome = await runAsking(async (given) => {
-      const AskingEngine = class extends Engine { constructor(context) { super({ ...(context || {}), ...given }); } };
+      const AskingEngine = class extends Engine { constructor(context) { super({ ...(cliInteractive ? {} : { interactive: false }), ...(context || {}), ...given }); } };
       {% if cliView.cliExtend %}
       return await runExtended(args, { Engine: AskingEngine });
       {% else %}

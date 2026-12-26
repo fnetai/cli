@@ -93,8 +93,13 @@
       {% endif %}
     {% elseif stepView.payload.asks %}
       {# A question: the engine asks it when the one who runs the flow answers its questions
-         (a tool of an MCP server asks its client); else @fnet/prompt, in the terminal. #}
-      const callLib = typeof engine?.ask === 'function' ? (question) => engine.ask(question) : lib;
+         (a tool of an MCP server asks its client); when interactive is false, refuse immediately
+         with PROMPT_NOT_ASKED without touching stdin; else @fnet/prompt, in the terminal. #}
+      const callLib = typeof engine?.ask === 'function'
+        ? (question) => engine.ask(question)
+        : engine?.interactive === false
+          ? async () => { const error = new Error("Cannot ask 'prompt' in a non-interactive mode; run the flow in a terminal."); error.code = 'PROMPT_NOT_ASKED'; throw error; }
+          : lib;
     {% else %}
       const callLib = lib;
     {% endif %}
@@ -106,9 +111,11 @@
       const callArgs ={ params: {{ stepView.payload.args | safe }} };
     {% elseif stepView.payload.isShell %}
       const rawCallArgs = {{ stepView.payload.args | safe }};
-      const callArgs = rawCallArgs && typeof rawCallArgs === 'object' && !Array.isArray(rawCallArgs)
-        && !Object.hasOwn(rawCallArgs, 'signal') && engine?.signal !== undefined
-        ? { ...rawCallArgs, signal: engine.signal }
+      const isArgObj = rawCallArgs && typeof rawCallArgs === 'object' && !Array.isArray(rawCallArgs);
+      const needSignal = isArgObj && !Object.hasOwn(rawCallArgs, 'signal') && engine?.signal !== undefined;
+      const needInteractive = isArgObj && !Object.hasOwn(rawCallArgs, 'interactive') && engine?.interactive === false;
+      const callArgs = needSignal || needInteractive
+        ? { ...rawCallArgs, ...(needSignal ? { signal: engine.signal } : {}), ...(needInteractive ? { interactive: false } : {}) }
         : rawCallArgs;
     {% else %}
       const callArgs ={{ stepView.payload.args | safe }} ;

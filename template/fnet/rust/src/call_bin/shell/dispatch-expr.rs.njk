@@ -130,6 +130,7 @@ async fn dispatch_shell_expr_object(
                 Value::Object(_) => {
                     let mut child_scope = scope.clone();
                     child_scope.filled = true;
+                    child_scope.in_fork = false;
                     process_shell_commands(Arc::clone(&state), vec![processed_val], Some(vec![original_val]), child_scope).await
                 }
                 _ => Err(ShellRunErr::from(unsupported_shell_error(
@@ -167,6 +168,7 @@ async fn dispatch_shell_expr_object(
                     let mut child_scope = scope.clone();
                     child_scope.retry = Some(rcfg);
                     child_scope.filled = true;
+                    child_scope.in_fork = false;
                     process_shell_commands(Arc::clone(&state), vec![processed_val], Some(vec![original_val]), child_scope).await
                 }
                 _ => Err(ShellRunErr::from(unsupported_shell_error(
@@ -199,6 +201,7 @@ async fn dispatch_shell_expr_object(
             for item in items {
                 let mut child_scope = scope.clone();
                 child_scope.filled = false;
+                child_scope.in_fork = false;
                 child_scope.loop_ctx.insert(item_name.clone(), item);
                 process_shell_commands(Arc::clone(&state), body_cmds.clone(), None, child_scope).await?;
             }

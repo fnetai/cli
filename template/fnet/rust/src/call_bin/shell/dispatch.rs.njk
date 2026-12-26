@@ -140,6 +140,7 @@ fn child_scope_from_obj(
         next.capture_name = None;
     }
     next.timeout_ms = None;
+    next.in_fork = false;
     Ok(next)
 }
 
@@ -249,7 +250,7 @@ fn process_shell_commands(
             .await;
 
             if let Err(err) = step_res {
-                if handle_shell_error(&state, err, &scope.on_error)? {
+                if handle_shell_error(&state, err, &scope.on_error, scope.in_fork)? {
                     break;
                 }
             }

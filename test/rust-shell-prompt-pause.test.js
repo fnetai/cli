@@ -444,6 +444,98 @@ describe('Rust shell: prompt:: and pause: (#460 PR 1)', () => {
     }
   }, 240_000);
 
+  test('nested fork: in non-interactive mode records PROMPT_NOT_ASKED with exitCode 1 (#553)', () => {
+    const dir = writeProject(
+      'fnet-spp-fork-',
+      `name: spp-fork\nfeatures:\n  s::runtime.type: rust\n  app: false\n  print_steps: false\n  cli:\n    enabled: true\n`,
+      `main:
+  params:
+    - shape: fork
+    - marker: ""
+  steps:
+    - sw:
+        switch:
+          - condition: e::v::shape == "fork"
+            steps:
+              - s:
+                  shell:
+                    commands:
+                      - fork:
+                          - 'prompt::text::name': 'Name?'
+                      - 'sleep 0.3 && echo after'
+                  result: out
+              - r: { return: { branch: 'fork', out: v::out } }
+          - condition: e::v::shape == "fork_steps"
+            steps:
+              - s:
+                  shell:
+                    commands:
+                      - fork:
+                          - steps:
+                              - 'prompt::text::name': 'Name?'
+                              - 'e::format!("echo inner > ''{}''", flow.get_var("marker").as_str().unwrap_or(""))'
+                            onError: continue
+                      - 'sleep 0.3 && echo after'
+                  result: out
+              - r: { return: { branch: 'fork_steps', out: v::out } }
+          - condition: e::v::shape == "par_continue"
+            steps:
+              - t:
+                  try:
+                    shell:
+                      commands:
+                        - parallel:
+                            - 'prompt::text::name': 'Name?'
+                            - 'e::format!("sleep 0.2 && echo par-b > ''{}''", flow.get_var("marker").as_str().unwrap_or(""))'
+                          onError: continue
+                  except:
+                    return: { caught: true, code: 'e::error["code"].clone()' }
+`
+    );
+    const b = buildProject(dir);
+    if (b.status !== 0) throw new Error(`build failed:\n${b.stderr}\n${b.stdout}`);
+    const bin = workspaceBin(dir, 'spp-fork');
+
+    const rFork = spawnSync(bin, ['--cli-mode', 'call'], {
+      input: JSON.stringify({ shape: 'fork' }) + '\n',
+      encoding: 'utf8',
+    });
+    expect(rFork.status, rFork.stderr).toBe(0);
+    const forkRes = JSON.parse(rFork.stdout.trim().split('\n').pop());
+    expect(forkRes.branch).toBe('fork');
+    const forkEnv = forkRes.out;
+    expect(forkEnv.exitCode).toBe(1);
+    expect(forkEnv.error.code).toBe('PROMPT_NOT_ASKED');
+    expect(forkEnv.error.command).toBe('prompt::text');
+    expect(forkEnv.errors.map((e) => e.code)).toEqual(['PROMPT_NOT_ASKED']);
+    expect(forkEnv.error.message).toBe("Cannot ask 'prompt::text' in a non-interactive mode; run the flow in a terminal.");
+
+    const innerMarker = path.join(dir, 'inner.txt');
+    const rForkSteps = spawnSync(bin, ['--cli-mode', 'call'], {
+      input: JSON.stringify({ shape: 'fork_steps', marker: innerMarker }) + '\n',
+      encoding: 'utf8',
+    });
+    expect(rForkSteps.status, rForkSteps.stderr).toBe(0);
+    const fsRes = JSON.parse(rForkSteps.stdout.trim().split('\n').pop());
+    expect(fsRes.branch).toBe('fork_steps');
+    const fsEnv = fsRes.out;
+    expect(fsEnv.exitCode).toBe(1);
+    expect(fsEnv.error.code).toBe('PROMPT_NOT_ASKED');
+    expect(fsEnv.error.onError).toBe('stop');
+    expect(fs.existsSync(innerMarker)).toBe(false);
+
+    const parMarker = path.join(dir, 'par-b.txt');
+    const rPar = spawnSync(bin, ['--cli-mode', 'call'], {
+      input: JSON.stringify({ shape: 'par_continue', marker: parMarker }) + '\n',
+      encoding: 'utf8',
+    });
+    expect(rPar.status, rPar.stderr).toBe(0);
+    const parEnv = JSON.parse(rPar.stdout.trim().split('\n').pop());
+    expect(parEnv).toEqual({ caught: true, code: 'PROMPT_NOT_ASKED' });
+    expect(fs.existsSync(parMarker)).toBe(true);
+    expect(fs.readFileSync(parMarker, 'utf8').trim()).toBe('par-b');
+  }, 240_000);
+
   test.skipIf(!HAS_PYTHON || IS_WIN)('PTY stty -a identical before/after on all exit paths + arrow edit + parallel serialization', async () => {
     const dir = writeProject(
       'fnet-spp-pty-',

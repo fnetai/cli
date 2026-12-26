@@ -197,16 +197,17 @@ app.ws(wsEndpoint, (ws, req) => {
 });
 {% endif %}
 
-app.listen(port, host, () => {
+const httpServer = app.listen(port, host, () => {
+  const boundPort = httpServer.address()?.port ?? port;
   console.log(`MCP server started with Streamable HTTP transport`);
-  console.log(`MCP endpoint: http://${host}:${port}${mcpEndpoint}`);
+  console.log(`MCP endpoint: http://${host}:${boundPort}${mcpEndpoint}`);
   {% if mcpView.httpEnabled %}
-  console.log(`HTTP endpoint: http://${host}:${port}${httpEndpoint}`);
+  console.log(`HTTP endpoint: http://${host}:${boundPort}${httpEndpoint}`);
   {% endif %}
   {% if mcpView.wsEnabled %}
-  console.log(`WebSocket endpoint: ws://${host}:${port}${wsEndpoint}`);
+  console.log(`WebSocket endpoint: ws://${host}:${boundPort}${wsEndpoint}`);
   {% endif %}
-  console.log(`Listening on ${host}:${port}`);
+  console.log(`Listening on ${host}:${boundPort}`);
   if (verbose) {
     console.log(`Verbose logging enabled`);
   }

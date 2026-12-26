@@ -12,6 +12,9 @@ $meta:
     - "What is --cli-mode http for a flow project?"
     - "Which URL does a flow answer on?"
     - "How do I make the HTTP server of a flow listen on localhost only?"
+    - "What happens to a prompt: step in a flow that runs as an HTTP server?"
+    - "How do I ask a question in a server that has a terminal?"
+    - "Why do I get PROMPT_NOT_ASKED?"
     - "features.cli.http.enabled"
     - "--cli-host"
   notes:
@@ -29,6 +32,17 @@ $meta:
     - |
       Each request is a run of main with an engine of its own. The play
       starts the program in this mode and asks it as a client does.
+    - |
+      Questions in a server (prompt:, shell: prompt::, shell: pause:): on
+      the bun runtime, http, webhook, websocket, MCP over HTTP, and A2A keep
+      asking in the terminal when stdin is a terminal (stdin.isTTY); without
+      a terminal (and always in pipeline, call, and MCP over stdio, where
+      stdin is data or protocol) they refuse immediately with code
+      PROMPT_NOT_ASKED without touching stdin. An except: block catches it
+      and reads error.code === "PROMPT_NOT_ASKED". On the rust runtime,
+      prompt:: and pause: refuse with PROMPT_NOT_ASKED in all 7 server and
+      non-interactive modes (http, webhook, websocket, mcp, a2a, pipeline,
+      call). In MCP and A2A, a prompt: step keeps asking the client first.
 
 $play:
   entry: program

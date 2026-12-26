@@ -1,5 +1,11 @@
 import path from 'node:path';
 import { isExprIR } from '../../flow-frontend/expr-ir.js';
+import {
+  isPromptStepCall,
+  getExprObjectEntries,
+  unwrapPromptArgList,
+} from '../../flow-frontend/prompt-args.js';
+export { isPromptStepCall };
 import { rustLiteralRanges } from './lower-ir.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
@@ -267,70 +273,6 @@ export const SUPPORTED_PROMPT_TYPES = new Set([
   'input', 'text', 'password', 'invisible', 'number', 'numeral',
   'confirm', 'toggle', 'select', 'multiselect', 'list',
 ]);
-
-export function isPromptStepCall(p) {
-  if (!p || typeof p !== 'object') return false;
-  if (p.shorthand === 'prompt') return true;
-  if (p.callKind !== 'atom') return false;
-  if (p.new || p.from || p.import || (p.libMember && p.libMember !== 'default')) return false;
-  const libName = String(p.lib?.name || p.call || '');
-  if (/^npm:@fnet\/prompt(@[^/]+)?$/.test(libName)) return true;
-  return p.lib?.protocol === 'npm:' && /^@fnet\/prompt(@[^/]+)?$/.test(String(p.lib?.name || ''));
-}
-
-function getExprObjectEntries(expr) {
-  if (expr && typeof expr === 'object' && !Array.isArray(expr)) {
-    if (expr.$expr === 'object' && Array.isArray(expr.entries)) {
-      return expr.entries;
-    }
-    if (!Object.prototype.hasOwnProperty.call(expr, '$expr')) {
-      return Object.entries(expr).map(([key, value]) => ({ key, value }));
-    }
-  }
-  return null;
-}
-
-function getPromptArrayItems(expr) {
-  if (Array.isArray(expr)) return expr;
-  if (expr && typeof expr === 'object' && expr.$expr === 'array' && Array.isArray(expr.items)) {
-    return expr.items;
-  }
-  return null;
-}
-
-function unwrapPromptArgList(stepKey, args, { validate = false } = {}) {
-  if (args === undefined || args === null) {
-    return { kind: 'dynamic', expr: args };
-  }
-  if (getExprObjectEntries(args) !== null) {
-    return { kind: 'single', item: args };
-  }
-  const topItems = getPromptArrayItems(args);
-  if (topItems !== null) {
-    if (topItems.length === 0) {
-      return { kind: 'array', items: [] };
-    }
-    if (topItems.length >= 2) {
-      if (validate) {
-        throw new Error(
-          `Step ${stepKey}: prompt: received ${topItems.length} top-level list items ([q1, q2, ...]). ` +
-          `A list under 'prompt:' is the call argument list — to ask more than one question, write the list inside a list ('prompt: [[q1, q2, ...]]').`
-        );
-      }
-      return { kind: 'array', items: topItems };
-    }
-    const first = topItems[0];
-    const innerItems = getPromptArrayItems(first);
-    if (innerItems !== null) {
-      return { kind: 'array', items: innerItems };
-    }
-    if (getExprObjectEntries(first) !== null) {
-      return { kind: 'single', item: first };
-    }
-    return { kind: 'dynamic', expr: first };
-  }
-  return { kind: 'dynamic', expr: args };
-}
 
 function promptQuestionObjNeedsSecret(objExpr) {
   const entries = getExprObjectEntries(objExpr);

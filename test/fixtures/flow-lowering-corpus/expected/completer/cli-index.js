@@ -108,6 +108,16 @@ const run = async () => {
   const args = parseArgs();
   const cliMode = args["cli-mode"] || args.cli_mode || "default";
 
+  const cliInteractive =
+    cliMode === "default" ||
+    (cliMode !== "pipeline" &&
+      cliMode !== "call" &&
+      !(
+        cliMode === "mcp" &&
+        (args["mcp-transport"] || args.mcp_transport || "stdio") === "stdio"
+      ) &&
+      Boolean(process.stdin?.isTTY));
+
   if (cliMode === "default") {
     // Default mode code
     const engine = new Engine();
@@ -398,7 +408,9 @@ const run = async () => {
     }
 
     try {
-      const engine = new Engine();
+      const engine = new Engine(
+        cliInteractive ? undefined : { interactive: false },
+      );
       const result = await engine.run(parsed);
 
       await writeAndExit(result, 0);
@@ -1076,7 +1088,9 @@ const run = async () => {
       };
       let out;
       try {
-        out = await new resource.List({ ask, signal }).run({});
+        out = await new resource.List({ ask, signal, interactive: false }).run(
+          {},
+        );
       } catch (error) {
         // One list that fails leaves out its own resources, not those of the others.
         console.error(
@@ -1193,10 +1207,11 @@ const run = async () => {
             "A flow that completes does not ask: it has nobody to answer.",
           );
         };
-        const out = await new spec.Engine({ ask, signal }).run({
-          value: String(value ?? ""),
-          arguments: given || {},
-        });
+        const out = await new spec.Engine({
+          ask,
+          signal,
+          interactive: false,
+        }).run({ value: String(value ?? ""), arguments: given || {} });
         const list =
           typeof out === "string"
             ? [out]
@@ -1234,7 +1249,11 @@ const run = async () => {
           const outcome = await runAsking(async (given) => {
             const AskingEngine = class extends Engine {
               constructor(context) {
-                super({ ...(context || {}), ...given });
+                super({
+                  ...(cliInteractive ? {} : { interactive: false }),
+                  ...(context || {}),
+                  ...given,
+                });
               }
             };
 
@@ -1254,7 +1273,11 @@ const run = async () => {
           const outcome = await runAsking(async (given) => {
             const Engine = class extends resource.Engine {
               constructor(context) {
-                super({ ...(context || {}), ...given });
+                super({
+                  ...(cliInteractive ? {} : { interactive: false }),
+                  ...(context || {}),
+                  ...given,
+                });
               }
             };
 
