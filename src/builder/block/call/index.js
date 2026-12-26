@@ -199,6 +199,12 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
   node.context.asks = typeof targetLib === 'string' && /^npm:@fnet\/prompt(@[^/]+)?$/.test(targetLib)
     && !Reflect.has(transform, 'new') && !Reflect.has(transform, 'from') && !Reflect.has(transform, 'import');
 
+  // A shell: step (or call: npm:@fnet/shell-flow) receives engine?.signal beside what the author
+  // wrote so cancelling a run stops its process tree without mutating the author's object or
+  // overriding an explicit signal.
+  node.context.isShell = typeof targetLib === 'string' && /^npm:@fnet\/shell-flow(@[^/]+)?$/.test(targetLib)
+    && !Reflect.has(transform, 'new') && !Reflect.has(transform, 'from') && !Reflect.has(transform, 'import');
+
   await initCommonResolve({ node, transformExpression });
 
   await resolveTypeCommon({ node });

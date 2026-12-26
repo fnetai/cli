@@ -130,10 +130,12 @@ impl StepProgram {
             let groups = program().state().groups.clone();
             let tree = Tree::new(vec![self.root.clone()], self.mark.clone(), groups, self.seen_starts());
             #[cfg(target_os = "macos")]
-            let tree = tree.with_handles(handles_for(&self.mark));
+            let (pipe_handles, _pipe_hold) = hold_handles_for(&self.mark);
+            #[cfg(target_os = "macos")]
+            let tree = tree.with_handles(pipe_handles);
             end_tree(tree, self.grace, None, false, || self.say_blind()).await;
             #[cfg(target_os = "macos")]
-            prune_pipes();
+            drop(_pipe_hold);
         }
         #[cfg(windows)]
         end_on_windows(&self.root, Some(self.mark.as_str())).await;

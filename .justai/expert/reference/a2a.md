@@ -223,9 +223,16 @@ answered by the SDK. A message to a task that is over is refused
 (`UnsupportedOperationError`), as A2A says; so is one to a task whose flow runs (`The task
 <id> is working: its flow takes a message only when it asks for one (input-required).`).
 
-**Cancel.** `CancelTask` on a running task stops its flow (no step starts after it; the step
-that runs ends as it would) and the task is canceled at once. A message sent with
-`returnImmediately` is answered at once while its task runs on. Reference: `a2a/03.yml`.
+**Cancel.** `CancelTask` on a running task stops its flow (no step starts after it, and the
+task is canceled at once): a function step that runs ends as it would, whereas steps that start
+external programs (`pipeline:`, `call: bin:`, `shell:`) stop their process trees (`SIGTERM`,
+the step's grace period, then `SIGKILL`). The same abort runs when a task pauses at a question
+(`input-required`). A background program left behind by an earlier finished step belongs to the
+program root (each step hands surviving background programs to the program root on normal exit),
+so cancelling a later step leaves it alive until the program ends. Limit: inside `shell:`, a
+`filemap:` operation cannot be aborted mid-way — the step stops waiting and rejects with
+`CANCELLED` while `filemap:` may continue afterwards. A message sent with `returnImmediately` is
+answered at once while its task runs on. Reference: `a2a/03.yml`.
 
 **The version.** The agent serves A2A 1.0. A request says its version with the `A2A-Version`
 header; one that says none is a 0.3 request, as A2A says, and gets `VersionNotSupportedError`

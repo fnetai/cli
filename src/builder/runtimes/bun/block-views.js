@@ -418,6 +418,7 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
         importExpr: hasOwn(t, 'import') && t.import !== undefined ? t.import : null,
         targetIsUseProtocol: Boolean(node.target?.atom?.protocol === 'use:'),
         asks: Boolean(ctx.asks),
+        isShell: Boolean(ctx.isShell),
         hasLibExp,
         libExp: hasLibExp ? t.libExp : null,
         libMember: t.libMember ?? null,

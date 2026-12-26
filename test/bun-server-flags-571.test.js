@@ -47,6 +47,11 @@ function runExpectExit(entry, args, env = {}) {
   });
 }
 
+// The last line a WebSocket server without a host writes when it starts, after the heartbeat line.
+const WS_STARTED = /listening on all interfaces/;
+
+// Stops the server once `pattern` is seen and resolves when its pipes are closed, so `out` and
+// `err` hold every line it wrote: two lines can arrive as two chunks.
 function startAndReadPort(entry, args, pattern = /port (\d+)/i, env = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn('bun', [entry, ...args], {
@@ -59,21 +64,23 @@ function startAndReadPort(entry, args, pattern = /port (\d+)/i, env = {}) {
       p.kill();
       reject(new Error(`timeout starting ${args.join(' ')}\nout=${out}\nerr=${err}`));
     }, 8_000);
+    const seen = () => out.match(pattern) ?? err.match(pattern);
+    const stopWhenSeen = () => {
+      if (seen()) p.kill();
+    };
     p.stdout.on('data', (d) => {
       out += d.toString();
-      const m = out.match(pattern);
-      if (m) {
-        clearTimeout(timer);
-        p.kill();
-        resolve({ port: Number(m[1]), out, err });
-      }
+      stopWhenSeen();
     });
     p.stderr.on('data', (d) => {
       err += d.toString();
+      stopWhenSeen();
     });
-    p.on('exit', (code) => {
+    p.on('close', (code) => {
       clearTimeout(timer);
-      if (!out.match(pattern)) reject(new Error(`exited ${code}\nout=${out}\nerr=${err}`));
+      const m = seen();
+      if (m) resolve({ port: Number(m[1]), out, err });
+      else reject(new Error(`exited ${code}\nout=${out}\nerr=${err}`));
     });
   });
 }
@@ -120,10 +127,11 @@ describe('Bun server flag strictness (#571)', () => {
       expect(r.stderr).toContain(`Invalid value for --ws-heartbeat: ${badHb}`);
     }
 
-    const okHbZero = await startAndReadPort(entry, ['--cli-mode', 'websocket', '--cli-port', '0', '--ws-heartbeat', '0']);
+    const okHbZero = await startAndReadPort(entry, ['--cli-mode', 'websocket', '--cli-port', '0', '--ws-heartbeat', '0'], WS_STARTED);
+    expect(okHbZero.out).toContain('WebSocket server started on port');
     expect(okHbZero.out).not.toContain('Heartbeat interval:');
 
-    const okHbTrim = await startAndReadPort(entry, ['--cli-mode', 'websocket', '--cli-port', '0', '--ws-heartbeat', ' 5000 ']);
+    const okHbTrim = await startAndReadPort(entry, ['--cli-mode', 'websocket', '--cli-port', '0', '--ws-heartbeat', ' 5000 '], WS_STARTED);
     expect(okHbTrim.out).toContain('Heartbeat interval: 5000ms');
 
     // Invalid --cli-port= syntax and missing value.

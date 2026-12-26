@@ -109,7 +109,6 @@ fn parse_shell_timeout_secs(val: &Value) -> Option<(String, u64)> {
 
 async fn with_shell_retry<F, Fut>(
     cfg: &ShellRetryConfig,
-    cancel: &Option<crate::core::flow_engine::CancelToken>,
     mut op: F,
 ) -> Result<(), ShellRunErr>
 where
@@ -134,17 +133,7 @@ where
                 last_err = Some(err);
                 let sleep_ms = current_delay.round().max(0.0) as u64;
                 if sleep_ms > 0 {
-                    tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_millis(sleep_ms)) => {}
-                        _ = wait_cancelled(cancel) => {
-                            return Err(ShellRunErr::from_flow(
-                                crate::core::flow_engine::FlowStepError::new("Shell command cancelled")
-                                    .with_name("ShellError")
-                                    .with_code(Value::String("CANCELLED".to_string())),
-                                None,
-                            ));
-                        }
-                    }
+                    tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
                 }
                 current_delay = (current_delay * cfg.factor).min(max_delay);
             }
@@ -154,9 +143,168 @@ where
     Err(last_err.unwrap_or_else(|| ShellRunErr::shell("Process finished with error.", "", 1)))
 }
 
-/// One tree, one grace: when `group`'s time is over, cancels the future, takes ownership of every
-/// active `StepProgram` (preventing duplicate `Drop` cleanups), merges `group.starts` (macOS exited-command
-/// origins) with `group.mark`, and calls `end_tree` ONCE.
+/// Claims every active (not-done) `StepProgram` in `list` before dropping cancelled futures so
+/// `Drop for Followed` does not start competing `end()` calls alongside the single `end_tree` pass.
+/// (A benign race remains if a sibling/fork `Drop` reads `handled == false` just before the flip;
+/// Unix `told` deduplicates signals.)
+fn claim_active_programs(list: &StepPrograms, out: &mut Vec<Arc<StepProgram>>) {
+    let active: Vec<Arc<StepProgram>> = list
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|one| !one.is_done() && !out.iter().any(|p| p.key == one.key))
+        .cloned()
+        .collect();
+    for one in active {
+        one.handled.store(true, Ordering::SeqCst);
+        out.push(one);
+    }
+}
+
+/// One tree, one grace: runs in a detached task registered with `register_detached` so an outer
+/// `handle.abort()` (such as MCP `invoke_mcp_flow`'s 250ms cancel cap) cannot drop cleanup mid-grace
+/// and strand `SIGTERM`-ignoring processes. Re-sweeps `group.programs` (and `state.forks` on
+/// cancel), merges `group.starts` with each program's `seen_starts()`, and calls `end_tree` /
+/// `end_on_windows_many` ONCE.
+async fn end_group_programs(
+    group: &Arc<GroupScope>,
+    state: Option<Arc<ShellSharedState>>,
+    aborted_forks: Vec<tokio::task::JoinHandle<()>>,
+    grace: Duration,
+    mut programs: Vec<Arc<StepProgram>>,
+) {
+    let group = Arc::clone(group);
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        for h in aborted_forks {
+            let _ = h.await;
+        }
+        if let Some(ref st) = state {
+            st.abort_fork_handles().await;
+            claim_active_programs(&st.forks, &mut programs);
+        }
+        claim_active_programs(&group.programs, &mut programs);
+        #[cfg(unix)]
+        {
+            let groups = program().state().groups.clone();
+            let mut starts: HashSet<u64> = group
+                .starts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            for one in &programs {
+                starts.extend(one.seen_starts());
+            }
+            let roots: Vec<Root> = programs.iter().map(|one| one.root.clone()).collect();
+            let tree = Tree::new(roots, group.mark.clone(), groups, starts);
+            #[cfg(target_os = "macos")]
+            let (pipe_handles, _pipe_hold) = hold_handles_for(&group.mark);
+            #[cfg(target_os = "macos")]
+            let tree = tree.with_handles(pipe_handles);
+            end_tree(tree, grace, None, false, || {
+                for one in &programs {
+                    one.say_blind();
+                }
+            })
+            .await;
+            #[cfg(target_os = "macos")]
+            drop(_pipe_hold);
+        }
+        #[cfg(windows)]
+        {
+            let roots: Vec<Root> = programs.iter().map(|one| one.root.clone()).collect();
+            end_on_windows_many(&roots, grace, false, false, false, Some(group.mark.as_str())).await;
+        }
+        for one in &programs {
+            one.release();
+        }
+        let _ = done_tx.send(());
+    });
+    crate::core::flow_engine::register_detached(handle);
+    let _ = done_rx.await;
+}
+
+/// Runs `fut` under an optional `timeout` and/or cooperative `cancel` token, routing BOTH expiry
+/// paths through the single drop-safe `end_group_programs` sweep (sweeping `state.forks` too on cancel).
+async fn with_shell_group_limit<Fut>(
+    timeout: Option<(String, u64)>,
+    cancel: &Option<crate::core::flow_engine::CancelToken>,
+    group: &Arc<GroupScope>,
+    state: Option<&Arc<ShellSharedState>>,
+    grace: Duration,
+    fut: Fut,
+) -> Result<(), ShellRunErr>
+where
+    Fut: std::future::Future<Output = Result<(), ShellRunErr>>,
+{
+    if cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+        return Err(ShellRunErr::cancelled());
+    }
+    if timeout.is_none() && cancel.is_none() {
+        return fut.await;
+    }
+
+    enum LimitOutcome {
+        Done(Result<(), ShellRunErr>),
+        Cancelled,
+        TimedOut,
+    }
+
+    let timeout_ms = timeout.as_ref().map(|(_, ms)| *ms);
+    let timeout_label = timeout.map(|(label, _)| label);
+    let mut programs: Vec<Arc<StepProgram>> = Vec::new();
+    let mut aborted_forks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+
+    let outcome = {
+        let mut pinned = std::pin::pin!(fut);
+        tokio::select! {
+            biased;
+            res = &mut pinned => LimitOutcome::Done(res),
+            _ = wait_cancelled(cancel) => {
+                claim_active_programs(&group.programs, &mut programs);
+                if let Some(st) = state {
+                    claim_active_programs(&st.forks, &mut programs);
+                    aborted_forks = st.drain_fork_handles();
+                }
+                LimitOutcome::Cancelled
+            }
+            _ = after(timeout_ms) => {
+                claim_active_programs(&group.programs, &mut programs);
+                LimitOutcome::TimedOut
+            }
+        }
+    };
+
+    match outcome {
+        LimitOutcome::Done(res) => {
+            if cancel.is_some() && matches!(&res, Err(e) if e.is_cancelled()) {
+                claim_active_programs(&group.programs, &mut programs);
+                if let Some(st) = state {
+                    claim_active_programs(&st.forks, &mut programs);
+                    aborted_forks = st.drain_fork_handles();
+                }
+                end_group_programs(group, state.cloned(), aborted_forks, grace, programs).await;
+                program().may_go_on().await;
+            }
+            res
+        }
+        LimitOutcome::Cancelled => {
+            end_group_programs(group, state.cloned(), aborted_forks, grace, programs).await;
+            program().may_go_on().await;
+            Err(ShellRunErr::cancelled())
+        }
+        LimitOutcome::TimedOut => {
+            end_group_programs(group, None, Vec::new(), grace, programs).await;
+            Err(ShellRunErr::shell(
+                format!("Command timed out after {}", timeout_label.unwrap_or_default()),
+                "timeout",
+                124,
+            ))
+        }
+    }
+}
+
+/// Timeout-only wrapper for nested shell groups (`steps:`, `parallel:`, `command:`).
 async fn with_shell_timeout<Fut>(
     timeout: Option<(String, u64)>,
     group: &Arc<GroupScope>,
@@ -166,83 +314,5 @@ async fn with_shell_timeout<Fut>(
 where
     Fut: std::future::Future<Output = Result<(), ShellRunErr>>,
 {
-    let Some((secs_label, ms)) = timeout else {
-        return fut.await;
-    };
-    let mut programs: Vec<Arc<StepProgram>> = Vec::new();
-    {
-        let mut pinned = std::pin::pin!(fut);
-        tokio::select! {
-            biased;
-            res = &mut pinned => return res,
-            _ = tokio::time::sleep(Duration::from_millis(ms)) => {
-                // Claim every currently active StepProgram BEFORE `pinned` drops so `Drop for Followed`
-                // cannot start a competing end() alongside our single end_tree pass (Q2).
-                let active: Vec<Arc<StepProgram>> = group
-                    .programs
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .iter()
-                    .filter(|one| !one.is_done())
-                    .cloned()
-                    .collect();
-                for one in active {
-                    one.handled.store(true, Ordering::SeqCst);
-                    programs.push(one);
-                }
-            }
-        }
-    }
-    // Sweep any StepProgram registered during cancellation drop (re-check after `pinned` dropped).
-    {
-        let extra: Vec<Arc<StepProgram>> = group
-            .programs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter(|one| !one.is_done() && !programs.iter().any(|p| p.key == one.key))
-            .cloned()
-            .collect();
-        for one in extra {
-            one.handled.store(true, Ordering::SeqCst);
-            programs.push(one);
-        }
-    }
-    #[cfg(unix)]
-    {
-        let groups = program().state().groups.clone();
-        let mut starts: HashSet<u64> = group
-            .starts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        for one in &programs {
-            starts.extend(one.seen_starts());
-        }
-        let roots: Vec<Root> = programs.iter().map(|one| one.root.clone()).collect();
-        let tree = Tree::new(roots, group.mark.clone(), groups, starts);
-        #[cfg(target_os = "macos")]
-        let tree = tree.with_handles(handles_for(&group.mark));
-        end_tree(tree, grace, None, false, || {
-            for one in &programs {
-                one.say_blind();
-            }
-        })
-        .await;
-        #[cfg(target_os = "macos")]
-        prune_pipes();
-    }
-    #[cfg(windows)]
-    {
-        let roots: Vec<Root> = programs.iter().map(|one| one.root.clone()).collect();
-        end_on_windows_many(&roots, grace, false, false, false, Some(group.mark.as_str())).await;
-    }
-    for one in &programs {
-        one.release();
-    }
-    Err(ShellRunErr::shell(
-        format!("Command timed out after {secs_label}"),
-        "timeout",
-        124,
-    ))
+    with_shell_group_limit(timeout, &None, group, None, grace, fut).await
 }

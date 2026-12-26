@@ -374,10 +374,12 @@ impl Program {
             let mut tree = Tree::new(roots, self.id.clone(), groups, starts);
             tree.whole = true;
             #[cfg(target_os = "macos")]
-            let tree = tree.with_handles(handles_for(&self.id));
+            let (pipe_handles, _pipe_hold) = hold_handles_for(&self.id);
+            #[cfg(target_os = "macos")]
+            let tree = tree.with_handles(pipe_handles);
             end_tree(tree, grace, heard, signalled, || running.iter().for_each(|one| one.say_blind())).await;
             #[cfg(target_os = "macos")]
-            prune_pipes();
+            drop(_pipe_hold);
         }
         #[cfg(windows)]
         {

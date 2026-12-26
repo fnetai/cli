@@ -31,6 +31,15 @@ impl ShellRunErr {
         }
     }
 
+    fn cancelled() -> Self {
+        Self::from_flow(
+            crate::core::flow_engine::FlowStepError::new("Shell command cancelled")
+                .with_name("ShellError")
+                .with_code(Value::String("CANCELLED".to_string())),
+            None,
+        )
+    }
+
     fn is_cancelled(&self) -> bool {
         matches!(&self.err.code, Some(Value::String(s)) if s == "CANCELLED" || s == "RUN_STOPPED")
     }
@@ -197,23 +206,32 @@ impl ShellSharedState {
         guard.push(handle);
     }
 
-    /// Ends what `fork:` started, and waits until it is gone.
-    async fn end_forks(&self) {
+    fn drain_fork_handles(&self) -> Vec<tokio::task::JoinHandle<()>> {
+        let batch = {
+            let mut guard = self.fork_handles.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        for h in &batch {
+            h.abort();
+        }
+        batch
+    }
+
+    async fn abort_fork_handles(&self) {
         loop {
-            let batch = {
-                let mut guard = self.fork_handles.lock().unwrap_or_else(|e| e.into_inner());
-                std::mem::take(&mut *guard)
-            };
+            let batch = self.drain_fork_handles();
             if batch.is_empty() {
                 break;
-            }
-            for h in &batch {
-                h.abort();
             }
             for h in batch {
                 let _ = h.await;
             }
         }
+    }
+
+    /// Ends what `fork:` started, and waits until it is gone.
+    async fn end_forks(&self) {
+        self.abort_fork_handles().await;
         wait_until_gone(&self.forks).await;
     }
 

@@ -37,7 +37,7 @@ async fn dispatch_shell_keyword_object(
                 ),
             ));
         }
-        return execute_shell_sleep(sleep_val, &state.cancel).await;
+        return execute_shell_sleep(sleep_val).await;
     }
     if let Some(echo_val) = obj.get("echo") {
         if key_count != 1 {
@@ -100,7 +100,7 @@ async fn dispatch_shell_keyword_object(
                 }
             };
             if let Some(ref rcfg) = retry_cfg {
-                with_shell_retry(rcfg, &st_outer.cancel, run_body).await
+                with_shell_retry(rcfg, run_body).await
             } else {
                 run_body().await
             }
@@ -127,7 +127,7 @@ async fn dispatch_shell_keyword_object(
                 async move { handle_shell_parallel(st, pv, rpv, sc).await }
             };
             if let Some(ref rcfg) = retry_cfg {
-                with_shell_retry(rcfg, &st_outer.cancel, run_body).await
+                with_shell_retry(rcfg, run_body).await
             } else {
                 run_body().await
             }

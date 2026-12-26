@@ -1,9 +1,6 @@
 {# Cross-platform special control commands: sleep, echo, and exit. #}
 
-async fn execute_shell_sleep(
-    val: &Value,
-    cancel: &Option<crate::core::flow_engine::CancelToken>,
-) -> Result<(), ShellRunErr> {
+async fn execute_shell_sleep(val: &Value) -> Result<(), ShellRunErr> {
     let secs = shell_when_to_number(val);
     if !secs.is_finite() || secs < 0.0 {
         return Err(ShellRunErr::shell(
@@ -26,17 +23,7 @@ async fn execute_shell_sleep(
                 1,
             )
         })?;
-        tokio::select! {
-            _ = tokio::time::sleep(dur) => {}
-            _ = wait_cancelled(cancel) => {
-                return Err(ShellRunErr::from_flow(
-                    crate::core::flow_engine::FlowStepError::new("Shell command cancelled")
-                        .with_name("ShellError")
-                        .with_code(Value::String("CANCELLED".to_string())),
-                    Some("sleep".to_string()),
-                ));
-            }
-        }
+        tokio::time::sleep(dur).await;
     }
     Ok(())
 }

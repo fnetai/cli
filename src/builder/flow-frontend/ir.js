@@ -167,6 +167,7 @@ function serializePayload(node) {
         new: t.new,
         context: t.context,
         asks: Boolean(ctx.asks),
+        isShell: ctx.isShell ? true : undefined,
         shorthand: ctx.shorthand === 'shell' ? 'shell' : undefined,
       });
 

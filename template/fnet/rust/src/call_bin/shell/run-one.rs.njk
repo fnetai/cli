@@ -52,7 +52,7 @@ async fn run_prepared_shell_command(
             .with_name("ShellError")
             .with_code(code)
     };
-    let cancelled = || failed("Shell command cancelled".to_string(), Value::String("CANCELLED".to_string()));
+    let cancelled = || ShellRunErr::cancelled().err;
     program().may_go_on().await;
     if cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
         return Err(cancelled());
@@ -117,7 +117,6 @@ async fn run_prepared_shell_command(
                 .with_name("ShellError"));
             }
         },
-        _ = wait_cancelled(cancel) => Err(cancelled()),
         ms = after(timeout_ms) => Err(failed(
             format!("Shell command timed out after {ms}ms"),
             serde_json::json!(124),

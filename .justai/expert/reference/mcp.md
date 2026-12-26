@@ -89,6 +89,7 @@ queries:
   - "PROMPT_CHANGED"
   - "is a tool and asks inside parallel"
   - "cli.mcp.session_idle"
+  - "Does session_idle remove a session while its call is still running?"
   - "Does an MCP tool of a flow report progress?"
   - "Can the client cancel a long tool call?"
   - "RUN_STOPPED"
@@ -391,10 +392,17 @@ a cancelled call to its end.
   its path: `/grade/band/elseif-1`, `/grade/kind/case-2` (`reference/flows.md`, "Seeing the
   path"). Nothing is written in the flow for it.
 - **Cancel.** A client that cancels the call stops the flow: no step starts after it, not even
-  the steps of an `except` or of a `retry` (a stopped run is not tried again). A step that runs
-  ends as it would, and the one after it does not start. The client gets no answer to a
-  cancelled call, as MCP says. An engine used as a library takes a `signal` too (`new
-  Engine({ signal })`): its `run()` then ends with an error whose code is `RUN_STOPPED`.
+  the steps of an `except` or of a `retry` (a stopped run is not tried again). A function step
+  that runs ends as it would, whereas steps that start external programs (`pipeline:`,
+  `call: bin:`, `shell:`) stop their process trees (`SIGTERM`, the step's grace period, then
+  `SIGKILL`), and the one after it does not start. The same abort runs when a tool pauses at a
+  question. A background program left behind by an earlier finished step belongs to the program
+  root (each step hands surviving background programs to the program root on normal exit), so
+  cancelling a later step leaves it alive until the program ends. Limit: inside `shell:`, a
+  `filemap:` operation cannot be aborted mid-way — the step stops waiting and rejects with
+  `CANCELLED` while `filemap:` may continue afterwards. The client gets no answer to a cancelled
+  call, as MCP says. An engine used as a library takes a `signal` too (`new Engine({ signal })`):
+  its `run()` then ends with an error whose code is `RUN_STOPPED`.
 
 Reference: `mcp/09.yml` (each step as progress, and a cancel in the middle of a long step;
 that no step starts after the cancel is seen by the 2025 stdio client of `fnet play`, which
@@ -713,8 +721,7 @@ asks), played with `frun mcp-11`.
     the server does not know. In a session the server can send it requests, such as the
     questions of a tool. A stream stays open however long it is quiet (a long tool call
     with its progress). A session is closed when it is idle for 30 minutes
-    (`cli.mcp.session_idle`, in seconds). It is not idle while a call runs or a stream is
-    open: the time starts when the last of them has ended. With the SDK v1 it is express,
+    (`cli.mcp.session_idle`, in seconds; see below). With the SDK v1 it is express,
     a server for each session.
   - **Who may reach it** (SDK v2): on a loopback address (`127.0.0.1`, `localhost`, `::1`)
     only local hosts and pages; a request with another `Host` or `Origin` header gets `403`,
@@ -738,6 +745,13 @@ asks), played with `frun mcp-11`.
   - `cli.mcp.http: true` adds `POST /<path>/input` (a JSON body in, the result as JSON out)
     and `cli.mcp.ws: true` `/<path>/ws` (a JSON message in, the result out), both running the
     project as the command line program does, behind the same guards. Reference: `mcp/06.yml`.
+
+## Does `session_idle` remove a session while its call is still running?
+
+No. On the HTTP transport (SDK v2), a 2025 session is closed only after it has been idle for
+`cli.mcp.session_idle` seconds (default `1800`, 30 minutes). It is not idle while a call runs,
+while a stream (`GET` or streaming `POST`) is open, or while the session holds resource
+subscriptions; the idle timer starts only after the last of them ends.
 
 ## The end of the input, and long messages
 
