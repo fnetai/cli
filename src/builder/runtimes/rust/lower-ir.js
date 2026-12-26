@@ -1,5 +1,9 @@
 import { isExprIR } from '../../flow-frontend/expr-ir.js';
 import { toRustStringLiteral } from './api/init-features.js';
+import {
+  parseRustMemberPath,
+  formatInvalidMemberPathError,
+} from './member-path.js';
 
 /**
  * Scan Rust source text and return sorted `[start, end)` ranges of every comment and literal
@@ -211,22 +215,51 @@ function findMatchingParen(source, openIdx, ranges) {
   return -1;
 }
 
-function emitVarAccessInExpr(pathStr, kind) {
-  const isBareIdent = /^[A-Za-z_][A-Za-z0-9_]*$/.test(pathStr);
-  const lit = toRustStringLiteral(pathStr);
-  if (kind === 'for') {
-    return isBareIdent ? `flow.get_for(${lit})` : `flow.get_for_path(${lit})`;
-  }
-  return isBareIdent ? `flow.get_var(${lit})` : `flow.get_var_path(${lit})`;
+function emitMemberStepsSlice(steps) {
+  const items = steps.map((step) => {
+    if (step.kind === 'index') {
+      return step.optional
+        ? `crate::core::flow_engine::MemberStep::opt_index(${step.value})`
+        : `crate::core::flow_engine::MemberStep::index(${step.value})`;
+    }
+    const lit = toRustStringLiteral(step.value);
+    return step.optional
+      ? `crate::core::flow_engine::MemberStep::opt_key(${lit})`
+      : `crate::core::flow_engine::MemberStep::key(${lit})`;
+  });
+  return `&[${items.join(', ')}]`;
 }
 
-function emitVarAccessOpt(pathStr, kind) {
-  const isBareIdent = /^[A-Za-z_][A-Za-z0-9_]*$/.test(pathStr);
-  const lit = toRustStringLiteral(pathStr);
-  if (kind === 'for') {
-    return isBareIdent ? `flow.get_for_opt(${lit})` : `flow.get_for_path_opt(${lit})?`;
+function emitVarAccessInExpr(pathStr, kind) {
+  const parsed = parseRustMemberPath(pathStr);
+  if (!parsed.ok) {
+    throw new Error(formatInvalidMemberPathError({ kind, rawPath: pathStr }));
   }
-  return isBareIdent ? `flow.get_var_opt(${lit})` : `flow.get_var_path_opt(${lit})?`;
+  const rootLit = toRustStringLiteral(parsed.root);
+  if (parsed.steps.length === 0) {
+    return kind === 'for' ? `flow.get_for(${rootLit})` : `flow.get_var(${rootLit})`;
+  }
+  const stepsSlice = emitMemberStepsSlice(parsed.steps);
+  return kind === 'for'
+    ? `flow.get_for_steps(${rootLit}, ${stepsSlice})`
+    : `flow.get_var_steps(${rootLit}, ${stepsSlice})`;
+}
+
+function emitVarAccessOpt(pathStr, kind, opts) {
+  const parsed = parseRustMemberPath(pathStr);
+  if (!parsed.ok) {
+    throw new Error(
+      formatInvalidMemberPathError({ kind, rawPath: pathStr, location: opts?.location })
+    );
+  }
+  const rootLit = toRustStringLiteral(parsed.root);
+  if (parsed.steps.length === 0) {
+    return kind === 'for' ? `flow.get_for_opt(${rootLit})` : `flow.get_var_opt(${rootLit})`;
+  }
+  const stepsSlice = emitMemberStepsSlice(parsed.steps);
+  return kind === 'for'
+    ? `flow.get_for_steps_opt(${rootLit}, ${stepsSlice})?`
+    : `flow.get_var_steps_opt(${rootLit}, ${stepsSlice})?`;
 }
 
 function emitModuleCallInExpr(modName, rawArgs, opts) {
@@ -427,9 +460,9 @@ export function emitRustExpr(expr, opts = {}) {
   if (isExprIR(expr)) {
     switch (expr.$expr) {
       case 'v':
-        return emitVarAccessOpt(expr.path, 'v');
+        return emitVarAccessOpt(expr.path, 'v', opts);
       case 'for':
-        return emitVarAccessOpt(expr.path, 'for');
+        return emitVarAccessOpt(expr.path, 'for', opts);
       case 'm': {
         const callMatch = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/.exec(expr.path.trim());
         if (callMatch) {

@@ -1,4 +1,4 @@
-{# Dot/bracket path parsing (dot-prop v10 + JS member access), checked traversal, and nested set helpers; included unconditionally by flow_engine.rs.njk. Over 400 lines so PathSeg, the dot-prop v10 state machine, and all traversal/mutation helpers live side-by-side in one cohesive module. #}
+{# Dot/bracket path parsing (dot-prop v10), static member-step traversal for v::/for::, and nested set helpers; included unconditionally by flow_engine.rs.njk. Over 400 lines so PathSeg, MemberStep, the dot-prop v10 state machine, and all traversal/mutation helpers live side-by-side in one cohesive module. #}
 
 const DOT_PROP_MAX_ARRAY_INDEX: usize = 1_000_000;
 
@@ -20,20 +20,7 @@ fn is_disallowed_dot_prop_key(segment: &str) -> bool {
 }
 
 fn coerce_dot_prop_index(segment: &str) -> Option<usize> {
-    if segment == "0" {
-        return Some(0);
-    }
-    let bytes = segment.as_bytes();
-    if bytes.is_empty() || !(b'1'..=b'9').contains(&bytes[0]) {
-        return None;
-    }
-    if !bytes.iter().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    segment
-        .parse::<usize>()
-        .ok()
-        .filter(|&n| n <= DOT_PROP_MAX_ARRAY_INDEX)
+    parse_canonical_array_index(segment).filter(|&n| n <= DOT_PROP_MAX_ARRAY_INDEX)
 }
 
 fn push_dot_prop_segment(segment: String, parts: &mut Vec<PathSeg>) -> bool {
@@ -215,67 +202,134 @@ fn parse_dot_prop_path(path: &str) -> Result<Vec<PathSeg>, FlowStepError> {
     Ok(parts)
 }
 
-/// JS member-access path parser for `v::` and `for::` expressions (e.g. `a.b[0]`, `a['k']`).
-fn parse_member_path_segments(path: &str) -> Vec<PathSeg> {
-    let mut out = Vec::new();
-    let mut chars = path.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '.' {
-            continue;
-        }
-        if ch == '[' {
-            let mut inner = String::new();
-            for c in chars.by_ref() {
-                if c == ']' {
-                    break;
+#[derive(Debug, Clone, Copy)]
+pub enum MemberKind {
+    Key(&'static str),
+    Index(usize),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MemberStep {
+    pub kind: MemberKind,
+    pub optional: bool,
+}
+
+impl MemberStep {
+    pub const fn key(k: &'static str) -> Self {
+        Self { kind: MemberKind::Key(k), optional: false }
+    }
+    pub const fn opt_key(k: &'static str) -> Self {
+        Self { kind: MemberKind::Key(k), optional: true }
+    }
+    pub const fn index(i: usize) -> Self {
+        Self { kind: MemberKind::Index(i), optional: false }
+    }
+    pub const fn opt_index(i: usize) -> Self {
+        Self { kind: MemberKind::Index(i), optional: true }
+    }
+}
+
+fn member_step_label(step: &MemberStep) -> String {
+    match step.kind {
+        MemberKind::Key(k) => k.to_string(),
+        MemberKind::Index(i) => i.to_string(),
+    }
+}
+
+fn parse_canonical_array_index(s: &str) -> Option<usize> {
+    if s == "0" {
+        return Some(0);
+    }
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || !(b'1'..=b'9').contains(&bytes[0]) {
+        return None;
+    }
+    if !bytes.iter().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<usize>().ok()
+}
+
+fn lookup_member_step<'a>(
+    cur: &'a Value,
+    kind: MemberKind,
+) -> Option<std::borrow::Cow<'a, Value>> {
+    match kind {
+        MemberKind::Key(k) => {
+            if let Value::Object(m) = cur {
+                if let Some(v) = m.get(k) {
+                    return Some(std::borrow::Cow::Borrowed(v));
                 }
-                inner.push(c);
             }
-            let trimmed = inner.trim();
-            if let Ok(idx) = trimmed.parse::<usize>() {
-                out.push(PathSeg::Index(idx));
-            } else {
-                let unquoted = trimmed.trim_matches(|c| c == '"' || c == '\'');
-                out.push(PathSeg::Key(unquoted.to_string()));
+            if k == "length" {
+                return match cur {
+                    Value::Array(a) => Some(std::borrow::Cow::Owned(serde_json::json!(a.len()))),
+                    Value::String(s) => Some(std::borrow::Cow::Owned(serde_json::json!(
+                        s.encode_utf16().count()
+                    ))),
+                    _ => None,
+                };
             }
-            continue;
+            if let Some(idx) = parse_canonical_array_index(k) {
+                return match cur {
+                    Value::Array(a) => a.get(idx).map(std::borrow::Cow::Borrowed),
+                    Value::String(s) => s.encode_utf16().nth(idx).map(|u| {
+                        std::borrow::Cow::Owned(Value::String(String::from_utf16_lossy(&[u])))
+                    }),
+                    _ => None,
+                };
+            }
+            None
         }
-        let mut token = String::new();
-        if ch == '\\' {
-            if let Some(escaped) = chars.next() {
-                token.push(escaped);
-            } else {
-                token.push('\\');
-            }
-        } else {
-            token.push(ch);
-        }
-        while let Some(&next_ch) = chars.peek() {
-            if next_ch == '.' || next_ch == '[' {
-                break;
-            }
-            chars.next();
-            if next_ch == '\\' {
-                if let Some(escaped) = chars.next() {
-                    token.push(escaped);
-                } else {
-                    token.push('\\');
+        MemberKind::Index(i) => match cur {
+            Value::Array(a) => a.get(i).map(std::borrow::Cow::Borrowed),
+            Value::Object(m) => m.get(&i.to_string()).map(std::borrow::Cow::Borrowed),
+            Value::String(s) => s.encode_utf16().nth(i).map(|u| {
+                std::borrow::Cow::Owned(Value::String(String::from_utf16_lossy(&[u])))
+            }),
+            _ => None,
+        },
+    }
+}
+
+pub fn traverse_member_steps(
+    root: Option<&Value>,
+    steps: &[MemberStep],
+) -> Result<Option<Value>, FlowStepError> {
+    let mut current: Option<std::borrow::Cow<'_, Value>> = root.map(std::borrow::Cow::Borrowed);
+    for step in steps {
+        match current {
+            None => {
+                if step.optional {
+                    return Ok(None);
                 }
-            } else {
-                token.push(next_ch);
+                return Err(FlowStepError::new(format!(
+                    "Cannot read properties of undefined (reading '{}')",
+                    member_step_label(step)
+                ))
+                .with_name("TypeError"));
             }
-        }
-        if !token.is_empty() {
-            if !out.is_empty() {
-                if let Ok(idx) = token.parse::<usize>() {
-                    out.push(PathSeg::Index(idx));
-                    continue;
+            Some(ref cur) if cur.is_null() => {
+                if step.optional {
+                    return Ok(None);
                 }
+                return Err(FlowStepError::new(format!(
+                    "Cannot read properties of null (reading '{}')",
+                    member_step_label(step)
+                ))
+                .with_name("TypeError"));
             }
-            out.push(PathSeg::Key(token));
+            Some(cur) => {
+                let next = match cur {
+                    std::borrow::Cow::Borrowed(v) => lookup_member_step(v, step.kind),
+                    std::borrow::Cow::Owned(ref v) => lookup_member_step(v, step.kind)
+                        .map(|c| std::borrow::Cow::Owned(c.into_owned())),
+                };
+                current = next;
+            }
         }
     }
-    out
+    Ok(current.map(std::borrow::Cow::into_owned))
 }
 
 pub fn get_value_path(root: &Value, path: &str) -> Result<Option<Value>, FlowStepError> {
@@ -340,84 +394,6 @@ pub fn get_value_path(root: &Value, path: &str) -> Result<Option<Value>, FlowSte
         }
     }
     Ok(Some(current.into_owned()))
-}
-
-fn traverse_value_checked(cur: &Value, segs: &[PathSeg]) -> Result<Option<Value>, FlowStepError> {
-    let mut current = cur;
-    for (idx, seg) in segs.iter().enumerate() {
-        if current.is_null() {
-            return Err(FlowStepError::new(format!(
-                "Cannot read properties of null (reading '{}')",
-                seg_label(seg)
-            ))
-            .with_name("TypeError"));
-        }
-        match seg {
-            PathSeg::Key(k) => {
-                if let Value::Object(m) = current {
-                    if let Some(v) = m.get(k) {
-                        current = v;
-                        continue;
-                    }
-                }
-                if k == "length" && idx + 1 == segs.len() {
-                    return match current {
-                        Value::Array(a) => Ok(Some(serde_json::json!(a.len()))),
-                        Value::String(s) => Ok(Some(serde_json::json!(s.encode_utf16().count()))),
-                        _ => Ok(None),
-                    };
-                }
-                if idx + 1 == segs.len() {
-                    return Ok(None);
-                }
-                return Err(FlowStepError::new(format!(
-                    "Cannot read properties of undefined (reading '{}')",
-                    seg_label(&segs[idx + 1])
-                ))
-                .with_name("TypeError"));
-            }
-            PathSeg::Index(i) => match current {
-                Value::Array(a) => {
-                    if let Some(v) = a.get(*i) {
-                        current = v;
-                    } else if idx + 1 == segs.len() {
-                        return Ok(None);
-                    } else {
-                        return Err(FlowStepError::new(format!(
-                            "Cannot read properties of undefined (reading '{}')",
-                            seg_label(&segs[idx + 1])
-                        ))
-                        .with_name("TypeError"));
-                    }
-                }
-                Value::Object(m) => {
-                    let key_s = i.to_string();
-                    if let Some(v) = m.get(&key_s) {
-                        current = v;
-                    } else if idx + 1 == segs.len() {
-                        return Ok(None);
-                    } else {
-                        return Err(FlowStepError::new(format!(
-                            "Cannot read properties of undefined (reading '{}')",
-                            seg_label(&segs[idx + 1])
-                        ))
-                        .with_name("TypeError"));
-                    }
-                }
-                _ => {
-                    if idx + 1 == segs.len() {
-                        return Ok(None);
-                    }
-                    return Err(FlowStepError::new(format!(
-                        "Cannot read properties of undefined (reading '{}')",
-                        seg_label(&segs[idx + 1])
-                    ))
-                    .with_name("TypeError"));
-                }
-            },
-        }
-    }
-    Ok(Some(current.clone()))
 }
 
 fn is_container(v: &Value) -> bool {
