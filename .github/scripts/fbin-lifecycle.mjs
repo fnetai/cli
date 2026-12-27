@@ -1,7 +1,7 @@
 // fbin from end to end, in a home of its own: compile → run → install → install over a running
 // copy → list → uninstall, and the PATH.
 //
-//   node .github/scripts/fbin-lifecycle.mjs        (after `bun run build`)
+//   bun .github/scripts/fbin-lifecycle.mjs         (after `bun run build`)
 //
 // Everything happens under a temporary folder used as HOME (USERPROFILE on Windows): the
 // ~/.fnet of whoever runs it is never read or written. Only on a Windows CI runner
@@ -62,7 +62,7 @@ const json = (text) => {
 };
 
 async function main() {
-  console.log(`# ${process.platform}-${process.arch}, node ${process.version}, home ${home}`);
+  console.log(`# ${process.platform}-${process.arch}, bun ${process.versions.bun ?? process.version}, home ${home}`);
   let project = makeProject('1.2.3');
   const binary = path.join(project, '.bin', `fixture${exe}`);
 
@@ -140,27 +140,70 @@ async function main() {
     await sleep(500);
   }
 
-  // 4c. Installs at the same time each keep their binary and their record
-  {
+  // 4c. Installs at the same time each keep their binary and their record (multiple rounds)
+  for (let round = 1; round <= 4; round += 1) {
     const runs = Array.from({ length: 8 }, (_, i) => new Promise((resolve) => {
-      const child = spawn(process.execPath, [fbin, 'install', binary, '--force', '--name', `par${i}${exe}`], { cwd: project, env, stdio: 'ignore' });
-      child.on('close', resolve);
+      const child = spawn(process.execPath, [fbin, 'install', binary, '--force', '--name', `par${i}${exe}`], {
+        cwd: project,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let out = '';
+      child.stdout.on('data', (chunk) => { out += chunk.toString(); });
+      child.stderr.on('data', (chunk) => { out += chunk.toString(); });
+      const timer = setTimeout(() => child.kill('SIGKILL'), 60_000);
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ i, code, out: out.trim() });
+      });
     }));
-    const codes = await Promise.all(runs);
+    const results = await Promise.all(runs);
+    const codes = results.map((entry) => entry.code);
+    const failed = results.filter((entry) => entry.code !== 0);
     const listed = JSON.parse(fbinRun(['list', '--json'], project).stdout);
     const all = codes.every((code) => code === 0) && Array.from({ length: 8 }, (_, i) => `par${i}${exe}`).every((name) => listed[name]?.state === 'ok');
-    check('8 installs at the same time: each binary in place and recorded', all, { codes, names: Object.keys(listed) });
+    check(`8 installs at the same time (round ${round}/4): each binary in place and recorded`, all, { codes, names: Object.keys(listed), ...(failed.length > 0 ? { failed } : {}) });
     for (let i = 0; i < 8; i += 1) fbinRun(['uninstall', `par${i}${exe}`, '--yes', '--force'], project);
   }
 
-  // 4d. A lock left by a run that died is taken over at once
+  // 4d. A lock held by a run that is killed is released by the OS and taken over at once
   {
-    const lock = path.join(home, '.fnet', 'metadata', 'binaries.json.lock');
-    const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout;
-    fs.writeFileSync(lock, JSON.stringify({ pid: Number(dead), host: os.hostname(), at: new Date().toISOString() }));
+    const lock = path.join(home, '.fnet', 'metadata', 'binaries.json.lockdb');
+    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    const holderScript = [
+      "import { Database } from 'bun:sqlite';",
+      `globalThis.__db = new Database(${JSON.stringify(lock)}, { create: true });`,
+      "globalThis.__db.exec('BEGIN EXCLUSIVE');",
+      "console.log('LOCKED');",
+      "setInterval(() => { if (!globalThis.__db.inTransaction) process.exit(2); }, 1000);",
+    ].join(' ');
+    const holder = spawn(process.execPath, ['-e', holderScript], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let holderErr = '';
+    holder.stderr.on('data', (chunk) => { holderErr += chunk.toString(); });
+    await new Promise((resolve, reject) => {
+      let buf = '';
+      const timer = setTimeout(() => {
+        holder.kill('SIGKILL');
+        reject(new Error(`lock holder did not report LOCKED within 15s: ${holderErr}`));
+      }, 15_000);
+      holder.stdout.on('data', (chunk) => {
+        buf += chunk.toString();
+        if (buf.includes('LOCKED')) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      holder.on('close', (code) => {
+        clearTimeout(timer);
+        if (!buf.includes('LOCKED')) reject(new Error(`lock holder exited ${code}: ${holderErr}`));
+      });
+    });
+    const exited = new Promise((resolve) => holder.once('close', resolve));
+    holder.kill('SIGKILL');
+    await exited;
     const started = Date.now();
     result = fbinRun(['install', binary, '--force', '--name', `afterlock${exe}`], project);
-    check("a dead run's lock is taken over at once", result.code === 0 && Date.now() - started < 10_000 && !fs.existsSync(lock), { code: result.code, ms: Date.now() - started, out: result.out });
+    check("a killed run's lock is taken over at once", result.code === 0 && Date.now() - started < 10_000, { code: result.code, ms: Date.now() - started, out: result.out });
     fbinRun(['uninstall', `afterlock${exe}`, '--yes', '--force'], project);
   }
 
@@ -210,6 +253,13 @@ async function main() {
     const bunVersion = run('bun', ['--version']).stdout.trim();
     check("…with bun on the PATH it compiles with that bun (the record names Bun's version, not the CLI's)", self.code === 0 && selfRecord?.bun === bunVersion, { out: self.out, record: selfRecord?.bun, bunVersion });
     check('…and the earlier output was replaced', fs.statSync(stale).size > 1_000_000 && json(run(stale, []).stdout)?.version === '1.2.4');
+    const compiledName = `compiledcheck${exe}`;
+    self = run(compiledFbin, ['install', stale, '--force', '--name', compiledName, '--yes'], { cwd: project, env });
+    const compiledListRes = run(compiledFbin, ['list', '--json'], { cwd: project, env });
+    const compiledList = compiledListRes.code === 0 ? JSON.parse(compiledListRes.stdout) : null;
+    check('…a compiled fbin installs and lists via bun:sqlite', self.code === 0 && compiledList?.[compiledName]?.state === 'ok', { install: self.out, list: compiledListRes.out });
+    self = run(compiledFbin, ['uninstall', compiledName, '--yes', '--force'], { cwd: project, env });
+    check('…and uninstalls via bun:sqlite', self.code === 0, self.out);
   }
 
   // 7. PATH

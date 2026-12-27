@@ -202,5 +202,33 @@ describe('release binary trimming (#478 step 1)', () => {
       expect(rJson.status, `${rJson.stdout}\n${rJson.stderr}`).toBe(0);
       expect(JSON.parse(rJson.stdout)).toEqual({});
     }
+
+    // Smoke-test install/list/uninstall on the trimmed compiled fbin to prove bun:sqlite is not stripped.
+    const dummyBin = path.join(work, process.platform === 'win32' ? 'trimcheck-src.exe' : 'trimcheck-src');
+    fs.writeFileSync(dummyBin, 'trimmed-sqlite-check');
+    const installedName = process.platform === 'win32' ? 'trimcheck.exe' : 'trimcheck';
+    const rInst = spawnSync(fbinBin, ['install', dummyBin, '--name', 'trimcheck', '--yes'], {
+      encoding: 'utf8',
+      env: freshEnv,
+      timeout: 30_000,
+    });
+    expect(rInst.status, `${rInst.stdout}\n${rInst.stderr}`).toBe(0);
+    expect(rInst.stderr).not.toContain('ERR_FEATURE_REMOVED');
+
+    const rAfterList = spawnSync(fbinBin, ['list', '--json'], {
+      encoding: 'utf8',
+      env: freshEnv,
+      timeout: 30_000,
+    });
+    expect(rAfterList.status, `${rAfterList.stdout}\n${rAfterList.stderr}`).toBe(0);
+    expect(JSON.parse(rAfterList.stdout)[installedName]?.state).toBe('ok');
+
+    const rUninst = spawnSync(fbinBin, ['uninstall', installedName, '--yes', '--force'], {
+      encoding: 'utf8',
+      env: freshEnv,
+      timeout: 30_000,
+    });
+    expect(rUninst.status, `${rUninst.stdout}\n${rUninst.stderr}`).toBe(0);
+    expect(rUninst.stderr).not.toContain('ERR_FEATURE_REMOVED');
   }, 180_000);
 });

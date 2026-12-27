@@ -68,7 +68,7 @@ export const EXAMPLE_COMMANDS = [
 ];
 export const FBIN_CHECKS = [
   { name: 'test/run-process.test.js', kind: 'bun-test', target: 'test/run-process.test.js' },
-  { name: 'fbin-lifecycle', kind: 'node', target: '.github/scripts/fbin-lifecycle.mjs' },
+  { name: 'fbin-lifecycle', kind: 'bun', target: '.github/scripts/fbin-lifecycle.mjs' },
 ];
 
 /**
@@ -352,7 +352,7 @@ export function extractFbinLifecycleCommands(fbinYmlText) {
   const out = [];
   for (const step of steps) {
     const run = String(step?.run || '').trim();
-    if (run.startsWith('bun test ') || run.startsWith('node .github/scripts/')) {
+    if (run.startsWith('bun test ') || run.startsWith('bun .github/scripts/') || run.startsWith('node .github/scripts/')) {
       out.push(run);
     }
   }
@@ -521,7 +521,7 @@ export function verifyWorkflowParity(regressionYmlText, fbinYmlText) {
   }
 
   const expectedFbinCmds = FBIN_CHECKS.map((c) =>
-    c.kind === 'bun-test' ? `bun test ${c.target}` : `node ${c.target}`
+    c.kind === 'bun-test' ? `bun test ${c.target}` : c.kind === 'bun' ? `bun ${c.target}` : `node ${c.target}`
   );
   const actualFbinCmds = extractJobVerificationCommands('lifecycle', fbinDoc?.jobs?.lifecycle);
   if (JSON.stringify(actualFbinCmds) !== JSON.stringify(expectedFbinCmds)) {

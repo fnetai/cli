@@ -16,6 +16,7 @@ on:
       - 'src/utils/bin-system.js'
       - 'src/utils/run-process.js'
       - 'test/run-process.test.js'
+      - 'test/fbin-windows-lock-596.test.js'
       - 'src/fnode-cli/install-cmd.js'
       - 'src/fnet-cli/install-cmd.js'
       - '.github/scripts/fbin-lifecycle.mjs'
@@ -48,10 +49,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
       - run: bun install --ignore-scripts
       - run: bun run build
       - run: bun test test/run-process.test.js
-      - run: node .github/scripts/fbin-lifecycle.mjs
+      - run: bun .github/scripts/fbin-lifecycle.mjs

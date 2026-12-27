@@ -26,7 +26,7 @@ import path from 'node:path';
 import { BinErrorCode, fail } from './errors.js';
 import { readCompileRecord, sha256 } from './compile.js';
 import { readProject } from './project.js';
-import { binDirectory, withRegistry } from './registry.js';
+import { binDirectory, renameRetrying, withRegistry } from './registry.js';
 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
@@ -79,30 +79,36 @@ const sweep = (dir) => {
 const asideName = (dir, name) => path.join(dir, `.fbin-aside.${name}.${Date.now()}`);
 
 /** Puts a file at a path by renaming, also where a running binary is. */
-const replaceWith = (temporary, target, name) => {
+export const replaceWith = (temporary, target, name, { fs: fsOps = fs, platform = process.platform, wait } = {}) => {
   try {
-    fs.renameSync(temporary, target);
+    fsOps.renameSync(temporary, target);
     return;
   } catch (error) {
-    if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+    if (platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+  }
+  // On a first install (no target yet), the freshly copied .exe may be held briefly by a
+  // scanner: retry renaming into place without trying to move a missing target aside.
+  if (!fsOps.existsSync(target)) {
+    renameRetrying(temporary, target, { fs: fsOps, wait });
+    return;
   }
   const aside = asideName(path.dirname(target), name);
-  fs.renameSync(target, aside);
+  fsOps.renameSync(target, aside);
   try {
-    fs.renameSync(temporary, target);
+    fsOps.renameSync(temporary, target);
   } catch (error) {
     // The installed binary goes back where it was; if even that fails, it is kept under a name
     // the next install does not sweep.
     try {
-      fs.renameSync(aside, target);
+      fsOps.renameSync(aside, target);
     } catch (back) {
       const kept = `${target}.recovered-${Date.now()}`;
       try {
-        fs.renameSync(aside, kept);
+        fsOps.renameSync(aside, kept);
       } catch {
         // left as it is
       }
-      error.message = `${error.message}; and the installed binary could not be put back (${back.message}): it is ${fs.existsSync(kept) ? kept : aside}`;
+      error.message = `${error.message}; and the installed binary could not be put back (${back.message}): it is ${fsOps.existsSync(kept) ? kept : aside}`;
     }
     throw error;
   }
