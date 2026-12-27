@@ -33,7 +33,7 @@ function createFakeBinDir(root) {
       `  if (fs.existsSync(wsPkg)) packageJson = JSON.parse(fs.readFileSync(wsPkg, 'utf8'));`,
       `}`,
       `const entries = fs.existsSync(logPath) ? JSON.parse(fs.readFileSync(logPath, 'utf8')) : [];`,
-      `entries.push({ tool, argv, cwd, packageJson, npmrc });`,
+      `entries.push({ tool, argv, cwd, packageJson, npmrc, npmTokenEnv: process.env.FNET_DEPLOY_NPM_TOKEN ?? null });`,
       `fs.writeFileSync(logPath, JSON.stringify(entries, null, 2), 'utf8');`,
       `process.exit(Number(process.env.FAKE_EXIT_CODE || 0));`,
       '',
@@ -309,14 +309,16 @@ describe('critical deploy targets via fake tools (no real bucket or registry)', 
         bin: { 'my-tool': 'dist/cli/esm/index.js' },
         scripts: { serve: 'bunx serve .' },
       });
-      expect(log1[0].npmrc).toBe('//registry.npmjs.org/:_authToken=fake-npm-token');
+      expect(log1[0].npmrc).toBe('//registry.npmjs.org/:_authToken=${FNET_DEPLOY_NPM_TOKEN}\n');
+      expect(log1[0].npmTokenEnv).toBe('fake-npm-token');
       expect(fs.readFileSync(path.join(ws, 'package.json'), 'utf8')).toBe(initialPkgText);
       expect(dp1.isDirty).toBe(true);
       expect(target1.version).toBe('0.4.2');
       expect(yt1.calls).toEqual([['version', '0.4.2']]);
 
-      // 2. dryRun: true never calls bun publish and leaves version/dirty untouched
+      // 2. dryRun: true never calls bun publish, never writes .npmrc, and leaves version/dirty untouched
       resetLog();
+      fs.rmSync(path.join(ws, '.npmrc'), { force: true });
       const target2 = { name: 'npm', version: '0.4.1', dryRun: true, params: { name: '@demo/npm-pkg', bin: 'my-tool' } };
       const dp2 = { isDirty: false };
       const yt2 = makeYamlTargetSpy();
@@ -329,6 +331,7 @@ describe('critical deploy targets via fake tools (no real bucket or registry)', 
         yamlTarget: yt2,
       });
       expect(readLog()).toEqual([]);
+      expect(fs.existsSync(path.join(ws, '.npmrc'))).toBe(false);
       expect(dp2.isDirty).toBe(false);
       expect(target2.version).toBe('0.4.1');
       expect(yt2.calls).toEqual([]);

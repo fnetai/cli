@@ -27,17 +27,49 @@ import Registry from '@fnet/atom-registry';
 
 import needBun from '../../common/need-bun.js';
 import { secretsSaidOf } from '../../common/secrets.js';
+import {
+  redactSecretText,
+  resolveDeploySecret,
+  validateTargetTokenConfig,
+} from '../../common/deploy-secret.js';
 import { askedOf, asksOf, asksToRun, planOf, warningsOf } from './asked.js';
 
-/** Where the Atom is and as whom to ask: both from the config file, or both from the environment. */
-async function whereAndAsWhom({ target, context }) {
+/** Where the Atom is and as whom to ask: `token: secret:<name>` with `params.url`, both from the config file, or both from the environment. */
+async function whereAndAsWhom({ target, context, resolvedSecret }) {
+  const secretName = validateTargetTokenConfig(target.name || 'atom', target);
+  if (secretName) {
+    const url = target.params.url.trim();
+    const secretRoot = context?.project?.projectDir || context?.projectDir;
+    const found = (resolvedSecret && !resolvedSecret.missing)
+      ? resolvedSecret
+      : await resolveDeploySecret({
+        name: secretName,
+        projectDir: secretRoot,
+        hostSecret: context?.secret,
+      });
+    return { url, token: found.value, secretName };
+  }
   const configName = target.config || 'atom';
   const config = (await fnetConfig({ name: configName, dir: context.projectDir, tags: context.tags, optional: true, transferEnv: false }))?.data;
   const fromFile = { url: config?.env?.ATOM_URL, token: config?.env?.ATOM_TOKEN };
-  if (fromFile.url && fromFile.token) return fromFile;
+  if (fromFile.url && fromFile.token) return { ...fromFile, secretName: 'atom_token' };
   const fromEnv = { url: process.env.ATOM_URL, token: process.env.ATOM_TOKEN };
-  if (fromEnv.url && fromEnv.token) return fromEnv;
-  throw new Error(`The target '${target.name}' (atom) does not know which Atom to publish into, or as whom. Give both in .fnet/${configName}.fnet (env: with ATOM_URL and ATOM_TOKEN), or set the environment variables ATOM_URL and ATOM_TOKEN. A token is made in Atom by a signed-in user.`);
+  if (fromEnv.url && fromEnv.token) return { ...fromEnv, secretName: 'atom_token' };
+  throw new Error(`The target '${target.name}' (atom) does not know which Atom to publish into, or as whom. Give both in .fnet/${configName}.fnet (env: with ATOM_URL and ATOM_TOKEN), set the environment variables ATOM_URL and ATOM_TOKEN, or set token: secret:<name> together with params.url. A token is made in Atom by a signed-in user.`);
+}
+
+function redactAtomError(error, secretName, token) {
+  if (!error || !token || typeof error.message !== 'string') return error;
+  const clean = redactSecretText(error.message, secretName, token);
+  const cleanCause = error.cause instanceof Error
+    ? redactAtomError(error.cause, secretName, token)
+    : (typeof error.cause === 'string' ? redactSecretText(error.cause, secretName, token) : error.cause);
+  if (clean === error.message && cleanCause === error.cause) return error;
+  const next = new Error(clean, cleanCause !== undefined ? { cause: cleanCause } : undefined);
+  if (error.name) next.name = error.name;
+  if (error.code !== undefined) next.code = error.code;
+  if (error.answer !== undefined) next.answer = error.answer;
+  return next;
 }
 
 /** The first of the paths that is a file of the build. */
@@ -214,7 +246,7 @@ function givesNow(served, { version, letRun }) {
 // Re-exported for callers/tests (single source of truth lives in builder/common/secrets.js).
 export { pack, secretsSaidOf };
 
-export default async function deployToAtom({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, hostFlows }) {
+export default async function deployToAtom({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, hostFlows, resolvedSecret }) {
 
   await setProgress({ message: "Deploying it to the registry of an Atom." });
 
@@ -226,6 +258,7 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   // packed, it would be its native build.
   const runtimeType = atom.doc.features?.runtime?.type;
   if (runtimeType === 'rust') throw new Error(`The target '${target.name}' (atom) cannot publish a ${runtimeType} node yet: the archive of a version is the JavaScript build, as it goes to npm.`);
+  validateTargetTokenConfig(target.name || 'atom', target);
   // What it is: said by the target, or from the kind of project.
   const kind = target.params.kind || (atom.type === 'workflow' ? 'fnet.flow' : 'fnet.node');
   // What the target asks beyond publishing, and what of the build it takes: found here, before
@@ -239,9 +272,11 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
     for (const line of warningsOf({ target, plan, asks, doc })) console.warn(`Warning: ${line}`);
   }
 
-  const { url, token } = await whereAndAsWhom({ target, context });
+  const { url, token, secretName } = await whereAndAsWhom({ target, context, resolvedSecret });
   const registry = new Registry();
-  const ask = (flow, params) => registry.flow(flow).run({ url, token, ...params });
+  const ask = (flow, params) => registry.flow(flow).run({ url, token, ...params }).catch((err) => {
+    throw redactAtomError(err, secretName || 'atom_token', token);
+  });
 
   // Before anything is packed or sent: may this token publish the name at all?
   const can = await ask('can-publish', { name });

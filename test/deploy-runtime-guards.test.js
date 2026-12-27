@@ -240,8 +240,7 @@ describe('deploy runtime guards and unsupported runtime rejection (fnetai/cli#25
     expect(r.status).not.toBe(0);
     expect(r.stderr + r.stdout).toMatch(/cannot publish a rust node.*type: npm/i);
 
-    const pkg = JSON.parse(fs.readFileSync(path.join(dir, '.workspace', 'rust', 'package.json'), 'utf8'));
-    expect(pkg.name).toBe('rust-npm-test');
-    expect(pkg.version).toBe('0.1.0');
+    const pkgPath = path.join(dir, '.workspace', 'rust', 'package.json');
+    expect(fs.existsSync(pkgPath)).toBe(false);
   }, 180_000);
 });
