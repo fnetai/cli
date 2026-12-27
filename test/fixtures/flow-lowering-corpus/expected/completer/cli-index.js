@@ -431,21 +431,41 @@ const writeCliErrorJson = (err, opts) => {
   writeStderrLineSync(formatCliErrorJson(err, opts));
 };
 
-const installCrashHandlers = (writeError) => {
+const installCrashHandlers = (formatError) => {
   let crashHandled = false;
-  const handle = (kind) => (err) => {
-    if (process.listenerCount(kind) > 0) return;
-    if (crashHandled) return;
-    crashHandled = true;
-    writeError(err);
-    process.exit(1);
+  const arm = (kind) => {
+    const ours = (err) => {
+      // What ends the programs of the run (`@fnet/end-tree`) listens too; it is not the user's.
+      const ending = globalThis[Symbol.for("@fnet/ending")]?.listeners;
+      const others = process.listeners(kind).filter((one) => one !== ours);
+      if (others.some((one) => !ending?.has(one))) return;
+      if (crashHandled) return;
+      crashHandled = true;
+      const text = formatError(err);
+      writeStderrLineSync(text);
+      if (others.length === 0) {
+        process.exit(1);
+      }
+      // Hand off to `@fnet/end-tree` so running programs get their TERM and grace period before exit 1,
+      // silencing its own report so the formatted text is written exactly once even with multiple copies.
+      const origError = console.error;
+      ending.add(ours);
+      console.error = () => {};
+      try {
+        for (const one of others) one(text);
+      } finally {
+        console.error = origError;
+        ending.delete(ours);
+      }
+    };
+    process.prependListener(kind, ours);
   };
-  process.once("uncaughtException", handle("uncaughtException"));
-  process.once("unhandledRejection", handle("unhandledRejection"));
+  arm("uncaughtException");
+  arm("unhandledRejection");
 };
 
 const installJsonCrashHandlers = () => {
-  installCrashHandlers((err) => writeCliErrorJson(err, { trimHint: true }));
+  installCrashHandlers((err) => formatCliErrorJson(err, { trimHint: true }));
 };
 
 const formatAjvValidationErrors = (errors) => {
