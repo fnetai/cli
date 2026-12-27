@@ -6,10 +6,12 @@
  */
 
 const CALLED_BY = Symbol.for('fnet.calledBy');
+const MODULE_RUN = Symbol.for('fnet.moduleRun');
 const BRANCH_OF = new WeakMap();
 const WAIT_ABORT = new WeakMap();
 
 let activeQueueCount = 0;
+let activeUnorderedBranches = 0;
 
 const scheduleMacrotask =
   typeof setImmediate === 'function'
@@ -61,7 +63,7 @@ function rootFlowOf(flow) {
  * Find the nearest branch or unordered scope owning `block`, or null if no queue is active.
  */
 function findOwner(block, flow) {
-  if (activeQueueCount === 0) return null;
+  if (activeQueueCount === 0 && activeUnorderedBranches === 0) return null;
 
   let cur = block;
   const seen = new Set();
@@ -97,10 +99,18 @@ export function resolveBranch(block, flow) {
   return branch;
 }
 
-export function bindClosureBranch(c, block, branch) {
-  if (!branch) return;
-  BRANCH_OF.set(block, branch);
-  if (c) BRANCH_OF.set(c, branch);
+export function bindClosureBranch(c, block, branch, flow) {
+  if (branch) {
+    BRANCH_OF.set(block, branch);
+    if (c) BRANCH_OF.set(c, branch);
+    return;
+  }
+  if (activeUnorderedBranches === 0) return;
+  const owner = findOwner(block, flow);
+  if (owner) {
+    BRANCH_OF.set(block, owner);
+    if (c) BRANCH_OF.set(c, owner);
+  }
 }
 
 export function registerChildBranch(block, branchOrScope) {
@@ -109,9 +119,17 @@ export function registerChildBranch(block, branchOrScope) {
 }
 
 export function inheritBranch(workflow, context) {
-  if (activeQueueCount === 0 || !context?.caller) return;
-  const owner = BRANCH_OF.get(context.caller);
-  if (owner) BRANCH_OF.set(workflow, owner);
+  if ((activeQueueCount === 0 && activeUnorderedBranches === 0) || !context?.caller) return;
+  let cur = context.caller;
+  const seen = new Set();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    if (BRANCH_OF.has(cur)) {
+      BRANCH_OF.set(workflow, BRANCH_OF.get(cur));
+      return;
+    }
+    cur = cur.caller;
+  }
 }
 
 export function finishRootFlow(workflow) {
@@ -166,22 +184,81 @@ class RunQueue {
   }
 
   /**
-   * @returns {{ queue: RunQueue, turn: any, ticket: any, didSignal: boolean, done: boolean }}
+   * @param {AbortSignal|null} [signal]
+   * @returns {{ queue: RunQueue, turn: any, ticket: any, didSignal: boolean, done: boolean, signal: AbortSignal|null, aborted: boolean, parkedCleanups: Set<Function>, onAbort: Function|null }}
    */
-  createBranch() {
+  createBranch(signal = null) {
     this.liveBranches++;
-    return {
+    const branch = {
       queue: this,
       turn: null,
       ticket: null,
       didSignal: false,
       done: false,
+      signal: signal || null,
+      aborted: false,
+      parkedCleanups: new Set(),
+      onAbort: null,
     };
+    if (branch.signal && branch.signal !== this.signal) {
+      if (branch.signal.aborted) {
+        branch.aborted = true;
+      } else {
+        const onAbort = () => this.abortBranch(branch);
+        branch.onAbort = onAbort;
+        branch.signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
+    return branch;
+  }
+
+  isBranchAborted(branch) {
+    return Boolean(this.aborted || branch?.aborted || branch?.signal?.aborted);
+  }
+
+  abortBranch(branch) {
+    if (!branch || branch.aborted || branch.done) return;
+    branch.aborted = true;
+    if (branch.onAbort && branch.signal) {
+      branch.signal.removeEventListener('abort', branch.onAbort);
+      branch.onAbort = null;
+    }
+    this.cancelTicket(branch);
+    for (let i = this.ready.length - 1; i >= 0; i--) {
+      const entry = this.ready[i];
+      if (entry.branch === branch) {
+        this.ready.splice(i, 1);
+        entry.cancelled = true;
+        if (entry.reject) entry.reject(makeStoppedError());
+      }
+    }
+    const cleanups = Array.from(branch.parkedCleanups);
+    branch.parkedCleanups.clear();
+    for (const fn of cleanups) {
+      this.parkedCleanups.delete(fn);
+      fn();
+    }
+    if (branch.turn && !branch.turn.done) {
+      this.releaseTurn(branch.turn, branch, false);
+    }
+    this.schedulePump();
+    this.maybeCleanup();
   }
 
   finishBranch(branch) {
     if (!branch || branch.done) return;
     branch.done = true;
+    if (branch.onAbort && branch.signal) {
+      branch.signal.removeEventListener('abort', branch.onAbort);
+      branch.onAbort = null;
+    }
+    if (branch.parkedCleanups?.size) {
+      const cleanups = Array.from(branch.parkedCleanups);
+      branch.parkedCleanups.clear();
+      for (const fn of cleanups) {
+        this.parkedCleanups.delete(fn);
+      }
+    }
     this.cancelTicket(branch);
     if (branch.turn && !branch.turn.done) {
       this.releaseTurn(branch.turn, branch, false);
@@ -208,7 +285,7 @@ class RunQueue {
   }
 
   enqueue(branch) {
-    if (this.aborted) return Promise.reject(makeStoppedError());
+    if (this.isBranchAborted(branch)) return Promise.reject(makeStoppedError());
     return new Promise((resolve, reject) => {
       const entry = {
         branch,
@@ -223,7 +300,7 @@ class RunQueue {
   }
 
   acquireTurn(branch) {
-    if (this.aborted) return Promise.reject(makeStoppedError());
+    if (this.isBranchAborted(branch)) return Promise.reject(makeStoppedError());
 
     // Already holding a turn: reuse if active, or re-enter cleanly if parked (e.g. a container
     // whose own expression awaited before entering its first child step).
@@ -292,7 +369,7 @@ class RunQueue {
   }
 
   reenter(branch) {
-    if (this.aborted) return Promise.reject(makeStoppedError());
+    if (this.isBranchAborted(branch)) return Promise.reject(makeStoppedError());
     const oldTurn = branch.turn;
     if (oldTurn) {
       this.clearWatcher(oldTurn);
@@ -325,7 +402,7 @@ class RunQueue {
       branch.turn = null;
     }
 
-    if (reserveNext && branch && !branch.done && !this.aborted) {
+    if (reserveNext && branch && !branch.done && !this.isBranchAborted(branch)) {
       const ticket = {
         branch,
         turn: null,
@@ -372,7 +449,7 @@ class RunQueue {
   pump() {
     while (!this.active && !this.aborted && this.ready.length > 0) {
       const entry = this.ready.shift();
-      if (entry.cancelled || entry.branch?.done) {
+      if (entry.cancelled || entry.branch?.done || entry.branch?.aborted) {
         continue;
       }
       const turn = {
@@ -400,7 +477,7 @@ class RunQueue {
   }
 
   sleep(delay, branch) {
-    if (this.aborted) return Promise.reject(makeStoppedError());
+    if (this.isBranchAborted(branch)) return Promise.reject(makeStoppedError());
 
     if (!(Number(delay) > 0)) {
       branch.didSignal = false;
@@ -423,6 +500,7 @@ class RunQueue {
         done = true;
         clearTimeout(timer);
         this.parkedCleanups.delete(cleanup);
+        branch.parkedCleanups?.delete(cleanup);
         if (extraPark) {
           extraPark = false;
           this.parkedCount = Math.max(0, this.parkedCount - 1);
@@ -434,11 +512,12 @@ class RunQueue {
         if (done) return;
         done = true;
         this.parkedCleanups.delete(cleanup);
+        branch.parkedCleanups?.delete(cleanup);
         if (extraPark) {
           extraPark = false;
           this.parkedCount = Math.max(0, this.parkedCount - 1);
         }
-        if (this.aborted) {
+        if (this.isBranchAborted(branch)) {
           reject(makeStoppedError());
           return;
         }
@@ -448,11 +527,12 @@ class RunQueue {
       }, delay);
 
       this.parkedCleanups.add(cleanup);
+      branch.parkedCleanups?.add(cleanup);
     });
   }
 
   parkWait(branch, onAbort) {
-    if (this.aborted) {
+    if (this.isBranchAborted(branch)) {
       onAbort?.();
       return () => null;
     }
@@ -474,6 +554,7 @@ class RunQueue {
       if (ended) return;
       ended = true;
       this.parkedCleanups.delete(cleanup);
+      branch.parkedCleanups?.delete(cleanup);
       if (extraPark) {
         extraPark = false;
         this.parkedCount = Math.max(0, this.parkedCount - 1);
@@ -482,17 +563,19 @@ class RunQueue {
     };
 
     this.parkedCleanups.add(cleanup);
+    branch.parkedCleanups?.add(cleanup);
 
     // Idempotent release for every way out of a wait: signal, form answer/click, jump, back, error.
     return ({ reenter = false } = {}) => {
       if (ended) return null;
       ended = true;
       this.parkedCleanups.delete(cleanup);
+      branch.parkedCleanups?.delete(cleanup);
       if (extraPark) {
         extraPark = false;
         this.parkedCount = Math.max(0, this.parkedCount - 1);
       }
-      if (reenter && !this.aborted) {
+      if (reenter && !this.isBranchAborted(branch)) {
         // Synchronously decrements parkedCount (if branch.turn.parked) and pushes branch onto ready.
         return this.reenter(branch);
       }
@@ -569,12 +652,175 @@ async function applyStrategy(strategy, promises) {
   return await Promise.all(promises);
 }
 
+function normalizeParallelError(strategy, err, aborted) {
+  if (strategy === 'any' && aborted && err?.name === 'AggregateError') {
+    return makeStoppedError();
+  }
+  return err;
+}
+
+function createChildSignal(parentSignal) {
+  const controller = new AbortController();
+  const signal = parentSignal
+    ? AbortSignal.any([parentSignal, controller.signal])
+    : controller.signal;
+  return { controller, signal };
+}
+
+/**
+ * Race a promise against an AbortSignal. On abort, rejects immediately with RUN_STOPPED and
+ * swallows any late rejection of `promise` so unlistening async functions never hang a
+ * cancelled branch or emit unhandled rejections.
+ */
+export function raceSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    Promise.resolve(promise).catch(() => {});
+    return Promise.reject(makeStoppedError());
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      Promise.resolve(promise).catch(() => {});
+      reject(makeStoppedError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+/**
+ * Wrap a flow module (`Symbol.for('fnet.moduleRun')`) so it runs with the calling step's
+ * `engine` and parent `block`, releasing the caller's active turn first to match Rust's
+ * `begin_leaf` -> `begin_container` yield boundary. Non-module targets are returned unchanged.
+ */
+export function forCaller(lib, engine, block) {
+  const moduleRun = lib?.[MODULE_RUN];
+  if (typeof moduleRun !== 'function') return lib;
+  const run = function (...args) {
+    const branch = resolveBranch(block, block?.context?.flow);
+    if (branch?.turn && !branch.turn.done && !branch.turn.parked) {
+      branch.queue.releaseTurn(branch.turn, branch, true);
+    }
+    return moduleRun(engine, block).apply(this, args);
+  };
+  run[MODULE_RUN] = moduleRun;
+  return run;
+}
+
+/**
+ * Race a non-module `call:` result against `signal`; flow modules already received the caller's
+ * `engine` via `forCaller` so their inner steps observe cancellation and teardown is awaited.
+ */
+export function raceCall(callLib, result, signal) {
+  return callLib?.[MODULE_RUN] ? result : raceSignal(result, signal);
+}
+
+/**
+ * Iterate an async or sync iterable while racing each `next()` and yielded value against `signal`.
+ * When `signal` is aborted, `iterator.return()` runs fire-and-forget (errors swallowed) so hanging
+ * iterables never stall a cancelled `parallel:` branch. When uncancelled, `return()` is awaited
+ * on early exit (body error or `return:`), and is not called when `next()` itself threw.
+ */
+export async function* iterateWithStop(iterable, signal) {
+  const getIter = iterable?.[Symbol.asyncIterator] || iterable?.[Symbol.iterator];
+  if (typeof getIter !== 'function') {
+    for await (const item of iterable) yield item;
+    return;
+  }
+  const iterator = getIter.call(iterable);
+  let closed = false;
+  const closeIterator = () => {
+    if (closed) return;
+    closed = true;
+    let ret;
+    try {
+      ret = iterator?.return;
+    } catch (e) {
+      if (signal?.aborted) return;
+      throw e;
+    }
+    if (typeof ret !== 'function') return;
+    if (signal?.aborted) {
+      try {
+        Promise.resolve(ret.call(iterator)).catch(() => {});
+      } catch {}
+      return;
+    }
+    let retPromise;
+    try {
+      retPromise = ret.call(iterator);
+    } catch (e) {
+      if (signal?.aborted) return;
+      throw e;
+    }
+    return raceSignal(retPromise, signal);
+  };
+  let completed = false;
+  let nextThrew = false;
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        closeIterator();
+        throw makeStoppedError();
+      }
+      let step;
+      try {
+        step = await raceSignal(iterator.next(), signal);
+      } catch (err) {
+        if (signal?.aborted) {
+          closeIterator();
+        } else {
+          nextThrew = true;
+        }
+        throw err;
+      }
+      if (step?.done) {
+        completed = true;
+        return;
+      }
+      let value;
+      try {
+        value = await raceSignal(step?.value, signal);
+      } catch (err) {
+        if (signal?.aborted) {
+          closeIterator();
+        }
+        throw err;
+      }
+      yield value;
+    }
+  } finally {
+    if (!completed && !nextThrew) {
+      await closeIterator();
+    }
+  }
+}
+
 export async function runParallel({
   block,
   flow,
   engine,
   unordered = false,
   strategy = 'all',
+  cancel = false,
+  waitOnCancel = false,
   detached,
   makeRunners,
 }) {
@@ -582,12 +828,132 @@ export async function runParallel({
     return [];
   }
 
+  const makeCancelCoordinator = (parentSignal) => {
+    const childControls = cancel ? makeRunners.map(() => createChildSignal(parentSignal)) : null;
+    let decided = false;
+    const cancelSiblings = (winnerIdx) => {
+      if (!cancel || decided) return;
+      decided = true;
+      for (let j = 0; j < childControls.length; j++) {
+        if (j === winnerIdx) continue;
+        childControls[j].controller.abort();
+      }
+    };
+    const onBranchDone = (idx, isError) => {
+      if (!cancel || decided) return;
+      if (strategy === 'race') cancelSiblings(idx);
+      else if (strategy === 'any') { if (!isError) cancelSiblings(idx); }
+      else if (strategy === 'all') { if (isError) cancelSiblings(idx); }
+    };
+    const childEngineOf = (idx) => {
+      if (!cancel) return engine;
+      const sig = childControls[idx].signal;
+      return typeof engine?.withSignal === 'function' ? engine.withSignal(sig) : engine;
+    };
+    return { childControls, onBranchDone, childEngineOf };
+  };
+
   if (unordered) {
-    const promises = makeRunners.map((fn) => {
+    const finishUnorderedScope = (scope) => {
+      activeUnorderedBranches = Math.max(0, activeUnorderedBranches - 1);
+      if (scope.branch?.queue) {
+        scope.branch.queue.finishBranch(scope.branch);
+      }
+    };
+    const runUnordered = (fn, scope) => {
+      activeUnorderedBranches++;
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        finishUnorderedScope(scope);
+      };
+      let p;
+      try {
+        p = fn(scope);
+      } catch (e) {
+        cleanup();
+        throw e;
+      }
+      Promise.resolve(p).then(cleanup, cleanup);
+      return p;
+    };
+
+    if (!cancel && !waitOnCancel) {
+      const promises = makeRunners.map((fn) => {
+        const scope = { unorderedScope: true, branch: null };
+        return trackDetached(detached, runUnordered(fn, scope));
+      });
+      let result;
+      try {
+        result = await applyStrategy(strategy, promises);
+      } catch (e) {
+        throw normalizeParallelError(strategy, e, Boolean(engine?.signal?.aborted));
+      }
+      if (engine?.signal?.aborted) {
+        throw makeStoppedError();
+      }
+      return result;
+    }
+
+    if (!cancel && waitOnCancel) {
+      const promises = makeRunners.map((fn) => {
+        const scope = { unorderedScope: true, branch: null };
+        return trackDetached(detached, runUnordered(fn, scope));
+      });
+      let result;
+      let err;
+      let failed = false;
+      try {
+        result = await applyStrategy(strategy, promises);
+      } catch (e) {
+        failed = true;
+        err = normalizeParallelError(strategy, e, Boolean(engine?.signal?.aborted));
+      } finally {
+        if (engine?.signal?.aborted) {
+          await Promise.allSettled(promises);
+        }
+      }
+      if (failed) throw err;
+      if (engine?.signal?.aborted) throw makeStoppedError();
+      return result;
+    }
+
+    const coord = makeCancelCoordinator(engine?.signal);
+    const promises = makeRunners.map((fn, idx) => {
       const scope = { unorderedScope: true, branch: null };
-      return trackDetached(detached, fn(scope));
+      const childEngine = coord.childEngineOf(idx);
+      activeUnorderedBranches++;
+      return trackDetached(
+        detached,
+        (async () => {
+          try {
+            const val = await fn(scope, childEngine);
+            coord.onBranchDone(idx, false);
+            return val;
+          } catch (branchErr) {
+            coord.onBranchDone(idx, true);
+            throw branchErr;
+          } finally {
+            finishUnorderedScope(scope);
+          }
+        })()
+      );
     });
-    return await applyStrategy(strategy, promises);
+    let result;
+    let err;
+    let failed = false;
+    try {
+      result = await applyStrategy(strategy, promises);
+    } catch (e) {
+      failed = true;
+      err = normalizeParallelError(strategy, e, Boolean(engine?.signal?.aborted));
+    } finally {
+      await Promise.allSettled(promises);
+    }
+    if (failed) throw err;
+    if (engine?.signal?.aborted) throw makeStoppedError();
+    return result;
   }
 
   const owner = findOwner(block, flow);
@@ -609,12 +975,19 @@ export async function runParallel({
     queue = parentBranch.queue;
   }
 
-  if (queue.aborted) {
+  if (queue.isBranchAborted(parentBranch)) {
     throw makeStoppedError();
   }
 
+  const inheritedBranchSignal = parentBranch?.signal && parentBranch.signal !== queue.signal
+    ? parentBranch.signal
+    : null;
+  const coord = makeCancelCoordinator(engine?.signal || inheritedBranchSignal);
+
   // Create child branches and enqueue their initial turns in written order before parking parent.
-  const childBranches = makeRunners.map(() => queue.createBranch());
+  const childBranches = makeRunners.map((_, idx) =>
+    queue.createBranch(cancel ? coord.childControls[idx].signal : inheritedBranchSignal)
+  );
   const childStarts = childBranches.map((childBranch) => queue.enqueue(childBranch));
 
   // Park parent immediately so siblings behind it in the queue keep their order (Rule 1, Row 3).
@@ -625,12 +998,18 @@ export async function runParallel({
   const promises = makeRunners.map((fn, idx) => {
     const childBranch = childBranches[idx];
     const startTurn = childStarts[idx];
+    const childEngine = coord.childEngineOf(idx);
     return trackDetached(
       detached,
       (async () => {
         try {
           await startTurn;
-          return await fn(childBranch);
+          const val = await fn(childBranch, childEngine);
+          coord.onBranchDone(idx, false);
+          return val;
+        } catch (branchErr) {
+          coord.onBranchDone(idx, true);
+          throw branchErr;
         } finally {
           queue.finishBranch(childBranch);
         }
@@ -645,10 +1024,18 @@ export async function runParallel({
     result = await applyStrategy(strategy, promises);
   } catch (e) {
     failed = true;
-    err = e;
+    err = normalizeParallelError(
+      strategy,
+      e,
+      queue.isBranchAborted(parentBranch) || Boolean(engine?.signal?.aborted)
+    );
+  } finally {
+    if (cancel || (waitOnCancel && (queue.isBranchAborted(parentBranch) || engine?.signal?.aborted))) {
+      await Promise.allSettled(promises);
+    }
   }
 
-  if (!queue.aborted) {
+  if (!queue.isBranchAborted(parentBranch)) {
     // Re-enter at back behind remaining siblings (Q3/Q5: Rows 16, 24, 25, 26).
     await queue.reenter(parentBranch);
   } else if (!failed) {

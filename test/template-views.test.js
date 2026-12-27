@@ -577,6 +577,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
         backEnabled: true,
         historyEnabled: true,
         parallelEnabled: false,
+        parallelCancelEnabled: false,
         secretsEnabled: true,
         needsRedaction: true,
         receiveAskEnabled: true,
@@ -1232,6 +1233,6 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(withContextViolations).toEqual([]);
     expect(macroFreeViolations).toEqual([]);
     expect(arityViolations).toEqual([]);
-    expect(seenMacros.size).toBe(9);
+    expect(seenMacros.size).toBe(10);
   });
 });

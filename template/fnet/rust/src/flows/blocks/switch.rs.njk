@@ -1,5 +1,6 @@
 {# Included by `blocks/index.rs.njk` when `step.block == 'switch'` (`switch:` / `if:` ordered branch dispatch). #}
 {%- import "../macros/step.rs.njk" as stepMacros %}
+{%- import "../macros/cancel.rs.njk" as cancelMacros %}
     let mut __chosen: Option<&str> = None;
 {%- for br in step.switchBlock.branches %}
 {%- if br.hasCond %}
@@ -43,7 +44,7 @@
     match __ended {
         Some(Some(StepOutcome::Block { target, ends, input: __next_in })) => {
 {%- if step.wait and step.wait.atEnd %}
-            __wait.wait().await;
+            {{ cancelMacros.wait_await(flow.flowNeedsParallelCancel) }}
 {%- endif %}
 {%- if step.switchBlock.endOutputExpr %}
             let __out_in = {{ step.switchBlock.endOutputExpr }};

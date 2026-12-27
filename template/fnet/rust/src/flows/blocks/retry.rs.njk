@@ -14,7 +14,7 @@
             Ok(__out) => { __child_out = __out; break; }
             Err(__err) => {
                 if __err.is_run_stopped() { return Err(__err); }
-{%- if flow.flowNeedsProcess %}
+{%- if flow.flowNeedsStepCancel %}
                 if ctx.cancel.is_cancelled() {
                     return Err(FlowStepError::new("The run was stopped.").with_code(serde_json::Value::String("RUN_STOPPED".to_string())));
                 }
@@ -24,7 +24,7 @@
                 let _ = {{ step.retryBlock.onRetryExpr }};
 {%- endif %}
                 let __wait_ms = crate::core::flow_engine::compute_retry_delay_ms(__attempt, __base_delay, __max_delay, {{ step.retryBlock.backoffLit }});
-{%- if flow.flowNeedsProcess %}
+{%- if flow.flowNeedsStepCancel %}
                 tokio::select! {
                     biased;
                     _ = ctx.cancel.cancelled() => {

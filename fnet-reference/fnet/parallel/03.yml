@@ -1,0 +1,58 @@
+$meta:
+  subject: parallel
+  tags:
+    - parallel
+    - cancel
+    - race
+    - timeout
+  queries:
+    - How do I stop the other branches when one branch of parallel wins?
+    - How do I cancel the losing branches of a race?
+    - Does parallel wait for a cancelled branch?
+    - How do I give a step a time limit with parallel?
+  notes:
+    - |
+      Add `cancel: true` next to `parallel:` to stop the losing branches as soon
+      as the strategy decides (`race`, `any`, or `all`). The `parallel:` step
+      waits for the cancelled branches to finish tearing down before moving on.
+    - |
+      To give a step a time limit, combine `strategy: race` and `cancel: true`
+      with a sibling branch that calls `sleep:` for the deadline.
+    - |
+      Works the same on Bun and Rust (both ordered and with `unordered: true`).
+      Take `cancel: true` out and the slow source overwrites the answer
+      (`{ answer: 'backup', slowWrote: true }`) during the step after the race.
+
+main:
+  steps:
+    - setup:
+        assign:
+          - answer: null
+          - slowWrote: false
+
+    - fetch-first:
+        strategy: race
+        cancel: true
+        parallel:
+          - slow-source:
+              steps:
+                - wait-slow:
+                    sleep: 150
+                    assign:
+                      - slowSlept: true
+                - save-slow:
+                    assign:
+                      - answer: backup
+                      - slowWrote: true
+          - fast-source:
+              steps:
+                - fetch-fast:
+                    sleep: 40
+                    assign:
+                      - answer: cache
+
+    - finish:
+        sleep: 300
+        return:
+          answer: v::answer       # cache
+          slowWrote: v::slowWrote # false (slow-source was cancelled)

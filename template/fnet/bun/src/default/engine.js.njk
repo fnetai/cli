@@ -114,6 +114,9 @@ export default class Engine extends Object {
        The steps of that piece get this engine with the other screen, and the same engine
        in everything else. #}
     withScreen(app) {
+        {% if flowView.parallelCancelEnabled %}
+        return this.#view({ app });
+        {% else %}
         const engine = this;
         return new Proxy(engine, {
             get(target, key) {
@@ -124,8 +127,33 @@ export default class Engine extends Object {
                 return typeof value === 'function' ? value.bind(target) : value;
             }
         });
+        {% endif %}
     }
 
+    {% endif %}
+    {% if flowView.parallelCancelEnabled %}
+    #view(overrides) {
+        const engine = this;
+        return new Proxy(engine, {
+            get(target, key) {
+                {% if flowView.formEnabled %}
+                if (overrides.app) {
+                    if (key === 'setActiveForm') return async (context) => { await overrides.app.setActiveForm({ form: context.form, props: context.props }); };
+                    if (key === 'app') return overrides.app;
+                }
+                if (key === 'withScreen') return (other) => engine.#view({ ...overrides, app: other });
+                {% endif %}
+                if ('signal' in overrides && key === 'signal') return overrides.signal;
+                if (key === 'withSignal') return (other) => engine.#view({ ...overrides, signal: other });
+                const value = Reflect.get(target, key, target);
+                return typeof value === 'function' ? value.bind(target) : value;
+            }
+        });
+    }
+
+    withSignal(signal) {
+        return this.#view({ signal });
+    }
     {% endif %}
     
     get ask() {

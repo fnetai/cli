@@ -1,0 +1,51 @@
+{# `make_stopped_error` and `FlowContext` cancellation helpers (`with_cancel_token`, `or_stopped`, `sleep_ms_opt_cancel`); included by `parallel-cancel/index.rs.njk`. #}
+
+pub fn make_stopped_error() -> FlowStepError {
+    FlowStepError::new("The run was stopped.")
+        .with_code(Value::String("RUN_STOPPED".to_string()))
+}
+
+impl FlowContext {
+    pub fn with_cancel_token(&self, cancel: CancelToken) -> Self {
+        Self {
+            cancel,
+            ..self.clone()
+        }
+    }
+
+    /// Runs `work` until it ends or this branch is stopped; stopping drops `work`.
+    pub async fn or_stopped<T>(
+        &self,
+        work: impl Future<Output = Result<T, FlowStepError>>,
+    ) -> Result<T, FlowStepError> {
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => Err(make_stopped_error()),
+            res = work => res,
+        }
+    }
+
+    pub async fn sleep_ms_opt_cancel(&self, val: Option<&Value>) -> Result<(), FlowStepError> {
+        if self.cancel.is_cancelled() {
+            return Err(make_stopped_error());
+        }
+        let ms = value_to_u64_ms_opt(val, 0);
+        if ms > 0 {
+            tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err(make_stopped_error()),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(ms)) => {}
+            }
+        } else {
+            tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err(make_stopped_error()),
+                _ = sleep_zero() => {}
+            }
+        }
+        if self.cancel.is_cancelled() {
+            return Err(make_stopped_error());
+        }
+        Ok(())
+    }
+}

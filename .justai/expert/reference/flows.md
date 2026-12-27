@@ -362,7 +362,7 @@ The action is the key that says what the step is. A step has one action.
 | `switch` | the same, as a list of `condition:` branches with an optional `default` | `switch/` |
 | `for` | runs its steps once for each item of `in`. `as` names the item, which the steps read as `for::<name>`; it is required, and the build stops with `requires 'as'` without it | `for/` |
 | `steps` | a group of steps | `steps/` |
-| `parallel` | runs its branches on one deterministic FIFO queue per run on both Bun and Rust (one leaf step per turn, written order at start; `all`, `race`, `any`, `allSettled`). Use `unordered: true` to take branches out of the queue (on Rust, this also lets them run across cores). See "`parallel` ordering and sibling lifecycle" below | `parallel/` |
+| `parallel` | runs its branches on one deterministic FIFO queue per run on both Bun and Rust (one leaf step per turn, written order at start; `all`, `race`, `any`, `allsettled` — any other name runs as `all` unless `cancel: true` is set, which stops the build). Use `unordered: true` to take branches out of the queue (on Rust, this also lets them run across cores) and `cancel: true` to opt into cancelling and awaiting losing branches. See "`parallel` ordering and sibling lifecycle" below | `parallel/` |
 | `next` | jumps to another step | `next/` |
 | `try`, `except` | runs `except` when a step in `try` fails | `try/` |
 | `raise` | throws an error: a text is its message; an object gives `message` and what the error is called and carries (`name`, `code`, `status`) | `try/`, `try/11.yml` |
@@ -756,8 +756,32 @@ or a regular expression, gives a different value.
   exits on both success and error (both Bun and Rust; see `call-a-node-binary-from-a-flow.md`).
   In default CLI mode, both Bun and Rust drain remaining siblings on success, and both exit
   immediately without draining on error.
-- Opt-in sibling cancellation (`cancel: true`) is tracked separately in `fnetai/cli#439`; the
-  default fire-and-forget behaviour is unchanged.
+- **`cancel: true` (opt-in sibling cancellation, `fnetai/cli#439`):** optional boolean sibling key
+  next to `parallel:` (accepts only `true` or `false`; any other value stops the build with the
+  step path). The default (omitted or `cancel: false`) keeps the fire-and-forget behavior above.
+  When `cancel: true`:
+  - **When siblings are cancelled:** `race` cancels on the first win or error; `any` cancels on
+    the first win (not when all fail with `AggregateError`); `all` cancels on the first error
+    (not when all succeed). `allsettled` never cancels siblings and emits a
+    build warning (only the lower-case `allsettled` is a strategy; with `cancel: true` an
+    unknown strategy stops the build).
+  - **Teardown wait:** `parallel:` waits for every cancelled branch (including nested plain
+    `parallel:` blocks, `shell:`, `call: bin:`, `pipeline:`, in-flight `http:`, `prompt:`,
+    `sleep:`, `wait:`, `retry:` backoff, and called flows) to finish unwinding before settling.
+    A cancelled branch's `try:`/`except:` does not run `except:` when cancelled (it rethrows
+    instead; external errors with `code: 'RUN_STOPPED'` on non-cancelled branches are still
+    caught).
+  - **Programs left behind before cancel:** a program that a branch left behind **before** it
+    was cancelled (for example in an inner uncancelled `race` that was already over) is told to
+    stop, but `parallel:` does not wait for it.
+  - **Where to wait:** do long waits in a `call:`, `sleep:`, `http:`, or `for:` step. A plain
+    `e::await <promise>` or direct `m::fn()` call inside an expression cannot be interrupted, so
+    `parallel:` waits for it to settle.
+  - **Async and sync functions in a losing branch:** on Rust, the future of an async function
+    in a losing branch is dropped (so it stops at its next `.await` and its `Drop` runs); on
+    Bun, the function keeps running in the background and its result is discarded unless it
+    listens to the abort signal. Sync Rust functions cannot be preempted mid-call — they finish
+    inline and stop at the next step.
 
 **Common `parallel` questions.**
 
@@ -767,6 +791,9 @@ or a regular expression, gives a different value.
 - *How do I run branches without order (or across cores on Rust)?* — Add `unordered: true` next
   to `parallel:`. On Bun it takes the branches out of the queue (one JS thread, not extra
   cores); on Rust it lets Tokio run them across cores.
+- *How do I cancel losing branches of a `parallel` step?* — Add `cancel: true` next to
+  `parallel:`. It works with both ordered and `unordered: true` groups on both Bun and Rust,
+  and waits for cancelled branches to tear down before continuing.
 - *Can I rely on the order of a `parallel` step?* — Yes on both Bun and Rust with the default queue
   (deterministic step turns and global signal wait order); never with
   `unordered: true` or races between two external timers.
@@ -1045,9 +1072,11 @@ it: `/main/load/read`.
 | `form: x shows src/x.js, which holds an empty function and not a form` | a form step on a file an earlier build made for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; with a `call:` of the same name, rename one of the two |
 | `no flows file found (looked at: ...)` | no flows anywhere the CLI looks | create the file, or point `flows:` at it |
 | `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
+| `Step ... has cancel: true with strategy: allsettled` | `cancel: true` combined with `allsettled`, which waits for every branch | remove `cancel: true`, or switch `strategy:` to `all`, `race`, or `any` |
 
 | The build stops with | Cause |
 | --- | --- |
+| `Step ... has invalid cancel value` | `cancel:` next to `parallel:` is not a boolean (`true` or `false`) |
 | `Step ... has no action` | none of the action keys is in the step |
 | `Step 'x' in ... is empty; check the indentation` | the keys of the step are at the level of its name |
 | `The flows file has no 'main' flow` | `main` is missing; `cli` and `app` do not replace it |

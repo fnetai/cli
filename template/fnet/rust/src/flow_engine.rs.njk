@@ -13,14 +13,19 @@ static NULL_VALUE: Value = Value::Null;
 {%- include "./flow_engine/unwind.rs.njk" %}
 {%- include "./flow_engine/outcome-and-errors.rs.njk" %}
 {%- include "./flow_engine/detached.rs.njk" %}
-{%- if rust.flowNeedsCancel %}
+{%- if rust.flowNeedsParallelCancel %}
+{%- include "./flow_engine/cancel-token-linked.rs.njk" %}
+{%- elif rust.flowNeedsCancel %}
 {%- include "./flow_engine/cancel-token.rs.njk" %}
 {%- endif %}
 {%- if rust.flowNeedsSignals %}
 {%- include "./flow_engine/signals.rs.njk" %}
 {%- endif %}
 {%- if rust.flowNeedsParallel %}
-{%- include "./flow_engine/scheduler.rs.njk" %}
+{%- include "./flow_engine/scheduler/index.rs.njk" %}
+{%- endif %}
+{%- if rust.flowNeedsParallelCancel %}
+{%- include "./flow_engine/parallel-cancel/index.rs.njk" %}
 {%- endif %}
 {%- include "./flow_engine/context.rs.njk" %}
 {%- include "./flow_engine/state.rs.njk" %}

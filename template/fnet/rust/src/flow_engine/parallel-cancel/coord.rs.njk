@@ -1,0 +1,196 @@
+{# `CancelCoord` strategy cancellation coordinator, `stopped_outcome`, and unordered `collect`; included by `parallel-cancel/index.rs.njk`. #}
+
+pub struct CancelCoord {
+    strategy: ParallelStrategy,
+    total: usize,
+    cancel_all: bool,
+    parent_cancel: CancelToken,
+    child_cancels: Vec<CancelToken>,
+    decided: Mutex<bool>,
+}
+
+impl CancelCoord {
+    pub fn new(
+        strategy: ParallelStrategy,
+        total: usize,
+        parent_cancel: &CancelToken,
+        cancel_all: bool,
+    ) -> Arc<Self> {
+        let child_cancels = if cancel_all {
+            (0..total).map(|_| parent_cancel.child()).collect()
+        } else {
+            Vec::new()
+        };
+        Arc::new(Self {
+            strategy,
+            total,
+            cancel_all,
+            parent_cancel: parent_cancel.clone(),
+            child_cancels,
+            decided: Mutex::new(false),
+        })
+    }
+
+    pub fn branch_cancel(&self, idx: usize) -> CancelToken {
+        if self.cancel_all {
+            self.child_cancels[idx].clone()
+        } else {
+            self.parent_cancel.clone()
+        }
+    }
+
+    fn should_cancel(&self, is_err: bool) -> bool {
+        match self.strategy {
+            ParallelStrategy::Race => true,
+            ParallelStrategy::Any => !is_err,
+            ParallelStrategy::All => is_err,
+            ParallelStrategy::AllSettled => false,
+        }
+    }
+
+    fn take_to_cancel(&self, idx: usize, is_err: bool, decided: &mut bool) -> Vec<CancelToken> {
+        if !self.cancel_all || !self.should_cancel(is_err) || *decided {
+            return Vec::new();
+        }
+        *decided = true;
+        self.child_cancels
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != idx)
+            .map(|(_, tok)| tok.clone())
+            .collect()
+    }
+
+    pub fn on_branch_done(&self, idx: usize, is_err: bool) {
+        let to_cancel = {
+            let mut decided = self.decided.lock().unwrap_or_else(|e| e.into_inner());
+            self.take_to_cancel(idx, is_err, &mut decided)
+        };
+        for tok in to_cancel {
+            tok.cancel();
+        }
+    }
+
+    /// Sends a branch result and records the winning decision under the same lock, then cancels
+    /// losing siblings outside the lock so the winning branch's own token is never cancelled.
+    pub fn send_and_decide(
+        &self,
+        tx: &tokio::sync::mpsc::UnboundedSender<(usize, Result<Option<Value>, FlowStepError>)>,
+        idx: usize,
+        res: Result<Option<Value>, FlowStepError>,
+    ) {
+        let is_err = res.is_err();
+        let to_cancel = {
+            let mut decided = self.decided.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = tx.send((idx, res));
+            self.take_to_cancel(idx, is_err, &mut decided)
+        };
+        for tok in to_cancel {
+            tok.cancel();
+        }
+    }
+
+    /// What a `parallel:` gives when the run around it was stopped: a branch's own error stays.
+    fn stopped_outcome(
+        &self,
+        res: Result<Option<Value>, FlowStepError>,
+    ) -> Result<Option<Value>, FlowStepError> {
+        let none_won = matches!(self.strategy, ParallelStrategy::Any)
+            && matches!(&res, Err(e) if e.name.as_deref() == Some("AggregateError"));
+        if res.is_ok() || none_won {
+            Err(make_stopped_error())
+        } else {
+            res
+        }
+    }
+
+    pub async fn collect(
+        &self,
+        mut rx: tokio::sync::mpsc::UnboundedReceiver<(usize, Result<Option<Value>, FlowStepError>)>,
+        monitors: Vec<tokio::task::JoinHandle<()>>,
+    ) -> Result<Option<Value>, FlowStepError> {
+        let par_res: Result<Option<Value>, FlowStepError> = match self.strategy {
+            ParallelStrategy::Race => match rx.recv().await {
+                Some((_, Ok(v))) => Ok(Some(Value::Array(vec![v.unwrap_or(Value::Null)]))),
+                Some((_, Err(e))) => Err(e),
+                None => Ok(Some(Value::Array(Vec::new()))),
+            },
+            ParallelStrategy::Any => {
+                let mut winner: Option<Option<Value>> = None;
+                let mut failed = 0usize;
+                while let Some((_, r)) = rx.recv().await {
+                    match r {
+                        Ok(v) => {
+                            winner = Some(v);
+                            break;
+                        }
+                        Err(_) => {
+                            failed += 1;
+                            if failed >= self.total {
+                                break;
+                            }
+                        }
+                    }
+                }
+                match winner {
+                    Some(v) => Ok(Some(Value::Array(vec![v.unwrap_or(Value::Null)]))),
+                    None => Err(FlowStepError::new("").with_name("AggregateError")),
+                }
+            }
+            ParallelStrategy::AllSettled => {
+                let mut slots: Vec<Value> = vec![Value::Null; self.total];
+                let mut done = 0usize;
+                while let Some((idx, r)) = rx.recv().await {
+                    slots[idx] = match r {
+                        Ok(Some(v)) => v,
+                        _ => Value::Null,
+                    };
+                    done += 1;
+                    if done >= self.total {
+                        break;
+                    }
+                }
+                Ok(Some(Value::Array(slots)))
+            }
+            ParallelStrategy::All => {
+                let mut slots: Vec<Value> = vec![Value::Null; self.total];
+                let mut done = 0usize;
+                let mut first_err: Option<FlowStepError> = None;
+                while let Some((idx, r)) = rx.recv().await {
+                    match r {
+                        Ok(v) => {
+                            slots[idx] = v.unwrap_or(Value::Null);
+                            done += 1;
+                            if done >= self.total {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            first_err = Some(e);
+                            break;
+                        }
+                    }
+                }
+                match first_err {
+                    Some(e) => Err(e),
+                    None => Ok(Some(Value::Array(slots))),
+                }
+            }
+        };
+
+        if self.cancel_all || self.parent_cancel.is_cancelled() {
+            for m in monitors {
+                let _ = m.await;
+            }
+            if self.parent_cancel.is_cancelled() {
+                return self.stopped_outcome(par_res);
+            }
+        } else {
+            for m in monitors {
+                register_detached(m);
+            }
+        }
+
+        par_res
+    }
+}

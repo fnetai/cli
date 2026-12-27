@@ -1,0 +1,12 @@
+{# Included by `blocks/index.rs.njk` when `step.block == 'parallel'` (branch fan-out and race/any/allsettled/all fan-in). #}
+{%- import "../../macros/step.rs.njk" as stepMacros %}
+{%- if step.parallelBlock.count == 0 %}
+    let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(Vec::new()));
+{%- elif not step.parallelBlock.unordered %}
+{%- include "./ordered.rs.njk" %}
+{%- elif flow.flowNeedsParallelCancel %}
+{%- include "./unordered-cancel.rs.njk" %}
+{%- else %}
+{%- include "./unordered.rs.njk" %}
+{%- endif %}
+{{- stepMacros.result_tail(step) }}

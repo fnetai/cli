@@ -98,6 +98,7 @@ It is the same for `pipeline:`, `call: bin:` and `shell:`, and for flows built w
 `shell:` the five seconds can be another time: `gracefulTimeout`, a number of milliseconds.
 
 A branch of `parallel:` that still runs when another one fails the flow is ended as the flow ends.
+With `cancel: true` on `parallel:`, losing branches' programs are ended when the step decides and waited for before the flow continues; a program that a branch left behind before it was cancelled (for example in an inner uncancelled `race` that was already over) is told to stop, but `parallel:` does not wait for it.
 A closed terminal (SIGHUP) counts as an end, unless the flow was started with `nohup`.
 
 ## When a `timeout:` is over

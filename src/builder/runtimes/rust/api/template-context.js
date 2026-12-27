@@ -137,7 +137,8 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     shellNeedsTime || shellNeedsAssert || shellNeedsEnv || shellNeedsFile || shellNeedsHttp
   );
   const flowNeedsSha2 = Boolean(base.flowNeedsCallBin || shellNeedsSha256);
-  const flowNeedsCancel = Boolean(base.flowNeedsProcess || base.flowNeedsSchedule || flowNeedsPromptWidgets || base.a2aEnabled);
+  const flowNeedsParallelCancel = Boolean(base.flowNeedsParallelCancel);
+  const flowNeedsCancel = Boolean(base.flowNeedsProcess || base.flowNeedsSchedule || flowNeedsPromptWidgets || base.a2aEnabled || flowNeedsParallelCancel);
   const flowNeedsJiff = Boolean(shellNeedsTime || base.flowNeedsSchedule);
 
   return {
@@ -171,6 +172,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     callBinSha2Crate,
     flowNeedsSha2,
     flowNeedsCancel,
+    flowNeedsParallelCancel,
     flowNeedsJiff,
     shellNeedsJson,
     shellNeedsTxt,

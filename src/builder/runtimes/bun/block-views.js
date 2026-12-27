@@ -383,7 +383,7 @@ function buildWaitView(t, node, caps) {
   };
 }
 
-function buildPayload(kind, node, ctx, t, ownChildren, childs) {
+function buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, library } = {}) {
   switch (kind) {
     case 'call': {
       const hasArgs = hasOwn(t, 'args') && Boolean(t.args);
@@ -394,8 +394,25 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
       const hasEnv = hasOwn(t, 'env') && t.env !== undefined;
       const hasCwd = hasOwn(t, 'cwd') && t.cwd !== undefined;
       const hasLibExp = hasOwn(t, 'libExp') && Boolean(t.libExp);
+      const isBinCall = Boolean(ctx.isBinCall);
+      const isShell = Boolean(ctx.isShell);
+      const asks = Boolean(ctx.asks);
+      const isPlainCall = Boolean(
+        !isBinCall &&
+        !isShell &&
+        library?.type !== 'subworkflow' &&
+        !library?.isWorkflowSubtype &&
+        !asks
+      );
+      const forwardsModule = Boolean(flowView?.parallelEnabled && isPlainCall);
+      const racesStop = Boolean(flowView?.parallelCancelEnabled && isPlainCall);
+      const runQueueNames = [];
+      if (flowView?.parallelCancelEnabled && asks) runQueueNames.push('raceSignal');
+      if (forwardsModule) runQueueNames.push('forCaller');
+      if (racesStop) runQueueNames.push('raceCall');
+      const runQueueImports = runQueueNames.join(', ');
       return {
-        isBinCall: Boolean(ctx.isBinCall),
+        isBinCall,
         binName: ctx.binName ?? null,
         binStepLabel: ctx.binStepLabel ?? node.name ?? node.indexKey,
         binHasArgs: Boolean(ctx.binHasArgs),
@@ -417,11 +434,14 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
         callExpr: hasOwn(t, 'call') && t.call !== undefined ? t.call : null,
         importExpr: hasOwn(t, 'import') && t.import !== undefined ? t.import : null,
         targetIsUseProtocol: Boolean(node.target?.atom?.protocol === 'use:'),
-        asks: Boolean(ctx.asks),
-        isShell: Boolean(ctx.isShell),
+        asks,
+        isShell,
         hasLibExp,
         libExp: hasLibExp ? t.libExp : null,
         libMember: t.libMember ?? null,
+        runQueueImports,
+        racesStop,
+        forwardsModule,
       };
     }
 
@@ -514,6 +534,7 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs) {
       return {
         strategy: need(t, 'strategy', node),
         unordered: t.unordered === true,
+        cancel: t.cancel === true,
         children: markStrictArray(childs.map(buildChildRef)),
       };
 
@@ -672,6 +693,7 @@ export function buildStepView(node, { flowView } = {}) {
     hasModules: Boolean(node.hasModules),
     definesAfterWait: Boolean(node.definesAfterWait),
     closesWayBack: Boolean(t.back === false && caps.closesWayBack && flowView?.backEnabled),
+    guardsFormCancel: Boolean(flowView?.parallelCancelEnabled && kind === 'form'),
     debugger: Boolean(t.debugger),
     hasSleep,
     sleep: hasSleep ? t.sleep : null,
@@ -696,7 +718,7 @@ export function buildStepView(node, { flowView } = {}) {
       output: hasOutput ? t.output : null,
     },
     nextBlock,
-    payload: buildPayload(kind, node, ctx, t, ownChildren, childs),
+    payload: buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, library }),
   };
 
   if (library) {

@@ -1,0 +1,47 @@
+{# Unordered `parallel:` branch fan-out in `flowNeedsParallelCancel` builds (supports both `cancel: true` and `wait_on_cancel`). #}
+    let (__tx, __rx) = tokio::sync::mpsc::unbounded_channel::<(usize, Result<Option<serde_json::Value>, FlowStepError>)>();
+    let mut __monitors: Vec<tokio::task::JoinHandle<()>> = Vec::with_capacity({{ step.parallelBlock.count }});
+    let __coord = crate::core::flow_engine::CancelCoord::new(
+        crate::core::flow_engine::ParallelStrategy::{{ step.parallelBlock.strategyVariant }},
+        {{ step.parallelBlock.count }},
+        &ctx.cancel,
+        {{ step.parallelBlock.cancel }},
+    );
+{%- for br in step.parallelBlock.branches %}
+    {
+        let __tx_i = __tx.clone();
+        let __coord_i = std::sync::Arc::clone(&__coord);
+        let mut __bflow = flow.clone();
+        let __bctx = ctx.with_cancel_token(__coord.branch_cancel({{ br.idx }}));
+        let __bin = input.clone();
+        let __bargs = args.clone();
+{%- if flow.flowNeedsSignals %}
+        let __sig_lease = __bctx.acquire_signal_lease();
+{%- endif %}
+        let __branch_handle = tokio::spawn(async move {
+{%- if flow.flowNeedsSignals %}
+            let _sig_lease = __sig_lease;
+{%- endif %}
+            crate::core::flow_engine::drive_root(&__bctx, |__rctx| async move {
+                dispatch({{ br.keyLit }}, &mut __bflow, &__rctx, __bin, __bargs).await.map(crate::core::flow_engine::branch_outcome_to_value)
+            }).await
+        });
+        let __monitor = tokio::spawn(async move {
+            match __branch_handle.await {
+                Ok(__res) => {
+                    __coord_i.send_and_decide(&__tx_i, {{ br.idx }}, __res);
+                }
+                Err(__join_err) => {
+                    __coord_i.send_and_decide(
+                        &__tx_i,
+                        {{ br.idx }},
+                        Err(FlowStepError::new(format!("Parallel branch panicked: {__join_err}")).with_name("Panic")),
+                    );
+                }
+            }
+        });
+        __monitors.push(__monitor);
+    }
+{%- endfor %}
+    drop(__tx);
+    let __step_result: Option<serde_json::Value> = __coord.collect(__rx, __monitors).await?;

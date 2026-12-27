@@ -1,4 +1,5 @@
 {# Imported by `blocks/**/*.rs.njk` partials for shared step modifiers, outcome handoffs, and JSON unwrap wrappers. -#}
+{%- import "./cancel.rs.njk" as cancelMacros %}
 {%- macro unwrap_null(expr) %}{% if expr %}({{ expr }}).unwrap_or(serde_json::Value::Null){% else %}serde_json::Value::Null{% endif %}{% endmacro %}
 {%- macro unwrap_obj(expr) %}{% if expr %}({{ expr }}).unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())){% else %}serde_json::Value::Object(serde_json::Map::new()){% endif %}{% endmacro %}
 {%- macro modifiers_before(step) %}
@@ -7,7 +8,7 @@
 {%- endif %}
 {%- if step.sleepExpr %}
 {%- if step.flowNeedsParallel %}
-    ctx.sleep_ms_opt(({{ step.sleepExpr }}).as_ref()).await;
+    {{ cancelMacros.sleep_parallel(step.sleepExpr, step.flowNeedsParallelCancel) }}
 {%- else %}
     crate::core::flow_engine::sleep_ms_opt(({{ step.sleepExpr }}).as_ref()).await;
 {%- endif %}
@@ -21,6 +22,7 @@
 {%- macro modifiers_after(step) %}
 {%- if step.flowNeedsParallel and step.isContainer and step.hasOwnEndWork %}
     ctx.begin_leaf().await;
+{{- cancelMacros.check_cancel(step.flowNeedsParallelCancel) }}
 {%- endif %}
 {%- for keyExpr in step.after.resultTargets %}
     flow.set_var(&({{ keyExpr }}), __step_result.clone())?;
@@ -41,7 +43,7 @@
     crate::core::flow_engine::assert_value_opt(({{ step.after.assertExpr }}).as_ref())?;
 {%- endif %}
 {%- if step.wait and (not step.wait.atEnd or step.after.returnExpr) %}
-    __wait.wait().await;
+    {{ cancelMacros.wait_await(step.flowNeedsParallelCancel) }}
 {%- endif %}
 {%- if step.after.returnExpr %}
     return Ok(StepOutcome::Return({{ step.after.returnExpr }}));
@@ -50,17 +52,17 @@
 {%- macro next_outcome(step) %}
 {%- if step.nextBlock %}
 {%- if step.wait and step.wait.atEnd %}
-    __wait.wait().await;
+    {{ cancelMacros.wait_await(step.flowNeedsParallelCancel) }}
 {%- endif %}
     Ok(StepOutcome::Block { target: {{ step.nextBlock.targetLit }}.to_string(), ends: vec![{% for k in step.nextBlock.endsLits %}{% if not loop.first %}, {% endif %}{{ k }}.to_string(){% endfor %}], input: {{ step.nextBlock.outputExpr }} })
 {%- else %}
     Ok(StepOutcome::End)
 {%- endif %}
 {%- endmacro %}
-{%- macro end_block_handoff(endOutputExpr, wait=null) %}
+{%- macro end_block_handoff(endOutputExpr, wait, needsCancel) %}
     if let Some(StepOutcome::Block { target, ends, input: __next_in }) = __ended {
 {%- if wait and wait.atEnd %}
-        __wait.wait().await;
+        {{ cancelMacros.wait_await(needsCancel) }}
 {%- endif %}
 {%- if endOutputExpr %}
         let __out_in = {{ endOutputExpr }};

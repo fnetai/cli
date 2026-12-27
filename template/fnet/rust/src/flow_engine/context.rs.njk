@@ -132,6 +132,9 @@ impl FlowContext {
 {%- if rust.flowNeedsParallel %}
 
     pub fn with_scheduler(&self, scheduler: Arc<SchedulerShared>, task_id: TaskId) -> Self {
+{%- if rust.flowNeedsParallelCancel %}
+        scheduler.bind_cancel(task_id, self.cancel.clone());
+{%- endif %}
         Self {
             depth: self.depth,
 {%- if rust.secretsEnabled %}
@@ -153,6 +156,11 @@ impl FlowContext {
     }
 
     pub async fn begin_leaf(&self) {
+{%- if rust.flowNeedsParallelCancel %}
+        if self.cancel.is_cancelled() {
+            return;
+        }
+{%- endif %}
         if self.scheduler.is_used(self.task_id) {
             yield_turn(&self.scheduler, self.task_id).await;
         }
@@ -160,6 +168,11 @@ impl FlowContext {
     }
 
     pub async fn begin_container(&self) {
+{%- if rust.flowNeedsParallelCancel %}
+        if self.cancel.is_cancelled() {
+            return;
+        }
+{%- endif %}
         if self.scheduler.is_used(self.task_id) {
             yield_turn(&self.scheduler, self.task_id).await;
         }

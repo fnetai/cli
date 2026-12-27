@@ -1,0 +1,8 @@
+{# Cancellation codegen macros for Rust flow blocks (sleep, step check, try/except rethrow, wait, and async atom calls); imported by `macros/step.rs.njk`, `blocks/tryexcept.rs.njk`, and `blocks/call/atom.rs.njk`. -#}
+{%- macro sleep_parallel(sleepExpr, needsCancel) %}{% if needsCancel %}ctx.sleep_ms_opt_cancel(({{ sleepExpr }}).as_ref()).await?;{% else %}ctx.sleep_ms_opt(({{ sleepExpr }}).as_ref()).await;{% endif %}{%- endmacro %}
+{%- macro check_cancel(needsCancel) %}{% if needsCancel %}
+    if ctx.cancel.is_cancelled() { return Err(crate::core::flow_engine::make_stopped_error()); }{% endif %}{%- endmacro %}
+{%- macro check_cancel_tryexcept(needsCancel) %}{% if needsCancel %}
+            if ctx.cancel.is_cancelled() { return Err(__caught); }{% endif %}{%- endmacro %}
+{%- macro wait_await(needsCancel) %}{% if needsCancel %}ctx.or_stopped(async { __wait.wait().await; Ok(()) }).await?;{% else %}__wait.wait().await;{% endif %}{%- endmacro %}
+{%- macro atom_call(rustPath, callArgs, isAsync, needsCancel) %}{% if isAsync and needsCancel %}tokio::select! { biased; _ = ctx.cancel.cancelled() => return Err(crate::core::flow_engine::make_stopped_error()), __r = {{ rustPath }}({{ callArgs }}) => __r }{% else %}{{ rustPath }}({{ callArgs }}){% if isAsync %}.await{% endif %}{% endif %}{%- endmacro %}

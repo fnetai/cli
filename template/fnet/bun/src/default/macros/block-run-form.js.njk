@@ -1,3 +1,6 @@
+{% if stepView.guardsFormCancel %}
+const formStopped = () => Boolean(engine?.signal?.aborted);
+{% endif %}
 {% if stepView.payload.hasProps %}
   const formProps ={{ stepView.payload.props | safe }} ;
 {% else %}
@@ -45,7 +48,7 @@ if(screen.arrived) formProps.arrived=screen.arrived;
 if(screen.back) formProps.actionBack=function(value){
   {# A screen is left once: after its answer was sent, or after going back, a second touch of
      the way back does nothing. #}
-  if(screen.left) return;
+  if(screen.left{% if stepView.guardsFormCancel %} || formStopped(){% endif %}) return;
   {# The answer as it is now goes with it, sent or not: it is offered again when the person
      comes this way again. The step is left for the screen before, as by a next: to it. #}
   const before=flow.back({ block:_this, screen, value, given: arguments.length>0 });
@@ -56,7 +59,8 @@ if(screen.back) formProps.actionBack=function(value){
 };
 {% endif %}
 
-function actionClick(){
+function actionClick(){ {%- if stepView.guardsFormCancel %}
+  if (formStopped()) return;{% endif %}
   {% if flowView.backEnabled %}
   {# Done without an answer: a flow that is come back into passes such a screen the same way. #}
   screen.leave('click');
@@ -68,7 +72,8 @@ function actionClick(){
 // The form is done, and this is its answer. The answer is the result of the step: result:
 // sets variables from it, and return, output and next can read it as e::result.
 // (result and answered are declared where the step starts to wait.)
-function actionAnswer(value){
+function actionAnswer(value){ {%- if stepView.guardsFormCancel %}
+  if (formStopped()) return;{% endif %}
   result=value;
   answered=true;
   {% if flowView.backEnabled %}
@@ -108,7 +113,7 @@ function Form(){
 {# Come back into a flow that is shown inside a form: a screen before the one the flow was
    left at is not shown again. It is done the way it was done then, a moment later, as a
    form that is done at once would be. #}
-if(screen.pass) Promise.resolve().then(() => (screen.pass==='answer' ? actionAnswer(screen.answer) : actionClick()));
+if(screen.pass) Promise.resolve().then(() => ({% if stepView.guardsFormCancel %}formStopped() ? undefined : {% endif %}screen.pass==='answer' ? actionAnswer(screen.answer) : actionClick()));
 else
 {% endif %}
-engine.setActiveForm({ form: Form, props:formProps });
+{% if stepView.guardsFormCancel %}if (!formStopped()) {% endif %}engine.setActiveForm({ form: Form, props:formProps });

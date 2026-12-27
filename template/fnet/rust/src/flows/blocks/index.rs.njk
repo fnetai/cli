@@ -8,7 +8,7 @@
     ctx.begin_leaf().await;
 {%- endif %}
 {%- endif %}
-{%- if flow.flowNeedsProcess %}
+{%- if flow.flowNeedsStepCancel %}
     if ctx.cancel.is_cancelled() {
         return Err(FlowStepError::new("The run was stopped.").with_code(serde_json::Value::String("RUN_STOPPED".to_string())));
     }
@@ -30,7 +30,7 @@
 {%- elif step.block == 'retry' %}
 {%- include "./retry.rs.njk" %}
 {%- elif step.block == 'parallel' %}
-{%- include "./parallel.rs.njk" %}
+{%- include "./parallel/index.rs.njk" %}
 {%- elif step.block == 'pipeline' %}
 {%- include "./pipeline.rs.njk" %}
 {%- elif step.block == 'http' %}

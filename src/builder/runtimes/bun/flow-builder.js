@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import semver from 'semver';
 import { isExportName } from '../../../utils/export-name.js';
 import path from 'node:path';
 import yaml from "yaml";
@@ -196,6 +197,16 @@ class Builder {
     await this.initAtomLibsAndDeps({ libs: root.context.libs, packageDependencies: this.#packageDependencies });
 
     await this.#frontend.resolve();
+    // parallel: { cancel: true } passes { signal } to @fnet/prompt, which requires >= 0.2.19.
+    if (this.#atom.doc.features?.parallel_cancel_enabled === true) {
+      for (const dep of this.#packageDependencies) {
+        if (dep.package !== '@fnet/prompt') continue;
+        const min = semver.minVersion(String(dep.version || ''));
+        if (!min || semver.lt(min, '0.2.19')) {
+          dep.version = '^0.2.19';
+        }
+      }
+    }
     this.#ir = this.#frontend.buildIR({ runtime: project.runtime.type });
     warnMultiItemPromptSteps(this.#ir);
     lowerTreeToBun(root);

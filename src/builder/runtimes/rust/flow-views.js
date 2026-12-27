@@ -272,9 +272,19 @@ function buildParallelView(ctx) {
     rawStrategy === 'race' || rawStrategy === 'any' || rawStrategy === 'allsettled'
       ? rawStrategy
       : 'all';
+  const strategyVariant =
+    strategy === 'race'
+      ? 'Race'
+      : strategy === 'any'
+        ? 'Any'
+        : strategy === 'allsettled'
+          ? 'AllSettled'
+          : 'All';
   view.parallelBlock = {
     strategy,
+    strategyVariant,
     unordered: Boolean(node.payload?.unordered),
+    cancel: Boolean(node.payload?.cancel),
     branches: ownChildren.map((ck, idx) => ({
       idx,
       keyLit: toRustStringLiteral(ck),
@@ -856,6 +866,7 @@ function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) 
     kind: node.kind,
     block,
     flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
+    flowNeedsParallelCancel: Boolean(codegenCtx.flowNeedsParallelCancel),
     isContainer:
       ['steps', 'for', 'switch', 'tryexcept', 'retry'].includes(block) ||
       (block === 'call' && node.payload?.callKind === 'subworkflow'),
@@ -974,6 +985,8 @@ export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
     usesWrapValue,
     flowNeedsSignals: Boolean(codegenCtx.flowNeedsSignals),
     flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
+    flowNeedsParallelCancel: Boolean(codegenCtx.flowNeedsParallelCancel),
+    flowNeedsStepCancel: Boolean(codegenCtx.flowNeedsProcess || codegenCtx.flowNeedsParallelCancel),
     flowNeedsProcess: Boolean(codegenCtx.flowNeedsProcess),
     a2aEnabled: Boolean(codegenCtx.a2aEnabled),
     promptReplay: Boolean(codegenCtx.promptReplay),

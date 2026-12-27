@@ -1,0 +1,125 @@
+{# Ordered `parallel:` join strategy state, `ParallelJoinHandle`, and `ParallelJoinFuture`; included by `scheduler/index.rs.njk`. #}
+
+#[derive(Clone, Copy)]
+pub enum ParallelStrategy {
+    All,
+    Race,
+    Any,
+    AllSettled,
+}
+
+struct ParallelJoinState {
+    strategy: ParallelStrategy,
+    total: usize,
+    slots: Vec<Value>,
+    done: usize,
+    failed: usize,
+    settled: Option<Result<Option<Value>, FlowStepError>>,
+    parent_waker: Option<std::task::Waker>,
+}
+
+pub struct ParallelJoinHandle {
+    state: Arc<Mutex<ParallelJoinState>>,
+}
+
+impl ParallelJoinHandle {
+    pub fn finish(&self, idx: usize, res: Result<Option<Value>, FlowStepError>) {
+        let waker = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.settled.is_some() {
+                return;
+            }
+            let done_now = match st.strategy {
+                ParallelStrategy::Race => Some(match res {
+                    Ok(v) => Ok(Some(Value::Array(vec![v.unwrap_or(Value::Null)]))),
+                    Err(e) => Err(e),
+                }),
+                ParallelStrategy::Any => match res {
+                    Ok(v) => Some(Ok(Some(Value::Array(vec![v.unwrap_or(Value::Null)])))),
+                    Err(_) => {
+                        st.failed += 1;
+                        if st.failed >= st.total {
+                            Some(Err(FlowStepError::new("").with_name("AggregateError")))
+                        } else {
+                            None
+                        }
+                    }
+                },
+                ParallelStrategy::AllSettled => {
+                    st.slots[idx] = match res {
+                        Ok(Some(v)) => v,
+                        _ => Value::Null,
+                    };
+                    st.done += 1;
+                    if st.done >= st.total {
+                        let out = std::mem::take(&mut st.slots);
+                        Some(Ok(Some(Value::Array(out))))
+                    } else {
+                        None
+                    }
+                }
+                ParallelStrategy::All => match res {
+                    Ok(v) => {
+                        st.slots[idx] = v.unwrap_or(Value::Null);
+                        st.done += 1;
+                        if st.done >= st.total {
+                            let out = std::mem::take(&mut st.slots);
+                            Some(Ok(Some(Value::Array(out))))
+                        } else {
+                            None
+                        }
+                    }
+                    Err(e) => Some(Err(e)),
+                },
+            };
+            if let Some(final_res) = done_now {
+                st.settled = Some(final_res);
+                st.parent_waker.take()
+            } else {
+                None
+            }
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    }
+}
+
+pub struct ParallelJoinFuture {
+    state: Arc<Mutex<ParallelJoinState>>,
+}
+
+impl Future for ParallelJoinFuture {
+    type Output = Result<Option<Value>, FlowStepError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(res) = st.settled.take() {
+            Poll::Ready(res)
+        } else {
+            st.parent_waker = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+}
+
+pub fn create_parallel_join(
+    strategy: ParallelStrategy,
+    total: usize,
+) -> (Arc<ParallelJoinHandle>, ParallelJoinFuture) {
+    let state = Arc::new(Mutex::new(ParallelJoinState {
+        strategy,
+        total,
+        slots: vec![Value::Null; total],
+        done: 0,
+        failed: 0,
+        settled: None,
+        parent_waker: None,
+    }));
+    (
+        Arc::new(ParallelJoinHandle {
+            state: Arc::clone(&state),
+        }),
+        ParallelJoinFuture { state },
+    )
+}

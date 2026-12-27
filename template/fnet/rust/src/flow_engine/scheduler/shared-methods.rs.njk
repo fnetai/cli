@@ -1,0 +1,108 @@
+{# Methods of `impl SchedulerShared` (task allocation, branch submission, wake/park, and drop cleanup); included by `scheduler/shared.rs.njk`. #}
+
+    pub fn alloc_task_id(&self) -> TaskId {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let id = guard.next_task_id;
+        guard.next_task_id += 1;
+        guard.states.insert(
+            id,
+            TaskSlot {
+                state: TaskState::Queued,
+                notified: false,
+                used: false,
+                yielded_this_poll: false,
+            },
+        );
+        id
+    }
+
+    pub fn submit_branch(&self, tid: TaskId, fut: StaticBranchFut) {
+        let driver_waker = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.driver_dropped {
+                return;
+            }
+            guard.inbox.push((tid, fut));
+            guard.ready.push_back(tid);
+            guard.driver_waker.clone()
+        };
+        if let Some(w) = driver_waker {
+            w.wake();
+        }
+    }
+
+    pub fn queue_deep_frame(&self, tid: TaskId, fut: StaticBranchFut) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.driver_dropped {
+            return;
+        }
+        guard.push_frame_inbox.insert(tid, fut);
+    }
+
+    pub fn is_used(&self, tid: TaskId) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.states.get(&tid).is_some_and(|s| s.used)
+    }
+
+    pub fn set_used(&self, tid: TaskId, used: bool) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = guard.states.get_mut(&tid) {
+            slot.used = used;
+        }
+    }
+
+    pub fn mark_yield(&self, tid: TaskId) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = guard.states.get_mut(&tid) {
+            slot.yielded_this_poll = true;
+        }
+    }
+
+    pub fn wake_task(&self, tid: TaskId) {
+        let driver_waker = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(slot) = guard.states.get_mut(&tid) else {
+                return;
+            };
+            match slot.state {
+                TaskState::Parked => {
+                    slot.state = TaskState::Queued;
+                    guard.ready.push_back(tid);
+                    guard.driver_waker.clone()
+                }
+                TaskState::Running => {
+                    slot.notified = true;
+                    None
+                }
+                TaskState::Queued => None,
+            }
+        };
+        if let Some(w) = driver_waker {
+            w.wake();
+        }
+    }
+
+    fn drain_inbox(
+        guard: &mut SchedulerState,
+        tasks: &mut std::collections::HashMap<TaskId, Vec<StaticBranchFut>>,
+    ) {
+        for (tid, fut) in guard.inbox.drain(..) {
+            tasks.entry(tid).or_default().push(fut);
+        }
+    }
+
+    fn mark_dropped(&self) {
+        let (dropped_inbox, dropped_frames) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.driver_dropped = true;
+            guard.driver_waker = None;
+            let inbox = std::mem::take(&mut guard.inbox);
+            let frames = std::mem::take(&mut guard.push_frame_inbox);
+            guard.ready.clear();
+            guard.states.clear();
+            (inbox, frames)
+        };
+        // Drop drained futures outside the lock in case their Drop impl touches SchedulerShared.
+        drop(dropped_inbox);
+        drop(dropped_frames);
+    }

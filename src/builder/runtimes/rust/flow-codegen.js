@@ -373,6 +373,7 @@ export function detectRustFlowRequirements(ir) {
   let needsHttp = false;
   let needsSignals = false;
   let needsParallel = false;
+  let needsParallelCancel = false;
   let needsSchedule = false;
   const srcCalls = [];
   const crateCalls = [];
@@ -383,6 +384,9 @@ export function detectRustFlowRequirements(ir) {
     }
     if (node.kind === 'parallel' && (node.children || []).length > 0) {
       needsParallel = true;
+      if (node.payload?.cancel === true) {
+        needsParallelCancel = true;
+      }
     }
     if (node.kind === 'schedule') {
       needsSchedule = true;
@@ -495,6 +499,7 @@ export function detectRustFlowRequirements(ir) {
     needsHttp,
     needsSignals,
     needsParallel,
+    needsParallelCancel,
     needsSchedule,
     srcCalls,
     crateCalls,
