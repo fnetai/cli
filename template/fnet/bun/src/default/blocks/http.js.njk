@@ -86,8 +86,8 @@
   }
   {% endif %}
 
-  // Create abort controller for timeout
-  const controller = new AbortController();{% if flowView.parallelCancelEnabled %}
+  // Create abort controller for timeout and outer stop signal
+  const controller = new AbortController();
   let timedOut = false;
   const outerSignal = engine?.signal;
   const onOuterAbort = () => controller.abort();
@@ -95,8 +95,7 @@
     if (outerSignal.aborted) controller.abort();
     else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
   }
-  const timeoutId = setTimeout(() => { timedOut = true; controller.abort(); }, timeout);{% else %}
-  const timeoutId = setTimeout(() => controller.abort(), timeout);{% endif %}
+  const timeoutId = setTimeout(() => { timedOut = true; controller.abort(); }, timeout);
   fetchOptions.signal = controller.signal;
 
   let result;
@@ -128,22 +127,22 @@
       }
     }
   } catch (error) {
-    clearTimeout(timeoutId);{% if flowView.parallelCancelEnabled %}
+    clearTimeout(timeoutId);
     if (!timedOut && outerSignal?.aborted) {
       return reject(Object.assign(new Error('The run was stopped.'), { code: 'RUN_STOPPED' }));
-    }{% endif %}
+    }
 
     // Handle timeout error
-    if (error.name === 'AbortError'{% if flowView.parallelCancelEnabled %} || timedOut{% endif %}) {
+    if (error.name === 'AbortError' || timedOut) {
       const timeoutError = new Error(`HTTP request timeout after ${timeout}ms: ${finalUrl}`);
       return reject(timeoutError);
     }
 
     // Handle other errors
     return reject(error);
-  }{% if flowView.parallelCancelEnabled %} finally {
+  } finally {
     outerSignal?.removeEventListener('abort', onOuterAbort);
-  }{% endif %}
+  }
 {% endcall %}
 
 {% call block.footer(stepView, flowView) %}

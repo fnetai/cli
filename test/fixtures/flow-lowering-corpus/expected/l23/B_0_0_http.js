@@ -141,9 +141,22 @@ export default function Block(context) {
             }
           }
 
-          // Create abort controller for timeout
+          // Create abort controller for timeout and outer stop signal
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), timeout);
+          let timedOut = false;
+          const outerSignal = engine?.signal;
+          const onOuterAbort = () => controller.abort();
+          if (outerSignal) {
+            if (outerSignal.aborted) controller.abort();
+            else
+              outerSignal.addEventListener("abort", onOuterAbort, {
+                once: true,
+              });
+          }
+          const timeoutId = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeout);
           fetchOptions.signal = controller.signal;
 
           let result;
@@ -178,9 +191,16 @@ export default function Block(context) {
             }
           } catch (error) {
             clearTimeout(timeoutId);
+            if (!timedOut && outerSignal?.aborted) {
+              return reject(
+                Object.assign(new Error("The run was stopped."), {
+                  code: "RUN_STOPPED",
+                }),
+              );
+            }
 
             // Handle timeout error
-            if (error.name === "AbortError") {
+            if (error.name === "AbortError" || timedOut) {
               const timeoutError = new Error(
                 `HTTP request timeout after ${timeout}ms: ${finalUrl}`,
               );
@@ -189,6 +209,8 @@ export default function Block(context) {
 
             // Handle other errors
             return reject(error);
+          } finally {
+            outerSignal?.removeEventListener("abort", onOuterAbort);
           }
 
           resolve();

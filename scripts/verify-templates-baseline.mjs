@@ -1486,6 +1486,16 @@ prompt_plain:
     'fnet/flows.yaml': `main:\n  steps:\n    - p_ord:\n        strategy: race\n        cancel: true\n        parallel:\n          - a: { assign: [ { x: 1 } ] }\n          - b: { assign: [ { y: 1 } ] }\n    - p_unord:\n        unordered: true\n        strategy: race\n        cancel: true\n        parallel:\n          - a: { assign: [ { x: 1 } ] }\n          - b: { assign: [ { y: 1 } ] }\n    - done:\n        return: ok\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  addSynth('rf-plain-http-sleep', 'fnet', {
+    'fnet.yml': `name: rf-phs\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - h:\n        http: "https://example.com"\n    - s:\n        sleep: 5\n        assign:\n          - x: 1\n    - done:\n        return: ok\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
+  addSynth('rf-mcp-unordered-cancel', 'fnet', {
+    'fnet.yml': `name: rf-muc\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    mcp:\n      enabled: true\n`,
+    'fnet/flows.yaml': `main:\n  steps:\n    - p_all:\n        unordered: true\n        parallel:\n          - a: { assign: [ { x: 1 } ] }\n          - b: { assign: [ { y: 1 } ] }\n    - p_race:\n        unordered: true\n        strategy: race\n        parallel:\n          - a: { return: 1 }\n          - b: { return: 2 }\n    - p_any:\n        unordered: true\n        strategy: any\n        parallel:\n          - a: { return: 1 }\n          - b: { return: 2 }\n    - p_settled:\n        unordered: true\n        strategy: allsettled\n        parallel:\n          - a: { return: 1 }\n          - b: { return: 2 }\n    - done:\n        return: ok\n`,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
+
   addSynth('rf-retry-plain', 'fnet', {
     'fnet.yml': `name: rf-rp\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli: false\n`,
     'fnet/flows.yaml': `main:\n  steps:\n    - s_retry:\n        retry:\n          attempts: 2\n          delay: 10\n        assign:\n          - r: true\n    - d:\n        return: ok\n`,

@@ -21,8 +21,14 @@ static NULL_VALUE: Value = Value::Null;
 {%- if rust.flowNeedsSignals %}
 {%- include "./flow_engine/signals.rs.njk" %}
 {%- endif %}
+{%- if rust.flowNeedsCancel %}
+{%- include "./flow_engine/cancel-stop.rs.njk" %}
+{%- endif %}
 {%- if rust.flowNeedsParallel %}
 {%- include "./flow_engine/scheduler/index.rs.njk" %}
+{%- endif %}
+{%- if rust.flowNeedsCancel and rust.flowNeedsParallel %}
+{%- include "./flow_engine/parallel-stop.rs.njk" %}
 {%- endif %}
 {%- if rust.flowNeedsParallelCancel %}
 {%- include "./flow_engine/parallel-cancel/index.rs.njk" %}
