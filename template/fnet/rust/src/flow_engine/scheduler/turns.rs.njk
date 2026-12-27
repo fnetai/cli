@@ -1,0 +1,98 @@
+{# Task waker handle, `YieldTurn`, `SleepZero`, and `DeepFrameWait` futures for cooperative FIFO scheduling; included by `scheduler/index.rs.njk`. #}
+
+struct TaskWakerHandle {
+    tid: TaskId,
+    shared: Arc<SchedulerShared>,
+}
+
+impl std::task::Wake for TaskWakerHandle {
+    fn wake(self: Arc<Self>) {
+        self.shared.wake_task(self.tid);
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.shared.wake_task(self.tid);
+    }
+}
+
+fn make_task_waker(tid: TaskId, shared: &Arc<SchedulerShared>) -> std::task::Waker {
+    std::task::Waker::from(Arc::new(TaskWakerHandle {
+        tid,
+        shared: Arc::clone(shared),
+    }))
+}
+
+pub struct YieldTurn {
+    shared: Arc<SchedulerShared>,
+    tid: TaskId,
+    yielded: bool,
+}
+
+impl Future for YieldTurn {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, _cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        if self.yielded {
+            Poll::Ready(())
+        } else {
+            self.yielded = true;
+            self.shared.mark_yield(self.tid);
+            Poll::Pending
+        }
+    }
+}
+
+pub fn yield_turn(shared: &Arc<SchedulerShared>, tid: TaskId) -> YieldTurn {
+    YieldTurn {
+        shared: Arc::clone(shared),
+        tid,
+        yielded: false,
+    }
+}
+
+/// Zero-delay sleep that leaves `ready` once, clears `used`, and re-enters at the back.
+/// (Tokio's `sleep(Duration::ZERO)` may resolve immediately without returning `Pending`.)
+pub struct SleepZero {
+    yielded: bool,
+}
+
+impl Future for SleepZero {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        if self.yielded {
+            Poll::Ready(())
+        } else {
+            self.yielded = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+}
+
+pub fn sleep_zero() -> SleepZero {
+    SleepZero { yielded: false }
+}
+
+/// Suspends once so the driver pushes the queued deep-call frame onto the current task's stack
+/// and polls it immediately in the same turn without clearing `used`.
+pub struct DeepFrameWait {
+    pushed: bool,
+}
+
+impl Future for DeepFrameWait {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, _cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        if self.pushed {
+            Poll::Ready(())
+        } else {
+            self.pushed = true;
+            Poll::Pending
+        }
+    }
+}
+
+pub fn deep_frame_wait() -> DeepFrameWait {
+    DeepFrameWait { pushed: false }
+}

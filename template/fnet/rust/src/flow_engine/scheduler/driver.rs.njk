@@ -1,0 +1,227 @@
+{# `SchedulerDriver` polling loop and `drive_root` entry point for deterministic FIFO branch execution; included by `scheduler/index.rs.njk`. #}
+
+const MAX_COOP_POLLS: usize = 64;
+
+struct SchedulerDriver<'a, F: Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a> {
+    shared: Arc<SchedulerShared>,
+    root_fut: Option<Pin<Box<F>>>,
+    tasks: std::collections::HashMap<TaskId, Vec<StaticBranchFut>>,
+    wakers: std::collections::HashMap<TaskId, std::task::Waker>,
+    finished: bool,
+    _marker: std::marker::PhantomData<&'a ()>,
+}
+
+impl<'a, F: Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a> Drop
+    for SchedulerDriver<'a, F>
+{
+    fn drop(&mut self) {
+        self.root_fut = None;
+        self.tasks.clear();
+        self.wakers.clear();
+        if !self.finished {
+            self.shared.mark_dropped();
+        }
+    }
+}
+
+impl<'a, F: Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a>
+    SchedulerDriver<'a, F>
+{
+    fn handle_pending(guard: &mut SchedulerState, tid: TaskId) {
+        if let Some(slot) = guard.states.get_mut(&tid) {
+            if slot.yielded_this_poll {
+                slot.yielded_this_poll = false;
+                slot.notified = false;
+                slot.state = TaskState::Queued;
+                guard.ready.push_back(tid);
+            } else {
+                // Any external Pending (including SleepZero or a pre-notified wait) clears `used`.
+                slot.used = false;
+                if slot.notified {
+                    slot.notified = false;
+                    slot.state = TaskState::Queued;
+                    guard.ready.push_back(tid);
+                } else {
+                    slot.state = TaskState::Parked;
+                }
+            }
+        }
+    }
+}
+
+impl<'a, F: Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a> Future
+    for SchedulerDriver<'a, F>
+{
+    type Output = Result<Option<Value>, FlowStepError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        for _ in 0..MAX_COOP_POLLS {
+            let tid = {
+                let mut guard = this.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                SchedulerShared::drain_inbox(&mut guard, &mut this.tasks);
+                let Some(next) = guard.ready.pop_front() else {
+                    if this.root_fut.is_none() && this.tasks.is_empty() {
+                        this.finished = true;
+                        guard.driver_dropped = true;
+                        guard.driver_waker = None;
+                        return Poll::Ready(Ok(None));
+                    }
+                    guard.driver_waker = Some(cx.waker().clone());
+                    return Poll::Pending;
+                };
+                if let Some(slot) = guard.states.get_mut(&next) {
+                    slot.state = TaskState::Running;
+                    slot.yielded_this_poll = false;
+                }
+                next
+            };
+
+            let waker = this
+                .wakers
+                .entry(tid)
+                .or_insert_with(|| make_task_waker(tid, &this.shared))
+                .clone();
+
+            loop {
+                let has_pushed = this.tasks.get(&tid).is_some_and(|s| !s.is_empty());
+                if has_pushed {
+                    let mut top_fut = this.tasks.get_mut(&tid).unwrap().pop().unwrap();
+                    let mut bctx = TaskContext::from_waker(&waker);
+                    // Lock is NOT held while polling the branch future.
+                    let polled = std::pin::pin!(tokio::task::unconstrained(top_fut.as_mut()))
+                        .poll(&mut bctx);
+
+                    match polled {
+                        Poll::Ready(()) => {
+                            let mut guard =
+                                this.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                            SchedulerShared::drain_inbox(&mut guard, &mut this.tasks);
+                            if tid != 0 && this.tasks.get(&tid).is_none_or(|s| s.is_empty()) {
+                                guard.states.remove(&tid);
+                                this.tasks.remove(&tid);
+                                this.wakers.remove(&tid);
+                                drop(guard);
+                                break;
+                            }
+                            drop(guard);
+                            // Continue immediately to poll the frame below in the same turn.
+                            continue;
+                        }
+                        Poll::Pending => {
+                            let mut guard =
+                                this.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                            SchedulerShared::drain_inbox(&mut guard, &mut this.tasks);
+                            let stack = this.tasks.entry(tid).or_default();
+                            stack.push(top_fut);
+                            if let Some(pushed) = guard.push_frame_inbox.remove(&tid) {
+                                stack.push(pushed);
+                                drop(guard);
+                                // Poll newly pushed deep frame immediately in the same turn.
+                                continue;
+                            }
+                            Self::handle_pending(&mut guard, tid);
+                            break;
+                        }
+                    }
+                } else if tid == 0 {
+                    let Some(mut root_fut) = this.root_fut.take() else {
+                        let mut guard =
+                            this.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.states.remove(&0);
+                        this.tasks.remove(&0);
+                        this.wakers.remove(&0);
+                        break;
+                    };
+                    let mut bctx = TaskContext::from_waker(&waker);
+                    let polled = std::pin::pin!(tokio::task::unconstrained(root_fut.as_mut()))
+                        .poll(&mut bctx);
+
+                    match polled {
+                        Poll::Ready(res) => {
+                            let leftover = {
+                                let mut guard =
+                                    this.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                SchedulerShared::drain_inbox(&mut guard, &mut this.tasks);
+                                guard.states.remove(&0);
+                                guard.ready.retain(|&id| id != 0);
+                                this.tasks.remove(&0);
+                                this.wakers.remove(&0);
+                                !this.tasks.is_empty()
+                            };
+                            this.finished = true;
+                            if leftover {
+                                let detached = SchedulerDriver::<
+                                    std::future::Pending<Result<Option<Value>, FlowStepError>>,
+                                > {
+                                    shared: Arc::clone(&this.shared),
+                                    root_fut: None,
+                                    tasks: std::mem::take(&mut this.tasks),
+                                    wakers: std::mem::take(&mut this.wakers),
+                                    finished: false,
+                                    _marker: std::marker::PhantomData,
+                                };
+                                register_detached(tokio::spawn(async move {
+                                    let _ = detached.await;
+                                }));
+                            } else {
+                                let mut guard =
+                                    this.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                guard.driver_dropped = true;
+                                guard.driver_waker = None;
+                            }
+                            return Poll::Ready(res);
+                        }
+                        Poll::Pending => {
+                            let mut guard =
+                                this.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                            SchedulerShared::drain_inbox(&mut guard, &mut this.tasks);
+                            this.root_fut = Some(root_fut);
+                            if let Some(pushed) = guard.push_frame_inbox.remove(&0) {
+                                this.tasks.entry(0).or_default().push(pushed);
+                                drop(guard);
+                                continue;
+                            }
+                            Self::handle_pending(&mut guard, 0);
+                            break;
+                        }
+                    }
+                } else {
+                    let mut guard = this.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.states.remove(&tid);
+                    this.tasks.remove(&tid);
+                    this.wakers.remove(&tid);
+                    break;
+                }
+            }
+        }
+
+        let mut guard = this.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.driver_waker = Some(cx.waker().clone());
+        drop(guard);
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
+}
+
+pub async fn drive_root<'a, F, Fut>(
+    ctx: &'a FlowContext,
+    make_root: F,
+) -> Result<Option<Value>, FlowStepError>
+where
+    F: FnOnce(FlowContext) -> Fut,
+    Fut: Future<Output = Result<Option<Value>, FlowStepError>> + Send + 'a,
+{
+    let shared = SchedulerShared::new();
+    let root_ctx = ctx.with_scheduler(Arc::clone(&shared), 0);
+    let root_fut = Box::pin(make_root(root_ctx));
+    SchedulerDriver {
+        shared,
+        root_fut: Some(root_fut),
+        tasks: std::collections::HashMap::new(),
+        wakers: std::collections::HashMap::new(),
+        finished: false,
+        _marker: std::marker::PhantomData,
+    }
+    .await
+}

@@ -1,0 +1,61 @@
+{# Shared scheduler types, queue state, and constructor; included by `scheduler/index.rs.njk`. #}
+
+pub type TaskId = u64;
+type StaticBranchFut = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TaskState {
+    Queued,
+    Running,
+    Parked,
+}
+
+pub struct TaskSlot {
+    pub state: TaskState,
+    pub notified: bool,
+    pub used: bool,
+    pub yielded_this_poll: bool,
+}
+
+struct SchedulerState {
+    ready: std::collections::VecDeque<TaskId>,
+    states: std::collections::HashMap<TaskId, TaskSlot>,
+    inbox: Vec<(TaskId, StaticBranchFut)>,
+    push_frame_inbox: std::collections::HashMap<TaskId, StaticBranchFut>,
+    driver_waker: Option<std::task::Waker>,
+    next_task_id: TaskId,
+    driver_dropped: bool,
+}
+
+pub struct SchedulerShared {
+    inner: Mutex<SchedulerState>,
+}
+
+impl SchedulerShared {
+    pub fn new() -> Arc<Self> {
+        let mut states = std::collections::HashMap::new();
+        states.insert(
+            0,
+            TaskSlot {
+                state: TaskState::Queued,
+                notified: false,
+                used: false,
+                yielded_this_poll: false,
+            },
+        );
+        let mut ready = std::collections::VecDeque::new();
+        ready.push_back(0);
+        Arc::new(Self {
+            inner: Mutex::new(SchedulerState {
+                ready,
+                states,
+                inbox: Vec::new(),
+                push_frame_inbox: std::collections::HashMap::new(),
+                driver_waker: None,
+                next_task_id: 1,
+                driver_dropped: false,
+            }),
+        })
+    }
+{%- include "./shared-methods.rs.njk" %}
+}
