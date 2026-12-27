@@ -163,6 +163,30 @@ describe('parallel: cancel validation, IR, and BPMN body (#439 commit a)', () =>
     expect(res.status, out).toBe(0);
     expect(out).toMatch(/allsettled.*no effect/i);
   }, 60_000);
+
+  test('rejects unknown strategy (e.g. allSettled, all-settled) when cancel: true is set', () => {
+    for (const bad of ['allSettled', 'all-settled', 'bogus']) {
+      const { res, out } = buildFlow({
+        'fnet.yml': 'name: par-bad-strat\nfeatures:\n  app: false\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - p:',
+          `        strategy: ${bad}`,
+          '        cancel: true',
+          '        parallel:',
+          '          - a:',
+          '              return: 1',
+          '          - b:',
+          '              return: 2',
+          '',
+        ].join('\n'),
+      });
+      expect(res.status, `${bad}: ${out}`).not.toBe(0);
+      expect(out, bad).toContain('/main/p');
+      expect(out, bad).toContain('all, race, any, or allsettled');
+    }
+  }, 60_000);
 });
 
 describe('parallel: cancel Bun runtime (#439 commit b)', () => {

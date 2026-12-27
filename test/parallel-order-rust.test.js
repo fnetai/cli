@@ -464,7 +464,7 @@ function generateDifferentialFlows(seed, count) {
     parEnd: () => ({ parallel: brs('parEnd'), ...leaf() }),
     race: () => ({ parallel: brs('race'), strategy: 'race' }),
     any: () => ({ parallel: brs('any'), strategy: 'any' }),
-    settled: () => ({ parallel: brs('settled'), strategy: 'all-settled' }),
+    settled: () => ({ parallel: brs('settled'), strategy: 'allsettled' }),
     for1: () => ({ for: { as: `i${++id}`, in: [1, 2, 3].slice(0, ri(1, 3)), steps: mix('for1') } }),
     for0: () => ({ for: { as: `i${++id}`, in: [], steps: list(1) } }),
     forEnd: () => ({ for: { as: `i${++id}`, in: [1, 2], steps: mix('forEnd') }, ...leaf() }),

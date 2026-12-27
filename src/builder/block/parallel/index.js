@@ -68,9 +68,15 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
     }
     node.context.transform.cancel = node.definition.cancel;
     if (node.definition.cancel === true) {
-      if (String(node.context.transform.strategy || 'all').toLowerCase() === 'allsettled') {
+      const strategy = node.context.transform.strategy;
+      if (strategy !== 'all' && strategy !== 'race' && strategy !== 'any' && strategy !== 'allsettled') {
+        throw new Error(
+          `Parallel step ${stepPath(node)} has invalid strategy ${JSON.stringify(strategy)} with cancel: true; expected all, race, any, or allsettled.`
+        );
+      }
+      if (strategy === 'allsettled') {
         warn(
-          `Parallel step ${stepPath(node)} has cancel: true with strategy: ${node.context.transform.strategy}, ` +
+          `Parallel step ${stepPath(node)} has cancel: true with strategy: ${strategy}, ` +
           `which waits for every branch to settle; cancel: true has no effect.`
         );
       }

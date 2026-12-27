@@ -362,7 +362,7 @@ The action is the key that says what the step is. A step has one action.
 | `switch` | the same, as a list of `condition:` branches with an optional `default` | `switch/` |
 | `for` | runs its steps once for each item of `in`. `as` names the item, which the steps read as `for::<name>`; it is required, and the build stops with `requires 'as'` without it | `for/` |
 | `steps` | a group of steps | `steps/` |
-| `parallel` | runs its branches on one deterministic FIFO queue per run on both Bun and Rust (one leaf step per turn, written order at start; `all`, `race`, `any`, `allSettled`). Use `unordered: true` to take branches out of the queue (on Rust, this also lets them run across cores) and `cancel: true` to opt into cancelling and awaiting losing branches. See "`parallel` ordering and sibling lifecycle" below | `parallel/` |
+| `parallel` | runs its branches on one deterministic FIFO queue per run on both Bun and Rust (one leaf step per turn, written order at start; `all`, `race`, `any`, `allsettled` — any other name runs as `all` unless `cancel: true` is set, which stops the build). Use `unordered: true` to take branches out of the queue (on Rust, this also lets them run across cores) and `cancel: true` to opt into cancelling and awaiting losing branches. See "`parallel` ordering and sibling lifecycle" below | `parallel/` |
 | `next` | jumps to another step | `next/` |
 | `try`, `except` | runs `except` when a step in `try` fails | `try/` |
 | `raise` | throws an error: a text is its message; an object gives `message` and what the error is called and carries (`name`, `code`, `status`) | `try/`, `try/11.yml` |
@@ -762,8 +762,9 @@ or a regular expression, gives a different value.
   When `cancel: true`:
   - **When siblings are cancelled:** `race` cancels on the first win or error; `any` cancels on
     the first win (not when all fail with `AggregateError`); `all` cancels on the first error
-    (not when all succeed). `all-settled` / `allsettled` never cancels siblings and emits a
-    build warning.
+    (not when all succeed). `allsettled` never cancels siblings and emits a
+    build warning (only the lower-case `allsettled` is a strategy; with `cancel: true` an
+    unknown strategy stops the build).
   - **Teardown wait:** `parallel:` waits for every cancelled branch (including nested plain
     `parallel:` blocks, `shell:`, `call: bin:`, `pipeline:`, in-flight `http:`, `prompt:`,
     `sleep:`, `wait:`, `retry:` backoff, and called flows) to finish unwinding before settling.
@@ -1068,7 +1069,7 @@ it: `/main/load/read`.
 | `form: x shows src/x.js, which holds an empty function and not a form` | a form step on a file an earlier build made for a call, or that a `call:` of the same name uses | write a React component there, or delete the file and build again; with a `call:` of the same name, rename one of the two |
 | `no flows file found (looked at: ...)` | no flows anywhere the CLI looks | create the file, or point `flows:` at it |
 | `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
-| `Step ... has cancel: true with strategy: allsettled` | `cancel: true` combined with `all-settled` / `allsettled`, which waits for every branch | remove `cancel: true`, or switch `strategy:` to `all`, `race`, or `any` |
+| `Step ... has cancel: true with strategy: allsettled` | `cancel: true` combined with `allsettled`, which waits for every branch | remove `cancel: true`, or switch `strategy:` to `all`, `race`, or `any` |
 
 | The build stops with | Cause |
 | --- | --- |
