@@ -2,6 +2,44 @@
 
 ## [1.75.0](https://github.com/fnetai/cli/compare/v1.74.0...v1.75.0) (2026-12-27)
 
+This release makes a Flownet program safe to host. A server has a limit on what it takes, a stopped run ends at once, `parallel:` can cancel the branches nobody needs any more, a secret stays out of questions and crash texts, and a host can read an error without matching words. All of it works in Bun and in Rust flows.
+
+### Before you upgrade
+
+- **Servers take request bodies up to 128 MiB.** `http`, `webhook` and the A2A server of a Rust flow had no limit before; a larger body now gets `413`. Raise or lower it with `features.cli.max_body` or `--cli-max-body <size>`. MCP over HTTP now takes 128 MiB too, where Rust stopped at 4 MiB and Bun with `sdk: 1` at 100 KiB. The defaults of websockets stay: 100 MiB for `websocket`, 16 MiB for MCP. The setting changes these too. (`fnetai/cli#277`)
+- **An MCP server on Bun signs `requestState`,** as Rust does. A client that hands it back unchanged sees no difference. A client that changes it is refused, and so is a question that is still open when the server restarts. Set `FNET_MCP_STATE_KEY` to keep open questions over a restart, or to share them between instances. It needs 32 bytes or more; the server does not start with a shorter one. (`fnetai/cli#557`)
+- **`features.cli.pipeline: false` takes the pipeline mode away from a Rust program.** It was ignored before. (`fnetai/cli#584`)
+- **Deploy targets are checked before the build.** A target that cannot run is refused before anything is built or published. A `token:` that was ignored until now, such as one written as plain text, is refused as well. (`fnetai/cli#298`)
+- **A program with `secrets:` that crashes on Bun** prints the same error, without the last line `Bun v…`. (`fnetai/cli#593`)
+
+### New
+
+- **`cancel: true` on `parallel:`** ends the branches that are no longer needed: with `race` at the first end, with `any` at the first success, with `all` at the first error. Their waits and requests end at once, and their programs are told to end, then killed after 5 seconds. (`fnetai/cli#439`)
+- **`--cli-error-format json`,** or `features.cli.error_format: json`, writes the error of a program as one JSON line on stderr: `{"error":{"message":"…","name":"…","code":"…","status":404}}`. What an error does not have is left out. The default stays `text`. (`fnetai/cli#271`)
+- **`fnet check` and `fnode check`** check the types of a project without building it. `features.check: true` does it in every build. A Bun project needs Bun 1.5.0. (`fnetai/cli#469`)
+- **`token: secret:<name>` on `npm`, `crates` and `atom` targets** reads the token where the project keeps its secrets: the environment, then `.fnet/secrets.fnet`. A host that hands out secrets is the only one asked. (`fnetai/cli#298`)
+- **`env:` in a play list** sets variables for the program that `fnet play` starts. `<tmp>` gives it a new, empty folder in each round, and removes it afterwards. `null` takes a variable away. (`fnetai/cli#587`)
+
+### Fixed in this release
+
+- **A stop from outside ends the run at once.** An `http:` request in flight no longer runs to its end, on both runtimes. On Rust the same holds for `sleep:`, `wait:` and `parallel:`, and the branches of an `unordered: true` group no longer go on after an MCP call was cancelled. (`fnetai/cli#595`)
+- **A stopped run is not taken for a finished or a failed one.** On Bun, a stop inside `strategy: any` or an `unordered: true` group now ends with `RUN_STOPPED`; on Rust, so does a flow whose last step is an `unordered: true` group. (`fnetai/cli#439`, `fnetai/cli#595`)
+- **Two cases on Bun where steps of a background branch were lost** without a word: an ordered `parallel:` inside an `unordered: true` one, and a called module inside a branch. (`fnetai/cli#439`)
+- **A secret in a question stays out of what MCP and A2A send,** and out of the history and the log. (`fnetai/cli#557`)
+- **A crash on Bun no longer prints a declared secret.** (`fnetai/cli#593`)
+- **The npm token is no longer written into `.workspace/<name>/.npmrc`.** Files from earlier deploys stay where they are; delete them if they hold a token. (`fnetai/cli#298`)
+- **An A2A task on Bun ends also when the client of its stream has gone.** It stayed `WORKING` for good. (`fnetai/cli#556`)
+- **`fbin install` keeps every record when several run at once.** On Windows some were lost. (`fnetai/cli#596`)
+- **`--cli-mode http --help` on Bun prints the help.** It started the server. (`fnetai/cli#277`)
+- **A `parallel:`, `steps:` or `switch:` that is not a list** stops the build with the name of the step and what belongs there. (`fnetai/cli#584`)
+
+### Known limits
+
+- A `prompt:` in a terminal on Bun does not end when the run is stopped from outside. MCP and A2A questions do. (`fnetai/cli#605`)
+- A function of your own that is running cannot always be stopped. On Bun it goes on unless it listens to the signal; on Rust only an `async` one stops, at its next `.await`. Its result is thrown away.
+- An unknown `strategy:` without `cancel:` still runs as `all`. (`fnetai/cli#600`)
+- A written list of a few hundred numbers or texts in a Rust flow makes the release build take minutes. A dev build is not affected. (`fnetai/cli#598`)
+- Every known difference between the two runtimes is listed in `reference/rust.md`.
 
 ### Features
 
