@@ -671,9 +671,8 @@ describe('Phase 5: binary release target unit tests', () => {
   }, 60_000);
 });
 
-describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
+describe.skipIf(!HAS_CARGO)('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
   test('fnode deploy type: crates dryRun builds Core with submodules, isolates HOME/CARGO_HOME, and blocks .fnet/.env/.npmrc leaks', () => {
-    if (!HAS_CARGO) return;
 
     const tempHome = makeTempDir('fnet-e2e-crates-home-');
     const tempCargoHome = makeTempDir('fnet-e2e-crates-cargo-');
@@ -777,7 +776,6 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
   }, 240_000);
 
   test('fnode deploy type: crates (live) fails cleanly before publish when temp HOME/CARGO_HOME has no credentials', async () => {
-    if (!HAS_CARGO) return;
 
     const tempHome = makeTempDir('fnet-live-no-creds-home-');
     const tempCargoHome = makeTempDir('fnet-live-no-creds-cargo-');
@@ -816,7 +814,6 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
   });
 
   test('fnode deploy type: binary stages archive whose --version matches bumped target version, and leaves no partial outDir on cross-target failure', async () => {
-    if (!HAS_CARGO) return;
 
     const dir = makeTempDir('fnet-e2e-binary-', {
       'fnode.yml': [
@@ -973,7 +970,6 @@ describe('Phase 5: end-to-end Rust crates & binary deploy with Cargo', () => {
   }, 240_000);
 
   test('fnode deploy type: binary inherits monorepo parent .cargo/config.toml custom profile and cleans stage dir', () => {
-    if (!HAS_CARGO) return;
 
     const monoRoot = makeTempDir('fnet-e2e-monorepo-', {
       '.cargo/config.toml': [

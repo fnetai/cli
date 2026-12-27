@@ -7,27 +7,22 @@ import { createPartialEnv, renderPartialFile } from '../src/builder/common/rende
 import { validateCronExpression, validateTimezone } from '../src/builder/common/schedule-validate.js';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
-async function loadNodeCron() {
-  try {
-    const mod = await import('node-cron');
-    return mod.default ?? mod;
-  } catch {}
-  const cacheDir = path.join(os.homedir(), '.bun', 'install', 'cache');
-  if (fs.existsSync(cacheDir)) {
-    const matches = fs
-      .readdirSync(cacheDir)
-      .filter((n) => n.startsWith('node-cron@'))
-      .sort()
-      .reverse();
-    for (const m of matches) {
-      const entry = path.join(cacheDir, m, 'dist', 'node-cron.js');
-      if (fs.existsSync(entry)) {
-        const mod = await import(entry);
-        return mod.default ?? mod;
-      }
-    }
+const EXPECTED_NODE_CRON_VERSION = '4.6.2';
+
+function requirePinnedNodeCron() {
+  const pkgPath = path.join(ROOT, 'node_modules', 'node-cron', 'package.json');
+  if (!fs.existsSync(pkgPath)) {
+    throw new Error(
+      `node-cron@${EXPECTED_NODE_CRON_VERSION} is required in devDependencies for test/rust-schedule.test.js, but ${pkgPath} is missing. Run \`bun install\`.`
+    );
   }
-  return null;
+  const version = JSON.parse(fs.readFileSync(pkgPath, 'utf8')).version;
+  if (version !== EXPECTED_NODE_CRON_VERSION) {
+    throw new Error(
+      `Expected node-cron@${EXPECTED_NODE_CRON_VERSION} for test/rust-schedule.test.js, but found ${version} at ${pkgPath}. Run \`bun install\`.`
+    );
+  }
+  return path.dirname(pkgPath);
 }
 
 const ROOT = path.resolve(import.meta.dir, '..');
@@ -460,11 +455,7 @@ describe('schedule: shared build-time validation & Bun fixes (#460)', () => {
   }, 60_000);
 
   test('Bun literal timezone works with real node-cron (fixes double-quoted zone bug from main/1.73.0)', async () => {
-    const cacheDir = path.join(os.homedir(), '.bun', 'install', 'cache');
-    const matches = fs.existsSync(cacheDir)
-      ? fs.readdirSync(cacheDir).filter((n) => n.startsWith('node-cron@')).sort().reverse()
-      : [];
-    if (matches.length === 0) return;
+    const nodeCronDir = requirePinnedNodeCron();
 
     const dir = writeProject(
       'fnet-sched-bun-real-tz-',
@@ -488,7 +479,7 @@ describe('schedule: shared build-time validation & Bun fixes (#460)', () => {
     const wsNm = path.join(dir, '.workspace', 'bun', 'node_modules');
     fs.mkdirSync(wsNm, { recursive: true });
     fs.symlinkSync(path.join(ROOT, 'node_modules', 'dot-prop'), path.join(wsNm, 'dot-prop'));
-    fs.symlinkSync(path.join(cacheDir, matches[0]), path.join(wsNm, 'node-cron'));
+    fs.symlinkSync(nodeCronDir, path.join(wsNm, 'node-cron'));
 
     const { default: Engine } = await import(path.join(dir, '.workspace', 'bun', 'src', 'default', 'index.js'));
     const ctrl = new AbortController();
@@ -715,7 +706,9 @@ fn main() {
     const rustResults = JSON.parse(run.stdout);
     expect(rustResults.length).toBe(payload.length);
 
-    const nodeCron = await loadNodeCron();
+    requirePinnedNodeCron();
+    const mod = await import('node-cron');
+    const nodeCron = mod.default ?? mod;
     let comparedValid = 0;
     let comparedInvalid = 0;
     let skippedOobWrap = 0;
@@ -725,12 +718,6 @@ fn main() {
       const { expr, tz, anchor, count } = payload[i];
       const rust = rustResults[i];
       expect(validateCronExpression(expr).valid).toBe(rust.valid);
-
-      if (!nodeCron) {
-        if (rust.valid) comparedValid++;
-        else comparedInvalid++;
-        continue;
-      }
 
       const ncValid = nodeCron.validate(expr);
 
