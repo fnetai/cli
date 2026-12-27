@@ -9,7 +9,36 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { startIn } from '@fnet/end-tree';
+
+/**
+ * Buffer streamed text and emit redacted output line by line (holding back the last
+ * unfinished line until a newline arrives or `flush()` is called) so a secret split
+ * across adjacent chunks is still redacted before being written.
+ * @param {(chunk: string) => void} writeFn
+ * @param {(text: string) => string} redactFn
+ */
+export function createLineRedactor(writeFn, redactFn) {
+  let pending = '';
+  return {
+    push(text) {
+      if (!text) return;
+      pending += text;
+      const nl = pending.lastIndexOf('\n');
+      if (nl !== -1) {
+        writeFn(redactFn(pending.slice(0, nl + 1)));
+        pending = pending.slice(nl + 1);
+      }
+    },
+    flush() {
+      if (pending) {
+        writeFn(redactFn(pending));
+        pending = '';
+      }
+    },
+  };
+}
 
 const newMark = () => crypto.randomBytes(12).toString('hex');
 
@@ -158,6 +187,7 @@ function prepareSpawn(command, args, shell) {
  * @param {boolean} [options.rejectOnSpawnError=false]
  * @param {number} [options.grace]
  * @param {object} [options.processManager]
+ * @param {(text: string) => string} [options.redact]
  * @returns {Promise<{ code: number | null, signal: string | null, stdout: string, stderr: string }>}
  */
 export function runProcess(command, args = [], {
@@ -171,6 +201,7 @@ export function runProcess(command, args = [], {
   rejectOnSpawnError = false,
   grace,
   processManager = cliProcessManager,
+  redact,
 } = {}) {
   const spawnStdio =
     stdio === 'inherit' ? 'inherit'
@@ -179,9 +210,33 @@ export function runProcess(command, args = [], {
   const prepared = prepareSpawn(command, args, shell);
   const mark = newMark();
   const mergedEnv = env ? { ...process.env, ...env } : process.env;
+  const useRedact = typeof redact === 'function';
+  const outDecoder = useRedact ? new StringDecoder('utf8') : null;
+  const errDecoder = useRedact ? new StringDecoder('utf8') : null;
+  const outRedactor = useRedact && stdio === 'stream'
+    ? createLineRedactor((text) => process.stdout.write(text), redact)
+    : null;
+  const errRedactor = useRedact && (stdio === 'stream' || streamStderr)
+    ? createLineRedactor((text) => process.stderr.write(text), redact)
+    : null;
+  const flushStreams = () => {
+    if (!useRedact) return;
+    const remOut = outDecoder.end();
+    const remErr = errDecoder.end();
+    if (remOut) {
+      stdout += remOut;
+      outRedactor?.push(remOut);
+    }
+    if (remErr) {
+      stderr += remErr;
+      errRedactor?.push(remErr);
+    }
+    outRedactor?.flush();
+    errRedactor?.flush();
+  };
+  let stdout = '';
+  let stderr = '';
   return new Promise((resolve, reject) => {
-    let stdout = '';
-    let stderr = '';
     const child = startIn(
       mark,
       {
@@ -201,32 +256,50 @@ export function runProcess(command, args = [], {
     }
 
     child.stdout?.on('data', (chunk) => {
+      if (useRedact) {
+        const text = outDecoder.write(chunk);
+        stdout += text;
+        outRedactor?.push(text);
+        return;
+      }
       const text = chunk.toString();
       stdout += text;
       if (stdio === 'stream') process.stdout.write(chunk);
     });
     child.stderr?.on('data', (chunk) => {
+      if (useRedact) {
+        const text = errDecoder.write(chunk);
+        stderr += text;
+        errRedactor?.push(text);
+        return;
+      }
       const text = chunk.toString();
       stderr += text;
       if (stdio === 'stream' || streamStderr) process.stderr.write(chunk);
     });
 
     child.on('error', (error) => {
+      flushStreams();
+      const safeOut = useRedact ? redact(stdout) : stdout;
+      const safeErr = useRedact ? redact(stderr || String(error.message)) : (stderr || String(error.message));
       if (rejectOnSpawnError || throwOnError) {
         reject(error);
         return;
       }
-      resolve({ code: 127, signal: null, stdout, stderr: stderr || String(error.message) });
+      resolve({ code: 127, signal: null, stdout: safeOut, stderr: safeErr });
     });
 
     child.on('close', (code, signal) => {
-      const result = { code: code ?? (signal ? null : 1), signal: signal ?? null, stdout, stderr };
+      flushStreams();
+      const safeOut = useRedact ? redact(stdout) : stdout;
+      const safeErr = useRedact ? redact(stderr) : stderr;
+      const result = { code: code ?? (signal ? null : 1), signal: signal ?? null, stdout: safeOut, stderr: safeErr };
       if (throwOnError && result.code !== 0) {
-        const err = new Error(`${command} exited with code ${result.code ?? result.signal}${stderr ? `: ${stderr.trim()}` : ''}`);
+        const err = new Error(`${command} exited with code ${result.code ?? result.signal}${safeErr ? `: ${safeErr.trim()}` : ''}`);
         err.code = result.code;
         err.signal = result.signal;
-        err.stdout = stdout;
-        err.stderr = stderr;
+        err.stdout = safeOut;
+        err.stderr = safeErr;
         reject(err);
         return;
       }

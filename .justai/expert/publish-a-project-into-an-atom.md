@@ -74,6 +74,26 @@ lets the version run in the Atom, and `address` writes the addresses that serve 
 
 ## 2. Which Atom, and as whom
 
+Use `token: secret:<name>` with `params.url` on the target to resolve the token through the
+Flownet secret chain (`context.secret` → `<NAME>` env var → `.fnet/secrets.fnet` walk →
+`~/.fnet/secrets.fnet`):
+
+```yaml
+atom:
+  type: atom
+  enabled: true
+  token: secret:atom_token
+  version: "0.1.0"
+  params:
+    name: "@acme/hello"
+    url: http://127.0.0.1:4280
+```
+
+When `token:` is set, `.fnet/atom.fnet` and ambient `ATOM_URL`/`ATOM_TOKEN` are ignored, and
+`token:` cannot be combined with `config:`.
+
+Otherwise, give both URL and token in the environment:
+
 ```bash
 export ATOM_URL=http://127.0.0.1:4280
 export ATOM_TOKEN=atom_...

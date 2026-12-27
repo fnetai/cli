@@ -120,6 +120,7 @@ npm-default:
 | `version` | the version published last. The deploy publishes the next patch and writes it here |
 | `params` | what this type needs. For `npm`: `name`, the name of the package, and `bin`, the name of its command |
 | `config` | the name of the file that holds the credentials (default for `npm`: `npm`) |
+| `token` | `secret:<name>` — read the registry token from the Flownet secret lookup chain instead of `config:` (supported on `npm`, `crates`, `atom`) |
 | `dryRun` | `true`: do everything but the publishing |
 
 ## What the npm target does
@@ -129,7 +130,10 @@ With the target above, in `.workspace/`, in this order:
 1. `package.json` gets the name of the target (`@fnet/hello`, not the name of the project),
    the next patch of its version (`0.1.1`), and `bin` (`{ "hello": "dist/cli/esm/index.js" }`).
    Its scripts are replaced.
-2. The credentials are read (see below) and written to `.npmrc`.
+2. On a live deploy, the credentials are read (see below) and `.npmrc` is written with a
+   host-bound environment placeholder (`//registry.npmjs.org/:_authToken=${FNET_DEPLOY_NPM_TOKEN}`),
+   while the token value is passed only in the child process environment. Neither step runs on
+   `dryRun: true`.
 3. The package is published: `bun publish --access public`, or `npm publish` where there is
    no Bun. The files of the package are `dist/*`, `fnet/input.yaml` and `fnet/output.yaml`.
 4. `package.json` is put back as the build wrote it, and the new version is written to the
@@ -141,7 +145,46 @@ away, and the target is what lasts.
 
 ## Where the credentials come from
 
-The npm target reads a config file named after `config:` (`npm` when the key is not there):
+For `npm`, `crates`, and `atom`, a target can name a Flownet secret directly with
+`token: secret:<name>` (where `<name>` is 1 to 64 of `a-z`, `0-9`, `_`, starting with a
+letter):
+
+```yaml
+npm-default:
+  type: npm
+  enabled: true
+  token: secret:npm_token
+  version: "0.1.0"
+  params:
+    name: "@fnet/hello"
+```
+
+Every enabled target's `token: secret:<name>` is validated and resolved **before the first
+target runs**, in the same order a node reads `engine.secret(name)`:
+
+1. host `context.secret(name)` (when running under a host — only the host is asked, with no
+   fallthrough);
+2. environment variable `<NAME>` in upper case (an empty string falls through);
+3. `.fnet/secrets.fnet` (YAML map of string values), walking from the project folder up to
+   the filesystem root, then `~/.fnet/secrets.fnet` (shared sticky-bit directories such as
+   `/tmp` are skipped on non-Windows).
+
+Rules for `token:`:
+
+- `token:` cannot be combined with `config:` (or with `params.credentials: cargo` on `crates`).
+- On `atom`, `token:` requires `params.url` on the target and never reads `.fnet/atom.fnet` or
+  ambient `ATOM_URL`/`ATOM_TOKEN`.
+- On `npm`, `.npmrc` only contains the placeholder
+  `//registry.npmjs.org/:_authToken=${FNET_DEPLOY_NPM_TOKEN}` and the token is passed solely via
+  the child process environment (`FNET_DEPLOY_NPM_TOKEN`). A foreign `publishConfig.registry`
+  receives no token.
+- On `dryRun: true`, a missing `token: secret:<name>` logs a warning for `npm` and `crates`,
+  and fails with an error for `atom` (which contacts the registry even on dry run).
+- A YAML syntax error in `.fnet/secrets.fnet` reports the file path and line number, never
+  the line's content. Non-string YAML values (numbers, booleans, lists, maps) are refused with
+  a hint to quote them.
+
+Without `token:`, the npm target reads a config file named after `config:` (`npm` when the key is not there):
 `npm.fnet` in a `.fnet/` folder. It is looked for in the project, then in every folder above
 it up to the root, then in the home folder (`~/.fnet/npm.fnet`), so one file can serve every
 project; the nearest wins. A `.fnet/` in a shared folder (others may write, sticky bit: `/tmp`)
@@ -175,9 +218,10 @@ npm-default:
     name: "@fnet/hello"
 ```
 
-`fnode deploy` then does steps 1 and 2 and stops: nothing is published, and the version of
-the target stays `0.1.0`. `.workspace/bun/package.json` shows what would be published
-(`@fnet/hello`, `0.1.1`). It stays as the deploy left it until the next build.
+`fnode deploy` then does step 1 and stops: nothing is published, no `.npmrc` is written, no
+token prompt runs, and the version of the target stays `0.1.0`. `.workspace/bun/package.json`
+shows what would be published (`@fnet/hello`, `0.1.1`). It stays as the deploy left it until
+the next build.
 
 ## Several targets, and one of them
 
@@ -227,7 +271,9 @@ atom:
 
 What a deploy does with it, in order:
 
-1. **Which Atom, and as whom.** The address and the token, both from the config file
+1. **Which Atom, and as whom.** Either `token: secret:<name>` together with `params.url`
+   (resolved through the Flownet secret chain above, ignoring `.fnet/atom.fnet` and ambient
+   `ATOM_URL`/`ATOM_TOKEN`), or the address and the token both from the config file
    (`.fnet/atom.fnet`, or the one `config:` names) or both from the environment
    (`ATOM_URL`, `ATOM_TOKEN`). They are never taken one from each: a token is not sent to an
    address that came from somewhere else.
@@ -478,11 +524,13 @@ designed again, as templates and agents together; until then the older ones stay
   unversioned `path`/`git` dependencies up front. With `dryRun: true`, it runs `cargo package
   --list --allow-dirty` (printing every packaged file) and `cargo publish --dry-run
   --allow-dirty` with no credentials required and without raising `version:` in `targets.yaml`.
-  On live publish, credentials come from `.fnet/<config>.fnet` (default `.fnet/crates.fnet`,
+  On live publish, credentials come from `token: secret:<name>` (using the Flownet secret
+  lookup chain above), `.fnet/<config>.fnet` (default `.fnet/crates.fnet`,
   `env.CARGO_REGISTRY_TOKEN`), the `CARGO_REGISTRY_TOKEN` environment variable (or
   `CARGO_REGISTRIES_<NAME>_TOKEN` for custom registries), existing `$CARGO_HOME/credentials.toml`
   (`cargo login`, checked by existence only), or Cargo's configured credential provider
-  (keychain) when `params.credentials: cargo` is set. Version follows `npm`/`atom`: if
+  (keychain) when `params.credentials: cargo` is set. `token:` cannot be combined with
+  `config:` or `params.credentials: cargo`. Version follows `npm`/`atom`: if
   `target.version` is set it is patch-bumped and persisted on live publish; if omitted the
   project's `cargo::version` / `version` is used verbatim without touching `fnode.yml`.
 - **`type: binary`** compiles and stages release binaries for a Rust node (`features.runtime.type:

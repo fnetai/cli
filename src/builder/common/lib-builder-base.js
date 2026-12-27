@@ -7,6 +7,7 @@ import { createPartialEnv } from "./render-template.js";
 import chalk from '../../utils/color.js';
 
 import deployTo, { assertTargetsCanRun } from '../deploy/deploy-to/index.js';
+import { resolveAllTargetSecrets } from './deploy-secret.js';
 import { getProjectFileName } from '../../utils/project-file.js';
 import { resolveProjectPaths } from '../../utils/project-paths.js';
 import { prepareWorkspace, workspaceUmbrellaOf } from '../../utils/workspace.js';
@@ -30,11 +31,13 @@ class BuilderBase {
   #buildMode;
   #deployMode;
   #apiContext;
+  #resolvedTargetSecrets;
 
   constructor(context) {
     this.#context = context;
     this.#packageDependencies = [];
     this.#packageDevDependencies = [];
+    this.#resolvedTargetSecrets = null;
 
     this.#apiContext = {
       packageDependencies: this.#packageDependencies,
@@ -224,11 +227,19 @@ class BuilderBase {
     const yamlTargets = yamlDocument || {};
     // Before any target runs: one that cannot run stops the deploy with nothing published.
     assertTargetsCanRun(deploymentProject.doc, { runtime: this.#atom?.doc?.features?.runtime?.type });
+    if (!this.#resolvedTargetSecrets) {
+      this.#resolvedTargetSecrets = await resolveAllTargetSecrets(deploymentProject.doc, {
+        projectDir: this.#context.project?.projectDir || this.#context.projectDir,
+        hostSecret: this.#context.secret,
+      });
+    }
     for (let i = 0; i < targetKeys.length; i++) {
-      const deploymentProjectTarget = deploymentProject.doc[targetKeys[i]];
-      deploymentProjectTarget.name = targetKeys[i];
-      const yamlTarget = yamlTargets.get(targetKeys[i]);
-      await deployTo({ ...this.#apiContext, deploymentProject, deploymentProjectTarget, yamlTarget });
+      const targetName = targetKeys[i];
+      const deploymentProjectTarget = deploymentProject.doc[targetName];
+      deploymentProjectTarget.name = targetName;
+      const yamlTarget = yamlTargets.get(targetName);
+      const resolvedSecret = this.#resolvedTargetSecrets.get(targetName);
+      await deployTo({ ...this.#apiContext, deploymentProject, deploymentProjectTarget, yamlTarget, resolvedSecret });
     }
   }
 
@@ -265,6 +276,16 @@ class BuilderBase {
 
     // Call the runtime-specific initialization method
     await this.initRuntime();
+
+    if (this.#deployMode && this.#context.project?.devops?.doc) {
+      assertTargetsCanRun(this.#context.project.devops.doc, {
+        runtime: this.#atom?.doc?.features?.runtime?.type,
+      });
+      this.#resolvedTargetSecrets = await resolveAllTargetSecrets(this.#context.project.devops.doc, {
+        projectDir: this.#context.project?.projectDir || this.#context.projectDir,
+        hostSecret: this.#context.secret,
+      });
+    }
   }
 
   /**

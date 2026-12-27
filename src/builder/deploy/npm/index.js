@@ -8,12 +8,18 @@ import yaml from 'yaml';
 
 import needBun from '../../common/need-bun.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
+import {
+  DeploySecretMissingError,
+  redactSecretText,
+  resolveDeploySecret,
+  validateTargetTokenConfig,
+} from '../../common/deploy-secret.js';
 
 import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cwd = process.cwd();
 
-export default async function deployToNpm({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget }) {
+export default async function deployToNpm({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, resolvedSecret }) {
 
   const runtimeType = atom?.doc?.features?.runtime?.type;
   if (atom?.type !== 'workflow' && runtimeType === 'rust') {
@@ -22,6 +28,8 @@ export default async function deployToNpm({ atom, setProgress, context, deployme
       `Rust nodes are native crates, not npm packages. Use type: crates (crates.io) or type: binary (native release archives).`
     );
   }
+
+  const secretName = validateTargetTokenConfig(target.name || 'npm', target);
 
   await setProgress({ message: "Deploying it as npm package." });
 
@@ -54,27 +62,61 @@ export default async function deployToNpm({ atom, setProgress, context, deployme
 
   fs.writeFileSync(packageJSONPath, JSON.stringify(packageJSON, null, "\t"));
 
-  // TODO: improve this for all builders/deploys
-  const configName = target.config || "npm";
-  let npmConfig = (await fnetConfig({ name: configName, dir: context.projectDir, tags: context.tags, optional: true }))?.data;
+  const secretRoot = context?.project?.projectDir || context?.projectDir;
 
-  if (!npmConfig) {
-    // create config from schema
-    const schemaPath = resolveTemplatePath('./template/schemas/to-npm.yaml');
-    const newConfig = await fnetObjectFromSchema({ schema: schemaPath, tags: context.tags });
-
-    const projectDir = context.project.projectDir;
-    const dotFnetDir = path.resolve(projectDir, '.fnet');
-    if (!fs.existsSync(dotFnetDir)) fs.mkdirSync(dotFnetDir);
-    fs.writeFileSync(path.resolve(dotFnetDir, `${configName}.fnet`), yaml.stringify(newConfig));
-    npmConfig = newConfig;
+  if (target.dryRun === true) {
+    if (secretName && !resolvedSecret) {
+      try {
+        await resolveDeploySecret({ name: secretName, projectDir: secretRoot, hostSecret: context?.secret });
+      } catch (err) {
+        if (err instanceof DeploySecretMissingError) {
+          console.warn(`Warning: ${err.message}`);
+        } else {
+          throw err;
+        }
+      }
+    }
+    return;
   }
 
-  fs.writeFileSync(path.resolve(projectDir, '.npmrc'), `//registry.npmjs.org/:_authToken=${npmConfig.env.NPM_TOKEN}`);
+  let npmToken;
+  if (secretName) {
+    const found = (resolvedSecret && !resolvedSecret.missing)
+      ? resolvedSecret
+      : await resolveDeploySecret({
+        name: secretName,
+        projectDir: secretRoot,
+        hostSecret: context?.secret,
+      });
+    npmToken = found.value;
+  } else {
+    // TODO: improve this for all builders/deploys
+    const configName = target.config || "npm";
+    let npmConfig = (await fnetConfig({ name: configName, dir: context.projectDir, tags: context.tags, optional: true }))?.data;
 
-  if (target.dryRun === true) return;
+    if (!npmConfig) {
+      // create config from schema
+      const schemaPath = resolveTemplatePath('./template/schemas/to-npm.yaml');
+      const newConfig = await fnetObjectFromSchema({ schema: schemaPath, tags: context.tags });
 
-  const result = await runProcess(needBun('to publish the package'), ['publish', '--access', 'public'], { cwd: projectDir, stdio: 'stream' });
+      const configProjectDir = context.project.projectDir;
+      const dotFnetDir = path.resolve(configProjectDir, '.fnet');
+      if (!fs.existsSync(dotFnetDir)) fs.mkdirSync(dotFnetDir);
+      fs.writeFileSync(path.resolve(dotFnetDir, `${configName}.fnet`), yaml.stringify(newConfig));
+      npmConfig = newConfig;
+    }
+
+    npmToken = npmConfig.env.NPM_TOKEN;
+  }
+
+  fs.writeFileSync(path.resolve(projectDir, '.npmrc'), '//registry.npmjs.org/:_authToken=${FNET_DEPLOY_NPM_TOKEN}\n');
+
+  const result = await runProcess(needBun('to publish the package'), ['publish', '--access', 'public'], {
+    cwd: projectDir,
+    stdio: 'stream',
+    env: { FNET_DEPLOY_NPM_TOKEN: npmToken },
+    redact: npmToken ? (text) => redactSecretText(text, secretName || 'npm_token', npmToken) : undefined,
+  });
   if (result.code !== 0) throw new Error('Couldnt publish to npm');
 
   // restore

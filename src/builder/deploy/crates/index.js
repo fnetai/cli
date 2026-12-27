@@ -6,6 +6,12 @@ import semver from 'semver';
 import fnetConfig from '@fnet/config';
 
 import which from '../../common/which.js';
+import {
+  DeploySecretMissingError,
+  redactSecretText,
+  resolveDeploySecret,
+  validateTargetTokenConfig,
+} from '../../common/deploy-secret.js';
 import { findProjectReadme } from '../../../utils/readme-file.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
@@ -32,8 +38,8 @@ function escapeRegExp(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function runCargo(args, { cwd, env, streamStderr = false } = {}) {
-  return runProcess('cargo', args, { cwd, env, stdio: 'capture', streamStderr });
+function runCargo(args, { cwd, env, streamStderr = false, redact } = {}) {
+  return runProcess('cargo', args, { cwd, env, stdio: 'capture', streamStderr, redact });
 }
 
 /**
@@ -537,7 +543,16 @@ export function resolveCoreFilePath(atom, workspaceDir) {
  *   2. `process.env[TOKEN_VAR]`
  *   3. Existence of `$CARGO_HOME/credentials.toml` (or `$CARGO_HOME/credentials`) — NEVER read!
  */
-export async function resolveCratesCredentials({ target, projectDir, tags, env = process.env, homeDir = os.homedir() }) {
+export async function resolveCratesCredentials({
+  target,
+  projectDir,
+  secretProjectDir,
+  tags,
+  env = process.env,
+  homeDir = os.homedir(),
+  resolvedSecret,
+  hostSecret,
+}) {
   const targetName = target?.name || 'crates';
   const registry = typeof target?.params?.registry === 'string' && target.params.registry.trim()
     ? target.params.registry.trim()
@@ -545,6 +560,19 @@ export async function resolveCratesCredentials({ target, projectDir, tags, env =
   const tokenEnvVar = registry
     ? `CARGO_REGISTRIES_${registry.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_TOKEN`
     : 'CARGO_REGISTRY_TOKEN';
+
+  const secretName = validateTargetTokenConfig(targetName, target);
+  if (secretName) {
+    const found = (resolvedSecret && !resolvedSecret.missing)
+      ? resolvedSecret
+      : await resolveDeploySecret({
+        name: secretName,
+        projectDir: secretProjectDir ?? projectDir,
+        hostSecret,
+        env,
+      });
+    return { source: 'secret', tokenEnvVar, token: found.value, secretName, registry };
+  }
 
   const credentialsMode = target?.params?.credentials;
   if (credentialsMode !== undefined && credentialsMode !== null) {
@@ -895,6 +923,7 @@ export default async function deployToCrates({
   context,
   deploymentProject,
   yamlTarget,
+  resolvedSecret,
 }) {
   const targetName = target?.name || 'crates';
   const runtimeType = atom?.doc?.features?.runtime?.type;
@@ -904,6 +933,8 @@ export default async function deployToCrates({
       `this project uses runtime '${runtimeType || 'bun'}'.`
     );
   }
+
+  const secretName = validateTargetTokenConfig(targetName, target);
 
   if (!which('cargo')) {
     throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
@@ -932,8 +963,25 @@ export default async function deployToCrates({
     creds = await resolveCratesCredentials({
       target,
       projectDir,
+      secretProjectDir: projectRootDir,
       tags: context?.tags,
+      resolvedSecret: resolvedSecret?.missing ? undefined : resolvedSecret,
+      hostSecret: context?.secret,
     });
+  } else if (secretName && !resolvedSecret) {
+    try {
+      await resolveDeploySecret({
+        name: secretName,
+        projectDir: projectRootDir,
+        hostSecret: context?.secret,
+      });
+    } catch (err) {
+      if (err instanceof DeploySecretMissingError) {
+        console.warn(`Warning: ${err.message}`);
+      } else {
+        throw err;
+      }
+    }
   }
 
   const staged = stageCrate({
@@ -1046,9 +1094,15 @@ export default async function deployToCrates({
     cwd: staged.outDir,
     env: cargoEnv,
     streamStderr: true,
+    redact: creds?.token
+      ? (text) => redactSecretText(text, creds.secretName || creds.tokenEnvVar, creds.token)
+      : undefined,
   });
   if (pubRes.code !== 0) {
-    const detail = (pubRes.stderr || pubRes.stdout || '').trim();
+    let detail = (pubRes.stderr || pubRes.stdout || '').trim();
+    if (creds?.token) {
+      detail = redactSecretText(detail, creds.secretName || creds.tokenEnvVar, creds.token);
+    }
     throw new Error(
       `cargo publish failed for '${staged.crateName}' (exit ${pubRes.code})${detail ? `:\n${detail}` : '.'}`
     );

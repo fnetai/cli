@@ -2002,8 +2002,8 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
   }, {
     command: 'deploy',
     args: [],
-    expectedRuntime: 'rust',
     expectedExit: 1,
+    mustContainStderr: ['atom', 'rust'],
   });
 
   addSynth('rn-removed-node-feat', 'fnode', {

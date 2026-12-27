@@ -1,5 +1,6 @@
 import { askedOf } from '../atom/asked.js';
 import { evaluateDeployTargetCapability } from '../../common/capabilities.js';
+import { validateTargetTokenConfig } from '../../common/deploy-secret.js';
 
 // Target types that are no longer in the CLI, and what each one's message says.
 // - The five that published to the earlier Atom (gone since 1.36.0): that Atom is not run any
@@ -53,6 +54,7 @@ export function assertTargetsCanRun(targets, { runtime = 'bun', kind = 'node' } 
     }
     // ... and what it asks beyond publishing (params.runs, params.address) has to read.
     if (target.type === 'atom') askedOf({ ...target, name });
+    validateTargetTokenConfig(name, target);
   }
 }
 
@@ -66,7 +68,8 @@ export default async (apiContext) => {
     deploymentProjectTarget,
     setProgress,
     deploymentProject,
-    yamlTarget
+    yamlTarget,
+    resolvedSecret
   } = apiContext;
 
   // Early exit if the target is not enabled
@@ -104,7 +107,8 @@ export default async (apiContext) => {
         dependencies: packageDependencies,
         context,
         deploymentProject,
-        yamlTarget
+        yamlTarget,
+        resolvedSecret
       });
     } else if (type === 'binary') {
       await (await import('../binary/index.js')).default({
