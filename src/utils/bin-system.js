@@ -176,7 +176,6 @@ export function getShellConfigPath() {
 export async function createBinDirectoryStructure() {
   const binDir = getBinDirectory();
   const metadataDir = getMetadataDirectory();
-  const metadataFile = getMetadataFilePath();
 
   // Create bin directory
   if (!fs.existsSync(binDir)) {
@@ -186,14 +185,6 @@ export async function createBinDirectoryStructure() {
   // Create metadata directory
   if (!fs.existsSync(metadataDir)) {
     fs.mkdirSync(metadataDir, { recursive: true });
-  }
-
-  // Initialize metadata file if it doesn't exist
-  if (!fs.existsSync(metadataFile)) {
-    fs.writeFileSync(metadataFile, JSON.stringify({
-      binaries: {},
-      lastUpdated: new Date().toISOString()
-    }, null, 2));
   }
 }
 

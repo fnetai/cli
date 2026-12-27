@@ -8,6 +8,7 @@
  * there), changed (its SHA-256 is not the one installed), or ok.
  */
 
+import { Database } from 'bun:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -47,15 +48,18 @@ export const readRegistry = () => {
   }
 };
 
-const renameRetrying = (from, to) => {
+const BUSY_CODES = ['EPERM', 'EBUSY', 'EACCES'];
+const defaultWait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+export const renameRetrying = (from, to, { fs: fsOps = fs, wait = defaultWait } = {}) => {
   // On Windows a reader that holds the file makes a rename fail for a moment.
   for (let attempt = 0; ; attempt += 1) {
     try {
-      fs.renameSync(from, to);
+      fsOps.renameSync(from, to);
       return;
     } catch (error) {
-      if (attempt >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      if (attempt >= 20 || !BUSY_CODES.includes(error.code)) throw error;
+      wait(50);
     }
   }
 };
@@ -69,73 +73,41 @@ export const writeRegistry = (registry) => {
   renameRetrying(temporary, file);
 };
 
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-};
-
-/** Whether a lock was left by a run that is gone: its process ended, or it is very old. */
-const isStale = (lock) => {
-  try {
-    const stat = fs.statSync(lock);
-    if (Date.now() - stat.mtimeMs > 10 * 60_000) return true;
-    const owner = JSON.parse(fs.readFileSync(lock, 'utf8'));
-    return owner.host === os.hostname() && Number.isInteger(owner.pid) && !alive(owner.pid);
-  } catch {
-    // Not there any more, or not written yet: not stale.
-    return false;
-  }
-};
-
 /**
  * Runs `work` with the bin folder and the registry to itself: from before a binary is put in
- * place or taken away until its record is written. The lock (binaries.json.lock) holds the pid
- * of its run; one whose run is gone (Ctrl-C, killed) is taken over at once, by renaming it, so
- * two waiters cannot both take it.
+ * place or taken away until its record is written. Serialized across processes with a SQLite
+ * exclusive transaction on `binaries.json.lockdb` (OS file locking): if a process dies or is
+ * killed, the OS releases the lock at once.
  * @template T
  * @param {(registry: object) => T | Promise<T>} work - changes the registry it is given
+ * @param {object} [options]
+ * @param {number} [options.timeoutMs=30000]
  * @returns {Promise<T>}
  */
-export const withRegistry = async (work) => {
-  const lock = `${registryFile()}.lock`;
+export const withRegistry = async (work, { timeoutMs = 30_000 } = {}) => {
+  const lock = `${registryFile()}.lockdb`;
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  const until = Date.now() + 30_000;
-  while (true) {
-    try {
-      const fd = fs.openSync(lock, 'wx');
-      fs.writeSync(fd, JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString() }));
-      fs.closeSync(fd);
-      break;
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      if (isStale(lock)) {
-        try {
-          fs.renameSync(lock, `${lock}.stale-${crypto.randomBytes(4).toString('hex')}`);
-        } catch {
-          // Another waiter took it over first.
-        }
-        continue;
-      }
-      if (Date.now() > until) {
-        throw new Error(`The record of installed binaries is in use by another fbin (${lock}); nothing was changed. If no fbin runs, remove that file.`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
+  const db = new Database(lock, { create: true });
+  const until = Date.now() + timeoutMs;
   try {
-    for (const old of fs.readdirSync(path.dirname(lock)).filter((file) => file.startsWith(`${path.basename(lock)}.stale-`))) {
-      fs.rmSync(path.join(path.dirname(lock), old), { force: true });
+    for (;;) {
+      try {
+        db.exec('BEGIN EXCLUSIVE');
+        break;
+      } catch (error) {
+        if (!String(error?.code).startsWith('SQLITE_BUSY')) throw error;
+        if (Date.now() > until) {
+          throw new Error(`The record of installed binaries is in use by another fbin (${lock}); nothing was changed.`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20 + Math.random() * 40));
+      }
     }
     const registry = readRegistry();
     const result = await work(registry);
     writeRegistry(registry);
     return result;
   } finally {
-    fs.rmSync(lock, { force: true });
+    db.close();
   }
 };
 

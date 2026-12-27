@@ -271,7 +271,7 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(extractPlayGroupsFromWorkflow(regYml)).toEqual(PLAY_GROUPS);
     expect(extractFnodeReferenceCommands(regYml)).toEqual(EXAMPLE_COMMANDS);
     const expectedFbinCmds = FBIN_CHECKS.map((c) =>
-      c.kind === 'bun-test' ? `bun test ${c.target}` : `node ${c.target}`
+      c.kind === 'bun-test' ? `bun test ${c.target}` : c.kind === 'bun' ? `bun ${c.target}` : `node ${c.target}`
     );
     expect(extractFbinLifecycleCommands(fbinYml)).toEqual(expectedFbinCmds);
 

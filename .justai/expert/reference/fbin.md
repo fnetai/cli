@@ -195,12 +195,14 @@ question, or at once with `--force` or `--yes`.
 It has the shape earlier versions wrote; fields are only added, so `fservice` and an older
 `fbin` read it. It is written to a new file and renamed into place.
 
-**One install or uninstall at a time.** A lock, `binaries.json.lock`, is held from before a
-binary is put in place or taken away until its record is written. So a binary is never in place
-without its record, and two installs at once both keep theirs (tried with 8). The lock names
-the run's process. One left by a run that is gone (Ctrl-C, killed) is taken over at once. A
-run that cannot get the lock within 30 s changes nothing and says which file to remove if no
-fbin runs.
+**One install or uninstall at a time.** A SQLite exclusive transaction lock on
+`binaries.json.lockdb` is held from before a binary is put in place or taken away until its
+record is written. So a binary is never in place without its record, and concurrent installs
+all keep theirs. Because the lock is backed by OS file locking, if a run dies (Ctrl-C, killed)
+the OS releases it at once with no pid file or manual removal. A run that cannot get the lock
+within 30 s changes nothing and names the lock file. An older `fbin` (which used
+`binaries.json.lock`) and a new `fbin` (which uses `binaries.json.lockdb`) running at the same
+time do not see each other's lock.
 
 A file whose text is not JSON is kept as `binaries.json.corrupt-<time>`, and a new one begins
 (an earlier version began a new one and kept nothing). A file that cannot be read for a moment

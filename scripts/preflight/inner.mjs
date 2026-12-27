@@ -131,7 +131,7 @@ async function runFbin(opts, repoDir, collector) {
     let suiteMs = 0;
     log(opts.quiet, opts.os, `running fbin suite (${FBIN_CHECKS.length} checks)...`);
     for (const chk of FBIN_CHECKS) {
-      const cmd = chk.kind === 'bun-test' ? process.execPath : 'node';
+      const cmd = chk.kind === 'node' ? 'node' : process.execPath;
       const args = chk.kind === 'bun-test' ? ['test', chk.target] : [chk.target];
       const timeout = chk.kind === 'bun-test' ? 600_000 : 900_000;
       const r = await execCheck(opts, collector, 'fbin', chk.name, cmd, args, { cwd: repoDir, env, timeout });
