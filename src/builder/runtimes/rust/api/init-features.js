@@ -3,6 +3,7 @@ import path from 'node:path';
 import fnetYaml from '@fnet/yaml';
 import { initSecrets, secretsSaidOf } from '../../../common/secrets.js';
 import { normalizeCliServes, normalizeCliMaxBody } from '../../../common/cli-serves.js';
+import { normalizeCliErrorFormat } from '../../../common/cli-error-format.js';
 import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
 import {
   resolveLocalRef,
@@ -424,5 +425,9 @@ export default async function initFeaturesRust(apiContext) {
     ...(anyServerEnabled && features.cli.port !== undefined ? { cliPort: features.cli.port } : {}),
     ...(anyServerEnabled && features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),
     ...(anyServerEnabled && features.cli.max_body !== undefined ? { cliMaxBody: features.cli.max_body } : {}),
+    ...(() => {
+      const cliErrorFormat = normalizeCliErrorFormat(features.cli);
+      return cliErrorFormat !== 'text' ? { cliErrorFormat } : {};
+    })(),
   };
 }

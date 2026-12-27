@@ -211,6 +211,27 @@ function createFallbackProtocolStream() {
   return stream;
 }
 
+export function writeStderrLineSync(line) {
+  const buf = Buffer.from(`${line}\n`, 'utf8');
+  let offset = 0;
+  let retries = 0;
+  while (offset < buf.length) {
+    try {
+      const written = origWriteSync(2, buf, offset, buf.length - offset);
+      if (!written) break;
+      offset += written;
+      retries = 0;
+    } catch (err) {
+      if ((err?.code === 'EAGAIN' || err?.code === 'EINTR') && retries < 200) {
+        retries += 1;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+        continue;
+      }
+      break;
+    }
+  }
+}
+
 export function divertStdoutToStderr() {
   if (divertedProtocolStdout) return divertedProtocolStdout;
 

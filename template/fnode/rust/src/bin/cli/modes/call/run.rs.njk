@@ -49,8 +49,15 @@ async fn run_call_mode() {
             }
         },
         Ok(Err(err)) => {
-            let (msg, name, code, status) = extract_call_error_tuple(err);
-            write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
+            let facts = extract_call_error_facts(&err);
+            drop(err);
+            write_call_error(
+                &mut proto_out,
+                &facts.message,
+                facts.name.as_deref(),
+                facts.code.as_deref(),
+                facts.status,
+            );
 {%- if rust.isFlow %}
             {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
 {%- if rust.flowNeedsProcess %}
@@ -100,7 +107,11 @@ async fn run_call_mode() {
         std::process::exit(1);
     }
 {% endif %}    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        {{ rust.libIdent }}::call_checked(parsed).map_err(extract_call_error_tuple)
+        {{ rust.libIdent }}::call_checked(parsed).map_err(|e| {
+            let facts = extract_call_error_facts(&e);
+            drop(e);
+            facts
+        })
     })) {
         Ok(Ok(val)) => match js_json::to_string(&val) {
             Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
@@ -109,8 +120,14 @@ async fn run_call_mode() {
                 std::process::exit(1);
             }
         },
-        Ok(Err((msg, name, code, status))) => {
-            write_call_error(&mut proto_out, &msg, name.as_deref(), code.as_deref(), status);
+        Ok(Err(facts)) => {
+            write_call_error(
+                &mut proto_out,
+                &facts.message,
+                facts.name.as_deref(),
+                facts.code.as_deref(),
+                facts.status,
+            );
             std::process::exit(1);
         }
         Err(payload) => {

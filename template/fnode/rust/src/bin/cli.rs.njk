@@ -11,6 +11,7 @@ mod root_process;
 const NAME: &str = {{ (atom.doc.name or rust.crateName) | dump | safe }};
 const VERSION: &str = {{ rust.version | dump | safe }};
 const DESCRIPTION: &str = {{ rust.description | dump | safe }};
+const DEFAULT_CLI_ERROR_FORMAT: &str = {{ rust.cliErrorFormat | dump | safe }};
 {%- if rust.needsSchemaValidator %}
 {%- include "./cli/core/validate/index.rs.njk" %}
 {%- endif %}
@@ -18,6 +19,8 @@ const DESCRIPTION: &str = {{ rust.description | dump | safe }};
 {%- include "./cli/core/help.rs.njk" %}
 {%- include "./cli/core/args/index.rs.njk" %}
 {%- include "./cli/core/output.rs.njk" %}
+{%- include "./cli/core/error-envelope.rs.njk" %}
+{%- include "./cli/core/error-facts.rs.njk" %}
 {%- if rust.pipelineEnabled %}
 {%- include "./cli/modes/pipeline/index.rs.njk" %}
 {%- endif %}

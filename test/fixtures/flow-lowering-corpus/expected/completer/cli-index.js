@@ -1,5 +1,5 @@
 import "./arm-root.js";
-import { divertStdoutToStderr } from "./divert.js";
+import { divertStdoutToStderr, writeStderrLineSync } from "./divert.js";
 import argv, { argsParser } from "../default/input.args.js";
 import validateInput, {
   schema as inputSchema,
@@ -309,6 +309,140 @@ const web413JsonResponse = (maxBody) =>
     { status: 413, headers: { Connection: "close" } },
   );
 
+const errorFactsOf = (error) => {
+  if (error === null || typeof error !== "object") return undefined;
+  // Read where a failure is answered: an error that cannot be read says nothing of itself.
+  try {
+    const facts = {};
+    if (typeof error.name === "string" && error.name && error.name !== "Error")
+      facts.name = error.name;
+    if (
+      typeof error.code === "string" ||
+      (typeof error.code === "number" && Number.isFinite(error.code))
+    )
+      facts.code = error.code;
+    if (typeof error.status === "number" && Number.isFinite(error.status))
+      facts.status = error.status;
+    return Object.keys(facts).length > 0 ? facts : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const resolveCliErrorFormat = (argv, defaultFormat) => {
+  let raw;
+  let found = false;
+  let missingFlag;
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === "--") break;
+    if (a === "--cli-error-format" || a === "--cli_error_format") {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith("--")) {
+        found = true;
+        missingFlag = a;
+        raw = undefined;
+      } else {
+        found = true;
+        missingFlag = undefined;
+        raw = argv[++i];
+      }
+    } else if (
+      a.startsWith("--cli-error-format=") ||
+      a.startsWith("--cli_error_format=")
+    ) {
+      found = true;
+      missingFlag = undefined;
+      raw = a.slice(a.indexOf("=") + 1);
+    }
+  }
+  if (!found) return defaultFormat === "json" ? "json" : "text";
+  if (missingFlag) {
+    console.error(`Error: Missing value for ${missingFlag}`);
+    process.exit(1);
+  }
+  if (raw === "text" || raw === "json") return raw;
+  console.error(
+    `Error: Invalid value for --cli-error-format: ${raw} (expected text or json)`,
+  );
+  process.exit(1);
+};
+
+const redactErrorFacts = (err) => {
+  let safeErr = err;
+  const redactFn = globalThis[Symbol.for("fnet.secrets.redact")];
+  if (typeof redactFn === "function") {
+    safeErr = redactFn(safeErr);
+  }
+  let message =
+    safeErr !== null &&
+    typeof safeErr === "object" &&
+    typeof safeErr.message === "string"
+      ? safeErr.message
+      : String(safeErr);
+  let facts = errorFactsOf(safeErr);
+  if (typeof redactFn === "function") {
+    message = String(redactFn(String(message)));
+    if (facts) {
+      const next = {};
+      if (typeof facts.name === "string") {
+        const rn = String(redactFn(facts.name));
+        if (rn && rn !== "Error") next.name = rn;
+      }
+      if (typeof facts.code === "string") {
+        next.code = String(redactFn(facts.code));
+      } else if (facts.code !== undefined) {
+        next.code = facts.code;
+      }
+      if (facts.status !== undefined) {
+        next.status = facts.status;
+      }
+      facts = Object.keys(next).length > 0 ? next : undefined;
+    }
+  }
+  return { message: String(message), facts };
+};
+
+const buildErrorEnvelope = (message, facts) => ({
+  error: {
+    message: String(message),
+    ...(facts || {}),
+  },
+});
+
+const ERR_FEATURE_REMOVED_HINT =
+  "This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).";
+
+const formatCliErrorJson = (err, { trimHint = false } = {}) => {
+  const { message, facts } = redactErrorFacts(err);
+  let finalMessage = message;
+  if (
+    trimHint &&
+    (err?.code === "ERR_FEATURE_REMOVED" ||
+      String(err?.message || "").includes("ERR_FEATURE_REMOVED"))
+  ) {
+    finalMessage = finalMessage
+      ? `${finalMessage} (${ERR_FEATURE_REMOVED_HINT})`
+      : ERR_FEATURE_REMOVED_HINT;
+  }
+  return JSON.stringify(buildErrorEnvelope(finalMessage, facts));
+};
+
+const writeCliErrorJson = (err, opts) => {
+  writeStderrLineSync(formatCliErrorJson(err, opts));
+};
+
+const installJsonCrashHandlers = () => {
+  let crashHandled = false;
+  const handleCrash = (err) => {
+    if (crashHandled) return;
+    crashHandled = true;
+    writeCliErrorJson(err, { trimHint: true });
+    process.exit(1);
+  };
+  process.once("uncaughtException", handleCrash);
+  process.once("unhandledRejection", handleCrash);
+};
+
 const formatAjvValidationErrors = (errors) => {
   let out = "Validation Errors:";
   for (const err of errors || []) {
@@ -330,6 +464,8 @@ const formatAjvValidationErrors = (errors) => {
   return out;
 };
 
+const cliErrorFormat = resolveCliErrorFormat(process.argv.slice(2), "text");
+
 const run = async () => {
   const args = parseArgs();
   const cliMode = args["cli-mode"] || args.cli_mode || "default";
@@ -344,6 +480,9 @@ const run = async () => {
       console.log(`Server mode: ${cliMode}`);
       console.log("Options:");
       console.log("  --cli-mode <mode>       Execution mode");
+      console.log(
+        "  --cli-error-format <fmt>  Error format on stderr: text (default) or json",
+      );
       console.log("  --cli-port <port>       Server port (default: 3000)");
       console.log(
         "  --cli-host <host>       Server bind host (default: all interfaces)",
@@ -354,6 +493,13 @@ const run = async () => {
       console.log("  -h, --help              Print help");
       process.exit(0);
     }
+  }
+
+  if (
+    cliErrorFormat === "json" &&
+    (cliMode === "default" || cliMode === "pipeline")
+  ) {
+    installJsonCrashHandlers();
   }
 
   const cliInteractive =
@@ -368,8 +514,13 @@ const run = async () => {
 
   if (cliMode === "default") {
     // Default mode code
+    const _defaultInput =
+      cliErrorFormat === "json"
+        ? await argv({ skipValidate: true, throwOnJsonError: true })
+        : await argv();
+
     const engine = new Engine();
-    const result = await engine.run(await argv());
+    const result = await engine.run(_defaultInput);
 
     if (typeof result !== "undefined") {
       const stdout_format = args["stdout-format"] || args.stdout_format || null;
@@ -382,48 +533,10 @@ const run = async () => {
   }
 
   if (cliMode === "call") {
-    const errorFactsOf = (error) => {
-      if (error === null || typeof error !== "object") return undefined;
-      // Read where a failure is answered: an error that cannot be read says nothing of itself.
-      try {
-        const facts = {};
-        if (
-          typeof error.name === "string" &&
-          error.name &&
-          error.name !== "Error"
-        )
-          facts.name = error.name;
-        if (
-          typeof error.code === "string" ||
-          (typeof error.code === "number" && Number.isFinite(error.code))
-        )
-          facts.code = error.code;
-        if (typeof error.status === "number" && Number.isFinite(error.status))
-          facts.status = error.status;
-        return Object.keys(facts).length > 0 ? facts : undefined;
-      } catch {
-        return undefined;
-      }
-    };
-
     const protocolStdout = divertStdoutToStderr();
     let resultWritten = false;
 
-    const redactCallError = (err) => {
-      let safeErr = err;
-      const redactFn = globalThis[Symbol.for("fnet.secrets.redact")];
-      if (typeof redactFn === "function") {
-        safeErr = redactFn(safeErr);
-      }
-      const message =
-        safeErr !== null &&
-        typeof safeErr === "object" &&
-        typeof safeErr.message === "string"
-          ? safeErr.message
-          : String(safeErr);
-      const facts = errorFactsOf(safeErr);
-      return { message: String(message), facts };
-    };
+    const redactCallError = redactErrorFacts;
 
     const writeAndExit = async (payload, exitCode) => {
       const raw = JSON.stringify(payload);
@@ -443,10 +556,7 @@ const run = async () => {
     };
 
     const failEnvelope = (message, facts) =>
-      writeAndExit(
-        { error: { message: String(message), ...(facts || {}) } },
-        1,
-      );
+      writeAndExit(buildErrorEnvelope(message, facts), 1);
 
     const handleUncaught = (err) => {
       if (resultWritten) return;
@@ -462,7 +572,7 @@ const run = async () => {
           );
         } catch {}
       }
-      const line = `${JSON.stringify({ error: { message, ...(facts || {}) } })}\n`;
+      const line = `${JSON.stringify(buildErrorEnvelope(message, facts))}\n`;
       try {
         protocolStdout.writeProtocolSync(line);
       } catch (writeErr) {
@@ -3090,20 +3200,32 @@ const run = async () => {
     process.exit(1);
   }
 
-  console.error(`Unknown CLI mode: ${cliMode}`);
-  console.error(`Available modes: default, call, mcp`);
+  if (cliErrorFormat === "json") {
+    const err = new Error(
+      `Unknown CLI mode: ${cliMode}. Available modes: default, call, mcp`,
+    );
+    err.name = "InputError";
+    writeCliErrorJson(err);
+  } else {
+    console.error(`Unknown CLI mode: ${cliMode}`);
+    console.error(`Available modes: default, call, mcp`);
+  }
   process.exit(1);
 };
 
 run().catch((error) => {
-  console.error(error.message);
-  if (
-    error?.code === "ERR_FEATURE_REMOVED" ||
-    String(error?.message || "").includes("ERR_FEATURE_REMOVED")
-  ) {
-    console.error(
-      "This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).",
-    );
+  if (cliErrorFormat === "json") {
+    writeCliErrorJson(error, { trimHint: true });
+  } else {
+    console.error(error.message);
+    if (
+      error?.code === "ERR_FEATURE_REMOVED" ||
+      String(error?.message || "").includes("ERR_FEATURE_REMOVED")
+    ) {
+      console.error(
+        "This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).",
+      );
+    }
   }
   process.exit(1);
 });

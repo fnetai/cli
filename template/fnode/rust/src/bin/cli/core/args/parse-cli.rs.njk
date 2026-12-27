@@ -1,7 +1,6 @@
 {# Command-line argument parser producing CliOptions; included by cli/core/args/index.rs.njk #}
 
-fn parse_cli_args() -> Result<CliOptions, String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
     let mut cli_mode = String::from("default");
     let mut stdout_format = String::from("pretty");
     let{% if not rust.disableJsonFlag %} mut{% endif %} json_override: Option<Value> = None;
@@ -64,6 +63,17 @@ fn parse_cli_args() -> Result<CliOptions, String> {
         }
         if let Some(val) = arg.strip_prefix("--stdout-format=") {
             stdout_format = val.to_string();
+            i += 1;
+            continue;
+        }
+        if arg == "--cli-error-format" || arg == "--cli_error_format" {
+            i += 1;
+            if i < args.len() && !args[i].starts_with("--") {
+                i += 1;
+            }
+            continue;
+        }
+        if arg.starts_with("--cli-error-format=") || arg.starts_with("--cli_error_format=") {
             i += 1;
             continue;
         }

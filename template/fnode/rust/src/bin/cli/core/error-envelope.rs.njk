@@ -1,0 +1,97 @@
+{# Tag-free canonical JSON error envelope serializer and --cli-error-format resolver; included by cli.rs.njk. #}
+
+fn resolve_cli_error_format(args: &[String], default_format: &str) -> String {
+    let mut found = false;
+    let mut missing_flag: Option<&str> = None;
+    let mut raw: Option<&str> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            break;
+        }
+        if arg == "--cli-error-format" || arg == "--cli_error_format" {
+            found = true;
+            if i + 1 >= args.len() || args[i + 1].starts_with("--") {
+                missing_flag = Some(arg);
+                raw = None;
+                i += 1;
+            } else {
+                missing_flag = None;
+                raw = Some(args[i + 1].as_str());
+                i += 2;
+            }
+            continue;
+        }
+        if let Some(val) = arg
+            .strip_prefix("--cli-error-format=")
+            .or_else(|| arg.strip_prefix("--cli_error_format="))
+        {
+            found = true;
+            missing_flag = None;
+            raw = Some(val);
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    if !found {
+        return if default_format == "json" {
+            String::from("json")
+        } else {
+            String::from("text")
+        };
+    }
+    if let Some(flag) = missing_flag {
+        eprintln!("Error: Missing value for {flag}");
+        std::process::exit(1);
+    }
+    match raw {
+        Some("text") => String::from("text"),
+        Some("json") => String::from("json"),
+        Some(other) => {
+            eprintln!("Error: Invalid value for --cli-error-format: {other} (expected text or json)");
+            std::process::exit(1);
+        }
+        None => {
+            eprintln!("Error: Missing value for --cli-error-format");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn format_error_envelope_json(
+    message: &str,
+    name: Option<&str>,
+    code: Option<&str>,
+    status: Option<u16>,
+) -> String {
+    // Emit keys in canonical order (message, name, code, status) without serde_json preserve_order.
+    let mut buf = String::from("{\"error\":{\"message\":");
+    match serde_json::to_string(message) {
+        Ok(m) => buf.push_str(&m),
+        Err(_) => buf.push_str("\"error\""),
+    }
+    if let Some(n) = name {
+        if !n.is_empty() && n != "Error" {
+            if let Ok(ns) = serde_json::to_string(n) {
+                buf.push_str(",\"name\":");
+                buf.push_str(&ns);
+            }
+        }
+    }
+    if let Some(c) = code {
+        if !c.is_empty() {
+            if let Ok(cs) = serde_json::to_string(c) {
+                buf.push_str(",\"code\":");
+                buf.push_str(&cs);
+            }
+        }
+    }
+    if let Some(s) = status {
+        buf.push_str(",\"status\":");
+        buf.push_str(&s.to_string());
+    }
+    buf.push_str("}}");
+    buf
+}

@@ -4,9 +4,6 @@
 {%- from "../../core/invoke.njk" import runCore with context %}
 
 if (cliMode === 'call') {
-  {# plain include: error-facts.njk has no blank line after header -#}
-  {% include "../error-facts.njk" %}
-
   const protocolStdout = divertStdoutToStderr();
   let resultWritten = false;
 {%- if cliView.parallelEnabled %}
@@ -18,18 +15,7 @@ if (cliMode === 'call') {
   };
 {%- endif %}
 
-  const redactCallError = (err) => {
-    let safeErr = err;
-    const redactFn = globalThis[Symbol.for('fnet.secrets.redact')];
-    if (typeof redactFn === 'function') {
-      safeErr = redactFn(safeErr);
-    }
-    const message = safeErr !== null && typeof safeErr === 'object' && typeof safeErr.message === 'string'
-      ? safeErr.message
-      : String(safeErr);
-    const facts = errorFactsOf(safeErr);
-    return { message: String(message), facts };
-  };
+  const redactCallError = redactErrorFacts;
 
   const writeAndExit = async (payload, exitCode) => {
 {%- if cliView.parallelEnabled %}
@@ -53,7 +39,7 @@ if (cliMode === 'call') {
   };
 
   const failEnvelope = (message, facts) =>
-    writeAndExit({ error: { message: String(message), ...(facts || {}) } }, 1);
+    writeAndExit(buildErrorEnvelope(message, facts), 1);
 
   const handleUncaught = (err) => {
 {%- if cliView.parallelEnabled %}
@@ -74,7 +60,7 @@ if (cliMode === 'call') {
         process.stderr.write('This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).\n');
       } catch {}
     }
-    const line = `${JSON.stringify({ error: { message, ...(facts || {}) } })}\n`;
+    const line = `${JSON.stringify(buildErrorEnvelope(message, facts))}\n`;
     try {
       protocolStdout.writeProtocolSync(line);
     } catch (writeErr) {

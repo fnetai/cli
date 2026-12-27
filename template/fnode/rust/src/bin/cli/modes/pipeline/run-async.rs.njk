@@ -1,26 +1,32 @@
 {# Async Rust CLI pipeline mode runner (single-task per-slot Wake poll set on the multi-thread runtime: O(woken) polls, no Send bound, block_in_place safe, Drop-panic safe, backpressure, and input/completion ordering); included by cli/modes/pipeline/index.rs.njk #}
 
-async fn invoke_pipeline_line_safe(parsed: Value) -> Result<Value, String> {
+async fn invoke_pipeline_line_safe(parsed: Value) -> Result<Value, CliErrorFacts> {
     match CatchUnwindFuture(async move {
-        match {{ rust.libIdent }}::call(parsed).await {
+        match {{ rust.libIdent }}::call_checked(parsed).await {
             Ok(val) => Ok(val),
             Err(e) => {
-                let msg = e.to_string();
+                let facts = extract_call_error_facts(&e);
                 drop(e);
-                Err(msg)
+                Err(facts)
             }
         }
     })
     .await
     {
         Ok(res) => res,
-        Err(payload) => Err(extract_call_panic_message(payload)),
+        Err(payload) => Err(CliErrorFacts {
+            message: extract_call_panic_message(payload),
+            name: Some(String::from("Panic")),
+            code: None,
+            status: None,
+        }),
     }
 }
 
 async fn run_pipeline_lines_sequential(
     proto_out: &mut CallStdout,
     pipeline_format: &str,
+    error_format: &str,
 ) {
     let stdin = io::stdin();
     let mut reader = stdin.lock();
@@ -34,18 +40,18 @@ async fn run_pipeline_lines_sequential(
                 let parsed = match parse_pipeline_line(&buf, pipeline_format) {
                     Ok(Some(v)) => v,
                     Ok(None) => continue,
-                    Err(e) => {
-                        eprintln!("Error processing line: {e}");
+                    Err(facts) => {
+                        write_pipeline_error_facts("Error processing line: ", &facts, error_format);
                         continue;
                     }
                 };
                 match invoke_pipeline_line_safe(parsed).await {
                     Ok(val) => write_pipeline_output(proto_out, &val, "lines", pipeline_format),
-                    Err(e) => eprintln!("Error processing line: {e}"),
+                    Err(facts) => write_pipeline_error_facts("Error processing line: ", &facts, error_format),
                 }
             }
             Err(e) => {
-                eprintln!("Error reading stdin: {e}");
+                write_pipeline_error_msg("Error reading stdin: ", &e.to_string(), error_format);
                 std::process::exit(1);
             }
         }
@@ -57,9 +63,10 @@ async fn run_pipeline_lines_async(
     pipeline_format: &str,
     pipeline_order: &str,
     concurrency: usize,
+    error_format: &str,
 ) {
     if concurrency == 1 {
-        run_pipeline_lines_sequential(proto_out, pipeline_format).await;
+        run_pipeline_lines_sequential(proto_out, pipeline_format, error_format).await;
         return;
     }
 
@@ -70,7 +77,7 @@ async fn run_pipeline_lines_async(
     use std::task::{Context, Poll, Wake, Waker};
     use tokio::io::AsyncBufReadExt;
 
-    type LineFuture = Pin<Box<dyn Future<Output = Result<Value, String>>>>;
+    type LineFuture = Pin<Box<dyn Future<Output = Result<Value, CliErrorFacts>>>>;
 
     struct ReadyState {
         queued: Vec<bool>,
@@ -115,21 +122,21 @@ async fn run_pipeline_lines_async(
     let mut free_slots: Vec<usize> = Vec::with_capacity(init_cap);
     let mut active_count: usize = 0;
     let mut ready_batch: Vec<usize> = Vec::with_capacity(init_cap);
-    let mut completed: Vec<(u64, Result<Value, String>)> = Vec::with_capacity(init_cap);
+    let mut completed: Vec<(u64, Result<Value, CliErrorFacts>)> = Vec::with_capacity(init_cap);
     let mut ready: BTreeMap<u64, Option<Value>> = BTreeMap::new();
     let mut next_seq: u64 = 0;
     let mut next_emit_seq: u64 = 0;
     let mut stdin_eof = false;
 
     let handle_completed = |seq: u64,
-                            res: Result<Value, String>,
+                            res: Result<Value, CliErrorFacts>,
                             ready: &mut BTreeMap<u64, Option<Value>>,
                             next_emit_seq: &mut u64,
                             proto_out: &mut CallStdout| {
         let maybe_val = match res {
             Ok(val) => Some(val),
-            Err(e) => {
-                eprintln!("Error processing line: {e}");
+            Err(facts) => {
+                write_pipeline_error_facts("Error processing line: ", &facts, error_format);
                 None
             }
         };
@@ -160,7 +167,7 @@ async fn run_pipeline_lines_async(
                       free_slots: &mut Vec<usize>,
                       active_count: &mut usize,
                       ready_batch: &mut Vec<usize>,
-                      completed: &mut Vec<(u64, Result<Value, String>)>,
+                      completed: &mut Vec<(u64, Result<Value, CliErrorFacts>)>,
                       wake_state: &Arc<Mutex<ReadyState>>| {
         {
             let mut st = wake_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -270,7 +277,7 @@ async fn run_pipeline_lines_async(
                     }
                     Ok(_) => true,
                     Err(e) => {
-                        eprintln!("Error reading stdin: {e}");
+                        write_pipeline_error_msg("Error reading stdin: ", &e.to_string(), error_format);
                         std::process::exit(1);
                     }
                 };
@@ -279,8 +286,8 @@ async fn run_pipeline_lines_async(
                     let parsed = match parse_pipeline_line(&buf, pipeline_format) {
                         Ok(Some(v)) => Some(v),
                         Ok(None) => None,
-                        Err(e) => {
-                            eprintln!("Error processing line: {e}");
+                        Err(facts) => {
+                            write_pipeline_error_facts("Error processing line: ", &facts, error_format);
                             None
                         }
                     };
@@ -332,45 +339,46 @@ async fn run_pipeline_mode(
     pipeline_format: &str,
     pipeline_order: Option<&str>,
     pipeline_concurrency: Option<&str>,
+    error_format: &str,
 ) {
-    let (order, concurrency) = resolve_pipeline_order_and_concurrency(pipeline_order, pipeline_concurrency);
+    let (order, concurrency) = resolve_pipeline_order_and_concurrency(pipeline_order, pipeline_concurrency, error_format);
     match pipeline_mode {
         "lines" => {
             std::panic::set_hook(Box::new(|_| {}));
             let mut proto_out = match take_call_stdout() {
                 Ok(out) => out,
                 Err(e) => {
-                    eprintln!("Error: Failed to initialize pipeline stdout: {e}");
+                    write_pipeline_error_msg("Error: Failed to initialize pipeline stdout: ", &e.to_string(), error_format);
                     std::process::exit(1);
                 }
             };
-            run_pipeline_lines_async(&mut proto_out, pipeline_format, order, concurrency).await;
+            run_pipeline_lines_async(&mut proto_out, pipeline_format, order, concurrency, error_format).await;
         }
         "full" => {
             std::panic::set_hook(Box::new(|_| {}));
             let mut proto_out = match take_call_stdout() {
                 Ok(out) => out,
                 Err(e) => {
-                    eprintln!("Error: Failed to initialize pipeline stdout: {e}");
+                    write_pipeline_error_msg("Error: Failed to initialize pipeline stdout: ", &e.to_string(), error_format);
                     std::process::exit(1);
                 }
             };
             let mut buf = Vec::new();
             if let Err(e) = io::stdin().read_to_end(&mut buf) {
-                eprintln!("Error processing input: {e}");
+                write_pipeline_error_msg("Error processing input: ", &e.to_string(), error_format);
                 std::process::exit(1);
             }
             let parsed = match parse_pipeline_full(&buf, pipeline_format) {
                 Ok(v) => v,
-                Err(e) => {
-                    eprintln!("Error processing input: {e}");
+                Err(facts) => {
+                    write_pipeline_error_facts("Error processing input: ", &facts, error_format);
                     std::process::exit(1);
                 }
             };
             match invoke_pipeline_line_safe(parsed).await {
                 Ok(result) => write_pipeline_output(&mut proto_out, &result, "full", pipeline_format),
-                Err(e) => {
-                    eprintln!("Error processing input: {e}");
+                Err(facts) => {
+                    write_pipeline_error_facts("Error processing input: ", &facts, error_format);
 {%- if rust.flowNeedsProcess %}
                     {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
 {%- endif %}
@@ -379,8 +387,12 @@ async fn run_pipeline_mode(
             }
         }
         other => {
-            eprintln!("Unknown pipeline mode: {other}");
-            eprintln!("Supported modes: lines, full");
+            if error_format == "json" {
+                write_cli_error_json(&format!("Unknown pipeline mode: {other} (supported modes: lines, full)"), Some("InputError"), None, None);
+            } else {
+                eprintln!("Unknown pipeline mode: {other}");
+                eprintln!("Supported modes: lines, full");
+            }
             std::process::exit(1);
         }
     }

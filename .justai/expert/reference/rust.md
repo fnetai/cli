@@ -137,7 +137,7 @@ pub fn default(input: Input) -> Result<Output, FlowError> {
 }
 ```
 
-When the CLI receives an `Err`, it writes `Error: <message>` to stderr and exits with code `1` (`name`, `code`, and `status` are carried on the Rust `FlowError` value for library callers and are not printed by the CLI).
+When the CLI receives an `Err`, it writes `Error: <message>` to stderr and exits with code `1` (`name`, `code`, and `status` are carried on the Rust `FlowError` value for library callers and are not printed by the CLI in default text mode). Pass `--cli-error-format json` (or set `features.cli.error_format: json`) to emit `{"error":{"message", "name"?, "code"?, "status"?}}` on stderr in `default` and `pipeline` modes.
 
 ## Async Cores (`tokio`)
 
@@ -182,6 +182,7 @@ When an `input:` JSON Schema is declared, `features.runtime.validate_input` defa
 
 Known CLI differences vs Bun:
 - Validation errors are printed to stderr in both Rust and Bun (since #265; no ANSI escapes when piped). Both runtimes also parse JSON object flags (`--opts '{"a":5}'` deep-merged over `--json`, since #272) and wrap single-value `array`-typed flags (`--tags x` → `["x"]`). Common validation keywords match Ajv's `params` and message wording; rarer keyword details differ slightly (`type` array order, inline `const`/`enum` params, `uniqueItems` `i`/`j` indices, `anyOf`/`if`/`contains` sub-errors, `oneOf` `passingSchemas`, `dependentRequired`, `propertyNames`).
+- Structured error facts (`call/1` and `--cli-error-format json`): with a text `code` and a whole `status` in `0`–`65535`, both runtimes emit the same JSON line. Outside that range: a numeric `code` stays a number on Bun and becomes text on Rust (`5` → `"5"`); a `status` that is not a whole number in `0`–`65535` is kept on Bun and omitted on Rust; an empty `code` (`""`) is kept on Bun and omitted on Rust.
 
 ### Pipeline mode (`--cli-mode pipeline`)
 
