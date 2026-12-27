@@ -1,8 +1,9 @@
-import { describe, test, expect, afterAll } from 'bun:test';
+import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import yaml from 'yaml';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
@@ -161,5 +162,1266 @@ describe('parallel: cancel validation, IR, and BPMN body (#439 commit a)', () =>
     });
     expect(res.status, out).toBe(0);
     expect(out).toMatch(/allsettled.*no effect/i);
+  }, 60_000);
+});
+
+describe('parallel: cancel Bun runtime (#439 commit b)', () => {
+  async function loadGeneratedEngine(files) {
+    const { dir, res, out } = buildFlow(files, { args: ['build', '--mode', 'file'] });
+    expect(res.status, out).toBe(0);
+    const wsNodeModules = path.join(dir, '.workspace', 'bun', 'node_modules');
+    if (!fs.existsSync(wsNodeModules)) {
+      fs.symlinkSync(path.join(ROOT, 'node_modules'), wsNodeModules, 'junction');
+    }
+    const enginePath = path.join(dir, '.workspace', 'bun', 'src', 'default', 'index.js');
+    const mod = await import(`${enginePath}?t=${Date.now()}-${Math.random()}`);
+    return { dir, Engine: mod.default };
+  }
+
+  function isPidAlive(pid) {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      return err?.code !== 'ESRCH';
+    }
+  }
+
+  async function runFlowWithRunner(files, runnerScript, { extraSetup } = {}) {
+    const { dir, res, out } = buildFlow(files, { args: ['build', '--mode', 'file'] });
+    expect(res.status, out).toBe(0);
+    if (extraSetup) extraSetup(dir);
+    const runnerPath = path.join(dir, '.workspace', 'bun', '__run_439.mjs');
+    fs.writeFileSync(runnerPath, runnerScript, 'utf8');
+    const run = spawnSync(process.execPath, [runnerPath], {
+      cwd: path.join(dir, '.workspace', 'bun'),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    const combined = `${run.stdout || ''}\n${run.stderr || ''}`;
+    expect(run.status, combined).toBe(0);
+    const lastLine = (run.stdout || '').trim().split('\n').pop();
+    return { dir, data: JSON.parse(lastLine), stdout: run.stdout || '', stderr: run.stderr || '' };
+  }
+
+  test('strategy: race + cancel: true cancels slow sibling (ordered and unordered) and skips queued sibling start', async () => {
+    for (const unordered of [false, true]) {
+      const { data } = await runFlowWithRunner(
+        {
+          'fnet.yml': 'name: race-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+          'src/index.yml': [
+            'main:',
+            '  steps:',
+            '    - p:',
+            `        unordered: ${unordered}`,
+            '        strategy: race',
+            '        cancel: true',
+            '        result: winners',
+            '        parallel:',
+            '          - fast:',
+            '              steps:',
+            '                - w:',
+            '                    return: "fast"',
+            '          - slow:',
+            '              steps:',
+            '                - s1:',
+            '                    sleep: 10000',
+            '                    assign:',
+            '                      - slowBefore: true',
+            '                - s2:',
+            '                    assign:',
+            '                      - slowAfterSleep: true',
+            '                    return: "slow"',
+            '    - done:',
+            '        return: { winners: v::winners, slowAfterSleep: v::slowAfterSleep ?? null }',
+            '',
+          ].join('\n'),
+        },
+        [
+          "import Engine from './src/default/index.js';",
+          'const t0 = Date.now();',
+          'const result = await new Engine().run({});',
+          'console.log(JSON.stringify({ result, ms: Date.now() - t0 }));',
+        ].join('\n')
+      );
+      expect(data.result.winners).toEqual([{ type: 'return', value: 'fast' }]);
+      expect(data.result.slowAfterSleep).toBeNull();
+      expect(data.ms).toBeLessThan(2_000);
+    }
+
+    // Ordered synchronous winner: queued sibling must never even start its first step.
+    const { data: ordered } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: race-queued\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - p:',
+          '        strategy: race',
+          '        cancel: true',
+          '        result: winners',
+          '        parallel:',
+          '          - a:',
+          '              return: "a"',
+          '          - b:',
+          '              steps:',
+          '                - b1:',
+          '                    assign:',
+          '                      - queuedRan: true',
+          '                    return: "b"',
+          '    - done:',
+          '        return: { winners: v::winners, queuedRan: v::queuedRan ?? null }',
+          '',
+        ].join('\n'),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const result = await new Engine().run({});',
+        'console.log(JSON.stringify({ result }));',
+      ].join('\n')
+    );
+    expect(ordered.result.winners).toEqual([{ type: 'return', value: 'a' }]);
+    expect(ordered.result.queuedRan).toBeNull();
+  }, 60_000);
+
+  test('strategy: all + cancel: true fails fast with original error and cancels slow sibling', async () => {
+    const { data } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: all-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - t:',
+          '        try:',
+          '          unordered: true',
+          '          strategy: all',
+          '          cancel: true',
+          '          parallel:',
+          '            - bad:',
+          '                raise: "boom"',
+          '            - slow:',
+          '                steps:',
+          '                  - s1:',
+          '                      sleep: 10000',
+          '                      assign:',
+          '                        - slowBefore: true',
+          '                  - s2:',
+          '                      assign:',
+          '                        - slowAfterSleep: true',
+          '        except:',
+          '          return: { message: e::error?.message ?? String(error), code: e::error?.code ?? null, slowAfterSleep: v::slowAfterSleep ?? null }',
+          '',
+        ].join('\n'),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const t0 = Date.now();',
+        'const result = await new Engine().run({});',
+        'console.log(JSON.stringify({ result, ms: Date.now() - t0 }));',
+      ].join('\n')
+    );
+    expect(data.result.message).toContain('boom');
+    expect(data.result.code).not.toBe('RUN_STOPPED');
+    expect(data.result.slowAfterSleep).toBeNull();
+    expect(data.ms).toBeLessThan(2_000);
+  }, 60_000);
+
+  test('strategy: any + cancel: true ignores failing branch and cancels slow sibling on first success', async () => {
+    const { data } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: any-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - p:',
+          '        unordered: true',
+          '        strategy: any',
+          '        cancel: true',
+          '        result: winners',
+          '        parallel:',
+          '          - fail:',
+          '              raise: "nope"',
+          '          - ok:',
+          '              return: "ok"',
+          '          - slow:',
+          '              steps:',
+          '                - s1:',
+          '                    sleep: 10000',
+          '                    assign:',
+          '                      - slowBefore: true',
+          '                - s2:',
+          '                    assign:',
+          '                      - slowAfterSleep: true',
+          '    - done:',
+          '        return: { winners: v::winners, slowAfterSleep: v::slowAfterSleep ?? null }',
+          '',
+        ].join('\n'),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const t0 = Date.now();',
+        'const result = await new Engine().run({});',
+        'console.log(JSON.stringify({ result, ms: Date.now() - t0 }));',
+      ].join('\n')
+    );
+    expect(data.result.winners).toEqual([{ type: 'return', value: 'ok' }]);
+    expect(data.result.slowAfterSleep).toBeNull();
+    expect(data.ms).toBeLessThan(2_000);
+  }, 60_000);
+
+  test('strategy: allsettled + cancel: true does not cancel siblings and returns null for failures', async () => {
+    const { data } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: allsettled-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - p:',
+          '        unordered: true',
+          '        strategy: allsettled',
+          '        cancel: true',
+          '        result: res',
+          '        parallel:',
+          '          - ok:',
+          '              steps:',
+          '                - r:',
+          '                    sleep: 30',
+          '                    return: "done"',
+          '          - bad:',
+          '              raise: "fail"',
+          '    - done:',
+          '        return: v::res',
+          '',
+        ].join('\n'),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const result = await new Engine().run({});',
+        'console.log(JSON.stringify({ result }));',
+      ].join('\n')
+    );
+    expect(data.result).toEqual([{ type: 'return', value: 'done' }, null]);
+  }, 60_000);
+
+  test('omitted cancel and cancel: false preserve existing race behavior (sibling still finishes)', async () => {
+    for (const extra of [[], ['        cancel: false']]) {
+      const { data } = await runFlowWithRunner(
+        {
+          'fnet.yml': 'name: race-nocancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+          'src/index.yml': [
+            'main:',
+            '  steps:',
+            '    - p:',
+            '        unordered: true',
+            '        strategy: race',
+            ...extra,
+            '        result: winners',
+            '        parallel:',
+            '          - fast:',
+            '              return: "fast"',
+            '          - slow:',
+            '              steps:',
+            '                - s2:',
+            '                    sleep: 40',
+            '                    assign:',
+            '                      - siblingFinished: true',
+            '    - done:',
+            '        sleep: 120',
+            '        return: { winners: v::winners, siblingFinished: v::siblingFinished ?? null }',
+            '',
+          ].join('\n'),
+        },
+        [
+          "import Engine from './src/default/index.js';",
+          'const result = await new Engine().run({});',
+          'console.log(JSON.stringify({ result }));',
+        ].join('\n')
+      );
+      expect(data.result.winners).toEqual([{ type: 'return', value: 'fast' }]);
+      expect(data.result.siblingFinished).toBe(true);
+    }
+  }, 60_000);
+
+  test('http: aborts in-flight request on parallel cancel while preserving timeout error text', async () => {
+    let sawAbort = false;
+    let resolveAbort;
+    let resolveArrived;
+    const abortedPromise = new Promise((resolve) => { resolveAbort = resolve; });
+    globalThis.__http439Wait = new Promise((resolve) => { resolveArrived = resolve; });
+    globalThis.__http439Arrived = () => resolveArrived();
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        req.signal.addEventListener('abort', () => {
+          sawAbort = true;
+          resolveAbort();
+        }, { once: true });
+        globalThis.__http439Arrived?.();
+        await new Promise(() => {});
+      },
+    });
+    try {
+      const { Engine } = await loadGeneratedEngine({
+        'fnet.yml': 'name: http-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/wait-req.js': 'export default async function() { await globalThis.__http439Wait; return "won"; }\n',
+        'src/index.yml': [
+          'main:',
+          '  params:',
+          '    - mode',
+          '    - url',
+          '  steps:',
+          '    - sw:',
+          '        switch:',
+          '          - condition: "e::v.mode === \'race\'"',
+          '            steps:',
+          '              - p:',
+          '                  unordered: true',
+          '                  strategy: race',
+          '                  cancel: true',
+          '                  result: winners',
+          '                  parallel:',
+          '                    - fast:',
+          '                        call: src:wait-req',
+          '                        return: "won"',
+          '                    - slow:',
+          '                        http:',
+          '                          url: v::url',
+          '                          timeout: 10000',
+          '              - d:',
+          '                  return: v::winners',
+          '          - condition: "e::v.mode === \'timeout\'"',
+          '            http:',
+          '              url: v::url',
+          '              timeout: 80',
+          '',
+        ].join('\n'),
+      });
+      const url = `http://127.0.0.1:${server.port}/slow`;
+      const t0 = Date.now();
+      const raceRes = await new Engine().run({ mode: 'race', url });
+      expect(raceRes).toEqual([{ type: 'return', value: 'won' }]);
+      expect(Date.now() - t0).toBeLessThan(2_000);
+      await Promise.race([
+        abortedPromise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('server did not observe abort')), 2_000)),
+      ]);
+      expect(sawAbort).toBe(true);
+
+      let timeoutErr = null;
+      try {
+        await new Engine().run({ mode: 'timeout', url });
+      } catch (err) {
+        timeoutErr = err;
+      }
+      expect(timeoutErr).not.toBeNull();
+      expect(timeoutErr.message).toMatch(/HTTP request timeout after 80ms:/);
+      expect(timeoutErr.code).not.toBe('RUN_STOPPED');
+    } finally {
+      delete globalThis.__http439Wait;
+      delete globalThis.__http439Arrived;
+      server.stop(true);
+    }
+  }, 60_000);
+
+  test('shell: teardown is awaited before parallel: resolves so losing child PID is dead', async () => {
+    const tmp = makeTempDir('fnet-439-shell-');
+    const pidFile = path.join(tmp, 'child.pid');
+    const readyFile = path.join(tmp, 'child.ready');
+    const childScript = path.join(tmp, 'sleeper.js');
+    fs.writeFileSync(
+      childScript,
+      [
+        "import fs from 'node:fs';",
+        `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+        `fs.writeFileSync(${JSON.stringify(readyFile)}, 'ready');`,
+        'setInterval(() => {}, 1000);',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const { dir, res, out } = buildFlow(
+      {
+        'fnet.yml': 'name: shell-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - p:',
+          '        unordered: true',
+          '        strategy: race',
+          '        cancel: true',
+          '        result: winners',
+          '        parallel:',
+          '          - waitReady:',
+          '              call: src:wait-ready',
+          '              return: "won"',
+          '          - shellBranch:',
+          '              shell:',
+          '                commands:',
+          `                  - "${process.execPath} ${childScript}"`,
+          '    - d:',
+          '        return: v::winners',
+          '',
+        ].join('\n'),
+        'src/wait-ready.js': [
+          "import fs from 'node:fs';",
+          'export default async function() {',
+          `  const deadline = Date.now() + 5000;`,
+          `  while (!fs.existsSync(${JSON.stringify(readyFile)})) {`,
+          '    if (Date.now() > deadline) throw new Error("child did not start");',
+          '    await new Promise((r) => setTimeout(r, 15));',
+          '  }',
+          '  return "ready";',
+          '}',
+          '',
+        ].join('\n'),
+      },
+      { args: ['build', '--mode', 'file'] }
+    );
+    expect(res.status, out).toBe(0);
+    const wsNodeModules = path.join(dir, '.workspace', 'bun', 'node_modules');
+    fs.symlinkSync(path.join(ROOT, 'node_modules'), wsNodeModules, 'junction');
+    const runnerPath = path.join(dir, '.workspace', 'bun', '__shell_439.mjs');
+    fs.writeFileSync(
+      runnerPath,
+      [
+        "import Engine from './src/default/index.js';",
+        'const result = await new Engine().run({});',
+        'console.log(JSON.stringify({ result }));',
+      ].join('\n'),
+      'utf8'
+    );
+    const run = spawnSync(process.execPath, [runnerPath], {
+      cwd: path.join(dir, '.workspace', 'bun'),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+    expect(JSON.parse(run.stdout.trim().split('\n').pop()).result).toEqual([{ type: 'return', value: 'won' }]);
+    expect(fs.existsSync(pidFile)).toBe(true);
+    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    expect(Number.isInteger(pid) && pid > 0).toBe(true);
+    if (isPidAlive(pid)) {
+      try { process.kill(pid, 'SIGKILL'); } catch {}
+      throw new Error(`Expected shell child PID ${pid} to be dead when parallel: resolved`);
+    }
+  }, 60_000);
+
+  test('async JS call: uses raceSignal (unlistening call does not hang), try/except rethrows RUN_STOPPED, wait: cancels, nested parallel & outer signal propagate', async () => {
+    const { data } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: misc-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/hang.js': 'export default async function() { return new Promise(() => {}); }\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - p:',
+          '        unordered: true',
+          '        strategy: race',
+          '        cancel: true',
+          '        result: winners',
+          '        parallel:',
+          '          - fast:',
+          '              steps:',
+          '                - f2:',
+          '                    sleep: 40',
+          '                    return: "ok"',
+          '          - hangFn:',
+          '              call: src:hang',
+          '          - trySleep:',
+          '              try:',
+          '                sleep: 10000',
+          '                assign:',
+          '                  - tryBefore: true',
+          '              except:',
+          '                assign:',
+          '                  - exceptRan: true',
+          '          - waiter:',
+          '              steps:',
+          '                - w1:',
+          '                    wait: never_fired',
+          '                    assign:',
+          '                      - waitBefore: true',
+          '                - w2:',
+          '                    assign:',
+          '                      - waitRan: true',
+          '          - innerPar:',
+          '              parallel:',
+          '                - ip1:',
+          '                    sleep: 10000',
+          '                    assign:',
+          '                      - ip1Before: true',
+          '                - ip2:',
+          '                    steps:',
+          '                      - ip2s:',
+          '                          sleep: 10000',
+          '                          assign:',
+          '                            - ip2Before: true',
+          '                      - ip2a:',
+          '                          assign:',
+          '                            - innerRan: true',
+          '    - done:',
+          '        return: { winners: v::winners, exceptRan: v::exceptRan ?? null, waitRan: v::waitRan ?? null, innerRan: v::innerRan ?? null }',
+          '',
+        ].join('\n'),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const t0 = Date.now();',
+        'const result = await new Engine().run({});',
+        'console.log(JSON.stringify({ result, ms: Date.now() - t0 }));',
+      ].join('\n')
+    );
+    expect(data.result).toEqual({ winners: [{ type: 'return', value: 'ok' }], exceptRan: null, waitRan: null, innerRan: null });
+    expect(data.ms).toBeLessThan(2_000);
+
+    // Outer engine.signal cancels parallel: cancel: true and rejects with RUN_STOPPED.
+    const { data: outer } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: outer-signal\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - p:',
+          '        unordered: true',
+          '        strategy: all',
+          '        cancel: true',
+          '        parallel:',
+          '          - a:',
+          '              sleep: 10000',
+          '              assign:',
+          '                - aBefore: true',
+          '          - b:',
+          '              sleep: 10000',
+          '              assign:',
+          '                - bBefore: true',
+          '',
+        ].join('\n'),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const ac = new AbortController();',
+        'setTimeout(() => ac.abort(), 30);',
+        'let code = null;',
+        'const t0 = Date.now();',
+        'try { await new Engine({ signal: ac.signal }).run({}); } catch (e) { code = e?.code ?? null; }',
+        'console.log(JSON.stringify({ code, ms: Date.now() - t0 }));',
+      ].join('\n')
+    );
+    expect(outer.code).toBe('RUN_STOPPED');
+    expect(outer.ms).toBeLessThan(2_000);
+  }, 60_000);
+
+  test('prompt: enforces @fnet/prompt ^0.2.19 floor, cancels engine.ask, and waits for terminal prompt cleanup', async () => {
+    const cancelBuild = buildFlow(
+      {
+        'fnet.yml': 'name: prompt-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - p:',
+          '        unordered: true',
+          '        strategy: race',
+          '        cancel: true',
+          '        result: winners',
+          '        parallel:',
+          '          - fast:',
+          '              steps:',
+          '                - r:',
+          '                    sleep: 30',
+          '                    return: "won"',
+          '          - ask:',
+          '              prompt:',
+          '                type: input',
+          '                name: who',
+          '                message: "Who?"',
+          '              result: ans',
+          '    - done:',
+          '        return: v::winners',
+          '',
+        ].join('\n'),
+      },
+      { args: ['build', '--mode', 'file'] }
+    );
+    expect(cancelBuild.res.status, cancelBuild.out).toBe(0);
+    const pkgCancel = JSON.parse(fs.readFileSync(path.join(cancelBuild.dir, '.workspace', 'bun', 'package.json'), 'utf8'));
+    expect(pkgCancel.dependencies['@fnet/prompt']).toBe('^0.2.19');
+
+    const nonCancelBuild = buildFlow(
+      {
+        'fnet.yml': 'name: prompt-nocancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - ask:',
+          '        prompt:',
+          '          type: input',
+          '          name: who',
+          '          message: "Who?"',
+          '        result: ans',
+          '',
+        ].join('\n'),
+      },
+      { args: ['build', '--mode', 'file'] }
+    );
+    expect(nonCancelBuild.res.status, nonCancelBuild.out).toBe(0);
+    const pkgNoCancel = JSON.parse(fs.readFileSync(path.join(nonCancelBuild.dir, '.workspace', 'bun', 'package.json'), 'utf8'));
+    expect(pkgNoCancel.dependencies['@fnet/prompt']).not.toBe('^0.2.19');
+
+    // engine.ask returning a never-resolving promise cancels cleanly on loss.
+    const askRunner = path.join(cancelBuild.dir, '.workspace', 'bun', '__ask_439.mjs');
+    fs.writeFileSync(
+      askRunner,
+      [
+        "import Engine from './src/default/index.js';",
+        'const t0 = Date.now();',
+        'const result = await new Engine({ ask: () => new Promise(() => {}) }).run({});',
+        'console.log(JSON.stringify({ result, ms: Date.now() - t0 }));',
+      ].join('\n'),
+      'utf8'
+    );
+    const askRun = spawnSync(process.execPath, [askRunner], {
+      cwd: path.join(cancelBuild.dir, '.workspace', 'bun'),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(askRun.status, `${askRun.stdout}\n${askRun.stderr}`).toBe(0);
+    const askData = JSON.parse(askRun.stdout.trim().split('\n').pop());
+    expect(askData.result).toEqual([{ type: 'return', value: 'won' }]);
+    expect(askData.ms).toBeLessThan(2_000);
+
+    // Terminal @fnet/prompt shim: verifies { signal } is passed AND parallel waits for cleanup before resolving.
+    const wsNm = path.join(cancelBuild.dir, '.workspace', 'bun', 'node_modules');
+    fs.mkdirSync(wsNm, { recursive: true });
+    for (const entry of fs.readdirSync(path.join(ROOT, 'node_modules'))) {
+      if (entry === '@fnet') {
+        fs.mkdirSync(path.join(wsNm, '@fnet'), { recursive: true });
+        for (const sub of fs.readdirSync(path.join(ROOT, 'node_modules', '@fnet'))) {
+          if (sub === 'prompt') continue;
+          fs.symlinkSync(path.join(ROOT, 'node_modules', '@fnet', sub), path.join(wsNm, '@fnet', sub), 'junction');
+        }
+        continue;
+      }
+      fs.symlinkSync(path.join(ROOT, 'node_modules', entry), path.join(wsNm, entry), 'junction');
+    }
+    const shimDir = path.join(wsNm, '@fnet', 'prompt');
+    fs.mkdirSync(shimDir, { recursive: true });
+    fs.writeFileSync(path.join(shimDir, 'package.json'), JSON.stringify({ name: '@fnet/prompt', version: '0.2.19', type: 'module', main: 'index.js' }), 'utf8');
+    fs.writeFileSync(
+      path.join(shimDir, 'index.js'),
+      [
+        'export default async function(_args, options = {}) {',
+        '  globalThis.__promptSawSignal = Boolean(options?.signal);',
+        '  await new Promise((resolve) => {',
+        '    if (options?.signal?.aborted) return resolve();',
+        "    options?.signal?.addEventListener('abort', resolve, { once: true });",
+        '  });',
+        '  await new Promise((resolve) => setTimeout(resolve, 60));',
+        '  globalThis.__promptCleanedUp = true;',
+        "  throw Object.assign(new Error('The run was stopped.'), { code: 'RUN_STOPPED' });",
+        '}',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    const termRunner = path.join(cancelBuild.dir, '.workspace', 'bun', '__term_439.mjs');
+    fs.writeFileSync(
+      termRunner,
+      [
+        "import Engine from './src/default/index.js';",
+        'const result = await new Engine().run({});',
+        'console.log(JSON.stringify({ result, sawSignal: Boolean(globalThis.__promptSawSignal), cleanedUp: Boolean(globalThis.__promptCleanedUp) }));',
+      ].join('\n'),
+      'utf8'
+    );
+    const termRun = spawnSync(process.execPath, [termRunner], {
+      cwd: path.join(cancelBuild.dir, '.workspace', 'bun'),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(termRun.status, `${termRun.stdout}\n${termRun.stderr}`).toBe(0);
+    const termData = JSON.parse(termRun.stdout.trim().split('\n').pop());
+    expect(termData).toEqual({ result: [{ type: 'return', value: 'won' }], sawSignal: true, cleanedUp: true });
+  }, 60_000);
+
+  test('form: stays dead after loss (back: false and back: true), m:: swallows RUN_STOPPED, and withScreen/withSignal compose in both orders', async () => {
+    for (const backEnabled of [false, true]) {
+      const { data } = await runFlowWithRunner(
+        {
+          'fnet.yml': `name: form-cancel-${backEnabled}\nfeatures:\n  runtime:\n    type: bun\n  app: true\n  form: true\n`,
+          'src/myform.js': 'export default function MyForm() { return null; }\n',
+          'src/index.yml': [
+            'main:',
+            ...(backEnabled ? ['  features:', '    back: true'] : []),
+            '  steps:',
+            '    - p:',
+            '        unordered: true',
+            '        strategy: race',
+            '        cancel: true',
+            '        result: winners',
+            '        parallel:',
+            '          - fast:',
+            '              steps:',
+            '                - r:',
+            '                    sleep: 40',
+            '                    return: "won"',
+            '          - ui:',
+            '              steps:',
+            '                - f1:',
+            '                    form: src:myform',
+            '                    result: formRes',
+            '                    modules:',
+            '                      - ping:',
+            '                          steps:',
+            '                            - pa:',
+            '                                sleep: 1000',
+            '                                assign:',
+            '                                  - moduleRan: true',
+            '                - f2:',
+            '                    assign:',
+            '                      - formAfterLoss: true',
+            '    - done:',
+            '        return: { winners: v::winners, formAfterLoss: v::formAfterLoss ?? null, moduleRan: v::moduleRan ?? null, formRes: v::formRes ?? null }',
+            '',
+          ].join('\n'),
+        },
+        [
+          "import Engine from './src/default/index.js';",
+          'let captured = null;',
+          'const mockApp = {',
+          '  async init() {},',
+          '  async destroy() {},',
+          '  async setActiveForm(ctx) { captured = ctx; },',
+          '};',
+          'const otherApp = { async init() {}, async destroy() {}, async setActiveForm() {} };',
+          'const ac = new AbortController();',
+          'const engine = new Engine({ app: mockApp });',
+          'const v1 = engine.withScreen(otherApp).withSignal(ac.signal);',
+          'const v2 = engine.withSignal(ac.signal).withScreen(otherApp);',
+          'const composeOk = v1.app === otherApp && v1.signal === ac.signal && v2.app === otherApp && v2.signal === ac.signal;',
+          'const result = await engine.run({});',
+          'const hadForm = Boolean(captured?.props);',
+          'let threw = null;',
+          'try {',
+          '  captured?.props?.actionAnswer?.("late");',
+          '  captured?.props?.actionClick?.();',
+          '  captured?.props?.actionBack?.("late");',
+          '  await captured?.props?.form?.ping?.();',
+          '} catch (e) { threw = e?.message || String(e); }',
+          'console.log(JSON.stringify({ composeOk, hadForm, threw, result }));',
+        ].join('\n')
+      );
+      expect(data.composeOk).toBe(true);
+      expect(data.hadForm).toBe(true);
+      expect(data.threw).toBeNull();
+      expect(data.result).toEqual({
+        winners: [{ type: 'return', value: 'won' }],
+        formAfterLoss: null,
+        moduleRan: null,
+        formRes: null,
+      });
+    }
+  }, 60_000);
+
+  test('item 1: deciding branch keeps hearing later outer engine.signal stop', async () => {
+    const tmp = makeTempDir('fnet-439-item1-');
+    const logFile = path.join(tmp, 'item1.log');
+    const readyFile = path.join(tmp, 'left.ready');
+    const trapScript = path.join(tmp, 'left.sh');
+    fs.writeFileSync(
+      trapScript,
+      [
+        '#!/bin/sh',
+        `trap 'echo told-left >> "${logFile}"; sleep 0.1; echo ended-left >> "${logFile}"; exit 0' TERM`,
+        `echo ready > "${readyFile}"`,
+        'while true; do sleep 0.05; done',
+        '',
+      ].join('\n'),
+      { mode: 0o755 }
+    );
+    const { dir, res, out } = buildFlow(
+      {
+        'fnet.yml': 'name: item1-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/wait-ready.js': [
+          "import fs from 'node:fs';",
+          'export default async function() {',
+          '  const deadline = Date.now() + 5000;',
+          `  while (!fs.existsSync(${JSON.stringify(readyFile)})) {`,
+          '    if (Date.now() > deadline) throw new Error("left did not start");',
+          '    await new Promise((r) => setTimeout(r, 15));',
+          '  }',
+          '  return "ok";',
+          '}',
+          '',
+        ].join('\n'),
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - outer:',
+          '        strategy: race',
+          '        cancel: true',
+          '        parallel:',
+          '          - winner:',
+          '              steps:',
+          '                - inner:',
+          '                    unordered: true',
+          '                    strategy: race',
+          '                    parallel:',
+          '                      - fast:',
+          '                          call: src:wait-ready',
+          '                          return: "inner-win"',
+          '                      - left:',
+          '                          shell:',
+          '                            commands:',
+          `                              - "${trapScript}"`,
+          '                - wdone:',
+          '                    return: "winner"',
+          '          - slow:',
+          '              sleep: 10000',
+          '              assign:',
+          '                - late: true',
+          '    - after:',
+          '        sleep: 1500',
+          '        return: "done"',
+          '',
+        ].join('\n'),
+      },
+      { args: ['build', '--mode', 'file'] }
+    );
+    expect(res.status, out).toBe(0);
+    fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, '.workspace', 'bun', 'node_modules'), 'junction');
+    const runnerPath = path.join(dir, '.workspace', 'bun', '__item1.mjs');
+    fs.writeFileSync(
+      runnerPath,
+      [
+        "import fs from 'node:fs';",
+        "import Engine from './src/default/index.js';",
+        'const ac = new AbortController();',
+        'setTimeout(() => ac.abort(), 350);',
+        'await new Engine({ signal: ac.signal }).run({}).catch(() => {});',
+        'await new Promise((r) => setTimeout(r, 400));',
+        `const log = fs.existsSync(${JSON.stringify(logFile)}) ? fs.readFileSync(${JSON.stringify(logFile)}, 'utf8') : '';`,
+        'console.log(JSON.stringify({ log }));',
+        'process.exit(0);',
+      ].join('\n'),
+      'utf8'
+    );
+    const run = spawnSync(process.execPath, [runnerPath], {
+      cwd: path.join(dir, '.workspace', 'bun'),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+    const data = JSON.parse(run.stdout.trim().split('\n').pop());
+    expect(data.log).toContain('told-left');
+  }, 60_000);
+
+  test('item 2: cancelled branch holding plain parallel: waits for all its branches before after runs', async () => {
+    const tmp = makeTempDir('fnet-439-item2-');
+    const logFile = path.join(tmp, 'item2.log');
+    const quickReady = path.join(tmp, 'quick.ready');
+    const slowReady = path.join(tmp, 'slow.ready');
+    const makeTrap = (name, ready, delay) => {
+      const p = path.join(tmp, `${name}.sh`);
+      fs.writeFileSync(
+        p,
+        [
+          '#!/bin/sh',
+          `trap 'echo told-${name} >> "${logFile}"; sleep ${delay}; echo ended-${name} >> "${logFile}"; exit 0' TERM`,
+          `echo ready > "${ready}"`,
+          'while true; do sleep 0.05; done',
+          '',
+        ].join('\n'),
+        { mode: 0o755 }
+      );
+      return p;
+    };
+    const quickSh = makeTrap('quick', quickReady, '0');
+    const slowSh = makeTrap('slow', slowReady, '0.4');
+    const { dir, res, out } = buildFlow(
+      {
+        'fnet.yml': 'name: item2-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/wait-both.js': [
+          "import fs from 'node:fs';",
+          'export default async function() {',
+          '  const deadline = Date.now() + 5000;',
+          `  while (!fs.existsSync(${JSON.stringify(quickReady)}) || !fs.existsSync(${JSON.stringify(slowReady)})) {`,
+          '    if (Date.now() > deadline) throw new Error("children did not start");',
+          '    await new Promise((r) => setTimeout(r, 15));',
+          '  }',
+          '  return "ok";',
+          '}',
+          '',
+        ].join('\n'),
+        'src/log-after.js': [
+          "import fs from 'node:fs';",
+          `export default function() { fs.appendFileSync(${JSON.stringify(logFile)}, 'after\\n'); return 'after'; }`,
+          '',
+        ].join('\n'),
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - outer:',
+          '        unordered: true',
+          '        strategy: race',
+          '        cancel: true',
+          '        parallel:',
+          '          - winner:',
+          '              call: src:wait-both',
+          '              return: "winner"',
+          '          - loser:',
+          '              parallel:',
+          '                - q:',
+          '                    shell:',
+          '                      commands:',
+          `                        - "${quickSh}"`,
+          '                - s:',
+          '                    shell:',
+          '                      commands:',
+          `                        - "${slowSh}"`,
+          '    - after:',
+          '        call: src:log-after',
+          '        return: "done"',
+          '',
+        ].join('\n'),
+      },
+      { args: ['build', '--mode', 'file'] }
+    );
+    expect(res.status, out).toBe(0);
+    fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, '.workspace', 'bun', 'node_modules'), 'junction');
+    const runnerPath = path.join(dir, '.workspace', 'bun', '__item2.mjs');
+    fs.writeFileSync(
+      runnerPath,
+      [
+        "import fs from 'node:fs';",
+        "import Engine from './src/default/index.js';",
+        'await new Engine().run({});',
+        `const log = fs.existsSync(${JSON.stringify(logFile)}) ? fs.readFileSync(${JSON.stringify(logFile)}, 'utf8') : '';`,
+        'console.log(JSON.stringify({ log }));',
+      ].join('\n'),
+      'utf8'
+    );
+    const run = spawnSync(process.execPath, [runnerPath], {
+      cwd: path.join(dir, '.workspace', 'bun'),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+    const { log } = JSON.parse(run.stdout.trim().split('\n').pop());
+    const idxEnded = log.indexOf('ended-slow');
+    const idxAfter = log.indexOf('after');
+    expect(idxEnded, log).toBeGreaterThanOrEqual(0);
+    expect(idxAfter, log).toBeGreaterThanOrEqual(0);
+    expect(idxEnded, log).toBeLessThan(idxAfter);
+  }, 60_000);
+
+  test('item 3: already-ended branch leftover program still gets aborted when another branch wins any:', async () => {
+    const tmp = makeTempDir('fnet-439-item3-');
+    const logFile = path.join(tmp, 'item3.log');
+    const readyFile = path.join(tmp, 'lost.ready');
+    const trapScript = path.join(tmp, 'lost.sh');
+    fs.writeFileSync(
+      trapScript,
+      [
+        '#!/bin/sh',
+        `trap 'echo told-lost >> "${logFile}"; sleep 0.05; echo ended-lost >> "${logFile}"; exit 0' TERM`,
+        `echo ready > "${readyFile}"`,
+        'while true; do sleep 0.05; done',
+        '',
+      ].join('\n'),
+      { mode: 0o755 }
+    );
+    const { dir, res, out } = buildFlow(
+      {
+        'fnet.yml': 'name: item3-cancel\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/wait-ready.js': [
+          "import fs from 'node:fs';",
+          'export default async function() {',
+          '  const deadline = Date.now() + 5000;',
+          `  while (!fs.existsSync(${JSON.stringify(readyFile)})) {`,
+          '    if (Date.now() > deadline) throw new Error("lost did not start");',
+          '    await new Promise((r) => setTimeout(r, 15));',
+          '  }',
+          '  return "ok";',
+          '}',
+          '',
+        ].join('\n'),
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - outer:',
+          '        unordered: true',
+          '        strategy: any',
+          '        cancel: true',
+          '        parallel:',
+          '          - b0:',
+          '              steps:',
+          '                - inner:',
+          '                    unordered: true',
+          '                    strategy: race',
+          '                    parallel:',
+          '                      - iw:',
+          '                          call: src:wait-ready',
+          '                          return: "inner-win"',
+          '                      - lost:',
+          '                          shell:',
+          '                            commands:',
+          `                              - "${trapScript}"`,
+          '                - fail:',
+          '                    raise: "boom"',
+          '          - b1:',
+          '              sleep: 250',
+          '              return: "winner"',
+          '    - after:',
+          '        sleep: 300',
+          '        return: "done"',
+          '',
+        ].join('\n'),
+      },
+      { args: ['build', '--mode', 'file'] }
+    );
+    expect(res.status, out).toBe(0);
+    fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, '.workspace', 'bun', 'node_modules'), 'junction');
+    const runnerPath = path.join(dir, '.workspace', 'bun', '__item3.mjs');
+    fs.writeFileSync(
+      runnerPath,
+      [
+        "import fs from 'node:fs';",
+        "import Engine from './src/default/index.js';",
+        'await new Engine().run({});',
+        'await new Promise((r) => setTimeout(r, 250));',
+        `const log = fs.existsSync(${JSON.stringify(logFile)}) ? fs.readFileSync(${JSON.stringify(logFile)}, 'utf8') : '';`,
+        'console.log(JSON.stringify({ log }));',
+        'process.exit(0);',
+      ].join('\n'),
+      'utf8'
+    );
+    const run = spawnSync(process.execPath, [runnerPath], {
+      cwd: path.join(dir, '.workspace', 'bun'),
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+    const { log } = JSON.parse(run.stdout.trim().split('\n').pop());
+    expect(log).toContain('told-lost');
+  }, 60_000);
+
+  test('item 4: unordered parallel without cancel preserves exact microtask order of main', async () => {
+    const { data } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: item4-unord\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - p:',
+          '        unordered: true',
+          '        strategy: any',
+          '        parallel:',
+          '          - b0:',
+          '              steps:',
+          '                - s1:',
+          '                    assign:',
+          '                      - _t: 1',
+          '                    print: "b0:1"',
+          '                - loop:',
+          '                    for:',
+          '                      as: i',
+          '                      in: [1, 2]',
+          '                      steps:',
+          '                        - a:',
+          '                            assign:',
+          '                              - _t: 1',
+          '                            print: "b0:a"',
+          '                        - b:',
+          '                            assign:',
+          '                              - _t: 1',
+          '                            print: "b0:b"',
+          '                - s3:',
+          '                    return: "x"',
+          '          - b1:',
+          '              assign:',
+          '                - _t: 1',
+          '              print: "b1:1"',
+          '    - after:',
+          '        assign:',
+          '          - _t: 1',
+          '        print: "after"',
+          '',
+        ].join('\n'),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const lines = [];',
+        'console.log = (...a) => lines.push(a.join(" "));',
+        'await new Engine().run({});',
+        'process.stdout.write(JSON.stringify({ result: lines }) + "\\n");',
+      ].join('\n')
+    );
+    // Exact order verified on main (a0bb8cd1); fails on 431988d9 due to extra async wrapper.
+    expect(data.result).toEqual(['b0:1', 'b1:1', 'b0:a', 'b0:b', 'after', 'b0:a', 'b0:b']);
+  }, 60_000);
+
+  test('item 5: try/except still catches external RUN_STOPPED error when engine.signal is not aborted', async () => {
+    const { data } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: item5-tryexcept\nfeatures:\n  runtime:\n    type: bun\n  app: false\n',
+        'src/throw-stopped.js': [
+          'export default function() {',
+          "  throw Object.assign(new Error('external stop'), { code: 'RUN_STOPPED' });",
+          '}',
+          '',
+        ].join('\n'),
+        'src/index.yml': [
+          'main:',
+          '  steps:',
+          '    - gate:',
+          '        strategy: race',
+          '        cancel: true',
+          '        parallel:',
+          '          - g0:',
+          '              return: "ok"',
+          '    - t:',
+          '        try:',
+          '          call: src:throw-stopped',
+          '        except:',
+          '          return: { caught: true, message: e::error?.message ?? String(error), code: e::error?.code ?? null }',
+          '',
+        ].join('\n'),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const result = await new Engine().run({});',
+        'console.log(JSON.stringify({ result }));',
+      ].join('\n')
+    );
+    expect(data.result).toEqual({ caught: true, message: 'external stop', code: 'RUN_STOPPED' });
+  }, 60_000);
+
+  test('stopped strategy: any returns RUN_STOPPED (not AggregateError) and skips except:, while real all-fail keeps AggregateError', async () => {
+    const anyFlowsYaml = (withCancel) => {
+      const mkAny = (unordered, wrapTry) => {
+        const parStep = {
+          strategy: 'any',
+          ...(unordered ? { unordered: true } : {}),
+          ...(withCancel ? { cancel: true } : {}),
+          parallel: [
+            { a: { sleep: 300, assign: [{ _a: 1 }] } },
+            { b: { sleep: 300, assign: [{ _b: 1 }] } },
+          ],
+        };
+        if (!wrapTry) return { steps: [{ p: parStep }] };
+        return {
+          steps: [
+            {
+              t: {
+                try: { steps: [{ p: parStep }] },
+                except: { assign: [{ _e: 1 }], print: 'EXCEPT-RAN', return: 'caught' },
+              },
+            },
+          ],
+        };
+      };
+      const mkAllFail = (unordered, wrapTry) => {
+        const parStep = {
+          strategy: 'any',
+          ...(unordered ? { unordered: true } : {}),
+          ...(withCancel ? { cancel: true } : {}),
+          parallel: [
+            { a: { raise: 'fail-a' } },
+            { b: { raise: 'fail-b' } },
+          ],
+        };
+        if (!wrapTry) return { steps: [{ p: parStep }] };
+        return {
+          steps: [
+            {
+              t: {
+                try: { steps: [{ p: parStep }] },
+                except: { return: { caught: true, name: 'e::error?.name ?? null' } },
+              },
+            },
+          ],
+        };
+      };
+      return JSON.stringify(
+        {
+          main: { steps: [{ ok: { return: 'ok' } }] },
+          ord_stop: mkAny(false, false),
+          unord_stop: mkAny(true, false),
+          ord_try_stop: mkAny(false, true),
+          unord_try_stop: mkAny(true, true),
+          ord_all_fail: mkAllFail(false, false),
+          unord_all_fail: mkAllFail(true, false),
+          ord_try_all_fail: mkAllFail(false, true),
+          unord_try_all_fail: mkAllFail(true, true),
+        },
+        null,
+        2
+      );
+    };
+
+    const runnerScript = [
+      "import Engine from './src/default/index.js';",
+      'const out = {};',
+      'const runStop = async (name) => {',
+      '  const logs = [];',
+      '  const origLog = console.log;',
+      '  console.log = (...a) => logs.push(a.join(" "));',
+      '  const ac = new AbortController();',
+      '  const t = setTimeout(() => ac.abort(), 80);',
+      '  try {',
+      '    const val = await new Engine({ signal: ac.signal }).flow(name).run({});',
+      '    out[name] = { ok: true, val, logs };',
+      '  } catch (e) {',
+      '    out[name] = { ok: false, name: e?.name ?? null, code: e?.code ?? null, message: e?.message ?? null, logs };',
+      '  } finally {',
+      '    clearTimeout(t);',
+      '    console.log = origLog;',
+      '  }',
+      '};',
+      'const runNoStop = async (name) => {',
+      '  try {',
+      '    const val = await new Engine().flow(name).run({});',
+      '    out[name] = { ok: true, val };',
+      '  } catch (e) {',
+      '    out[name] = { ok: false, name: e?.name ?? null, code: e?.code ?? null, message: e?.message ?? null };',
+      '  }',
+      '};',
+      "for (const n of ['ord_stop', 'unord_stop', 'ord_try_stop', 'unord_try_stop']) await runStop(n);",
+      "for (const n of ['ord_all_fail', 'unord_all_fail', 'ord_try_all_fail', 'unord_try_all_fail']) await runNoStop(n);",
+      'process.stdout.write(JSON.stringify({ result: out }) + "\\n");',
+      'process.exit(0);',
+    ].join('\n');
+
+    for (const withCancel of [false, true]) {
+      const { data } = await runFlowWithRunner(
+        {
+          'fnet.yml': `name: any-stop-${withCancel ? 'cancel' : 'nocancel'}\nfeatures:\n  runtime:\n    type: bun\n  app: false\n`,
+          'fnet/flows.yaml': anyFlowsYaml(withCancel),
+        },
+        runnerScript
+      );
+      const r = data.result;
+      for (const n of ['ord_stop', 'unord_stop', 'ord_try_stop', 'unord_try_stop']) {
+        expect({ withCancel, n, got: r[n] }).toEqual({
+          withCancel,
+          n,
+          got: {
+            ok: false,
+            name: 'Error',
+            code: 'RUN_STOPPED',
+            message: 'The run was stopped.',
+            logs: [],
+          },
+        });
+      }
+      for (const n of ['ord_all_fail', 'unord_all_fail']) {
+        expect(r[n].ok).toBe(false);
+        expect(r[n].name).toBe('AggregateError');
+        expect(r[n].code).toBeNull();
+      }
+      for (const n of ['ord_try_all_fail', 'unord_try_all_fail']) {
+        expect(r[n]).toEqual({ ok: true, val: { caught: true, name: 'AggregateError' } });
+      }
+    }
   }, 60_000);
 });

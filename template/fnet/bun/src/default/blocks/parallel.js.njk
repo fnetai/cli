@@ -23,13 +23,13 @@
   {% else %}
     const makeRunners = [];
     {% for child in stepView.payload.children %}
-      makeRunners.push(async (_childOwner) => {
+      makeRunners.push(async (_childOwner{% if stepView.payload.cancel %}, _childEngine{% endif %}) => {
         {% if child.dynamic %}
           // PARALLEL CHILD: {{ child.indexKey | jsComment | safe }}
           const { default: {{ child.codeKey }} } = await import("./{{ child.codeKey }}.js");
         {% endif %}
 
-        const current = new {{ child.codeKey }}({ parent: _this, engine, flow, caller: c, error });
+        const current = new {{ child.codeKey }}({ parent: _this, engine{% if stepView.payload.cancel %}: _childEngine || engine{% endif %}, flow, caller: c, error });
         registerChildBranch(current, _childOwner);
 
         {% if flowView.printRunners %}
@@ -56,7 +56,9 @@
         flow,
         engine,
         unordered: {{ 'true' if stepView.payload.unordered else 'false' }},
-        strategy: {{ stepView.payload.strategy | dump | safe }},
+        strategy: {{ stepView.payload.strategy | dump | safe }},{% if stepView.payload.cancel %}
+        cancel: true,{% elseif flowView.parallelCancelEnabled %}
+        waitOnCancel: true,{% endif %}
         detached: globalThis[Symbol.for('fnet.parallel.detached')],
         makeRunners,
       });

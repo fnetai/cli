@@ -61,7 +61,8 @@
 
     } while(true);            
   }
-  catch(error){
+  catch(error){ {%- if flowView.parallelCancelEnabled %}
+    if (engine?.signal?.aborted) throw error;{% endif %}
 
     {% if stepView.payload.exceptChild.dynamic %}
       const { default: {{ stepView.payload.exceptChild.codeKey }} } = await import("./{{ stepView.payload.exceptChild.codeKey }}.js");

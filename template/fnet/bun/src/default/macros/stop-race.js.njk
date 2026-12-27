@@ -1,0 +1,2 @@
+{# Wraps an awaited call expression in `raceSignal(..., engine?.signal)` when `stepView.payload.racesStop` is true. Imported by `blocks/call.js.njk`. -#}
+{%- macro awaited(stepView, call) %}{% if stepView.payload.racesStop %}raceSignal({{ call | safe }}, engine?.signal){% else %}{{ call | safe }}{% endif %}{% endmacro %}

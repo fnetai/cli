@@ -1,8 +1,10 @@
 {% import "src/default/types/block.js.njk" as block %}
 {% from "src/default/macros/block-library-header.js.njk" import step_library_header %}
+{%- from "src/default/macros/stop-race.js.njk" import awaited %}
 
 {% call block.header(stepView, flowView) %}
-  {{ step_library_header(stepView) }}
+  {{ step_library_header(stepView) }}{% if stepView.payload.importsRaceSignal %}
+    import { raceSignal } from "../../core/run-queue.js";{% endif %}
 {% endcall %}
 
 {% call block.definition(stepView, flowView) %}
@@ -66,7 +68,7 @@
 
     {% if stepView.library.isWorkflowSubtype %}
       const Workflow=lib;
-      const workflow=new Workflow({app:engine.app,caller:c});
+      const workflow=new Workflow({app:engine.app,caller:c{% if flowView.parallelCancelEnabled %}, signal: engine?.signal{% endif %}});
       const callLib = workflow.run.bind(workflow);
     {% elseif stepView.library.type === 'subworkflow' %}
       const Workflow=lib;
@@ -96,10 +98,10 @@
          (a tool of an MCP server asks its client); when interactive is false, refuse immediately
          with PROMPT_NOT_ASKED without touching stdin; else @fnet/prompt, in the terminal. #}
       const callLib = typeof engine?.ask === 'function'
-        ? (question) => engine.ask(question, {{ stepView.indexKey | dump | safe }})
+        ? (question) => {% if flowView.parallelCancelEnabled %}raceSignal(engine.ask(question, {{ stepView.indexKey | dump | safe }}), engine?.signal){% else %}engine.ask(question, {{ stepView.indexKey | dump | safe }}){% endif %}
         : engine?.interactive === false
           ? async () => { const error = new Error("Cannot ask 'prompt' in a non-interactive mode; run the flow in a terminal."); error.code = 'PROMPT_NOT_ASKED'; throw error; }
-          : lib;
+          : {% if flowView.parallelCancelEnabled %}(question, opts) => (engine?.signal && !(opts && 'signal' in opts) ? lib(question, { ...(opts || {}), signal: engine.signal }) : lib(question, opts)){% else %}lib{% endif %};
     {% else %}
       const callLib = lib;
     {% endif %}
@@ -123,25 +125,25 @@
 
     {% if stepView.payload.hasNew %}
       {# For constructor calls, use instance as context #}
-      const result = Array.isArray(callArgs)?  await callLib.apply(instance,callArgs): await callLib(callArgs);
+      const result = Array.isArray(callArgs)?  await {{ awaited(stepView, 'callLib.apply(instance,callArgs)') }}: await {{ awaited(stepView, 'callLib(callArgs)') }};
     {% else %}
       {# For regular calls, use _this as context #}
       {% if stepView.payload.hasContext %}
-        const result = Array.isArray(callArgs)?  await callLib.apply({{ stepView.payload.contextExpr | safe }},callArgs): await callLib.call({{ stepView.payload.contextExpr | safe }},callArgs);
+        const result = Array.isArray(callArgs)?  await {{ awaited(stepView, 'callLib.apply(' ~ stepView.payload.contextExpr ~ ',callArgs)') }}: await {{ awaited(stepView, 'callLib.call(' ~ stepView.payload.contextExpr ~ ',callArgs)') }};
       {% else %}            
-        const result = Array.isArray(callArgs)?  await callLib.apply(_this,callArgs): await callLib(callArgs);
+        const result = Array.isArray(callArgs)?  await {{ awaited(stepView, 'callLib.apply(_this,callArgs)') }}: await {{ awaited(stepView, 'callLib(callArgs)') }};
       {% endif %}
 
     {% endif %}
 
   {% else %}
     {% if stepView.payload.hasNew %}
-      const result = await callLib();
+      const result = await {{ awaited(stepView, 'callLib()') }};
     {% else %}
       {% if stepView.payload.hasContext %}
-        const result = await callLib.call({{ stepView.payload.contextExpr | safe }});
+        const result = await {{ awaited(stepView, 'callLib.call(' ~ stepView.payload.contextExpr ~ ')') }};
       {% else %}            
-        const result = await callLib();
+        const result = await {{ awaited(stepView, 'callLib()') }};
       {% endif %}
     {% endif %}
   {% endif %}
