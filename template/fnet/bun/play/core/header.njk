@@ -9,6 +9,14 @@
 //
 //   entry: app             # app (default): the page, as index.html starts it.
 //                          # library: the flow as a library, to see what it returns.
+//   env:                   # optional: environment variables for every program this list starts
+//     DATA_DIR: "<tmp>"    # (mcp, a2a, program, app with server:). The list always wins over
+//     COUNT: 42            # the caller's environment (<tmp> included). string/number/boolean
+//     OLD_VAR: null        # become text; null unsets the variable; list/map fails (exit 2)
+//                          # naming the key only. <tmp> is a fresh empty folder per round
+//                          # (e.g. MCP 2025 and 2026 each get their own), removed after the
+//                          # program ends on success, failure, SIGINT, and SIGTERM.
+//                          # secrets: stand-ins take precedence over env: (warning if both).
 //   server:                # optional: start the command line program of the project first,
 //     port: 8791           # and let the page ask it (a flow whose main is a server).
 //     args: { dir: <tmp> } # more for its command line; <tmp> is a new, empty folder

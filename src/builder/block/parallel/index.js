@@ -1,6 +1,6 @@
 import initCommonResolve from '../common/init-common-resolve.js';
 import stepEnabled from '../common/step-enabled.js';
-import { readStepItem, stepPath } from '../../common/report.js';
+import { describeValueShape, readStepItem, stepPath } from '../../common/report.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('parallel');
@@ -14,7 +14,13 @@ async function init({ node, initNode }) {
   node.block_child_auto_jump_to_parent = true; 
   node.block_child_auto_jump_to_sibling = true;
 
-  const parallel = node.definition.parallel || [];
+  const raw = node.definition.parallel;
+  if (raw && !Array.isArray(raw)) {
+    throw new Error(
+      `parallel: in step ${stepPath(node)} must be a list of steps (start each branch with "- "), but found ${describeValueShape(raw)}.`
+    );
+  }
+  const parallel = raw || [];
 
   for await (const step of parallel) {
     const item = readStepItem({ item: step, where: stepPath(node) });

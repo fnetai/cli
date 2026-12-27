@@ -1,9 +1,9 @@
 {# Play runner bootstrap (imports, value-matching helpers, lists.json, multi-list spawner, single-list loader); included by play/index.js.njk unconditionally. #}
 
-import { readFileSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, mkdtempSync, readdirSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
-import { armRoot, endChildren, follow, newMark, startIn } from './end-tree.js';
+import { armRoot, atEnd, endChildren, follow, newMark, startIn } from './end-tree.js';
 armRoot({ leaves: false });
 import { tmpdir } from 'node:os';
 import { resolve, join, relative, dirname } from 'node:path';
@@ -11,10 +11,71 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { createHmac } from 'node:crypto';
 
+const playTmpDirs = new Set();
+let playActiveChildren = 0;
+let playSignalTrapArmed = false;
+
+const removePlayTmpDir = (dir) => {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  } catch {}
+  playTmpDirs.delete(dir);
+};
+
+const cleanPlayTmps = () => {
+  for (const dir of [...playTmpDirs]) removePlayTmpDir(dir);
+};
+
+const onPlayIdleSignal = (sig) => {
+  cleanPlayTmps();
+  process.off('SIGINT', onPlayIdleSignal);
+  process.off('SIGTERM', onPlayIdleSignal);
+  playSignalTrapArmed = false;
+  if (process.platform === 'win32') process.exit(sig === 'SIGINT' ? 130 : 143);
+  process.kill(process.pid, sig);
+};
+
+// Only trap signals ourselves when no child is active and <tmp> folders exist.
+// While any child runs, stay detached so end-tree.js stops children first and then calls atEnd(cleanPlayTmps).
+const syncPlaySignalTrap = () => {
+  const shouldArm = playActiveChildren === 0 && playTmpDirs.size > 0;
+  if (shouldArm && !playSignalTrapArmed) {
+    process.on('SIGINT', onPlayIdleSignal);
+    process.on('SIGTERM', onPlayIdleSignal);
+    playSignalTrapArmed = true;
+  } else if (!shouldArm && playSignalTrapArmed) {
+    process.off('SIGINT', onPlayIdleSignal);
+    process.off('SIGTERM', onPlayIdleSignal);
+    playSignalTrapArmed = false;
+  }
+};
+
+const trackPlayChildStart = () => {
+  playActiveChildren += 1;
+  syncPlaySignalTrap();
+};
+
+const trackPlayChildEnd = () => {
+  if (playActiveChildren > 0) playActiveChildren -= 1;
+  syncPlaySignalTrap();
+};
+
+atEnd(cleanPlayTmps);
+process.on('exit', cleanPlayTmps);
+
 const playMarks = new WeakMap();
 const startPlayChild = (argv, options = {}) => {
   const mark = newMark();
+  trackPlayChildStart();
   const child = startIn(mark, options, (opts) => spawn(process.execPath, argv, opts));
+  let tracked = true;
+  const done = () => {
+    if (!tracked) return;
+    tracked = false;
+    trackPlayChildEnd();
+  };
+  child.once('close', done);
+  child.once('error', done);
   playMarks.set(child, mark);
   follow(child, { mark });
   return child;

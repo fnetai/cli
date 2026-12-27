@@ -140,6 +140,7 @@ export default async function initFeaturesRust(apiContext) {
   const httpEnabled = features.cli?.http?.enabled === true;
   const webhookEnabled = features.cli?.webhook?.enabled === true;
   const websocketEnabled = features.cli?.websocket?.enabled === true;
+  const pipelineEnabled = features.cli?.pipeline !== false && features.cli?.pipeline?.enabled !== false;
   const httpServerEnabled = httpEnabled || webhookEnabled;
 
   evaluateFeatureCapabilities({
@@ -225,6 +226,7 @@ export default async function initFeaturesRust(apiContext) {
     ...(resolvedOutputSchema ? { outputSchemaLiteral: toRustStringLiteral(JSON.stringify(resolvedOutputSchema)) } : {}),
     ...(secretsEnabled ? { secretsEnabled: true, secretEntries } : {}),
     ...(httpEnabled ? { httpEnabled: true, httpPath } : {}),
+    ...(pipelineEnabled ? {} : { pipelineDisabled: true }),
     ...(webhookEnabled ? { webhookEnabled: true } : {}),
     ...(websocketEnabled ? { websocketEnabled: true } : {}),
     ...(httpServerEnabled ? { httpServerEnabled: true } : {}),

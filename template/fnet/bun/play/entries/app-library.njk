@@ -5,6 +5,7 @@ const { JSDOM } = await import('jsdom');
 
 // The command line program of the project, when the page needs its server.
 let server;
+let round = null;
 let fresh;
 let address = 'http://localhost/';
 // However this process ends (a list that is over, a step that cannot be read, an app that
@@ -14,18 +15,20 @@ if (play.server) {
     console.error('This list starts the server of the project, and the project has no command line program (features: cli).');
     process.exit(2);
   }
+  round = beginPlayRound();
   address = `http://127.0.0.1:${play.server.port}/`;
   const more = [];
   for (const [name, value] of Object.entries(play.server.args || {})) {
     // <tmp>: a new, empty folder, so that what the server keeps can be looked at (kept:).
-    const said = value === '<tmp>' ? (fresh = mkdtempSync(join(tmpdir(), 'fnet-play-'))) : value;
+    const said = value === '<tmp>' ? (fresh = createPlayTmp(round.tmps)) : value;
     more.push(`--${name}`, String(said));
   }
-  server = startPlayChild([PROGRAM, '--port', String(play.server.port), ...more], { stdio: 'inherit' });
+  server = startPlayChild([PROGRAM, '--port', String(play.server.port), ...more], { stdio: 'inherit', env: round.env });
   const up = await until(() => fetch(address).then(() => true, () => false), 10000);
   if (!up) {
     console.error(`The server did not answer at ${address}`);
     await endPlayChild(server);
+    round.cleanup();
     process.exit(1);
   }
 }
@@ -129,6 +132,7 @@ if (play.entry === 'library') {
   if (!APP) {
     console.error('This list plays the page of the project, and the project has none (features: app). Say entry: library to play the flow as a library.');
     if (server) await endPlayChild(server);
+    round?.cleanup();
     process.exit(2);
   }
   const { createApp } = await import(pathToFileURL(resolve(APP)).href);
@@ -263,5 +267,6 @@ for (const step of play.steps) {
 }
 
 if (server) await endPlayChild(server);
+round?.cleanup();
 console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
 process.exit(failed ? 1 : 0);

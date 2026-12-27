@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fnetYaml from '@fnet/yaml';
 import { treeLogger, isLogEnabled } from '../common/logger.js';
 import rewriteOnError from '../block/common/onerror.js';
-import { warn, stepPath, checkStepItem } from '../common/report.js';
+import { warn, stepPath, checkStepItem, describeValueShape } from '../common/report.js';
 
 // The top-level keys of a flows file that describe the file; every other key is a flow.
 export const RESERVED_FLOW_KEYS = ['$meta', '$play', '$project', '$features', '$input', '$output', '$commands'];
@@ -41,7 +41,7 @@ export function transformStep({ step, where }) {
   if (definition !== null && typeof definition === 'object' && Object.prototype.hasOwnProperty.call(definition, 'steps')) {
     const childSteps = definition.steps;
     const inner = `${where}/${stepName}`;
-    if (!Array.isArray(childSteps)) throw new Error(`The steps of step ${inner} must be a list: start each step with "- ".`);
+    if (!Array.isArray(childSteps)) throw new Error(`The steps of step ${inner} must be a list: start each step with "- ", but found ${describeValueShape(childSteps)}.`);
     definition.steps = childSteps
       .filter((item) => checkStepItem({ item, where: inner }))
       .map((childStep) => transformStep({ step: childStep, where: inner }));
@@ -74,7 +74,7 @@ export function transformWorkflow({ workflow }) {
 
     // Ensure steps exist as an array.
     flow.steps = flow.steps || [];
-    if (!Array.isArray(flow.steps)) throw new Error(`The steps of flow '${flowName}' must be a list: start each step with "- ".`);
+    if (!Array.isArray(flow.steps)) throw new Error(`The steps of flow '${flowName}' must be a list: start each step with "- ", but found ${describeValueShape(flow.steps)}.`);
 
     flow.steps = flow.steps
       .filter((item) => checkStepItem({ item, where }))

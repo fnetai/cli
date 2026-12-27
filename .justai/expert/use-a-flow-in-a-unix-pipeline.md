@@ -44,7 +44,7 @@ queries:
 
 # Use a flow in a Unix pipeline
 
-Switch the mode on in the project file:
+Switch the mode on in the project file on Bun (Rust builds include `--cli-mode pipeline` by default with no switch required; opt out on Rust with `features.cli.pipeline: false` or `enabled: false`):
 
 ```yaml
 # fnet.yml (fnode.yml for a node)

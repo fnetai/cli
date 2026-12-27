@@ -2,7 +2,7 @@
 
 use {{ rust.libIdent }}::{js_json, CallError};
 use serde_json::{Map, Value};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, {% if rust.pipelineEnabled %}BufRead, {% endif %}Read, Write};
 {%- if not rust.flowNeedsProcess %}
 #[path = "cli_support/root_process.rs"]
 mod root_process;
@@ -18,7 +18,9 @@ const DESCRIPTION: &str = {{ rust.description | dump | safe }};
 {%- include "./cli/core/help.rs.njk" %}
 {%- include "./cli/core/args/index.rs.njk" %}
 {%- include "./cli/core/output.rs.njk" %}
+{%- if rust.pipelineEnabled %}
 {%- include "./cli/modes/pipeline/index.rs.njk" %}
+{%- endif %}
 {%- if rust.anyServerEnabled %}
 {%- include "./cli/core/server/stderr.rs.njk" %}
 {%- endif %}

@@ -128,8 +128,13 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     // Self-consistency: httpEnabled alone (without httpServerEnabled) still sets anyServerEnabled + serverModes
     const httpOnly = rustViewFlags({ httpEnabled: true });
     expect(httpOnly.anyServerEnabled).toBe(true);
+    expect(httpOnly.pipelineEnabled).toBe(true);
     expect(httpOnly.availableModes).toEqual(['default', 'http', 'pipeline', 'call']);
     expect(httpOnly.serverModes).toEqual(['http']);
+
+    const noPipeline = rustViewFlags({ pipelineDisabled: true, httpEnabled: true });
+    expect(noPipeline.pipelineEnabled).toBe(false);
+    expect(noPipeline.availableModes).toEqual(['default', 'http', 'call']);
 
     // All modes enabled preserves exact Rust ordering & pure mode names (zero Rust code strings)
     const allModes = rustViewFlags(

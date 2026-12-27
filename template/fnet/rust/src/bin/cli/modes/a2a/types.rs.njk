@@ -214,6 +214,8 @@ fn a2a_data_part(data: Value) -> Value {
     serde_json::json!({ "data": data, "mediaType": "application/json" })
 }
 
+{%- if rust.flowNeedsPromptReplay %}
+
 fn a2a_schema_part(schema: Value) -> Value {
     serde_json::json!({ "data": schema, "mediaType": "application/schema+json" })
 }
@@ -240,6 +242,7 @@ fn a2a_reply_of(normalized_message: &Value) -> (Map<String, Value>, Option<Strin
     };
     (content, text)
 }
+{%- endif %}
 
 fn a2a_answers_json(answers: &[(String, Value)]) -> Value {
     Value::Array(

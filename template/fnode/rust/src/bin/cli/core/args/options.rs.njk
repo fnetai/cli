@@ -2,10 +2,12 @@
 
 struct CliOptions {
     cli_mode: String,
+{%- if rust.pipelineEnabled %}
     pipeline_mode: String,
     pipeline_format: String,
     pipeline_order: Option<String>,
     pipeline_concurrency: Option<String>,
+{%- endif %}
 {%- if rust.anyServerEnabled %}
     cli_port: u16,
     cli_host: Option<String>,

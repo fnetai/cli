@@ -29,11 +29,12 @@ if (play.entry === 'program') {
   // answers: structured answers for receive: { ask } steps, injected in-process by this play/-only
   // bootstrap via globalThis[Symbol.for('fnet.play.askAnswers')] so dist/cli keeps no env or fd reader (fnetai/cli#221).
   const PLAY_ASK_BOOTSTRAP = "import fs from 'node:fs'; import { pathToFileURL } from 'node:url'; globalThis[Symbol.for('fnet.play.askAnswers')] = JSON.parse(fs.readFileSync(3, 'utf8')); await import(pathToFileURL(process.argv[1]).href);";
+  const round = beginPlayRound();
   const runProgram = (given, input, answers) => new Promise((done) => {
     const withAnswers = answers !== undefined;
     const argv = withAnswers ? ['-e', PLAY_ASK_BOOTSTRAP, PROGRAM, ...given] : [PROGRAM, ...given];
     const stdio = withAnswers ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'];
-    const child = startPlayChild(argv, { stdio });
+    const child = startPlayChild(argv, { stdio, env: round.env });
     let out = '';
     let err = '';
     child.stdout.on('data', (chunk) => { out += chunk; });
@@ -66,7 +67,7 @@ if (play.entry === 'program') {
       process.exit(2);
     }
     const started = [PROGRAM, '--cli-mode', mode, '--cli-port', String(port), '--cli-host', '127.0.0.1', ...(mode === 'webhook' && secret !== undefined ? ['--webhook-secret', secret] : []), ...more];
-    server = startPlayChild(started, { stdio: ['ignore', 'ignore', 'inherit'] });
+    server = startPlayChild(started, { stdio: ['ignore', 'ignore', 'inherit'], env: round.env });
     // A program that ends (the mode is not switched on, the port is taken) is not waited for.
     let ended = null;
     server.on('exit', (code) => { ended = code ?? 1; });
@@ -82,6 +83,7 @@ if (play.entry === 'program') {
         ? `The program (--cli-mode ${mode}) ended with ${ended} before it answered: see what it said above (a mode is switched on in the project file: features: cli: ${mode}: enabled: true).`
         : `The program (--cli-mode ${mode}) did not answer at ${base}`);
       await endPlayChild(server);
+      round.cleanup();
       process.exit(2);
     }
   }
@@ -154,6 +156,7 @@ if (play.entry === 'program') {
 
   try { socket?.close(); } catch {}
   if (server) await endPlayChild(server);
+  round.cleanup();
   console.log(failed ? `${failed} step(s) differ` : 'All steps as written');
   process.exit(failed ? 1 : 0);
 }

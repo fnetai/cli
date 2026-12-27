@@ -139,6 +139,7 @@ async fn run_async_node_main() {
             }
 {% endif %}        }
         "call" => run_call_mode().await,
+{%- if rust.pipelineEnabled %}
         "pipeline" => {
             run_pipeline_mode(
                 &opts.pipeline_mode,
@@ -148,6 +149,7 @@ async fn run_async_node_main() {
             )
             .await;
         }
+{%- endif %}
 {%- if rust.httpEnabled %}
         "http" => {
             run_http_server(opts.cli_host.as_deref(), opts.cli_port).await;
