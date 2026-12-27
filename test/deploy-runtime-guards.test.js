@@ -223,9 +223,8 @@ describe('deploy runtime guards and unsupported runtime rejection (fnetai/cli#25
     ).rejects.toThrow(/legacy JS web-app wrapper.*unrelated to the Rust fnode runtime/i);
   });
 
-  test('fnode deploy refuses type: npm on a rust project before mutating package.json', () => {
-    const hasCargo = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
-    if (!hasCargo) return;
+  const hasCargo = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
+  test.skipIf(!hasCargo)('fnode deploy refuses type: npm on a rust project before mutating package.json', () => {
 
     const dir = makeTempDir('fnet-rust-npm-refuse-', {
       'fnode.yml': 'name: rust-npm-test\nfeatures:\n  runtime:\n    type: rust\n  cli: false\n',

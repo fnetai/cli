@@ -48,3 +48,24 @@ fn write_pipeline_output(out: &mut CallStdout, value: &Value, pipeline_mode: &st
         },
     }
 }
+
+fn write_pipeline_error_facts(prefix: &str, facts: &CliErrorFacts, error_format: &str) {
+    if error_format == "json" {
+        write_cli_error_json(
+            &facts.message,
+            facts.name.as_deref(),
+            facts.code.as_deref(),
+            facts.status,
+        );
+    } else {
+        eprintln!("{prefix}{}", facts.message);
+    }
+}
+
+fn write_pipeline_error_msg(prefix: &str, message: &str, error_format: &str) {
+    if error_format == "json" {
+        write_cli_error_json(message, None, None, None);
+    } else {
+        eprintln!("{prefix}{message}");
+    }
+}

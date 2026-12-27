@@ -5,15 +5,16 @@ fn run_pipeline_mode(
     pipeline_format: &str,
     pipeline_order: Option<&str>,
     pipeline_concurrency: Option<&str>,
+    error_format: &str,
 ) {
-    let (_order, _concurrency) = resolve_pipeline_order_and_concurrency(pipeline_order, pipeline_concurrency);
+    let (_order, _concurrency) = resolve_pipeline_order_and_concurrency(pipeline_order, pipeline_concurrency, error_format);
     match pipeline_mode {
         "lines" => {
             std::panic::set_hook(Box::new(|_| {}));
             let mut proto_out = match take_call_stdout() {
                 Ok(out) => out,
                 Err(e) => {
-                    eprintln!("Error: Failed to initialize pipeline stdout: {e}");
+                    write_pipeline_error_msg("Error: Failed to initialize pipeline stdout: ", &e.to_string(), error_format);
                     std::process::exit(1);
                 }
             };
@@ -29,33 +30,38 @@ fn run_pipeline_mode(
                         let parsed = match parse_pipeline_line(&buf, pipeline_format) {
                             Ok(Some(v)) => v,
                             Ok(None) => continue,
-                            Err(e) => {
-                                eprintln!("Error processing line: {e}");
+                            Err(facts) => {
+                                write_pipeline_error_facts("Error processing line: ", &facts, error_format);
                                 continue;
                             }
                         };
                         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            match {{ rust.libIdent }}::call(parsed) {
+                            match {{ rust.libIdent }}::call_checked(parsed) {
                                 Ok(val) => Ok(val),
                                 Err(e) => {
-                                    let msg = e.to_string();
+                                    let facts = extract_call_error_facts(&e);
                                     drop(e);
-                                    Err(msg)
+                                    Err(facts)
                                 }
                             }
                         })) {
                             Ok(Ok(result)) => write_pipeline_output(&mut proto_out, &result, "lines", pipeline_format),
-                            Ok(Err(e)) => {
-                                eprintln!("Error processing line: {e}");
+                            Ok(Err(facts)) => {
+                                write_pipeline_error_facts("Error processing line: ", &facts, error_format);
                             }
                             Err(payload) => {
-                                let msg = extract_call_panic_message(payload);
-                                eprintln!("Error processing line: {msg}");
+                                let facts = CliErrorFacts {
+                                    message: extract_call_panic_message(payload),
+                                    name: Some(String::from("Panic")),
+                                    code: None,
+                                    status: None,
+                                };
+                                write_pipeline_error_facts("Error processing line: ", &facts, error_format);
                             }
                         }
                     }
                     Err(e) => {
-                        eprintln!("Error reading stdin: {e}");
+                        write_pipeline_error_msg("Error reading stdin: ", &e.to_string(), error_format);
                         std::process::exit(1);
                     }
                 }
@@ -66,47 +72,56 @@ fn run_pipeline_mode(
             let mut proto_out = match take_call_stdout() {
                 Ok(out) => out,
                 Err(e) => {
-                    eprintln!("Error: Failed to initialize pipeline stdout: {e}");
+                    write_pipeline_error_msg("Error: Failed to initialize pipeline stdout: ", &e.to_string(), error_format);
                     std::process::exit(1);
                 }
             };
             let mut buf = Vec::new();
             if let Err(e) = io::stdin().read_to_end(&mut buf) {
-                eprintln!("Error processing input: {e}");
+                write_pipeline_error_msg("Error processing input: ", &e.to_string(), error_format);
                 std::process::exit(1);
             }
             let parsed = match parse_pipeline_full(&buf, pipeline_format) {
                 Ok(v) => v,
-                Err(e) => {
-                    eprintln!("Error processing input: {e}");
+                Err(facts) => {
+                    write_pipeline_error_facts("Error processing input: ", &facts, error_format);
                     std::process::exit(1);
                 }
             };
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                match {{ rust.libIdent }}::call(parsed) {
+                match {{ rust.libIdent }}::call_checked(parsed) {
                     Ok(val) => Ok(val),
                     Err(e) => {
-                        let msg = e.to_string();
+                        let facts = extract_call_error_facts(&e);
                         drop(e);
-                        Err(msg)
+                        Err(facts)
                     }
                 }
             })) {
                 Ok(Ok(result)) => write_pipeline_output(&mut proto_out, &result, "full", pipeline_format),
-                Ok(Err(e)) => {
-                    eprintln!("Error processing input: {e}");
+                Ok(Err(facts)) => {
+                    write_pipeline_error_facts("Error processing input: ", &facts, error_format);
                     std::process::exit(1);
                 }
                 Err(payload) => {
-                    let msg = extract_call_panic_message(payload);
-                    eprintln!("Error processing input: {msg}");
+                    let facts = CliErrorFacts {
+                        message: extract_call_panic_message(payload),
+                        name: Some(String::from("Panic")),
+                        code: None,
+                        status: None,
+                    };
+                    write_pipeline_error_facts("Error processing input: ", &facts, error_format);
                     std::process::exit(1);
                 }
             }
         }
         other => {
-            eprintln!("Unknown pipeline mode: {other}");
-            eprintln!("Supported modes: lines, full");
+            if error_format == "json" {
+                write_cli_error_json(&format!("Unknown pipeline mode: {other} (supported modes: lines, full)"), Some("InputError"), None, None);
+            } else {
+                eprintln!("Unknown pipeline mode: {other}");
+                eprintln!("Supported modes: lines, full");
+            }
             std::process::exit(1);
         }
     }

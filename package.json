@@ -60,6 +60,7 @@
     "fservice": "bin/fservice"
   },
   "devDependencies": {
+    "node-cron": "4.6.2",
     "typescript": "5.9.3"
   }
 }

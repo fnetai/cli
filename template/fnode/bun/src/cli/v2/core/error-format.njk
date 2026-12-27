@@ -1,0 +1,103 @@
+{# Tag-free --cli-error-format parser, error redactor, and canonical JSON error envelope (fnetai/cli#271). #}
+
+const resolveCliErrorFormat = (argv, defaultFormat) => {
+  let raw;
+  let found = false;
+  let missingFlag;
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--') break;
+    if (a === '--cli-error-format' || a === '--cli_error_format') {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
+        found = true;
+        missingFlag = a;
+        raw = undefined;
+      } else {
+        found = true;
+        missingFlag = undefined;
+        raw = argv[++i];
+      }
+    } else if (a.startsWith('--cli-error-format=') || a.startsWith('--cli_error_format=')) {
+      found = true;
+      missingFlag = undefined;
+      raw = a.slice(a.indexOf('=') + 1);
+    }
+  }
+  if (!found) return defaultFormat === 'json' ? 'json' : 'text';
+  if (missingFlag) {
+    console.error(`Error: Missing value for ${missingFlag}`);
+    process.exit(1);
+  }
+  if (raw === 'text' || raw === 'json') return raw;
+  console.error(`Error: Invalid value for --cli-error-format: ${raw} (expected text or json)`);
+  process.exit(1);
+};
+
+const redactErrorFacts = (err) => {
+  let safeErr = err;
+  const redactFn = globalThis[Symbol.for('fnet.secrets.redact')];
+  if (typeof redactFn === 'function') {
+    safeErr = redactFn(safeErr);
+  }
+  let message = safeErr !== null && typeof safeErr === 'object' && typeof safeErr.message === 'string'
+    ? safeErr.message
+    : String(safeErr);
+  let facts = errorFactsOf(safeErr);
+  if (typeof redactFn === 'function') {
+    message = String(redactFn(String(message)));
+    if (facts) {
+      const next = {};
+      if (typeof facts.name === 'string') {
+        const rn = String(redactFn(facts.name));
+        if (rn && rn !== 'Error') next.name = rn;
+      }
+      if (typeof facts.code === 'string') {
+        next.code = String(redactFn(facts.code));
+      } else if (facts.code !== undefined) {
+        next.code = facts.code;
+      }
+      if (facts.status !== undefined) {
+        next.status = facts.status;
+      }
+      facts = Object.keys(next).length > 0 ? next : undefined;
+    }
+  }
+  return { message: String(message), facts };
+};
+
+const buildErrorEnvelope = (message, facts) => ({
+  error: {
+    message: String(message),
+    ...(facts || {}),
+  },
+});
+
+const ERR_FEATURE_REMOVED_HINT = 'This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).';
+
+const formatCliErrorJson = (err, { trimHint = false } = {}) => {
+  const { message, facts } = redactErrorFacts(err);
+  let finalMessage = message;
+  if (
+    trimHint &&
+    (err?.code === 'ERR_FEATURE_REMOVED' || String(err?.message || '').includes('ERR_FEATURE_REMOVED'))
+  ) {
+    finalMessage = finalMessage ? `${finalMessage} (${ERR_FEATURE_REMOVED_HINT})` : ERR_FEATURE_REMOVED_HINT;
+  }
+  return JSON.stringify(buildErrorEnvelope(finalMessage, facts));
+};
+
+const writeCliErrorJson = (err, opts) => {
+  writeStderrLineSync(formatCliErrorJson(err, opts));
+};
+
+const installJsonCrashHandlers = () => {
+  let crashHandled = false;
+  const handleCrash = (err) => {
+    if (crashHandled) return;
+    crashHandled = true;
+    writeCliErrorJson(err, { trimHint: true });
+    process.exit(1);
+  };
+  process.once('uncaughtException', handleCrash);
+  process.once('unhandledRejection', handleCrash);
+};

@@ -1,12 +1,12 @@
 {# Shared CLI pipeline runner (fnode & fnet), rendered by src/builder/api/create-cli/index.js when cli.pipeline.enabled: raw-byte \n line splitter, space/tab blank-line skip in JSON mode, bounded concurrency with backpressure, and input/completion ordering (fnetai/cli#269). #}
 
-function readFlag(args, hyphenKey, underscoreKey) {
+function readFlag(args, hyphenKey, underscoreKey, writeErr) {
   for (const key of [hyphenKey, underscoreKey]) {
     if (!Object.prototype.hasOwnProperty.call(args, key)) continue;
     let val = args[key];
     if (Array.isArray(val)) val = val[val.length - 1];
     if (val === true) {
-      console.error(`Error: Missing value for --${key}`);
+      writeErr(`Missing value for --${key}`, `Error: Missing value for --${key}`);
       process.exit(1);
     }
     return { present: true, key, value: val };
@@ -53,16 +53,16 @@ function isBlankJsonLine(buf) {
   return true;
 }
 
-function readPipelineOption(args, argv, hyphenKey, underscoreKey) {
+function readPipelineOption(args, argv, hyphenKey, underscoreKey, writeErr) {
   const rawFlag = readRawArgvFlag(argv, hyphenKey, underscoreKey);
   if (rawFlag.present) {
     if (rawFlag.missing) {
-      console.error(`Error: Missing value for --${rawFlag.key}`);
+      writeErr(`Missing value for --${rawFlag.key}`, `Error: Missing value for --${rawFlag.key}`);
       process.exit(1);
     }
     return { present: true, key: rawFlag.key, value: rawFlag.value };
   }
-  const argFlag = readFlag(args, hyphenKey, underscoreKey);
+  const argFlag = readFlag(args, hyphenKey, underscoreKey, writeErr);
   if (!argFlag.present) return { present: false, key: hyphenKey, value: undefined };
   return {
     present: true,
@@ -71,32 +71,41 @@ function readPipelineOption(args, argv, hyphenKey, underscoreKey) {
   };
 }
 
-function parsePipelineOptions(args, argv) {
-  const modeFlag = readPipelineOption(args, argv, 'pipeline-mode', 'pipeline_mode');
+function parsePipelineOptions(args, argv, writeErr) {
+  const modeFlag = readPipelineOption(args, argv, 'pipeline-mode', 'pipeline_mode', writeErr);
   const pipelineMode = modeFlag.present && modeFlag.value !== '' ? modeFlag.value : 'lines';
 
-  const formatFlag = readPipelineOption(args, argv, 'pipeline-format', 'pipeline_format');
+  const formatFlag = readPipelineOption(args, argv, 'pipeline-format', 'pipeline_format', writeErr);
   const pipelineFormat = formatFlag.present && formatFlag.value !== '' ? formatFlag.value : 'json';
 
-  const orderFlag = readPipelineOption(args, argv, 'pipeline-order', 'pipeline_order');
+  const orderFlag = readPipelineOption(args, argv, 'pipeline-order', 'pipeline_order', writeErr);
   const pipelineOrder = orderFlag.present ? orderFlag.value : 'input';
   if (pipelineOrder !== 'input' && pipelineOrder !== 'completion') {
-    console.error(`Unknown pipeline order: ${pipelineOrder}`);
-    console.error('Supported orders: input, completion');
+    writeErr(
+      `Unknown pipeline order: ${pipelineOrder} (supported orders: input, completion)`,
+      `Unknown pipeline order: ${pipelineOrder}`,
+      'Supported orders: input, completion'
+    );
     process.exit(1);
   }
 
   let pipelineConcurrency = 256;
-  const concFlag = readPipelineOption(args, argv, 'pipeline-concurrency', 'pipeline_concurrency');
+  const concFlag = readPipelineOption(args, argv, 'pipeline-concurrency', 'pipeline_concurrency', writeErr);
   if (concFlag.present) {
     const raw = concFlag.value;
     if (!/^[1-9][0-9]*$/.test(raw)) {
-      console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
+      writeErr(
+        `Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`,
+        `Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`
+      );
       process.exit(1);
     }
     const parsed = Number(raw);
     if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 65536) {
-      console.error(`Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`);
+      writeErr(
+        `Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`,
+        `Invalid pipeline concurrency: ${raw} (expected integer between 1 and 65536)`
+      );
       process.exit(1);
     }
     pipelineConcurrency = parsed;
@@ -112,8 +121,30 @@ async function formatPipelineText(value) {
   return format(value);
 }
 
-export async function runPipelineMode({ args, argv = process.argv.slice(2), protocolStdout, validate, invoke }) {
-  const { pipelineMode, pipelineFormat, pipelineOrder, pipelineConcurrency } = parsePipelineOptions(args, argv);
+export async function runPipelineMode({ args, argv = process.argv.slice(2), protocolStdout, validate, invoke, errorFormat = 'text', formatErrorJson, writeStderrLine }) {
+  const isJsonErr = errorFormat === 'json' && typeof formatErrorJson === 'function';
+  const emitJsonLine = (line) => {
+    if (typeof writeStderrLine === 'function') writeStderrLine(line);
+    else console.error(line);
+  };
+  const writePipelineError = (prefix, error) => {
+    if (isJsonErr) emitJsonLine(formatErrorJson(error));
+    else console.error(`${prefix}${error?.message ?? error}`);
+  };
+  const makeNamedError = (name, message) => {
+    const e = new Error(message);
+    e.name = name;
+    return e;
+  };
+  const writeErr = (jsonMsg, textLine, textLine2) => {
+    if (isJsonErr) {
+      emitJsonLine(formatErrorJson(makeNamedError('InputError', jsonMsg)));
+    } else {
+      console.error(textLine);
+      if (textLine2 !== undefined) console.error(textLine2);
+    }
+  };
+  const { pipelineMode, pipelineFormat, pipelineOrder, pipelineConcurrency } = parsePipelineOptions(args, argv, writeErr);
 
   const writeRaw = protocolStdout
     ? (chunk) => protocolStdout.writeProtocol(chunk)
@@ -177,7 +208,7 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
             try {
               await writePipelineLine(item.text);
             } catch (err) {
-              console.error(`Error writing stdout: ${err?.message ?? err}`);
+              writePipelineError('Error writing stdout: ', err);
               process.exit(1);
             }
           }
@@ -199,10 +230,14 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
       try {
         let input;
         if (pipelineFormat === 'json') {
-          input = JSON.parse(line);
+          try {
+            input = JSON.parse(line);
+          } catch (parseErr) {
+            throw isJsonErr ? makeNamedError('InputError', parseErr?.message ?? String(parseErr)) : parseErr;
+          }
           if (typeof validate === 'function') {
             const valErr = validate(input);
-            if (valErr) throw new Error(valErr);
+            if (valErr) throw isJsonErr ? makeNamedError('ValidationError', valErr) : new Error(valErr);
           }
         } else {
           input = { data: line };
@@ -216,7 +251,7 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
           outcome = { ok: true, text: await formatPipelineText(result ?? null) };
         }
       } catch (error) {
-        console.error(`Error processing line: ${error.message}`);
+        writePipelineError('Error processing line: ', error);
       }
 
       if (pipelineOrder === 'input') {
@@ -228,7 +263,7 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
           try {
             await writePipelineLine(outcome.text);
           } catch (err) {
-            console.error(`Error writing stdout: ${err?.message ?? err}`);
+            writePipelineError('Error writing stdout: ', err);
             process.exit(1);
           }
         }
@@ -298,7 +333,7 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
     });
 
     process.stdin.on('error', (error) => {
-      console.error(`Error reading stdin: ${error.message}`);
+      writePipelineError('Error reading stdin: ', error);
       process.exit(1);
     });
 
@@ -318,7 +353,7 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
     });
 
     process.stdin.on('error', (error) => {
-      console.error(`Error processing input: ${error.message}`);
+      writePipelineError('Error processing input: ', error);
       process.exit(1);
     });
 
@@ -327,10 +362,14 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
         const inputData = Buffer.concat(inputChunks).toString('utf8');
         let input;
         if (pipelineFormat === 'json') {
-          input = JSON.parse(inputData);
+          try {
+            input = JSON.parse(inputData);
+          } catch (parseErr) {
+            throw isJsonErr ? makeNamedError('InputError', parseErr?.message ?? String(parseErr)) : parseErr;
+          }
           if (typeof validate === 'function') {
             const valErr = validate(input);
-            if (valErr) throw new Error(valErr);
+            if (valErr) throw isJsonErr ? makeNamedError('ValidationError', valErr) : new Error(valErr);
           }
         } else {
           input = { data: inputData };
@@ -347,13 +386,16 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
         await writeChain.catch(() => {});
         process.exit(0);
       } catch (error) {
-        console.error(`Error processing input: ${error.message}`);
+        writePipelineError('Error processing input: ', error);
         process.exit(1);
       }
     });
   } else {
-    console.error(`Unknown pipeline mode: ${pipelineMode}`);
-    console.error('Supported modes: lines, full');
+    writeErr(
+      `Unknown pipeline mode: ${pipelineMode} (supported modes: lines, full)`,
+      `Unknown pipeline mode: ${pipelineMode}`,
+      'Supported modes: lines, full'
+    );
     process.exit(1);
   }
 }

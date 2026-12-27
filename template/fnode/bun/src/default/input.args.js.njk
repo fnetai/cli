@@ -36,7 +36,7 @@
 {# ES module syntax in either format: the file is bundled with the program, and in CommonJS a
    require of @fnet/args is read as its default export, so argsParser was lost (fnetai/cli#106). #}
 
-  export default async () => {
+  export default async ({ skipValidate = false, throwOnJsonError = false } = {}) => {
 
     let schema = inputSchema;
     let initial;
@@ -60,10 +60,12 @@
     {
       const isReservedCliFlag = (flag) =>
         flag === '--stdout-format' || flag === '--stdout_format' ||
-        flag === '--cli-mode' || flag === '--cli_mode';
+        flag === '--cli-mode' || flag === '--cli_mode' ||
+        flag === '--cli-error-format' || flag === '--cli_error_format';
       const isReservedCliFlagEq = (arg) =>
         arg.startsWith('--stdout-format=') || arg.startsWith('--stdout_format=') ||
-        arg.startsWith('--cli-mode=') || arg.startsWith('--cli_mode=');
+        arg.startsWith('--cli-mode=') || arg.startsWith('--cli_mode=') ||
+        arg.startsWith('--cli-error-format=') || arg.startsWith('--cli_error_format=');
       const isBooleanProp = (key) => {
         const prop = schema?.properties?.[key];
         if (!prop || typeof prop !== 'object') return false;
@@ -149,6 +151,11 @@
       }
       {% if enableJsonFlag %}
       if (jsonError && !wantsHelpOrVersion) {
+        if (throwOnJsonError) {
+          const err = new Error(jsonError.replace(/^Error:\s*/, ''));
+          err.name = 'InputError';
+          throw err;
+        }
         console.error(jsonError);
         process.exit(1);
       }
@@ -180,7 +187,7 @@
       else return await JSON.parse(fs.readFileSync(firstPackageJson, "utf8"));
     };
 
-    return await fnetArgs({schema,argv:fnetArgv,initial,validate:{% if inputArgsView.validateInput %}validate{% else %}() => true{% endif %},packageCallback});
+    return await fnetArgs({schema,argv:fnetArgv,initial,validate:{% if inputArgsView.validateInput %}skipValidate ? () => true : validate{% else %}() => true{% endif %},packageCallback});
   };
 
   export { argsParser };

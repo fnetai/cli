@@ -211,6 +211,7 @@ export function buildRustTemplateContext(atom, extra = {}) {
   const base = atom?.doc?.features?.rust || {};
   const flags = rustViewFlags(base, atom?.doc?.features?.mcp_project_resources);
   const ps = resolvePrintSteps(atom?.doc?.features?.print_steps);
+  const cliErrorFormat = base.cliErrorFormat || 'text';
   return {
     atom,
     rust: {
@@ -218,6 +219,8 @@ export function buildRustTemplateContext(atom, extra = {}) {
       ...flags,
       cliEnabled: atom?.doc?.features?.cli?.enabled === true,
       cliTrim: atom?.doc?.features?.cli?.trim !== false,
+      cliErrorFormat,
+      cliErrorFormatHelp: cliErrorFormat === 'json' ? 'json (default) or text' : 'text (default) or json',
       printSteps: ps.enabled,
       printStepsTimestamp: ps.timestamp,
       processSpec: PROCESS_SPEC,

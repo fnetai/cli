@@ -3,13 +3,18 @@
 fn resolve_pipeline_order_and_concurrency(
     order_raw: Option<&str>,
     concurrency_raw: Option<&str>,
+    error_format: &str,
 ) -> (&'static str, usize) {
     let order = match order_raw {
         None | Some("input") => "input",
         Some("completion") => "completion",
         Some(other) => {
-            eprintln!("Unknown pipeline order: {other}");
-            eprintln!("Supported orders: input, completion");
+            if error_format == "json" {
+                write_cli_error_json(&format!("Unknown pipeline order: {other} (supported orders: input, completion)"), Some("InputError"), None, None);
+            } else {
+                eprintln!("Unknown pipeline order: {other}");
+                eprintln!("Supported orders: input, completion");
+            }
             std::process::exit(1);
         }
     };
@@ -24,7 +29,11 @@ fn resolve_pipeline_order_and_concurrency(
             match if valid { raw.parse::<usize>().ok() } else { None } {
                 Some(n) if (1..=65536).contains(&n) => n,
                 _ => {
-                    eprintln!("Invalid pipeline concurrency: {raw} (expected integer between 1 and 65536)");
+                    if error_format == "json" {
+                        write_cli_error_json(&format!("Invalid pipeline concurrency: {raw} (expected integer between 1 and 65536)"), Some("InputError"), None, None);
+                    } else {
+                        eprintln!("Invalid pipeline concurrency: {raw} (expected integer between 1 and 65536)");
+                    }
                     std::process::exit(1);
                 }
             }
@@ -47,31 +56,31 @@ fn is_blank_json_line(buf: &[u8]) -> bool {
     buf.iter().all(|&b| b == b' ' || b == b'\t')
 }
 
-fn parse_pipeline_line(buf: &[u8], pipeline_format: &str) -> Result<Option<Value>, String> {
+fn parse_pipeline_line(buf: &[u8], pipeline_format: &str) -> Result<Option<Value>, CliErrorFacts> {
     if pipeline_format == "json" && is_blank_json_line(buf) {
         return Ok(None);
     }
     let line = String::from_utf8_lossy(buf);
     let{% if rust.validateInput %} mut{% endif %} parsed: Value = if pipeline_format == "json" {
-        serde_json::from_str(line.as_ref()).map_err(|e| e.to_string())?
+        serde_json::from_str(line.as_ref()).map_err(|e| CliErrorFacts::named("InputError", e.to_string()))?
     } else {
         serde_json::json!({ "data": line.as_ref() })
     };
 {% if rust.validateInput %}    if pipeline_format == "json" {
-        validate_input_value(&mut parsed)?;
+        validate_input_value(&mut parsed).map_err(|e| CliErrorFacts::named("ValidationError", e))?;
     }
 {% endif %}    Ok(Some(parsed))
 }
 
-fn parse_pipeline_full(buf: &[u8], pipeline_format: &str) -> Result<Value, String> {
+fn parse_pipeline_full(buf: &[u8], pipeline_format: &str) -> Result<Value, CliErrorFacts> {
     let input_data = String::from_utf8_lossy(buf);
     let{% if rust.validateInput %} mut{% endif %} parsed: Value = if pipeline_format == "json" {
-        serde_json::from_str(input_data.as_ref()).map_err(|e| e.to_string())?
+        serde_json::from_str(input_data.as_ref()).map_err(|e| CliErrorFacts::named("InputError", e.to_string()))?
     } else {
         serde_json::json!({ "data": input_data.as_ref() })
     };
 {% if rust.validateInput %}    if pipeline_format == "json" {
-        validate_input_value(&mut parsed)?;
+        validate_input_value(&mut parsed).map_err(|e| CliErrorFacts::named("ValidationError", e))?;
     }
 {% endif %}    Ok(parsed)
 }

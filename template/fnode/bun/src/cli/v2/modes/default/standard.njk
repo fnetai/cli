@@ -7,7 +7,17 @@
 
 if (cliMode === 'default') {
   // Default mode code
-{{ runDefault() }}
+  const _defaultInput = cliErrorFormat === 'json'
+    ? await argv({ skipValidate: true, throwOnJsonError: true })
+    : await argv();
+{% if cliView.validateInput %}
+  if (cliErrorFormat === 'json' && typeof validateInput === 'function' && !validateInput(_defaultInput)) {
+    const err = new Error(formatAjvValidationErrors(validateInput.errors));
+    err.name = 'ValidationError';
+    throw err;
+  }
+{% endif %}
+{{ runDefault('_defaultInput') }}
 
   if (typeof result !== 'undefined') {
     const stdout_format = args['stdout-format'] || args.stdout_format || null;

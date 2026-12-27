@@ -1,0 +1,112 @@
+{# Shared CallError facts extractor (with secret redaction on finished strings) and CLI stderr writers; included by cli.rs.njk. #}
+
+struct CliErrorFacts {
+    message: String,
+    name: Option<String>,
+    code: Option<String>,
+    status: Option<u16>,
+}
+
+{%- if rust.pipelineEnabled %}
+
+impl CliErrorFacts {
+    fn named(name: &str, message: String) -> Self {
+        Self {
+            message,
+            name: Some(String::from(name)),
+            code: None,
+            status: None,
+        }
+    }
+}
+{%- endif %}
+
+fn extract_call_error_facts(err: &CallError) -> CliErrorFacts {
+    let (raw_msg, raw_name, raw_code, status) = match err {
+        CallError::Core(e) => {
+            if let Some(fe) = e.downcast_ref::<{{ rust.libIdent }}::FlowError>() {
+                (
+                    fe.message.clone(),
+                    fe.name.clone(),
+                    fe.code.clone(),
+                    fe.status,
+                )
+            } else {
+                (e.to_string(), None, None, None)
+            }
+        }
+        CallError::InvalidInput(e) => (e.to_string(), None, None, None),
+    };
+{%- if rust.needsRedaction %}
+    let message = {{ rust.libIdent }}::redact(&raw_msg);
+    let name = raw_name.map(|n| {{ rust.libIdent }}::redact(&n));
+    let code = raw_code.map(|c| {{ rust.libIdent }}::redact(&c));
+{%- else %}
+    let message = raw_msg;
+    let name = raw_name;
+    let code = raw_code;
+{%- endif %}
+    CliErrorFacts {
+        message,
+        name,
+        code,
+        status,
+    }
+}
+
+fn write_cli_error_json(
+    message: &str,
+    name: Option<&str>,
+    code: Option<&str>,
+    status: Option<u16>,
+) {
+{%- if rust.needsRedaction %}
+    let r_msg = {{ rust.libIdent }}::redact(message);
+    let r_name = name.map({{ rust.libIdent }}::redact);
+    let r_code = code.map({{ rust.libIdent }}::redact);
+    let line = format_error_envelope_json(
+        &r_msg,
+        r_name.as_deref(),
+        r_code.as_deref(),
+        status,
+    );
+{%- else %}
+    let line = format_error_envelope_json(message, name, code, status);
+{%- endif %}
+    let mut err = io::stderr().lock();
+    let _ = writeln!(err, "{line}");
+    let _ = err.flush();
+}
+
+fn write_cli_call_error(err: &CallError, error_format: &str) {
+    if error_format == "json" {
+        let facts = extract_call_error_facts(err);
+        write_cli_error_json(
+            &facts.message,
+            facts.name.as_deref(),
+            facts.code.as_deref(),
+            facts.status,
+        );
+    } else {
+        eprintln!("{err}");
+    }
+}
+
+fn write_cli_error_message(message: &str, error_format: &str) {
+    if error_format == "json" {
+        write_cli_error_json(message, Some("InputError"), None, None);
+    } else {
+        eprintln!("Error: {message}");
+    }
+}
+
+{%- if rust.validateInput %}
+
+fn write_cli_validation_error(message: &str, error_format: &str) {
+    if error_format == "json" {
+        write_cli_error_json(message, Some("ValidationError"), None, None);
+    } else {
+        eprintln!("{message}");
+    }
+}
+{%- endif %}

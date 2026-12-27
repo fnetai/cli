@@ -25,10 +25,12 @@ fn main() {
 {%- if rust.needsPanicHook %}
     install_redacting_panic_hook();
 {%- endif %}
-    let{% if rust.validateInput %} mut{% endif %} opts = match parse_cli_args() {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let cli_error_format = resolve_cli_error_format(&raw_args, DEFAULT_CLI_ERROR_FORMAT);
+    let{% if rust.validateInput %} mut{% endif %} opts = match parse_cli_args(&raw_args) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("Error: {e}");
+            write_cli_error_message(&e, &cli_error_format);
             std::process::exit(1);
         }
     };
@@ -36,24 +38,62 @@ fn main() {
     match opts.cli_mode.as_str() {
 {% if rust.validateInput %}        "default" => {
             if let Err(e) = validate_input_value(&mut opts.input) {
-                eprintln!("{e}");
+                write_cli_validation_error(&e, &cli_error_format);
                 std::process::exit(1);
             }
-            match invoke_with_fallback(opts.input, opts.raw_fallback_input) {
-                Ok(result) => write_output(&result, &opts.stdout_format),
-                Err(e) => {
-                    eprintln!("{e}");
-                    std::process::exit(1);
+            if cli_error_format == "json" {
+                std::panic::set_hook(Box::new(|_| {}));
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    invoke_with_fallback(opts.input, opts.raw_fallback_input)
+                })) {
+                    Ok(Ok(result)) => write_output(&result, &opts.stdout_format),
+                    Ok(Err(e)) => {
+                        write_cli_call_error(&e, &cli_error_format);
+                        std::process::exit(1);
+                    }
+                    Err(payload) => {
+                        let msg = extract_call_panic_message(payload);
+                        write_cli_error_json(&msg, Some("Panic"), None, None);
+                        std::process::exit(101);
+                    }
+                }
+            } else {
+                match invoke_with_fallback(opts.input, opts.raw_fallback_input) {
+                    Ok(result) => write_output(&result, &opts.stdout_format),
+                    Err(e) => {
+                        write_cli_call_error(&e, &cli_error_format);
+                        std::process::exit(1);
+                    }
                 }
             }
         }
-{% else %}        "default" => match invoke_with_fallback(opts.input, opts.raw_fallback_input) {
-            Ok(result) => write_output(&result, &opts.stdout_format),
-            Err(e) => {
-                eprintln!("{e}");
-                std::process::exit(1);
+{% else %}        "default" => {
+            if cli_error_format == "json" {
+                std::panic::set_hook(Box::new(|_| {}));
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    invoke_with_fallback(opts.input, opts.raw_fallback_input)
+                })) {
+                    Ok(Ok(result)) => write_output(&result, &opts.stdout_format),
+                    Ok(Err(e)) => {
+                        write_cli_call_error(&e, &cli_error_format);
+                        std::process::exit(1);
+                    }
+                    Err(payload) => {
+                        let msg = extract_call_panic_message(payload);
+                        write_cli_error_json(&msg, Some("Panic"), None, None);
+                        std::process::exit(101);
+                    }
+                }
+            } else {
+                match invoke_with_fallback(opts.input, opts.raw_fallback_input) {
+                    Ok(result) => write_output(&result, &opts.stdout_format),
+                    Err(e) => {
+                        write_cli_call_error(&e, &cli_error_format);
+                        std::process::exit(1);
+                    }
+                }
             }
-        },
+        }
 {% endif %}        "call" => run_call_mode(),
 {%- if rust.pipelineEnabled %}
         "pipeline" => run_pipeline_mode(
@@ -61,6 +101,7 @@ fn main() {
             &opts.pipeline_format,
             opts.pipeline_order.as_deref(),
             opts.pipeline_concurrency.as_deref(),
+            &cli_error_format,
         ),
 {%- endif %}
 {%- if rust.httpEnabled %}
@@ -146,8 +187,17 @@ fn main() {
         },
 {%- endif %}
         other => {
-            eprintln!("Unknown CLI mode: {other}");
-            eprintln!("Available modes: {{ rust.availableModes | join(', ') }}");
+            if cli_error_format == "json" {
+                write_cli_error_json(
+                    &format!("Unknown CLI mode: {other}. Available modes: {{ rust.availableModes | join(', ') }}"),
+                    Some("InputError"),
+                    None,
+                    None,
+                );
+            } else {
+                eprintln!("Unknown CLI mode: {other}");
+                eprintln!("Available modes: {{ rust.availableModes | join(', ') }}");
+            }
             std::process::exit(1);
         }
     }

@@ -621,9 +621,8 @@ function isPidAlive(pid) {
   }
 }
 
-describe('#468 deterministic parallel ordering (Rust conformance)', () => {
+describe.skipIf(!HAS_CARGO)('#468 deterministic parallel ordering (Rust conformance)', () => {
   beforeAll(async () => {
-    if (!HAS_CARGO) return;
 
     httpServer = http.createServer((req, res) => {
       const u = new URL(req.url, 'http://127.0.0.1');

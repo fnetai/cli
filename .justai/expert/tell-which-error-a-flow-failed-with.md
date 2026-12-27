@@ -119,6 +119,31 @@ new error with these and the message; its stack and what else it carried are not
 - **`RUN_STOPPED` is the engine's own code** (a run that was stopped; `retry` does not try it
   again). `raise` does not take it: `code: RUN_STOPPED` under `raise:` is left out.
 
+## On the command line (`--cli-error-format json`)
+
+In `default` and `pipeline` modes on both Bun and Rust, pass `--cli-error-format json` (or set `features.cli.error_format: json` in `fnode.yml` / `fnet.yml`) to write errors to **stderr** as a single JSON line with the same envelope as `call/1` (`message`, `name`, `code`, `status`, in that order; absent keys and `"Error"` are omitted):
+
+```json
+{"error":{"message":"The counter has no matcha","name":"drink.unknown","code":"NOT_ON_MENU","status":404}}
+```
+
+- `stdout` and exit codes stay unchanged; `pipeline` emits the pure JSON line with no text prefix.
+- Errors before the flow starts (bad flags, invalid `--json`, failed input validation) also emit `{"error":{"message":"..."}}` in JSON mode. An invalid `--cli-error-format` value itself prints plain text and exits `1`.
+- The default is `text` (unchanged from earlier versions). Using the `--cli-` prefix leaves any project parameter named `error_format` or `error-format` untouched.
+- Servers (`http`, `webhook`, `websocket`, `mcp`, `a2a`) and `call` already answer in their own protocol and are unaffected.
+- Other lines can appear on `stderr` too (step logs, diverted output, child programs). Pick Flownet's error lines by matching lines that start with `{"error":`.
+- All declared secrets are redacted from `message`, `name`, and `code` before JSON encoding.
+- Unexpected crashes (`uncaughtException` / `unhandledRejection` on Bun; panics on Rust) emit `{"error":{...}}` in JSON mode with the same exit code as text mode (`1` on Bun and Rust flows; `101` on Rust nodes). If a detached `parallel:` branch fails after the winning branch settles, Bun reports it via `unhandledRejection` (emitting a JSON error line and exiting `1`, even if stdout was already written), whereas Rust drains detached branches quietly without failing the run.
+- Write `code` as text and `status` as a whole number (`0`–`65535`), then both runtimes give the same line.
+
+Errors produced by Flownet before the flow runs (or when a crash occurs) use the same `name` values as `call/1`:
+
+| `name` | When |
+| --- | --- |
+| `InputError` | Invalid `--json`, malformed JSON in `pipeline`, unknown CLI mode, or invalid CLI/pipeline flags |
+| `ValidationError` | Input failed the project's `input:` schema (`default` and `pipeline` modes) |
+| `Panic` | Uncaught panic in Rust (`default`, `pipeline`, and `call` modes) |
+
 ## In a play list
 
 ```yaml

@@ -1,4 +1,4 @@
-{# call/1 stdin JSON reader and CallError tuple extractor; included by cli/modes/call/index.rs.njk #}
+{# call/1 stdin JSON reader; included by cli/modes/call/index.rs.njk #}
 
 fn parse_call_stdin_input() -> Result<Value, String> {
     let mut raw_bytes = Vec::new();
@@ -30,23 +30,4 @@ fn parse_call_stdin_input() -> Result<Value, String> {
         return Err(String::from("Input JSON must be an object"));
     }
     Ok(parsed)
-}
-
-fn extract_call_error_tuple(err: CallError) -> (String, Option<String>, Option<String>, Option<u16>) {
-    match err {
-        CallError::Core(e) => {
-            let msg = e.to_string();
-            if let Some(fe) = e.downcast_ref::<{{ rust.libIdent }}::FlowError>() {
-                (
-                    fe.message.clone(),
-                    fe.name.clone(),
-                    fe.code.clone(),
-                    fe.status,
-                )
-            } else {
-                (msg, None, None, None)
-            }
-        }
-        CallError::InvalidInput(e) => (e.to_string(), None, None, None),
-    }
 }

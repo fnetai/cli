@@ -10,9 +10,9 @@ const result = await Node({{ arg }});
 {% macro pipelineInvoke() -%}
     invoke: (input) => Node(input),
 {%- endmacro %}
-{% macro runDefault() -%}
-  const result = await Node(await argv());
+{% macro runDefault(arg = 'await argv()') -%}
+  const result = await Node({{ arg }});
 {%- endmacro %}
-{% macro runDefaultExtend() -%}
-  return await Node(await argv());
+{% macro runDefaultExtend(arg = 'await argv()') -%}
+  return await Node({{ arg }});
 {%- endmacro %}

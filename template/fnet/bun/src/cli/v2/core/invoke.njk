@@ -20,11 +20,11 @@ const result = await engine.run({{ arg }});{% endif %}
       {% endif %}
     },
 {%- endmacro %}
-{% macro runDefault() -%}
+{% macro runDefault(arg = 'await argv()') -%}
   const engine = new Engine({% if cliView.receiveAsk %}{ answerAsk: createTerminalAnswerAsk() }{% endif %});
-  const result = await engine.run(await argv());
+  const result = await engine.run({{ arg }});
 {%- endmacro %}
-{% macro runDefaultExtend() -%}
+{% macro runDefaultExtend(arg = 'await argv()') -%}
 {% if cliView.receiveAsk %}  const TerminalEngine = class extends Engine { constructor(context) { super({ answerAsk: createTerminalAnswerAsk(), ...(context || {}) }); } };
-  return await runExtended(await argv(), { Engine: TerminalEngine });{% else %}  return await runExtended(await argv(), { Engine });{% endif %}
+  return await runExtended({{ arg }}, { Engine: TerminalEngine });{% else %}  return await runExtended({{ arg }}, { Engine });{% endif %}
 {%- endmacro %}

@@ -86,7 +86,11 @@ import crypto from 'crypto';
 {% include "./core/max-body.njk" %}
 {%- endif %}
 
+{% include "./modes/error-facts.njk" %}
+{% include "./core/error-format.njk" %}
 {% include "./modes/validate.njk" %}
+
+const cliErrorFormat = resolveCliErrorFormat(process.argv.slice(2), {{ cliView.errorFormat | dump | safe }});
 
 {# --------------------------------------------------------------------------
    MAIN RUN FUNCTION
@@ -107,6 +111,7 @@ const run = async () => {
       console.log(`Server mode: ${cliMode}`);
       console.log('Options:');
       console.log('  --cli-mode <mode>       Execution mode');
+      console.log({{ ('  --cli-error-format <fmt>  Error format on stderr: ' + cliView.errorFormatHelp) | dump | safe }});
       console.log({{ ('  --cli-port <port>       Server port (default: ' + (cliView.port or 3000) + ')') | dump | safe }});
       console.log({{ ('  --cli-host <host>       Server bind host (default: ' + (cliView.host or 'all interfaces') + ')') | dump | safe }});
       console.log({{ ('  --cli-max-body <size>   Max request/message size (e.g. 512kb, 16mb, 1gb; default: ' + (cliView.maxBodyHelp or '128mb HTTP, 100mb WS, 16mb /mcp/ws') + ')') | dump | safe }});
@@ -115,6 +120,9 @@ const run = async () => {
     }
   }
 {% endif %}
+  if (cliErrorFormat === 'json' && (cliMode === 'default' || cliMode === 'pipeline')) {
+    installJsonCrashHandlers();
+  }
 {% if cliView.isFlow %}
   const cliInteractive = cliMode === 'default' || (
     cliMode !== 'pipeline' && cliMode !== 'call' &&
@@ -204,8 +212,14 @@ const run = async () => {
   {# --------------------------------------------------------------------------
      UNKNOWN MODE HANDLER
      -------------------------------------------------------------------------- #}
-  console.error(`Unknown CLI mode: ${cliMode}`);
-  console.error(`Available modes: default, call{% if cliView.mcpEnabled %}, mcp{% endif %}{% if cliView.a2aEnabled %}, a2a{% endif %}{% if cliView.httpEnabled %}, http{% endif %}{% if cliView.pipelineEnabled %}, pipeline{% endif %}{% if cliView.websocketEnabled %}, websocket{% endif %}{% if cliView.webhookEnabled %}, webhook{% endif %}`);
+  if (cliErrorFormat === 'json') {
+    const err = new Error(`Unknown CLI mode: ${cliMode}. Available modes: default, call{% if cliView.mcpEnabled %}, mcp{% endif %}{% if cliView.a2aEnabled %}, a2a{% endif %}{% if cliView.httpEnabled %}, http{% endif %}{% if cliView.pipelineEnabled %}, pipeline{% endif %}{% if cliView.websocketEnabled %}, websocket{% endif %}{% if cliView.webhookEnabled %}, webhook{% endif %}`);
+    err.name = 'InputError';
+    writeCliErrorJson(err);
+  } else {
+    console.error(`Unknown CLI mode: ${cliMode}`);
+    console.error(`Available modes: default, call{% if cliView.mcpEnabled %}, mcp{% endif %}{% if cliView.a2aEnabled %}, a2a{% endif %}{% if cliView.httpEnabled %}, http{% endif %}{% if cliView.pipelineEnabled %}, pipeline{% endif %}{% if cliView.websocketEnabled %}, websocket{% endif %}{% if cliView.webhookEnabled %}, webhook{% endif %}`);
+  }
   process.exit(1);
 };
 

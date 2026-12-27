@@ -7,6 +7,7 @@ import cssFeatures from './css.js';
 import hostFeatures from './host.js';
 import { initSecrets } from '../../common/secrets.js';
 import { normalizeCliServes } from '../../common/cli-serves.js';
+import { normalizeCliErrorFormat } from '../../common/cli-error-format.js';
 import { evaluateFeatureCapabilities } from '../../common/capabilities.js';
 import sourcemapFeatures from './sourcemap.js';
 import appIconFeatures from './app-icon.js';
@@ -56,6 +57,7 @@ export default async function initFeatures(apiContext) {
   features.esm_enabled = features.esm !== false;
 
   features.dts_enabled = features.dts === true || (typeof features.dts !== 'undefined' && features.dts !== false);
+  normalizeCliErrorFormat(features.cli);
 
   if (features.check !== undefined && features.check !== null && typeof features.check !== 'boolean') {
     throw new Error(`features.check must be a boolean (true or false), not ${JSON.stringify(features.check)}.`);
