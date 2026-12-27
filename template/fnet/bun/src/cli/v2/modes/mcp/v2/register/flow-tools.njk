@@ -19,7 +19,7 @@ for (const tool of mcpTools) {
       // A telling that fails does not make the call fail: what the call did is done.
       if (tool.changes.length) {
         try { await announceChanges(tool.changes, args || {}); }
-        catch (error) { console.error(`The changes of ${tool.name} could not be told: ${error?.message ?? error}`); }
+        catch (error) { console.error({% if cliView.secretsEnabled %}redactText(`The changes of ${tool.name} could not be told: ${error?.message ?? error}`){% else %}`The changes of ${tool.name} could not be told: ${error?.message ?? error}`{% endif %}); }
       }
       {% endif %}
       return answerOf(outcome.value, tool.structured, tool.name);

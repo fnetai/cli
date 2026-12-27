@@ -19,7 +19,7 @@ const listOf = async (resource, signal) => {
     out = await new resource.List({ ask, signal, interactive: false }).run({});
   } catch (error) {
     // One list that fails leaves out its own resources, not those of the others.
-    console.error(`The resources of ${resource.uri} cannot be listed: ${error?.message ?? error}`);
+    console.error({% if cliView.secretsEnabled %}redactText(`The resources of ${resource.uri} cannot be listed: ${error?.message ?? error}`){% else %}`The resources of ${resource.uri} cannot be listed: ${error?.message ?? error}`{% endif %});
     return { resources: [], failed: true };
   }
   const items = Array.isArray(out) ? out : (out && Array.isArray(out.resources) ? out.resources : []);

@@ -2107,6 +2107,17 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'cli/index.js': `export default async function (input) { return input; }\n`,
   }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
 
+  // --- #593 coverage fixtures (Bun secrets + websocket / MCP v2 subscriptions+resources+flow-tools) ---
+  addSynth('bn-ws-secrets', 'fnode', {
+    'fnode.yml': `name: bn-ws-sec\nsecrets:\n  api_key:\n    description: Test secret\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli:\n    enabled: true\n    websocket:\n      enabled: true\n`,
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
+  addSynth('bf-mcp2-sub-sec', 'fnet', {
+    'fnet.yml': `name: bf-mcp2-sub-sec\nsecrets:\n  mp_tok:\n    description: Test secret\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli:\n    enabled: true\n    mcp:\n      enabled: true\n      sdk: 2\n`,
+    'fnet/flows.yaml': `main:\n  tool:\n    description: Tool that changes resource\n  changes:\n    - "item://status"\n  steps:\n    - r:\n        return: "ok"\nstatus:\n  resource:\n    uri: item://status\n    description: Status resource\n    updates:\n      every: 5000\n  steps:\n    - r:\n        return: "ok"\n`,
+  }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
+
   addSynth('bn-mcp1-http-serves-port', 'fnode', {
     'fnode.yml': `name: bn-mcp1-sp\nfeatures:\n  s::runtime.type: bun\n  app: false\n  cli:\n    enabled: true\n    port: 4123\n    mcp:\n      enabled: true\n      sdk: 1\n      http: true\n    serves:\n      port_env: MY_PORT\n      host_env: MY_HOST\n`,
     'src/index.js': NODE_INDEX_JS,

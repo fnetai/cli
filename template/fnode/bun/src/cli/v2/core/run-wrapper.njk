@@ -15,7 +15,7 @@ run()
     if (cliErrorFormat === 'json') {
       writeCliErrorJson(error, { trimHint: true });
     } else {
-      console.error(error.message);
+      console.error({% if cliView.secretsEnabled %}redactText(error.message){% else %}error.message{% endif %});
       if (error?.code === 'ERR_FEATURE_REMOVED' || String(error?.message || '').includes('ERR_FEATURE_REMOVED')) {
         console.error('This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).');
       }
@@ -28,7 +28,7 @@ run().catch((error) => {
   if (cliErrorFormat === 'json') {
     writeCliErrorJson(error, { trimHint: true });
   } else {
-    console.error(error.message);
+    console.error({% if cliView.secretsEnabled %}redactText(error.message){% else %}error.message{% endif %});
     if (error?.code === 'ERR_FEATURE_REMOVED' || String(error?.message || '').includes('ERR_FEATURE_REMOVED')) {
       console.error('This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).');
     }

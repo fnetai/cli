@@ -51,6 +51,7 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/bun/src/cli/v2/modes/questions-redact.njk',
   'template/fnode/bun/src/cli/v2/core/error-format.njk',
   'template/fnode/bun/src/cli/v2/core/max-body.njk',
+  'template/fnode/bun/src/cli/v2/core/secrets-crash.njk',
   'template/fnode/bun/src/cli/v2/modes/mcp/v2/state-key.njk',
   'template/fnode/rust/src/bin/cli/core/args/max-body.rs.njk',
   'template/fnode/rust/src/bin/cli/core/error-envelope.rs.njk',
