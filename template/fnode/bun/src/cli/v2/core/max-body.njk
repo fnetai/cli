@@ -1,0 +1,194 @@
+{# Tag-free --cli-max-body parser and streaming byte-limit readers for HTTP/webhook/MCP/A2A modes; included by v2/index.js.njk when cliView.anyServerEnabled. #}
+
+const __BYTE_UNIT_SCALE = { '': 1, b: 1, kb: 1024, kib: 1024, mb: 1024 * 1024, mib: 1024 * 1024, gb: 1024 * 1024 * 1024, gib: 1024 * 1024 * 1024 };
+
+const parseByteSizeText = (raw) => {
+  if (typeof raw === 'number') return Number.isInteger(raw) && raw >= 1 && Number.isSafeInteger(raw) ? raw : null;
+  if (typeof raw !== 'string') return null;
+  const match = /^\s*(\d+)\s*(b|kb|kib|mb|mib|gb|gib)?\s*$/i.exec(raw);
+  if (!match) return null;
+  const num = Number(match[1]);
+  const scale = __BYTE_UNIT_SCALE[String(match[2] || '').toLowerCase()];
+  if (!Number.isSafeInteger(num) || num < 1 || !scale) return null;
+  const total = num * scale;
+  return Number.isSafeInteger(total) && total >= 1 ? total : null;
+};
+
+const parseMaxBody = (args, configuredMaxBody, defaultBytes) => {
+  const argv = process.argv.slice(2);
+  let rawArg;
+  let argFound = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--') break;
+    if (a === '--cli-max-body' || a === '--cli_max_body') {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
+        console.error(`Error: Missing value for ${a}`);
+        process.exit(1);
+      }
+      rawArg = argv[++i];
+      argFound = true;
+    } else if (a.startsWith('--cli-max-body=') || a.startsWith('--cli_max_body=')) {
+      rawArg = a.slice(a.indexOf('=') + 1);
+      argFound = true;
+    }
+  }
+  if (argFound) {
+    const parsed = parseByteSizeText(rawArg);
+    if (parsed === null) {
+      console.error(`Error: Invalid value for --cli-max-body: ${rawArg}`);
+      process.exit(1);
+    }
+    return parsed;
+  }
+  if (configuredMaxBody !== null && configuredMaxBody !== undefined) {
+    const parsed = parseByteSizeText(configuredMaxBody);
+    if (parsed === null) {
+      console.error(`Error: Invalid value for cli.max_body: ${configuredMaxBody}`);
+      process.exit(1);
+    }
+    return parsed;
+  }
+  return defaultBytes;
+};
+
+const parseStrictContentLength = (headerVal) => {
+  if (typeof headerVal !== 'string') return null;
+  const trimmed = headerVal.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return Number.isSafeInteger(n) ? n : null;
+};
+
+const maxBodyMessage = (maxBody) => `Payload Too Large: Request body must not exceed ${maxBody} bytes`;
+
+const sendNode413 = (req, res, maxBody, allowHeaders, rawPayload) => {
+  const payload = rawPayload ?? JSON.stringify({ error: maxBodyMessage(maxBody) });
+  if (!res.headersSent) {
+    const headers = {
+      'Content-Type': 'application/json',
+      'Connection': 'close',
+      'Content-Length': String(Buffer.byteLength(payload)),
+    };
+    if (allowHeaders !== null) {
+      headers['Access-Control-Allow-Origin'] = '*';
+      headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS';
+      headers['Access-Control-Allow-Headers'] = allowHeaders || 'Content-Type';
+    }
+    res.writeHead(413, headers);
+  }
+  res.write(payload);
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(drainTimer);
+    try { res.end(); } catch {}
+  };
+  const drainTimer = setTimeout(finish, 2000);
+  drainTimer.unref?.();
+  req.on('data', () => {});
+  req.once('end', finish);
+  req.once('close', finish);
+  req.once('error', finish);
+  req.resume();
+};
+
+const readNodeBodyLimited = (req, res, maxBody, allowHeaders) => new Promise((resolve) => {
+  const contentLen = parseStrictContentLength(req.headers['content-length']);
+  if (contentLen !== null && contentLen > maxBody) {
+    sendNode413(req, res, maxBody, allowHeaders);
+    resolve({ tooLarge: true });
+    return;
+  }
+  const chunks = [];
+  let totalBytes = 0;
+  let settled = false;
+  req.on('data', (chunk) => {
+    if (settled) return;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > maxBody) {
+      settled = true;
+      chunks.length = 0;
+      sendNode413(req, res, maxBody, allowHeaders);
+      resolve({ tooLarge: true });
+      return;
+    }
+    chunks.push(buf);
+  });
+  req.on('end', () => {
+    if (settled) return;
+    settled = true;
+    resolve({ tooLarge: false, buffer: Buffer.concat(chunks) });
+  });
+  req.on('error', (error) => {
+    if (settled) return;
+    settled = true;
+    chunks.length = 0;
+    resolve({ tooLarge: false, error });
+  });
+});
+
+const drainWebReader = async (reader) => {
+  let cancelled = false;
+  const timer = setTimeout(() => {
+    cancelled = true;
+    reader.cancel().catch(() => {});
+  }, 2000);
+  timer.unref?.();
+  try {
+    while (!cancelled) {
+      const { done } = await reader.read();
+      if (done) break;
+    }
+  } catch {} finally {
+    clearTimeout(timer);
+  }
+};
+
+const readWebBodyLimited = async (request, maxBody) => {
+  const contentLen = parseStrictContentLength(request.headers.get('content-length'));
+  if (contentLen !== null && contentLen > maxBody) {
+    if (request.body) await drainWebReader(request.body.getReader());
+    return { tooLarge: true };
+  }
+  if (!request.body) return { tooLarge: false, text: '' };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBody) {
+        chunks.length = 0;
+        await drainWebReader(reader);
+        return { tooLarge: true };
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    chunks.length = 0;
+    return { tooLarge: false, error };
+  }
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { tooLarge: false, text: new TextDecoder().decode(combined) };
+};
+
+const web413JsonRpcResponse = (maxBody) => Response.json(
+  { jsonrpc: '2.0', id: null, error: { code: -32000, message: maxBodyMessage(maxBody) } },
+  { status: 413, headers: { 'Connection': 'close' } }
+);
+
+const web413JsonResponse = (maxBody) => Response.json(
+  { error: maxBodyMessage(maxBody) },
+  { status: 413, headers: { 'Connection': 'close' } }
+);

@@ -1,4 +1,4 @@
-{# Strict HTTP/1.1 framing stream wrapper (optional MCP WS upgrade passthrough); included by cli.rs.njk when rust.httpServerEnabled or rust.mcpEnabled #}
+{# Strict HTTP/1.1 framing stream wrapper (optional MCP WS upgrade passthrough); included by cli.rs.njk when rust.httpServerEnabled or rust.mcpEnabled or rust.a2aEnabled #}
 
 enum Http1ScanState {
     Headers { buf: Vec<u8> },
@@ -17,6 +17,9 @@ struct StrictHttp1Stream {
     inner: tokio::net::TcpStream,
     state: Http1ScanState,
     pending_out: std::collections::VecDeque<u8>,
+    saw_413: bool,
+    linger_shutdown_done: bool,
+    linger_deadline: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
 {%- if rust.mcpWsEndpointEnabled %}
     upgrade_armed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 {%- endif %}
@@ -29,6 +32,9 @@ impl StrictHttp1Stream {
             inner,
             state: Http1ScanState::Headers { buf: Vec::new() },
             pending_out: std::collections::VecDeque::new(),
+            saw_413: false,
+            linger_shutdown_done: false,
+            linger_deadline: None,
 {%- if rust.mcpWsEndpointEnabled %}
             upgrade_armed: None,
 {%- endif %}
@@ -44,6 +50,9 @@ impl StrictHttp1Stream {
             inner,
             state: Http1ScanState::Headers { buf: Vec::new() },
             pending_out: std::collections::VecDeque::new(),
+            saw_413: false,
+            linger_shutdown_done: false,
+            linger_deadline: None,
             upgrade_armed: Some(upgrade_armed),
         }
     }
@@ -316,8 +325,11 @@ impl tokio::io::AsyncWrite for StrictHttp1Stream {
         cx: &mut std::task::Context<'_>,
         buf: &[u8],
     ) -> std::task::Poll<io::Result<usize>> {
-{%- if rust.mcpWsEndpointEnabled %}
         let this = self.get_mut();
+        if buf.starts_with(b"HTTP/1.1 413 ") || buf.starts_with(b"HTTP/1.0 413 ") {
+            this.saw_413 = true;
+        }
+{%- if rust.mcpWsEndpointEnabled %}
         if this
             .upgrade_armed
             .as_ref()
@@ -333,10 +345,8 @@ impl tokio::io::AsyncWrite for StrictHttp1Stream {
                 flag.store(false, std::sync::atomic::Ordering::Release);
             }
         }
-        std::pin::Pin::new(&mut this.inner).poll_write(cx, buf)
-{%- else %}
-        std::pin::Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
 {%- endif %}
+        std::pin::Pin::new(&mut this.inner).poll_write(cx, buf)
     }
 
     fn poll_flush(
@@ -350,6 +360,46 @@ impl tokio::io::AsyncWrite for StrictHttp1Stream {
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<io::Result<()>> {
-        std::pin::Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+        let this = self.get_mut();
+        if !this.linger_shutdown_done {
+            match std::pin::Pin::new(&mut this.inner).poll_shutdown(cx) {
+                std::task::Poll::Pending => return std::task::Poll::Pending,
+                std::task::Poll::Ready(Err(e)) => return std::task::Poll::Ready(Err(e)),
+                std::task::Poll::Ready(Ok(())) => {
+                    this.linger_shutdown_done = true;
+                }
+            }
+        }
+        if !this.saw_413 {
+            return std::task::Poll::Ready(Ok(()));
+        }
+        // RFC 9112 lingering close after 413: discard inbound bytes briefly after FIN so the
+        // client receives the full 413 response instead of a TCP RST.
+        if this.linger_deadline.is_none() {
+            this.linger_deadline = Some(Box::pin(tokio::time::sleep(std::time::Duration::from_secs(2))));
+        }
+        let mut discard = [0u8; 16_384];
+        for _ in 0..16 {
+            if let Some(deadline) = this.linger_deadline.as_mut() {
+                if std::future::Future::poll(deadline.as_mut(), cx).is_ready() {
+                    return std::task::Poll::Ready(Ok(()));
+                }
+            }
+            let mut rbuf = tokio::io::ReadBuf::new(&mut discard);
+            match tokio::io::AsyncRead::poll_read(std::pin::Pin::new(&mut this.inner), cx, &mut rbuf) {
+                std::task::Poll::Ready(Ok(())) if !rbuf.filled().is_empty() => continue,
+                std::task::Poll::Ready(Ok(())) | std::task::Poll::Ready(Err(_)) => {
+                    return std::task::Poll::Ready(Ok(()));
+                }
+                std::task::Poll::Pending => return std::task::Poll::Pending,
+            }
+        }
+        if let Some(deadline) = this.linger_deadline.as_mut() {
+            if std::future::Future::poll(deadline.as_mut(), cx).is_ready() {
+                return std::task::Poll::Ready(Ok(()));
+            }
+        }
+        cx.waker().wake_by_ref();
+        std::task::Poll::Pending
     }
 }

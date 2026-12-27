@@ -1,32 +1,29 @@
 {# MCP HTTP body limit reader and rmcp response mapper; included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
 
 async fn collect_mcp_body_limited(
+    headers: &hyper::HeaderMap,
     body: hyper::body::Incoming,
+    max_bytes: usize,
 ) -> Result<hyper::body::Bytes, hyper::Response<McpBoxBody>> {
-    use http_body_util::BodyExt;
-    match http_body_util::Limited::new(body, MCP_MAX_HTTP_BODY_BYTES).collect().await {
-        Ok(collected) => Ok(collected.to_bytes()),
-        Err(err) => {
-            if err.downcast_ref::<http_body_util::LengthLimitError>().is_some() {
-                Err(mcp_jsonrpc_error_response(
-                    hyper::StatusCode::PAYLOAD_TOO_LARGE,
-                    -32000,
-                    "Payload Too Large: Request body must not exceed 4194304 bytes",
-                ))
-            } else {
-                Err(mcp_jsonrpc_error_response(
-                    hyper::StatusCode::BAD_REQUEST,
-                    -32000,
-                    &format!("Bad Request: {err}"),
-                ))
-            }
-        }
+    match collect_http_body_limited(headers, body, max_bytes).await {
+        Ok(bytes) => Ok(bytes),
+        Err(BodyLimitError::TooLarge) => Err(mcp_jsonrpc_error_response_close(
+            hyper::StatusCode::PAYLOAD_TOO_LARGE,
+            -32000,
+            &format!("Payload Too Large: Request body must not exceed {max_bytes} bytes"),
+        )),
+        Err(BodyLimitError::Read(err)) => Err(mcp_jsonrpc_error_response(
+            hyper::StatusCode::BAD_REQUEST,
+            -32000,
+            &format!("Bad Request: {err}"),
+        )),
     }
 }
 
 async fn map_rmcp_http_response(
     mut resp: hyper::Response<McpBoxBody>,
     req_session_id: Option<&str>,
+    max_bytes: usize,
 ) -> hyper::Response<McpBoxBody> {
     use http_body_util::BodyExt;
     let status = resp.status();
@@ -94,7 +91,7 @@ async fn map_rmcp_http_response(
         hyper::StatusCode::PAYLOAD_TOO_LARGE => (
             hyper::StatusCode::PAYLOAD_TOO_LARGE,
             -32000,
-            String::from("Payload Too Large: Request body must not exceed 4194304 bytes"),
+            format!("Payload Too Large: Request body must not exceed {max_bytes} bytes"),
         ),
         hyper::StatusCode::UNPROCESSABLE_ENTITY => (
             hyper::StatusCode::BAD_REQUEST,
@@ -141,7 +138,11 @@ async fn map_rmcp_http_response(
         ),
     };
 
-    let mut mapped = mcp_jsonrpc_error_response(out_status, code, &message);
+    let mut mapped = if out_status == hyper::StatusCode::PAYLOAD_TOO_LARGE {
+        mcp_jsonrpc_error_response_close(out_status, code, &message)
+    } else {
+        mcp_jsonrpc_error_response(out_status, code, &message)
+    };
     if let Some(allow) = allow_header {
         mapped.headers_mut().insert(hyper::header::ALLOW, allow);
     }

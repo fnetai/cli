@@ -543,7 +543,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
       const call26Json = await call26Resp.json();
       expect(JSON.parse(call26Json.result.content[0].text).hello).toBe('Stateless26');
 
-      // 3. Accept / Content-Type / OPTIONS 405 / 404 / 413 body cap (4 MiB on MCP, uncapped on /input)
+      // 3. Accept / Content-Type / OPTIONS 405 / 404 / 413 body cap (128 MiB default on both MCP and /input)
       for (const acc of ['application/json', 'text/event-stream', '*/*', null]) {
         const hdrs = { 'Content-Type': 'application/json' };
         if (acc) hdrs['Accept'] = acc;
@@ -576,20 +576,17 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
         id: null,
       });
 
-      // > 4 MiB on MCP endpoint -> 413 JSON-RPC -32000 (matching Bun)
-      const over4MiB = JSON.stringify({
-        jsonrpc: '2.0', id: 99, method: 'tools/call',
-        params: { name: 'mcp-http-demo', arguments: { name: 'x'.repeat(4 * 1024 * 1024 + 128) } },
-      });
-      const tooBigMcp = await fetch(mcpUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' },
-        body: over4MiB,
-      });
-      expect(tooBigMcp.status).toBe(413);
-      expect(await tooBigMcp.json()).toEqual({
+      // > 128 MiB on MCP endpoint -> 413 JSON-RPC -32000 (matching Bun)
+      const over128MiBMcp = await rawHttp(
+        port,
+        `POST /custom-mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: ${129 * 1024 * 1024}\r\nConnection: close\r\n\r\n`,
+        { timeoutMs: 1500 },
+      );
+      expect(over128MiBMcp).toContain('HTTP/1.1 413 Payload Too Large');
+      const mcp413Body = JSON.parse(over128MiBMcp.split('\r\n\r\n').slice(1).join('\r\n\r\n'));
+      expect(mcp413Body).toEqual({
         jsonrpc: '2.0',
-        error: { code: -32000, message: 'Payload Too Large: Request body must not exceed 4194304 bytes' },
+        error: { code: -32000, message: 'Payload Too Large: Request body must not exceed 134217728 bytes' },
         id: null,
       });
 

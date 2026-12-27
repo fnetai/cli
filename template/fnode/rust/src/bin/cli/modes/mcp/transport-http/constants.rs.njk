@@ -2,7 +2,6 @@
 
 const MCP_HTTP_PATH: &str = {{ rust.mcpPathLiteral | safe }};
 const MCP_SESSION_IDLE_MS: u64 = {{ rust.mcpSessionIdleMs }};
-const MCP_MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
 {%- if rust.mcpHostLiterals is defined %}
 const MCP_NAMED_HOSTS: Option<&[&str]> = Some(&[{% for h in rust.mcpHostLiterals %}{{ h | safe }}, {% endfor %}]);
 {%- else %}

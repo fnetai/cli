@@ -69,7 +69,7 @@ async fn handle_mcp_http_request(
             }
             let is_delete = req.method() == hyper::Method::DELETE;
             let resp = state.mcp_service.handle(req).await;
-            let mapped = map_rmcp_http_response(resp, req_session_id.as_deref()).await;
+            let mapped = map_rmcp_http_response(resp, req_session_id.as_deref(), state.max_body).await;
             if is_delete && mapped.status().is_success() && state.verbose {
                 if let Some(ref sid) = req_session_id {
                     write_server_log_line(&format!("[MCP] session closed {sid}"));
@@ -94,7 +94,7 @@ async fn handle_mcp_http_request(
                 ));
             }
             let (parts, body) = req.into_parts();
-            let bytes = match collect_mcp_body_limited(body).await {
+            let bytes = match collect_mcp_body_limited(&parts.headers, body, state.max_body).await {
                 Ok(b) => b,
                 Err(resp) => return Ok(resp),
             };
@@ -186,7 +186,7 @@ async fn handle_mcp_http_request(
                     let rebuilt =
                         hyper::Request::from_parts(parts, http_body_util::Full::new(hyper::body::Bytes::from(single)));
                     let resp = state.mcp_service.handle(rebuilt).await;
-                    let mapped = map_rmcp_http_response(resp, None).await;
+                    let mapped = map_rmcp_http_response(resp, None, state.max_body).await;
                     if mapped.status().is_success() && state.verbose {
                         if let Some(new_sid) = mapped
                             .headers()
@@ -236,7 +236,7 @@ async fn handle_mcp_http_request(
                     let resp = state.mcp_service.handle(item_req).await;
                     let status = resp.status();
                     if !status.is_success() {
-                        return Ok(map_rmcp_http_response(resp, Some(session_id)).await);
+                        return Ok(map_rmcp_http_response(resp, Some(session_id), state.max_body).await);
                     }
                     if status == hyper::StatusCode::ACCEPTED {
                         continue;
@@ -350,7 +350,7 @@ async fn handle_mcp_http_request(
             let rebuilt = hyper::Request::from_parts(parts, http_body_util::Full::new(bytes));
 {%- endif %}
             let resp = state.mcp_service.handle(rebuilt).await;
-            let mapped = map_rmcp_http_response(resp, req_session_id.as_deref()).await;
+            let mapped = map_rmcp_http_response(resp, req_session_id.as_deref(), state.max_body).await;
             {# On 2025 HTTP, disconnection MUST NOT cancel the request ("Disconnection SHOULD NOT be
                interpreted as the client cancelling its request"); clients cancel via
                notifications/cancelled or DELETE /mcp, and may resume with GET + Last-Event-ID.
@@ -370,41 +370,28 @@ async fn handle_mcp_http_request(
         }
 
         let resp = state.mcp_service.handle(req).await;
-        return Ok(map_rmcp_http_response(resp, req_session_id.as_deref()).await);
+        return Ok(map_rmcp_http_response(resp, req_session_id.as_deref(), state.max_body).await);
     }
 {%- if rust.mcpHttpEndpointEnabled %}
 
     if path == MCP_HTTP_INPUT_PATH && req.method() == hyper::Method::POST {
-        const MCP_INPUT_MAX_BODY_BYTES: usize = 128 * 1024 * 1024;
-        if req
-            .headers()
-            .get(hyper::header::CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.trim().parse::<u64>().ok())
-            .is_some_and(|n| n > MCP_INPUT_MAX_BODY_BYTES as u64)
-        {
-            return Ok(hyper::Response::builder()
-                .status(hyper::StatusCode::PAYLOAD_TOO_LARGE)
-                .header(hyper::header::CONTENT_TYPE, "text/plain; charset=utf-8")
-                .header(hyper::header::CONNECTION, "close")
-                .body(http_body_util::Full::new(hyper::body::Bytes::from_static(b"Payload Too Large")).boxed())
-                .expect("valid HTTP response"));
-        }
-        let bytes = match http_body_util::Limited::new(req.into_body(), MCP_INPUT_MAX_BODY_BYTES)
-            .collect()
-            .await
-        {
-            Ok(collected) => collected.to_bytes(),
-            Err(e) => {
-                if e.downcast_ref::<http_body_util::LengthLimitError>().is_some() {
-                    return Ok(hyper::Response::builder()
-                        .status(hyper::StatusCode::PAYLOAD_TOO_LARGE)
-                        .header(hyper::header::CONTENT_TYPE, "text/plain; charset=utf-8")
-                        .header(hyper::header::CONNECTION, "close")
-                        .body(http_body_util::Full::new(hyper::body::Bytes::from_static(b"Payload Too Large")).boxed())
-                        .expect("valid HTTP response"));
-                }
-                let body = serde_json::json!({ "error": e.to_string() }).to_string();
+        let (parts, body) = req.into_parts();
+        let bytes = match collect_http_body_limited(&parts.headers, body, state.max_body).await {
+            Ok(b) => b,
+            Err(BodyLimitError::TooLarge) => {
+                let err_body = serde_json::json!({
+                    "error": format!("Payload Too Large: Request body must not exceed {} bytes", state.max_body)
+                })
+                .to_string();
+                return Ok(hyper::Response::builder()
+                    .status(hyper::StatusCode::PAYLOAD_TOO_LARGE)
+                    .header(hyper::header::CONTENT_TYPE, "application/json")
+                    .header(hyper::header::CONNECTION, "close")
+                    .body(http_body_util::Full::new(hyper::body::Bytes::from(err_body)).boxed())
+                    .expect("valid HTTP response"));
+            }
+            Err(BodyLimitError::Read(e)) => {
+                let body = serde_json::json!({ "error": e }).to_string();
                 return Ok(mcp_box_response(
                     hyper::StatusCode::INTERNAL_SERVER_ERROR,
                     Some("application/json"),
@@ -446,7 +433,7 @@ async fn handle_mcp_http_request(
 {%- if rust.mcpWsEndpointEnabled %}
 
     if path == MCP_WS_PATH {
-        if let Some(upgrade_resp) = try_upgrade_mcp_ws(req, &upgrade_armed) {
+        if let Some(upgrade_resp) = try_upgrade_mcp_ws(req, &upgrade_armed, state.ws_max_body) {
             return Ok(upgrade_resp);
         }
     }

@@ -5,6 +5,7 @@ struct WebhookConfig {
     secret: Option<String>,
     signature_header: String,
     allow_headers: String,
+    max_body: usize,
 }
 
 fn verify_webhook_signature(secret: &str, body: &[u8], provided: &str) -> bool {

@@ -7,6 +7,7 @@
 {%- if rust.anyServerEnabled %}
 {%- include "./raw-opt.rs.njk" %}
 {%- include "./bind-opts.rs.njk" %}
+{%- include "./max-body.rs.njk" %}
 {%- endif %}
 {%- if rust.webhookEnabled %}
 {%- include "../../modes/webhook/args.rs.njk" %}

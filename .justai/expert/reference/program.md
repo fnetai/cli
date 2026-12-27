@@ -241,6 +241,7 @@ fnet cli --cli-mode websocket --cli-port 3000
 - The server pings its clients every `--ws-heartbeat` milliseconds (30000) and drops one that
   does not answer; pass `--ws-heartbeat 0` to disable heartbeat pings.
 - `--cli-port`, `--cli-host` as for `http`. The build adds the package `ws` to the project.
+- **Request and message size limits:** HTTP and webhook bodies default to **128 MiB** (`413` above); WebSocket messages default to **100 MiB** (close code `1009` above). Override in the project file with `features.cli.max_body` (e.g. `512kb`, `16mb`, `1gb`) or at runtime with `--cli-max-body <size>`. See `limit-request-body-size.md`.
 
 Reference: `program/05.yml`.
 

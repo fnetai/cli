@@ -8,6 +8,7 @@ struct A2aServerState {
     bind_url: String,
     every_address: bool,
     verbose: bool,
+    max_body: usize,
 }
 
 fn a2a_build_card(state: &A2aServerState, headers: &hyper::HeaderMap) -> Value {

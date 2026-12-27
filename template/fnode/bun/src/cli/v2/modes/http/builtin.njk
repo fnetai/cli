@@ -7,6 +7,7 @@
 {%- from "../serves.njk" import parseServerPort, hostOr %}
 {%- from "../../core/invoke.njk" import runCore with context %}
 
+const maxBody = parseMaxBody(args, {{ cliView.maxBody | dump | safe }}, 134217728);
 const server = http.createServer(async (req, res) => {
   // CORS headers
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -35,41 +36,42 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Parse request body
-  let body = '';
-  req.on('data', chunk => {
-    body += chunk.toString();
-  });
-
-  req.on('end', async () => {
-    let data;
-    try {
-      const depthErr = checkJsonDepth(body);
-      if (depthErr) throw new Error(depthErr);
-      data = JSON.parse(body);
-    } catch (error) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: error.message }));
-      return;
-    }
+  // Parse request body with byte limit
+  const bodyResult = await readNodeBodyLimited(req, res, maxBody, 'Content-Type');
+  if (bodyResult.tooLarge) return;
+  if (bodyResult.error) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: bodyResult.error.message }));
+    return;
+  }
+  let data;
+  try {
+    const body = bodyResult.buffer.toString('utf8');
+    const depthErr = checkJsonDepth(body);
+    if (depthErr) throw new Error(depthErr);
+    data = JSON.parse(body);
+  } catch (error) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: error.message }));
+    return;
+  }
 {%- if cliView.validateInput %}
-    const valErr = validateServerInput(data);
-    if (valErr) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: valErr }));
-      return;
-    }
+  const valErr = validateServerInput(data);
+  if (valErr) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: valErr }));
+    return;
+  }
 {%- endif %}
-    try {
-      {{ runCore('data') }}
-      
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(result ?? null));
-    } catch (error) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: error.message }));
-    }
-  });
+  try {
+    {{ runCore('data') }}
+    
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(result ?? null));
+  } catch (error) {
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: error.message }));
+  }
 });
 
 const port = {{ parseServerPort(cliView.serves) }};

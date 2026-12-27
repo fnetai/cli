@@ -1,6 +1,6 @@
 {# WebSocket TCP server accept loop; included by cli/modes/websocket/index.rs.njk when rust.websocketEnabled #}
 
-async fn run_websocket_server(host: Option<&str>, port: u16, heartbeat_ms: u64) {
+async fn run_websocket_server(host: Option<&str>, port: u16, heartbeat_ms: u64, ws_max_body: usize) {
     let listener = match bind_http_listener(host, port).await {
         Ok(l) => l,
         Err(e) => {
@@ -21,7 +21,7 @@ async fn run_websocket_server(host: Option<&str>, port: u16, heartbeat_ms: u64) 
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                tokio::spawn(handle_websocket_connection(stream, heartbeat_ms));
+                tokio::spawn(handle_websocket_connection(stream, heartbeat_ms, ws_max_body));
             }
             Err(e) => {
                 write_server_stderr_line(&format!("Error accepting WebSocket connection: {e}"));

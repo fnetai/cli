@@ -11,6 +11,7 @@ struct CliOptions {
 {%- if rust.anyServerEnabled %}
     cli_port: u16,
     cli_host: Option<String>,
+    cli_max_body: Option<usize>,
 {%- endif %}
 {%- if rust.webhookEnabled %}
     webhook_path: String,

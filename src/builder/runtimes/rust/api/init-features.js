@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import fnetYaml from '@fnet/yaml';
 import { initSecrets, secretsSaidOf } from '../../../common/secrets.js';
-import { normalizeCliServes } from '../../../common/cli-serves.js';
+import { normalizeCliServes, normalizeCliMaxBody } from '../../../common/cli-serves.js';
 import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
 import {
   resolveLocalRef,
@@ -161,6 +161,7 @@ export default async function initFeaturesRust(apiContext) {
   const mcpEnabled = features.cli?.mcp?.enabled === true;
   const a2aEnabled = atom.type === 'workflow' && features.cli?.a2a?.enabled === true;
   const { anyServerEnabled } = rustViewFlags({ httpServerEnabled, websocketEnabled, mcpEnabled, a2aEnabled });
+  normalizeCliMaxBody(features.cli);
   if (anyServerEnabled) {
     // Normalize cli.port / cli.host / cli.serves using Bun's exact algorithm on
     // explicit cli.bin or atom.doc.name so switching runtimes reads the same env vars.
@@ -419,5 +420,6 @@ export default async function initFeaturesRust(apiContext) {
     ...(anyServerEnabled && features.cli.serves ? { cliServes: features.cli.serves } : {}),
     ...(anyServerEnabled && features.cli.port !== undefined ? { cliPort: features.cli.port } : {}),
     ...(anyServerEnabled && features.cli.host !== undefined ? { cliHost: features.cli.host } : {}),
+    ...(anyServerEnabled && features.cli.max_body !== undefined ? { cliMaxBody: features.cli.max_body } : {}),
   };
 }

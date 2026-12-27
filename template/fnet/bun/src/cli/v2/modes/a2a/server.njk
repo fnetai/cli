@@ -50,11 +50,13 @@
     }
   };
 
+  const maxBody = parseMaxBody(args, {{ cliView.maxBody | dump | safe }}, 134217728);
   const a2aServer = Bun.serve({
     port,
     hostname: host,
     // A stream stays open while a task runs, however long it is quiet.
     idleTimeout: 0,
+    maxRequestBodySize: Number.MAX_SAFE_INTEGER,
     async fetch(request) {
       let address;
       try { address = new URL(request.url); } catch { return new Response('Bad Request', { status: 400 }); }
@@ -66,8 +68,10 @@
       }
       if (address.pathname === endpoint && request.method === 'POST') {
         let body;
-        let rawText;
-        try { rawText = await request.text(); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+        const bodyRes = await readWebBodyLimited(request, maxBody);
+        if (bodyRes.tooLarge) return web413JsonRpcResponse(maxBody);
+        if (bodyRes.error) return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+        const rawText = bodyRes.text;
         if (checkJsonDepth(rawText)) {
           return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
         }

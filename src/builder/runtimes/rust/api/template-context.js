@@ -1,3 +1,4 @@
+import { formatByteSize } from '../../../common/cli-serves.js';
 import { resolvePrintSteps } from '../../../common/print-steps.js';
 import PROCESS_SPEC from '../../../common/process-spec.json' with { type: 'json' };
 
@@ -144,6 +145,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     pipelineEnabled,
     availableModes,
     serverModes,
+    cliMaxBodyHelp: typeof base.cliMaxBody === 'number' ? formatByteSize(base.cliMaxBody) : null,
     mcpNeedsValidation,
     needsSchemaValidator,
     mcpProjectResources: resources,

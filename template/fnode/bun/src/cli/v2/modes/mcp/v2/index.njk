@@ -173,12 +173,17 @@ if (cliMode === 'mcp') {
     const wsEndpoint = `/${basePath}/ws`;
     {% endif %}
 
+    const maxBody = parseMaxBody(args, {{ cliView.maxBody | dump | safe }}, 134217728);
+    {% if mcpView.wsEnabled %}
+    const wsMaxBody = parseMaxBody(args, {{ cliView.maxBody | dump | safe }}, 16777216);
+    {% endif %}
     const httpServer = Bun.serve({
       port,
       hostname: host,
       // A stream (the progress of a long tool call, a session's own stream) stays open however
       // long it is quiet.
       idleTimeout: 0,
+      maxRequestBodySize: Number.MAX_SAFE_INTEGER,
       async fetch(request, server) {
         const url = new URL(request.url);
         log(request.method, url.pathname);
@@ -189,9 +194,14 @@ if (cliMode === 'mcp') {
         if (refused) return refused;
 
         if (url.pathname === mcpEndpoint) {
-          if (request.method === 'POST' && ((request.headers.get('content-type') || '').split(';')[0] || '').trim().toLowerCase() === 'application/json') {
-            const rawBody = await request.text();
-            if (checkJsonDepth(rawBody)) {
+          if (request.method === 'POST') {
+            const bodyRes = await readWebBodyLimited(request, maxBody);
+            if (bodyRes.tooLarge) return web413JsonRpcResponse(maxBody);
+            if (bodyRes.error) {
+              return Response.json({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error: Invalid JSON' }, id: null }, { status: 400 });
+            }
+            const rawBody = bodyRes.text;
+            if (((request.headers.get('content-type') || '').split(';')[0] || '').trim().toLowerCase() === 'application/json' && checkJsonDepth(rawBody)) {
               return Response.json({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error: Invalid JSON' }, id: null }, { status: 400 });
             }
             request = new Request(request.url, { method: request.method, headers: request.headers, body: rawBody, signal: request.signal });
@@ -204,7 +214,10 @@ if (cliMode === 'mcp') {
         if (url.pathname === httpEndpoint && request.method === 'POST') {
           let input;
           try {
-            const rawBody = await request.text();
+            const bodyRes = await readWebBodyLimited(request, maxBody);
+            if (bodyRes.tooLarge) return web413JsonResponse(maxBody);
+            if (bodyRes.error) throw bodyRes.error;
+            const rawBody = bodyRes.text;
             const depthErr = checkJsonDepth(rawBody);
             if (depthErr) throw new Error(depthErr);
             input = JSON.parse(rawBody);
@@ -230,6 +243,7 @@ if (cliMode === 'mcp') {
       },
       {% if mcpView.wsEnabled %}
       websocket: {
+        maxPayloadLength: wsMaxBody,
         async message(ws, message) {
           try {
             const rawText = typeof message === 'string' ? message : new TextDecoder().decode(message);

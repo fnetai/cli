@@ -11,4 +11,7 @@ struct McpHttpState {
     allowed_hosts: Option<Vec<String>>,
     allowed_origins: Option<Vec<String>>,
     verbose: bool,
+    max_body: usize,
+    #[allow(dead_code)]
+    ws_max_body: usize,
 }

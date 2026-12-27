@@ -861,6 +861,10 @@ sub:
     'fnet/flows.yaml': `main:\n  steps:\n    - done:\n        return:\n          ok: true\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
+  addSynth('rn-max-body', 'fnode', {
+    'fnode.yml': `name: rn-max-body\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    max_body: 4mb\n    http:\n      enabled: true\n`,
+    'src/index.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
   addSynth('rn-mcp-ws-output', 'fnode', {
     'fnode.yml': `name: rn-mcp-ws\ninput:\n  type: object\n  properties:\n    tags:\n      type: array\n      items:\n        type: string\noutput:\n  type: object\n  properties:\n    ok:\n      type: boolean\nfeatures:\n  s::runtime.type: rust\n  app: false\n  cli:\n    mcp:\n      enabled: true\n      http: true\n      ws: true\n      resources: true\n      tool:\n        name: rn_mcp_ws\n        description: Rust node MCP ws\n`,
     'src/index.rs': NODE_INDEX_RS,
