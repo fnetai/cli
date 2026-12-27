@@ -62,9 +62,6 @@ impl CancelCoord {
     }
 
     pub fn on_branch_done(&self, idx: usize, is_err: bool) {
-        if !self.cancel_all {
-            return;
-        }
         let to_cancel = {
             let mut decided = self.decided.lock().unwrap_or_else(|e| e.into_inner());
             self.take_to_cancel(idx, is_err, &mut decided)

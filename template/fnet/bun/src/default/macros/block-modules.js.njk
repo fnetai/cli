@@ -7,7 +7,8 @@
     {% endif %}
 
     {% if flowView.parallelEnabled %}{
-      const __runMod=async function(__modEngine, __modArgs, __modParent){ {% else %}m[{{ child.name | jsSingleString | safe }}]=async function(){ {% endif %}{%- if stepView.guardsFormCancel %}
+      {# The engine and the block of the step that calls this function take the place of those of the step that defines it. #}
+      const moduleRun=(engine, _this) => {% else %}m[{{ child.name | jsSingleString | safe }}]={% endif %}async function(){ {%- if stepView.guardsFormCancel %}
       if (formStopped()) return;{% endif %}
       {# A function of a step can be given a screen of its own: called with an app as `this`
          (fn.apply(app, args), as Mount of @fnet/react-app does), the forms of its steps are
@@ -15,19 +16,18 @@
          function, it shows them where the flow does, as before. #}
       {# A screen is an App: it shows a form, and it can be opened and taken away. All three are
          asked for, so that a function called as a method of something else is not taken for it. #}
-      {% if flowView.parallelEnabled %}const __callEngine=__modEngine || engine;
-      {% endif %}const screen=this && typeof this.setActiveForm==='function' && typeof this.init==='function' && typeof this.destroy==='function'
-        && typeof {% if flowView.parallelEnabled %}__callEngine{% else %}engine{% endif %}.withScreen==='function' ? this : null;
-      const entry=new {{ child.codeKey }}({engine: screen ? {% if flowView.parallelEnabled %}__callEngine{% else %}engine{% endif %}.withScreen(screen) : {% if flowView.parallelEnabled %}__callEngine{% else %}engine{% endif %},flow,parent:{% if flowView.parallelEnabled %}__modParent || _this{% else %}_this{% endif %},caller:c,module:true{% if flowView.backEnabled %},up:true,mounted: !!screen,resume: screen ? flow.comeBackInto({{ child.codeKey }}) : undefined{% endif %}});{% if stepView.guardsFormCancel %}
+      const screen=this && typeof this.setActiveForm==='function' && typeof this.init==='function' && typeof this.destroy==='function'
+        && typeof engine.withScreen==='function' ? this : null;
+      const entry=new {{ child.codeKey }}({engine: screen ? engine.withScreen(screen) : engine,flow,parent:_this,caller:c,module:true{% if flowView.backEnabled %},up:true,mounted: !!screen,resume: screen ? flow.comeBackInto({{ child.codeKey }}) : undefined{% endif %}});{% if stepView.guardsFormCancel %}
       let nextBlock;
       try {
-        nextBlock=await entry.run.apply(entry,__modArgs);
+        nextBlock=await entry.run.apply(entry,arguments);
       } catch (err) {
         if (err?.code === 'RUN_STOPPED') return;
         throw err;
       }
       if (formStopped()) return;{% else %}
-      const nextBlock=await entry.run.apply(entry,{% if flowView.parallelEnabled %}__modArgs{% else %}arguments{% endif %});{% endif %}
+      const nextBlock=await entry.run.apply(entry,arguments);{% endif %}
 
       {% if flowView.backEnabled %}
       {# A step with back: false has run (it did not fail, and was not left by going back): no way back to the screens before it. #}
@@ -42,8 +42,8 @@
         resolve(nextBlock);
       }
     }{% if flowView.parallelEnabled %};
-      m[{{ child.name | jsSingleString | safe }}]=async function(){ return __runMod.call(this, engine, arguments); };
-      m[{{ child.name | jsSingleString | safe }}][Symbol.for('fnet.moduleRun')]=__runMod;
+      m[{{ child.name | jsSingleString | safe }}]=moduleRun(engine, _this);
+      m[{{ child.name | jsSingleString | safe }}][Symbol.for('fnet.moduleRun')]=moduleRun;
     }{% endif %}
     
     {% if child.hasExport %}

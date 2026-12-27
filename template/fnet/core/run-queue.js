@@ -705,67 +705,75 @@ export function raceSignal(promise, signal) {
   });
 }
 
-function callModuleRun(runMod, thisArg, callArgs, hasArgs, engine, block) {
-  const argList = hasArgs ? (Array.isArray(callArgs) ? callArgs : [callArgs]) : [];
-  const branch = resolveBranch(block, block?.context?.flow);
-  if (branch?.turn && !branch.turn.done && !branch.turn.parked) {
-    branch.queue.releaseTurn(branch.turn, branch, true);
-  }
-  return runMod.call(thisArg, engine, argList, block);
-}
-
 /**
- * Invoke a `call:` target forwarding caller `engine` and parent `block` to flow modules
- * (`Symbol.for('fnet.moduleRun')`) without racing non-module calls against `engine.signal`.
+ * Wrap a flow module (`Symbol.for('fnet.moduleRun')`) so it runs with the calling step's
+ * `engine` and parent `block`, releasing the caller's active turn first to match Rust's
+ * `begin_leaf` -> `begin_container` yield boundary. Non-module targets are returned unchanged.
  */
-export function invokeModule(callLib, thisArg, callArgs, hasArgs, engine, block) {
-  const runMod = callLib?.[MODULE_RUN];
-  if (typeof runMod === 'function') {
-    return callModuleRun(runMod, thisArg, callArgs, hasArgs, engine, block);
-  }
-  return hasArgs
-    ? (Array.isArray(callArgs) ? callLib.apply(thisArg, callArgs) : callLib.call(thisArg, callArgs))
-    : callLib.call(thisArg);
+export function forCaller(lib, engine, block) {
+  const moduleRun = lib?.[MODULE_RUN];
+  if (typeof moduleRun !== 'function') return lib;
+  const run = function (...args) {
+    const branch = resolveBranch(block, block?.context?.flow);
+    if (branch?.turn && !branch.turn.done && !branch.turn.parked) {
+      branch.queue.releaseTurn(branch.turn, branch, true);
+    }
+    return moduleRun(engine, block).apply(this, args);
+  };
+  run[MODULE_RUN] = moduleRun;
+  return run;
 }
 
 /**
- * Invoke a `call:` target with cancellation support. Flow modules registered with
- * `Symbol.for('fnet.moduleRun')` receive the caller's `engine` (and parent block) so their
- * inner steps observe the calling branch's abort signal and `parallel:` waits for teardown.
+ * Race a non-module `call:` result against `signal`; flow modules already received the caller's
+ * `engine` via `forCaller` so their inner steps observe cancellation and teardown is awaited.
  */
-export function invokeWithStop(callLib, thisArg, callArgs, hasArgs, engine, block) {
-  const runMod = callLib?.[MODULE_RUN];
-  if (typeof runMod === 'function') {
-    return callModuleRun(runMod, thisArg, callArgs, hasArgs, engine, block);
-  }
-  const p = hasArgs
-    ? (Array.isArray(callArgs) ? callLib.apply(thisArg, callArgs) : callLib.call(thisArg, callArgs))
-    : callLib.call(thisArg);
-  return raceSignal(p, engine?.signal);
+export function raceCall(callLib, result, signal) {
+  return callLib?.[MODULE_RUN] ? result : raceSignal(result, signal);
 }
 
 /**
- * Iterate an async or sync iterable while racing each `next()` against `signal`.
- * On abort (or early exit), calls `iterator.return()` fire-and-forget (error swallowed)
- * so hanging async iterables never stall a cancelled `parallel:` branch.
+ * Iterate an async or sync iterable while racing each `next()` and yielded value against `signal`.
+ * When `signal` is aborted, `iterator.return()` runs fire-and-forget (errors swallowed) so hanging
+ * iterables never stall a cancelled `parallel:` branch. When uncancelled, `return()` is awaited
+ * on early exit (body error or `return:`), and is not called when `next()` itself threw.
  */
 export async function* iterateWithStop(iterable, signal) {
   const getIter = iterable?.[Symbol.asyncIterator] || iterable?.[Symbol.iterator];
   if (typeof getIter !== 'function') {
-    throw new TypeError('Value is not iterable');
+    for await (const item of iterable) yield item;
+    return;
   }
   const iterator = getIter.call(iterable);
   let closed = false;
   const closeIterator = () => {
     if (closed) return;
     closed = true;
+    let ret;
     try {
-      if (typeof iterator?.return === 'function') {
-        Promise.resolve(iterator.return()).catch(() => {});
-      }
-    } catch {}
+      ret = iterator?.return;
+    } catch (e) {
+      if (signal?.aborted) return;
+      throw e;
+    }
+    if (typeof ret !== 'function') return;
+    if (signal?.aborted) {
+      try {
+        Promise.resolve(ret.call(iterator)).catch(() => {});
+      } catch {}
+      return;
+    }
+    let retPromise;
+    try {
+      retPromise = ret.call(iterator);
+    } catch (e) {
+      if (signal?.aborted) return;
+      throw e;
+    }
+    return raceSignal(retPromise, signal);
   };
   let completed = false;
+  let nextThrew = false;
   try {
     while (true) {
       if (signal?.aborted) {
@@ -776,8 +784,10 @@ export async function* iterateWithStop(iterable, signal) {
       try {
         step = await raceSignal(iterator.next(), signal);
       } catch (err) {
-        if (signal?.aborted || err?.code === 'RUN_STOPPED') {
+        if (signal?.aborted) {
           closeIterator();
+        } else {
+          nextThrew = true;
         }
         throw err;
       }
@@ -785,11 +795,20 @@ export async function* iterateWithStop(iterable, signal) {
         completed = true;
         return;
       }
-      yield step?.value;
+      let value;
+      try {
+        value = await raceSignal(step?.value, signal);
+      } catch (err) {
+        if (signal?.aborted) {
+          closeIterator();
+        }
+        throw err;
+      }
+      yield value;
     }
   } finally {
-    if (!completed) {
-      closeIterator();
+    if (!completed && !nextThrew) {
+      await closeIterator();
     }
   }
 }

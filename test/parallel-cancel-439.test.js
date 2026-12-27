@@ -1693,6 +1693,218 @@ describe('parallel: cancel Bun runtime (#439 commit b)', () => {
     );
     expect(formRes.result.logs).toContain('TRACKED');
   }, 60_000);
+
+  test('called library keeps undefined `this` without cancel: (and with cancel:)', async () => {
+    const whoSrc = [
+      'export default function who() {',
+      '  return { isUndefined: this === undefined, isCtx: this?.tag === "CTX", isBlock: Boolean(this && typeof this.run === "function") };',
+      '}',
+      '',
+    ].join('\n');
+    const makeFlows = (withCancel) => ({
+      main: {
+        steps: [
+          { noArgs: { call: 'who', result: 'rNoArgs' } },
+          { objArgs: { call: 'who', args: { a: 1 }, result: 'rObjArgs' } },
+          { arrArgs: { call: 'who', args: [1], result: 'rArrArgs' } },
+          { ctxObj: { assign: [{ ctx: { tag: 'CTX' } }] } },
+          { withCtx: { call: 'who', context: 'v::ctx', args: { a: 1 }, result: 'rWithCtx' } },
+          { withCtxNoArgs: { call: 'who', context: 'v::ctx', result: 'rWithCtxNoArgs' } },
+          { mkCtx: { call: 'who', context: 'e::await globalThis.__makeCtx()', args: { a: 1 }, result: 'rEvalCtx' } },
+          { mkCtxNoArgs: { call: 'who', context: 'e::await globalThis.__makeCtx()', result: 'rEvalCtxNoArgs' } },
+          {
+            par: {
+              strategy: 'all',
+              ...(withCancel ? { cancel: true } : {}),
+              parallel: [{ a: { assign: [{ ok: true }] } }],
+            },
+          },
+          {
+            done: {
+              return: {
+                noArgs: 'v::rNoArgs',
+                objArgs: 'v::rObjArgs',
+                arrArgs: 'v::rArrArgs',
+                withCtx: 'v::rWithCtx',
+                withCtxNoArgs: 'v::rWithCtxNoArgs',
+                evalCtx: 'v::rEvalCtx',
+                evalCtxNoArgs: 'v::rEvalCtxNoArgs',
+              },
+            },
+          },
+        ],
+      },
+    });
+    for (const withCancel of [false, true]) {
+      const { data } = await runFlowWithRunner(
+        {
+          'fnet.yml': `name: who-this-${withCancel ? 'cancel' : 'nocancel'}\nfeatures:\n  app: false\n  cli: false\n  print_steps: false\n  runtime:\n    type: bun\n`,
+          'src/who.js': whoSrc,
+          'fnet/flows.yaml': JSON.stringify(makeFlows(withCancel)),
+        },
+        [
+          "import Engine from './src/default/index.js';",
+          'let ctxCalls = 0;',
+          'globalThis.__makeCtx = async () => { ctxCalls += 1; return { tag: "CTX", n: ctxCalls }; };',
+          'const result = await new Engine({}).run({});',
+          'process.stdout.write(JSON.stringify({ result: { ...result, ctxCalls } }) + "\\n");',
+          'process.exit(0);',
+        ].join('\n')
+      );
+      expect(data.result.noArgs, `cancel=${withCancel} noArgs`).toEqual({ isUndefined: true, isCtx: false, isBlock: false });
+      expect(data.result.objArgs, `cancel=${withCancel} objArgs`).toEqual({ isUndefined: true, isCtx: false, isBlock: false });
+      expect(data.result.arrArgs, `cancel=${withCancel} arrArgs`).toEqual({ isUndefined: false, isCtx: false, isBlock: true });
+      expect(data.result.withCtx, `cancel=${withCancel} withCtx`).toEqual({ isUndefined: false, isCtx: true, isBlock: false });
+      expect(data.result.withCtxNoArgs, `cancel=${withCancel} withCtxNoArgs`).toEqual({ isUndefined: false, isCtx: true, isBlock: false });
+      expect(data.result.evalCtx, `cancel=${withCancel} evalCtx`).toEqual({ isUndefined: false, isCtx: true, isBlock: false });
+      expect(data.result.evalCtxNoArgs, `cancel=${withCancel} evalCtxNoArgs`).toEqual({ isUndefined: false, isCtx: true, isBlock: false });
+      expect(data.result.ctxCalls, `cancel=${withCancel} ctxCalls`).toBe(2);
+    }
+  }, 60_000);
+
+  test('for: with cancel: true stops on pending promised element and preserves uncancelled iterator parity', async () => {
+    const iterSrc = [
+      'export default function makeIter(mode) {',
+      '  if (mode === "pending-list") return [1, new Promise(() => {})];',
+      '  if (mode === "not-iterable") return { plain: true };',
+      '  return {',
+      '    [Symbol.asyncIterator]() {',
+      '      let i = 0;',
+      '      return {',
+      '        next() {',
+      '          if (mode === "next-sync-throw") throw new Error("NEXT-SYNC");',
+      '          if (mode === "next-async-throw") return Promise.reject(new Error("NEXT-ASYNC"));',
+      '          if (i++ === 0) return Promise.resolve({ value: "item1", done: false });',
+      '          return Promise.resolve({ value: undefined, done: true });',
+      '        },',
+      '        return() {',
+      '          console.log("RET-START");',
+      '          return new Promise((res) => setTimeout(() => { console.log("RET-DONE"); res({ done: true }); }, 60));',
+      '        },',
+      '      };',
+      '    },',
+      '  };',
+      '}',
+      '',
+    ].join('\n');
+    const boomSrc = 'export default function boom() { throw new Error("BODY-BOOM"); }\n';
+    const flows = {
+      main: { steps: [{ r: { return: 1 } }] },
+      pending: {
+        steps: [
+          { mk: { call: 'iter', args: ['pending-list'], result: 'xs' } },
+          {
+            par: {
+              strategy: 'race',
+              cancel: true,
+              parallel: [
+                { dl: { steps: [{ s: { sleep: 30, assign: [{ d: 1 }], print: 'DEADLINE' } }] } },
+                { rd: { steps: [{ lp: { for: { in: 'v::xs', as: 'x', steps: [{ p: { assign: [{ d: 1 }], print: 'v::x' } }] } } }] } },
+              ],
+            },
+          },
+          { after: { assign: [{ d: 2 }], print: 'AFTER', return: 'ok' } },
+        ],
+      },
+      retEarly: {
+        steps: [
+          { mk: { call: 'iter', args: ['ok'], result: 'xs' } },
+          { lp: { for: { in: 'v::xs', as: 'x', steps: [{ r: { print: 'BODY', return: 'early' } }] } } },
+        ],
+      },
+      bodyThrow: {
+        steps: [
+          { mk: { call: 'iter', args: ['ok'], result: 'xs' } },
+          {
+            t: {
+              try: {
+                steps: [{ lp: { for: { in: 'v::xs', as: 'x', steps: [{ b: { call: 'boom' } }] } } }],
+              },
+              except: { steps: [{ e: { assign: [{ d: 1 }], print: 'CAUGHT' } }] },
+            },
+          },
+          { after: { assign: [{ d: 2 }], print: 'AFTER', return: 'ok' } },
+        ],
+      },
+      nextSync: {
+        steps: [
+          { mk: { call: 'iter', args: ['next-sync-throw'], result: 'xs' } },
+          { lp: { for: { in: 'v::xs', as: 'x', steps: [{ p: { assign: [{ d: 1 }], print: 'NEVER' } }] } } },
+        ],
+      },
+      nextAsync: {
+        steps: [
+          { mk: { call: 'iter', args: ['next-async-throw'], result: 'xs' } },
+          { lp: { for: { in: 'v::xs', as: 'x', steps: [{ p: { assign: [{ d: 1 }], print: 'NEVER' } }] } } },
+        ],
+      },
+      notIter: {
+        steps: [
+          { mk: { call: 'iter', args: ['not-iterable'], result: 'xs' } },
+          { lp: { for: { in: 'v::xs', as: 'x', steps: [{ p: { assign: [{ d: 1 }], print: 'NEVER' } }] } } },
+        ],
+      },
+    };
+    const { data } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: for-parity-439\nfeatures:\n  app: false\n  cli: false\n  print_steps: false\n  runtime:\n    type: bun\n',
+        'src/iter.js': iterSrc,
+        'src/boom.js': boomSrc,
+        'fnet/flows.yaml': JSON.stringify(flows),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const origLog = console.log;',
+        'let nativeMsg = null;',
+        'try { for await (const _ of { plain: true }) {} } catch (e) { nativeMsg = e?.message ?? String(e); }',
+        'const out = {};',
+        "for (const [label, opts] of [['nosig', () => ({})], ['sig', () => ({ signal: new AbortController().signal })]]) {",
+        '  out[label] = {};',
+        "  for (const f of ['pending', 'retEarly', 'bodyThrow', 'nextSync', 'nextAsync', 'notIter']) {",
+        '    const logs = [];',
+        '    console.log = (...x) => logs.push(x.join(" "));',
+        '    const t0 = Date.now();',
+        '    const r = await Promise.race([',
+        '      new Engine(opts()).flow(f).run({}).then((v) => ({ ok: true, v }), (e) => ({ ok: false, message: e?.message ?? String(e) })),',
+        '      new Promise((res) => setTimeout(() => res({ ok: false, hang: true }), 1500)),',
+        '    ]);',
+        '    const ms = Date.now() - t0;',
+        '    await new Promise((res) => setTimeout(res, 100));',
+        '    console.log = origLog;',
+        '    out[label][f] = { r, ms, logs };',
+        '  }',
+        '}',
+        'process.stdout.write(JSON.stringify({ result: { out, nativeMsg } }) + "\\n");',
+        'process.exit(0);',
+      ].join('\n')
+    );
+    const { out, nativeMsg } = data.result;
+    for (const label of ['nosig', 'sig']) {
+      const o = out[label];
+      expect(o.pending.r, label).toEqual({ ok: true, v: 'ok' });
+      expect(o.pending.ms, label).toBeLessThan(1000);
+      expect(o.pending.logs, label).toContain('DEADLINE');
+      expect(o.pending.logs, label).toContain('AFTER');
+
+      // Uncancelled early return waits for iterator.return() before finishing.
+      expect(o.retEarly.r, label).toEqual({ ok: true, v: 'early' });
+      expect(o.retEarly.logs, label).toEqual(['BODY', 'RET-START', 'RET-DONE']);
+
+      // Uncancelled body throw waits for iterator.return() before except/after run.
+      expect(o.bodyThrow.r, label).toEqual({ ok: true, v: 'ok' });
+      expect(o.bodyThrow.logs, label).toEqual(['RET-START', 'RET-DONE', 'CAUGHT', 'AFTER']);
+
+      // When next() itself throws, iterator.return() is NOT called.
+      expect(o.nextSync.r, label).toEqual({ ok: false, message: 'NEXT-SYNC' });
+      expect(o.nextSync.logs, label).toEqual([]);
+      expect(o.nextAsync.r, label).toEqual({ ok: false, message: 'NEXT-ASYNC' });
+      expect(o.nextAsync.logs, label).toEqual([]);
+
+      // Non-iterable error message matches the engine's own `for await`.
+      expect(o.notIter.r.ok, label).toBe(false);
+      expect(o.notIter.r.message, label).toBe(nativeMsg);
+    }
+  }, 60_000);
 });
 
 describe('shared conformance/parallel-cancel corpus (Bun)', () => {

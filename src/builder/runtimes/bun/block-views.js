@@ -397,7 +397,6 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, libra
       const isBinCall = Boolean(ctx.isBinCall);
       const isShell = Boolean(ctx.isShell);
       const asks = Boolean(ctx.asks);
-      const importsRaceSignal = Boolean(flowView?.parallelCancelEnabled && asks);
       const isPlainCall = Boolean(
         !isBinCall &&
         !isShell &&
@@ -405,8 +404,13 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, libra
         !library?.isWorkflowSubtype &&
         !asks
       );
+      const forwardsModule = Boolean(flowView?.parallelEnabled && isPlainCall);
       const racesStop = Boolean(flowView?.parallelCancelEnabled && isPlainCall);
-      const forwardsModule = Boolean(!flowView?.parallelCancelEnabled && flowView?.parallelEnabled && isPlainCall);
+      const runQueueNames = [];
+      if (flowView?.parallelCancelEnabled && asks) runQueueNames.push('raceSignal');
+      if (forwardsModule) runQueueNames.push('forCaller');
+      if (racesStop) runQueueNames.push('raceCall');
+      const runQueueImports = runQueueNames.join(', ');
       return {
         isBinCall,
         binName: ctx.binName ?? null,
@@ -435,7 +439,7 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, libra
         hasLibExp,
         libExp: hasLibExp ? t.libExp : null,
         libMember: t.libMember ?? null,
-        importsRaceSignal,
+        runQueueImports,
         racesStop,
         forwardsModule,
       };
