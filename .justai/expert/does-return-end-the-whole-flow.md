@@ -84,8 +84,10 @@ The flow returns `12`.
 ## The three exceptions
 
 - **A called flow.** The calling flow goes on and reads the value from `result.value`.
-- **A branch of `parallel`.** The other branches keep running; the step after `parallel`
-  runs when all are done.
+- **A branch of `parallel`.** The other branches keep running. With the
+  default strategy `all`, and with `allsettled`, the step after `parallel` runs when all are done.
+  With `race` or `any` it runs as soon as one branch has won, while the others still run; with
+  `cancel: true` they are stopped first. A branch that fails settles `all` and `race` at once.
 - **A module.** The value goes to whoever called the module, as with a function.
 
 ## Related
