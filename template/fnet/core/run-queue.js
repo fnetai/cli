@@ -6,6 +6,7 @@
  */
 
 const CALLED_BY = Symbol.for('fnet.calledBy');
+const MODULE_RUN = Symbol.for('fnet.moduleRun');
 const BRANCH_OF = new WeakMap();
 const WAIT_ABORT = new WeakMap();
 
@@ -704,6 +705,95 @@ export function raceSignal(promise, signal) {
   });
 }
 
+function callModuleRun(runMod, thisArg, callArgs, hasArgs, engine, block) {
+  const argList = hasArgs ? (Array.isArray(callArgs) ? callArgs : [callArgs]) : [];
+  const branch = resolveBranch(block, block?.context?.flow);
+  if (branch?.turn && !branch.turn.done && !branch.turn.parked) {
+    branch.queue.releaseTurn(branch.turn, branch, true);
+  }
+  return runMod.call(thisArg, engine, argList, block);
+}
+
+/**
+ * Invoke a `call:` target forwarding caller `engine` and parent `block` to flow modules
+ * (`Symbol.for('fnet.moduleRun')`) without racing non-module calls against `engine.signal`.
+ */
+export function invokeModule(callLib, thisArg, callArgs, hasArgs, engine, block) {
+  const runMod = callLib?.[MODULE_RUN];
+  if (typeof runMod === 'function') {
+    return callModuleRun(runMod, thisArg, callArgs, hasArgs, engine, block);
+  }
+  return hasArgs
+    ? (Array.isArray(callArgs) ? callLib.apply(thisArg, callArgs) : callLib.call(thisArg, callArgs))
+    : callLib.call(thisArg);
+}
+
+/**
+ * Invoke a `call:` target with cancellation support. Flow modules registered with
+ * `Symbol.for('fnet.moduleRun')` receive the caller's `engine` (and parent block) so their
+ * inner steps observe the calling branch's abort signal and `parallel:` waits for teardown.
+ */
+export function invokeWithStop(callLib, thisArg, callArgs, hasArgs, engine, block) {
+  const runMod = callLib?.[MODULE_RUN];
+  if (typeof runMod === 'function') {
+    return callModuleRun(runMod, thisArg, callArgs, hasArgs, engine, block);
+  }
+  const p = hasArgs
+    ? (Array.isArray(callArgs) ? callLib.apply(thisArg, callArgs) : callLib.call(thisArg, callArgs))
+    : callLib.call(thisArg);
+  return raceSignal(p, engine?.signal);
+}
+
+/**
+ * Iterate an async or sync iterable while racing each `next()` against `signal`.
+ * On abort (or early exit), calls `iterator.return()` fire-and-forget (error swallowed)
+ * so hanging async iterables never stall a cancelled `parallel:` branch.
+ */
+export async function* iterateWithStop(iterable, signal) {
+  const getIter = iterable?.[Symbol.asyncIterator] || iterable?.[Symbol.iterator];
+  if (typeof getIter !== 'function') {
+    throw new TypeError('Value is not iterable');
+  }
+  const iterator = getIter.call(iterable);
+  let closed = false;
+  const closeIterator = () => {
+    if (closed) return;
+    closed = true;
+    try {
+      if (typeof iterator?.return === 'function') {
+        Promise.resolve(iterator.return()).catch(() => {});
+      }
+    } catch {}
+  };
+  let completed = false;
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        closeIterator();
+        throw makeStoppedError();
+      }
+      let step;
+      try {
+        step = await raceSignal(iterator.next(), signal);
+      } catch (err) {
+        if (signal?.aborted || err?.code === 'RUN_STOPPED') {
+          closeIterator();
+        }
+        throw err;
+      }
+      if (step?.done) {
+        completed = true;
+        return;
+      }
+      yield step?.value;
+    }
+  } finally {
+    if (!completed) {
+      closeIterator();
+    }
+  }
+}
+
 export async function runParallel({
   block,
   flow,
@@ -775,11 +865,16 @@ export async function runParallel({
         const scope = { unorderedScope: true, branch: null };
         return trackDetached(detached, runUnordered(fn, scope));
       });
+      let result;
       try {
-        return await applyStrategy(strategy, promises);
+        result = await applyStrategy(strategy, promises);
       } catch (e) {
         throw normalizeParallelError(strategy, e, Boolean(engine?.signal?.aborted));
       }
+      if (engine?.signal?.aborted) {
+        throw makeStoppedError();
+      }
+      return result;
     }
 
     if (!cancel && waitOnCancel) {
@@ -801,6 +896,7 @@ export async function runParallel({
         }
       }
       if (failed) throw err;
+      if (engine?.signal?.aborted) throw makeStoppedError();
       return result;
     }
 
@@ -837,6 +933,7 @@ export async function runParallel({
       await Promise.allSettled(promises);
     }
     if (failed) throw err;
+    if (engine?.signal?.aborted) throw makeStoppedError();
     return result;
   }
 

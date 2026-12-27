@@ -774,6 +774,9 @@ or a regular expression, gives a different value.
   - **Programs left behind before cancel:** a program that a branch left behind **before** it
     was cancelled (for example in an inner uncancelled `race` that was already over) is told to
     stop, but `parallel:` does not wait for it.
+  - **Where to wait:** do long waits in a `call:`, `sleep:`, `http:`, or `for:` step. A plain
+    `e::await <promise>` or direct `m::fn()` call inside an expression cannot be interrupted, so
+    `parallel:` waits for it to settle.
   - **Async and sync functions in a losing branch:** on Rust, the future of an async function
     in a losing branch is dropped (so it stops at its next `.await` and its `Drop` runs); on
     Bun, the function keeps running in the background and its result is discarded unless it

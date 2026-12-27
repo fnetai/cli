@@ -397,14 +397,16 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, libra
       const isBinCall = Boolean(ctx.isBinCall);
       const isShell = Boolean(ctx.isShell);
       const asks = Boolean(ctx.asks);
-      const importsRaceSignal = Boolean(
-        flowView?.parallelCancelEnabled &&
+      const importsRaceSignal = Boolean(flowView?.parallelCancelEnabled && asks);
+      const isPlainCall = Boolean(
         !isBinCall &&
         !isShell &&
         library?.type !== 'subworkflow' &&
-        !library?.isWorkflowSubtype
+        !library?.isWorkflowSubtype &&
+        !asks
       );
-      const racesStop = Boolean(importsRaceSignal && !asks);
+      const racesStop = Boolean(flowView?.parallelCancelEnabled && isPlainCall);
+      const forwardsModule = Boolean(!flowView?.parallelCancelEnabled && flowView?.parallelEnabled && isPlainCall);
       return {
         isBinCall,
         binName: ctx.binName ?? null,
@@ -435,6 +437,7 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, libra
         libMember: t.libMember ?? null,
         importsRaceSignal,
         racesStop,
+        forwardsModule,
       };
     }
 

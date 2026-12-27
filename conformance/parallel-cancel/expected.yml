@@ -96,3 +96,27 @@ cases:
     flow: unordered_cancel_burst_loop
     exact_trace: [BURST_OK]
     expected_result: ok
+
+  - id: module_call_cancel_ordered
+    flow: module_call_cancel_ordered
+    must_contain: [FAST, AFTER]
+    must_not_contain: [M2, M3, NEVER]
+    expected_result: init
+
+  - id: module_call_cancel_unordered
+    flow: module_call_cancel_unordered
+    must_contain: [FAST, AFTER]
+    must_not_contain: [M2, M3, NEVER]
+    expected_result: init
+
+  - id: unordered_allsettled_loser_ordered
+    flow: unordered_allsettled_loser_ordered
+    exact_trace: [FAST, AFTER]
+    must_not_contain: [LOSER_MOD]
+    expected_result: ok
+
+  - id: unordered_allsettled_loser_unordered
+    flow: unordered_allsettled_loser_unordered
+    exact_trace: [FAST, AFTER]
+    must_not_contain: [LOSER_MOD]
+    expected_result: ok

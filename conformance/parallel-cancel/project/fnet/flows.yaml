@@ -309,3 +309,93 @@ unordered_cancel_burst_loop:
                                       - s1: { assign: [ { _t: 1 } ] }
                                       - s2: { assign: [ { _t: 1 } ], sleep: 5000 }
     - done: { assign: [ { _t: 1 } ], print: BURST_OK, return: ok }
+
+# 18. Exported module called via call: use:m::work stops on cancel (ordered)
+module_call_cancel_ordered:
+  steps:
+    - setup:
+        assign:
+          - answer: init
+        modules:
+          work:
+            export: true
+            steps:
+              - m1: { assign: [ { _t: 1 } ], sleep: 40, print: M1 }
+              - m2: { assign: [ { _t: 1 } ], print: M2 }
+              - m3: { assign: [ { answer: late } ], print: M3 }
+    - g:
+        strategy: race
+        cancel: true
+        parallel:
+          - fast: { assign: [ { _t: 1 } ], sleep: 20, print: FAST }
+          - slow:
+              steps:
+                - run_mod: { call: use:m::work }
+                - nev: { assign: [ { _t: 1 } ], print: NEVER }
+    - after: { sleep: 100, assign: [ { _t: 1 } ], print: AFTER }
+    - done: { return: v::answer }
+
+# 19. Exported module called via call: use:m::work stops on cancel (unordered)
+module_call_cancel_unordered:
+  steps:
+    - setup:
+        assign:
+          - answer: init
+        modules:
+          work:
+            export: true
+            steps:
+              - m1: { assign: [ { _t: 1 } ], sleep: 40, print: M1 }
+              - m2: { assign: [ { _t: 1 } ], print: M2 }
+              - m3: { assign: [ { answer: late } ], print: M3 }
+    - g:
+        strategy: race
+        unordered: true
+        cancel: true
+        parallel:
+          - fast: { assign: [ { _t: 1 } ], sleep: 20, print: FAST }
+          - slow:
+              steps:
+                - run_mod: { call: use:m::work }
+                - nev: { assign: [ { _t: 1 } ], print: NEVER }
+    - after: { sleep: 100, assign: [ { _t: 1 } ], print: AFTER }
+    - done: { return: v::answer }
+
+# 20. Cancelled unordered allsettled loser skips its own modifiers (ordered outer)
+unordered_allsettled_loser_ordered:
+  steps:
+    - g:
+        strategy: race
+        cancel: true
+        parallel:
+          - fast: { assign: [ { _t: 1 } ], sleep: 20, print: FAST }
+          - slow:
+              strategy: allsettled
+              unordered: true
+              parallel:
+                - a: { assign: [ { _t: 1 } ], sleep: 200 }
+                - b: { assign: [ { _t: 1 } ], sleep: 200 }
+              assign:
+                - y: 1
+              print: LOSER_MOD
+    - after: { assign: [ { _t: 1 } ], print: AFTER, return: ok }
+
+# 21. Cancelled unordered allsettled loser skips its own modifiers (unordered outer)
+unordered_allsettled_loser_unordered:
+  steps:
+    - g:
+        strategy: race
+        unordered: true
+        cancel: true
+        parallel:
+          - fast: { assign: [ { _t: 1 } ], sleep: 20, print: FAST }
+          - slow:
+              strategy: allsettled
+              unordered: true
+              parallel:
+                - a: { assign: [ { _t: 1 } ], sleep: 200 }
+                - b: { assign: [ { _t: 1 } ], sleep: 200 }
+              assign:
+                - y: 1
+              print: LOSER_MOD
+    - after: { assign: [ { _t: 1 } ], print: AFTER, return: ok }

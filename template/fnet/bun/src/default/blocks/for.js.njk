@@ -1,6 +1,7 @@
 {% import "src/default/types/block.js.njk" as block %}
 
-{% call block.header(stepView, flowView) %}
+{% call block.header(stepView, flowView) %}{% if flowView.parallelCancelEnabled %}
+  import { iterateWithStop } from "../../core/run-queue.js";{% endif %}
   {% if stepView.ownChildren.length %}
     {% if not stepView.ownChildren[0].dynamic %}
       // FIRST CHILD: {{ stepView.ownChildren[0].indexKey | jsComment | safe }}
@@ -18,7 +19,7 @@
     {% endif %}
   {% endif%}
 
-  for await(const {{ stepView.payload.as | safe }} of {{ stepView.payload.inExpr | safe }}){
+  for await(const {{ stepView.payload.as | safe }} of {% if flowView.parallelCancelEnabled %}iterateWithStop({{ stepView.payload.inExpr | safe }}, engine?.signal){% else %}{{ stepView.payload.inExpr | safe }}{% endif %}){
     // Create Proxy for closure-like variable resolution
     // Local variable shadows parent, but parent scope accessible via Proxy fallback
     const localForVar = { {{ stepView.payload.as | safe }}: {{ stepView.payload.as | safe }} };

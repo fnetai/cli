@@ -6,7 +6,7 @@ pub struct CancelCoord {
     cancel_all: bool,
     parent_cancel: CancelToken,
     child_cancels: Vec<CancelToken>,
-    decided: std::sync::atomic::AtomicBool,
+    decided: Mutex<bool>,
 }
 
 impl CancelCoord {
@@ -27,7 +27,7 @@ impl CancelCoord {
             cancel_all,
             parent_cancel: parent_cancel.clone(),
             child_cancels,
-            decided: std::sync::atomic::AtomicBool::new(false),
+            decided: Mutex::new(false),
         })
     }
 
@@ -39,25 +39,57 @@ impl CancelCoord {
         }
     }
 
-    pub fn on_branch_done(&self, idx: usize, is_err: bool) {
-        if !self.cancel_all {
-            return;
-        }
-        let should_cancel = match self.strategy {
+    fn should_cancel(&self, is_err: bool) -> bool {
+        match self.strategy {
             ParallelStrategy::Race => true,
             ParallelStrategy::Any => !is_err,
             ParallelStrategy::All => is_err,
             ParallelStrategy::AllSettled => false,
-        };
-        if !should_cancel {
+        }
+    }
+
+    fn take_to_cancel(&self, idx: usize, is_err: bool, decided: &mut bool) -> Vec<CancelToken> {
+        if !self.cancel_all || !self.should_cancel(is_err) || *decided {
+            return Vec::new();
+        }
+        *decided = true;
+        self.child_cancels
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != idx)
+            .map(|(_, tok)| tok.clone())
+            .collect()
+    }
+
+    pub fn on_branch_done(&self, idx: usize, is_err: bool) {
+        if !self.cancel_all {
             return;
         }
-        if !self.decided.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            for (j, tok) in self.child_cancels.iter().enumerate() {
-                if j != idx {
-                    tok.cancel();
-                }
-            }
+        let to_cancel = {
+            let mut decided = self.decided.lock().unwrap_or_else(|e| e.into_inner());
+            self.take_to_cancel(idx, is_err, &mut decided)
+        };
+        for tok in to_cancel {
+            tok.cancel();
+        }
+    }
+
+    /// Sends a branch result and records the winning decision under the same lock, then cancels
+    /// losing siblings outside the lock so the winning branch's own token is never cancelled.
+    pub fn send_and_decide(
+        &self,
+        tx: &tokio::sync::mpsc::UnboundedSender<(usize, Result<Option<Value>, FlowStepError>)>,
+        idx: usize,
+        res: Result<Option<Value>, FlowStepError>,
+    ) {
+        let is_err = res.is_err();
+        let to_cancel = {
+            let mut decided = self.decided.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = tx.send((idx, res));
+            self.take_to_cancel(idx, is_err, &mut decided)
+        };
+        for tok in to_cancel {
+            tok.cancel();
         }
     }
 

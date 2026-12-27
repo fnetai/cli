@@ -1,5 +1,5 @@
 {% if stepView.guardsFormCancel %}
-const formStopped = () => Boolean(wait.left || engine?.signal?.aborted);
+const formStopped = () => Boolean(engine?.signal?.aborted);
 {% endif %}
 {% if stepView.payload.hasProps %}
   const formProps ={{ stepView.payload.props | safe }} ;

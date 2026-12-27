@@ -893,6 +893,8 @@ describe('parallel: cancel Bun runtime (#439 commit b)', () => {
             '                - f1:',
             '                    form: src:myform',
             '                    result: formRes',
+            '                    props:',
+            '                      ping: m::ping',
             '                    modules:',
             '                      - ping:',
             '                          steps:',
@@ -929,7 +931,7 @@ describe('parallel: cancel Bun runtime (#439 commit b)', () => {
           '  captured?.props?.actionAnswer?.("late");',
           '  captured?.props?.actionClick?.();',
           '  captured?.props?.actionBack?.("late");',
-          '  await captured?.props?.form?.ping?.();',
+          '  await captured?.props?.ping?.();',
           '} catch (e) { threw = e?.message || String(e); }',
           'console.log(JSON.stringify({ composeOk, hadForm, threw, result }));',
         ].join('\n')
@@ -1503,6 +1505,193 @@ describe('parallel: cancel Bun runtime (#439 commit b)', () => {
       expect(r[f].logs, f).not.toContain('sub1-end');
       expect(r[f].logs, f).not.toContain('sub2-end');
     }
+  }, 60_000);
+
+  test('review items 1-4: module call cancels, async iterable for: cancels and closes iterator, stopped unordered allsettled rejects with RUN_STOPPED, and answered form still runs module', async () => {
+    let id = 0;
+    const st = (...steps) => ({ steps: steps.map((s) => ({ [`z${++id}`]: s })) });
+    const A = (p, extra = {}) => ({ assign: [{ x: 1 }], print: p, ...extra });
+    const work = () => ({
+      modules: {
+        work: {
+          export: true,
+          ...st(A('m1', { sleep: 40 }), A('m2'), { assign: [{ answer: 'late' }], print: 'm3' }),
+        },
+      },
+    });
+    const flows = { main: st({ return: 1 }) };
+    for (const u of [false, true]) {
+      const k = u ? 'u' : 'o';
+      const g = { strategy: 'race', cancel: true, ...(u ? { unordered: true } : {}) };
+      flows[`mod${k}`] = st(
+        { assign: [{ answer: 'init' }] },
+        work(),
+        { parallel: [{ fast: st(A('fast', { sleep: 20 })) }, { slow: st({ call: 'use:m::work' }, A('never')) }], ...g },
+        A('after', { sleep: 100 }),
+        { return: 'v::answer' }
+      );
+      flows[`set${k}`] = st(
+        {
+          parallel: [
+            { fast: st(A('fast', { sleep: 20 })) },
+            { slow: st({ parallel: [{ a: st(A('a', { sleep: 200 })) }, { b: st(A('b', { sleep: 200 })) }], unordered: true, strategy: 'allsettled', assign: [{ y: 1 }], print: 'LOSER-MOD' }) },
+          ],
+          ...g,
+        },
+        A('after'),
+        { return: 'x' }
+      );
+      flows[`iter${k}`] = st(
+        { call: 'reader', result: 'r' },
+        { parallel: [{ dl: st(A('deadline', { sleep: 30 })) }, { rd: st({ for: { in: 'v::r', as: 'p', ...st(A('item')) } }) }], ...g },
+        A('after'),
+        { return: 'x' }
+      );
+    }
+    flows.out = st({ parallel: [{ a: st(A('a', { sleep: 200 })) }, { b: st(A('b', { sleep: 200 })) }], unordered: true, strategy: 'allsettled' });
+
+    const readerSrc = [
+      'export default function() {',
+      '  return {',
+      '    [Symbol.asyncIterator]() {',
+      '      return {',
+      '        next: () => new Promise(() => {}),',
+      "        return: () => { console.log('ITER-CLOSED'); return Promise.reject(new Error('close-err')); },",
+      '      };',
+      '    },',
+      '  };',
+      '}',
+      '',
+    ].join('\n');
+
+    const { data } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: rv2262\nfeatures:\n  app: false\n  cli: false\n  print_steps: false\n  runtime:\n    type: bun\n',
+        'src/reader.js': readerSrc,
+        'fnet/flows.yaml': JSON.stringify(flows),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const unhandled = [];',
+        "process.on('unhandledRejection', (e) => unhandled.push(e?.message ?? String(e)));",
+        'const origLog = console.log;',
+        'const out = {};',
+        "for (const f of ['modo', 'modu', 'seto', 'setu', 'itero', 'iteru', 'out']) {",
+        '  const logs = [];',
+        '  console.log = (...x) => logs.push(x.join(" "));',
+        '  const ac = new AbortController();',
+        "  const timer = f === 'out' ? setTimeout(() => ac.abort(), 50) : null;",
+        '  const t0 = Date.now();',
+        '  const r = await Promise.race([',
+        '    new Engine({ signal: ac.signal }).flow(f).run({}).then((v) => ({ ok: true, v }), (e) => ({ ok: false, code: e?.code ?? null, message: e?.message ?? null })),',
+        "    new Promise((res) => setTimeout(() => res({ ok: false, hang: true }), 1500)),",
+        '  ]);',
+        '  if (timer) clearTimeout(timer);',
+        '  const ms = Date.now() - t0;',
+        '  await new Promise((res) => setTimeout(res, 220));',
+        '  console.log = origLog;',
+        '  out[f] = { r, ms, logs };',
+        '}',
+        'process.stdout.write(JSON.stringify({ result: { out, unhandled } }) + "\\n");',
+        'process.exit(0);',
+      ].join('\n')
+    );
+
+    const { out, unhandled } = data.result;
+    expect(unhandled).toEqual([]);
+    for (const f of ['modo', 'modu']) {
+      expect(out[f].r, f).toEqual({ ok: true, v: 'init' });
+      expect(out[f].logs, f).toContain('fast');
+      expect(out[f].logs, f).toContain('after');
+      expect(out[f].logs, f).not.toContain('m2');
+      expect(out[f].logs, f).not.toContain('m3');
+      expect(out[f].logs, f).not.toContain('never');
+    }
+    for (const f of ['seto', 'setu']) {
+      expect(out[f].r, f).toEqual({ ok: true, v: 'x' });
+      expect(out[f].logs, f).toContain('fast');
+      expect(out[f].logs, f).toContain('after');
+      expect(out[f].logs, f).not.toContain('LOSER-MOD');
+    }
+    for (const f of ['itero', 'iteru']) {
+      expect(out[f].r, f).toEqual({ ok: true, v: 'x' });
+      expect(out[f].ms, f).toBeLessThan(1000);
+      expect(out[f].logs, f).toContain('deadline');
+      expect(out[f].logs.filter((x) => x === 'ITER-CLOSED').length, f).toBe(1);
+      expect(out[f].logs, f).toContain('after');
+    }
+    expect(out.out.r).toEqual({ ok: false, code: 'RUN_STOPPED', message: 'The run was stopped.' });
+
+    // Also verify `out` without any `cancel: true` in the project rejects with RUN_STOPPED.
+    const { data: outNoCancel } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: rv2262-nocancel\nfeatures:\n  app: false\n  cli: false\n  print_steps: false\n  runtime:\n    type: bun\n',
+        'fnet/flows.yaml': JSON.stringify({ main: flows.out }),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const ac = new AbortController();',
+        'setTimeout(() => ac.abort(), 50);',
+        'let r;',
+        'try { await new Engine({ signal: ac.signal }).run({}); r = { ok: true }; } catch (e) { r = { ok: false, code: e?.code ?? null, message: e?.message ?? null }; }',
+        'process.stdout.write(JSON.stringify({ result: r }) + "\\n");',
+        'process.exit(0);',
+      ].join('\n')
+    );
+    expect(outNoCancel.result).toEqual({ ok: false, code: 'RUN_STOPPED', message: 'The run was stopped.' });
+
+    // Item 4: on a non-cancelled form in a project with cancel: true, actionAnswer(v); form.track() still runs track().
+    const { data: formRes } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: rv2262-form\nfeatures:\n  app: true\n  cli: false\n  form: true\n  print_steps: false\n  runtime:\n    type: bun\n',
+        'src/myform.js': 'export default function MyForm() { return null; }\n',
+        'fnet/flows.yaml': [
+          'main:',
+          '  steps:',
+          '    - ask:',
+          '        form: src:myform',
+          '        props:',
+          '          track: m::track',
+          '        modules:',
+          '          - track:',
+          '              export: false',
+          '              assign:',
+          '                - tracked: true',
+          '              print: TRACKED',
+          '    - done:',
+          '        return: { tracked: v::tracked ?? false }',
+          'other:',
+          '  steps:',
+          '    - p:',
+          '        strategy: race',
+          '        cancel: true',
+          '        parallel:',
+          '          - a: { return: 1 }',
+          '',
+        ].join('\n'),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const logs = [];',
+        'const origLog = console.log;',
+        'console.log = (...x) => logs.push(x.join(" "));',
+        'let trackPromise = null;',
+        'const app = {',
+        '  init: async () => {},',
+        '  destroy: async () => {},',
+        '  setActiveForm: async ({ props }) => {',
+        "    props.actionAnswer('ok');",
+        '    trackPromise = props.track();',
+        '  },',
+        '};',
+        'const res = await new Engine({ app }).run({});',
+        'if (trackPromise) await trackPromise;',
+        'console.log = origLog;',
+        'process.stdout.write(JSON.stringify({ result: { res, logs } }) + "\\n");',
+        'process.exit(0);',
+      ].join('\n')
+    );
+    expect(formRes.result.logs).toContain('TRACKED');
   }, 60_000);
 });
 

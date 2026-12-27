@@ -1,10 +1,12 @@
 {% import "src/default/types/block.js.njk" as block %}
 {% from "src/default/macros/block-library-header.js.njk" import step_library_header %}
-{%- from "src/default/macros/stop-race.js.njk" import awaited %}
+{%- from "src/default/macros/stop-race.js.njk" import call_result %}
 
 {% call block.header(stepView, flowView) %}
   {{ step_library_header(stepView) }}{% if stepView.payload.importsRaceSignal %}
-    import { raceSignal } from "../../core/run-queue.js";{% endif %}
+    import { raceSignal } from "../../core/run-queue.js";{% endif %}{% if stepView.payload.racesStop %}
+    import { invokeWithStop } from "../../core/run-queue.js";{% endif %}{% if stepView.payload.forwardsModule %}
+    import { invokeModule } from "../../core/run-queue.js";{% endif %}
 {% endcall %}
 
 {% call block.definition(stepView, flowView) %}
@@ -125,25 +127,25 @@
 
     {% if stepView.payload.hasNew %}
       {# For constructor calls, use instance as context #}
-      const result = Array.isArray(callArgs)?  await {{ awaited(stepView, 'callLib.apply(instance,callArgs)') }}: await {{ awaited(stepView, 'callLib(callArgs)') }};
+      const result = {{ call_result(stepView, 'Array.isArray(callArgs)?  await callLib.apply(instance,callArgs): await callLib(callArgs)', 'instance', true) }};
     {% else %}
       {# For regular calls, use _this as context #}
       {% if stepView.payload.hasContext %}
-        const result = Array.isArray(callArgs)?  await {{ awaited(stepView, 'callLib.apply(' ~ stepView.payload.contextExpr ~ ',callArgs)') }}: await {{ awaited(stepView, 'callLib.call(' ~ stepView.payload.contextExpr ~ ',callArgs)') }};
+        const result = {{ call_result(stepView, 'Array.isArray(callArgs)?  await callLib.apply(' ~ stepView.payload.contextExpr ~ ',callArgs): await callLib.call(' ~ stepView.payload.contextExpr ~ ',callArgs)', stepView.payload.contextExpr, true) }};
       {% else %}            
-        const result = Array.isArray(callArgs)?  await {{ awaited(stepView, 'callLib.apply(_this,callArgs)') }}: await {{ awaited(stepView, 'callLib(callArgs)') }};
+        const result = {{ call_result(stepView, 'Array.isArray(callArgs)?  await callLib.apply(_this,callArgs): await callLib(callArgs)', '_this', true) }};
       {% endif %}
 
     {% endif %}
 
   {% else %}
     {% if stepView.payload.hasNew %}
-      const result = await {{ awaited(stepView, 'callLib()') }};
+      const result = {{ call_result(stepView, 'await callLib()', 'instance', false) }};
     {% else %}
       {% if stepView.payload.hasContext %}
-        const result = await {{ awaited(stepView, 'callLib.call(' ~ stepView.payload.contextExpr ~ ')') }};
+        const result = {{ call_result(stepView, 'await callLib.call(' ~ stepView.payload.contextExpr ~ ')', stepView.payload.contextExpr, false) }};
       {% else %}            
-        const result = await {{ awaited(stepView, 'callLib()') }};
+        const result = {{ call_result(stepView, 'await callLib()', '_this', false) }};
       {% endif %}
     {% endif %}
   {% endif %}
