@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.75.0](https://github.com/fnetai/cli/compare/v1.74.0...v1.75.0) (2026-12-27)
+
+
+### Features
+
+* **cli:** --cli-error-format json, errors with their facts on stderr ([#271](https://github.com/fnetai/cli/issues/271)) ([#594](https://github.com/fnetai/cli/issues/594)) ([524a22d](https://github.com/fnetai/cli/commit/524a22da36d783e9dfde5b4a317b6f8f04b113c5))
+* **cli:** request body limits and fnode/fnet check ([#277](https://github.com/fnetai/cli/issues/277), [#469](https://github.com/fnetai/cli/issues/469)) ([#592](https://github.com/fnetai/cli/issues/592)) ([8c71f9c](https://github.com/fnetai/cli/commit/8c71f9cb1f3f16f9e22d2ad45de049c4c0860406))
+* **deploy:** support token: secret:&lt;name&gt; lookup across npm, crates, and atom ([#298](https://github.com/fnetai/cli/issues/298)) ([#597](https://github.com/fnetai/cli/issues/597)) ([a0bb8cd](https://github.com/fnetai/cli/commit/a0bb8cd1932bec7165bf3b957e6b69a05d85b347))
+* **flows:** cancel: true on parallel: for Bun and Rust ([#439](https://github.com/fnetai/cli/issues/439)) ([#603](https://github.com/fnetai/cli/issues/603)) ([a97f8d1](https://github.com/fnetai/cli/commit/a97f8d10ef63b5f971e917778f33b026bb6cbe25))
+* **mcp:** sign Bun requestState and add FNET_MCP_STATE_KEY ([#586](https://github.com/fnetai/cli/issues/586)) ([2977779](https://github.com/fnetai/cli/commit/2977779fa43437cb6d73e9b5273d13072f1113a9))
+* **play:** env: in a play list, a Rust pipeline switch and clearer build errors ([#584](https://github.com/fnetai/cli/issues/584), [#587](https://github.com/fnetai/cli/issues/587)) ([#589](https://github.com/fnetai/cli/issues/589)) ([304c3ff](https://github.com/fnetai/cli/commit/304c3ffd002103840eab7602f8637bc7a92e200b))
+
+
+### Bug Fixes
+
+* **a2a:** keep draining Bun SendStreamingMessage on disconnect ([#556](https://github.com/fnetai/cli/issues/556)) ([#588](https://github.com/fnetai/cli/issues/588)) ([1331230](https://github.com/fnetai/cli/commit/13312305b0ad91d51f29fa293169283677a237a1))
+* **fbin:** serialize registry lock with bun:sqlite BEGIN EXCLUSIVE ([#596](https://github.com/fnetai/cli/issues/596)) ([#602](https://github.com/fnetai/cli/issues/602)) ([b0fc0f5](https://github.com/fnetai/cli/commit/b0fc0f55cf2a5617ea93d456d7fac4b31b79c79e))
+* **flows:** stop in-flight http, sleep, wait, and parallel groups on outer stop ([#595](https://github.com/fnetai/cli/issues/595)) ([#606](https://github.com/fnetai/cli/issues/606)) ([416189d](https://github.com/fnetai/cli/commit/416189d160d4a0a6c7b752def17d19e99d1de3db))
+* **mcp,a2a:** redact secrets in prompt elicitation with safe initial and choice mapping ([#585](https://github.com/fnetai/cli/issues/585)) ([a8d9897](https://github.com/fnetai/cli/commit/a8d989783201457f5a028711d9f50575621b48a3))
+* **secrets:** a crash on Bun no longer prints a declared secret ([#593](https://github.com/fnetai/cli/issues/593)) ([#604](https://github.com/fnetai/cli/issues/604)) ([0422c23](https://github.com/fnetai/cli/commit/0422c23a686a8cc3c9698ee2001db22cc2b71d21))
+
+
+### Documentation
+
+* **changelog:** add upgrade, fixed-issue and limit notes to 1.74.0 ([#583](https://github.com/fnetai/cli/issues/583)) ([ce8e809](https://github.com/fnetai/cli/commit/ce8e8090da03cf233776c9be44a08ecac45d14cc))
+
 ## [1.74.0](https://github.com/fnetai/cli/compare/v1.73.0...v1.74.0) (2026-12-26)
 
 This release completes the Rust flow. A flow with `features.runtime.type: rust` now schedules, asks questions, serves an A2A agent and runs the built-in operations of `shell:`, as a Bun flow does. The branches of `parallel:` run in the same written order on both runtimes, and a run that is stopped takes its programs with it.
