@@ -83,7 +83,7 @@
             for (const [uri, variables] of targets) {
               let key;
               try { key = await readAgain(resource, variables, Math.max(10000, updates.every * 1000)); }
-              catch (error) { console.error(`${uri} cannot be read again: ${error?.message ?? error}`); continue; }
+              catch (error) { console.error({% if cliView.secretsEnabled %}redactText(`${uri} cannot be read again: ${error?.message ?? error}`){% else %}`${uri} cannot be read again: ${error?.message ?? error}`{% endif %}); continue; }
               if (last.has(uri) && last.get(uri) !== key) await resourceChanged(uri);
               last.set(uri, key);
             }
@@ -117,7 +117,7 @@
             }).unref?.();
           }
         } catch (error) {
-          console.error(`${resource.uri} cannot watch ${path}: ${error?.message ?? error}`);
+          console.error({% if cliView.secretsEnabled %}redactText(`${resource.uri} cannot watch ${path}: ${error?.message ?? error}`){% else %}`${resource.uri} cannot watch ${path}: ${error?.message ?? error}`{% endif %});
         }
       }
     }

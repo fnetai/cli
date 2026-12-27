@@ -90,14 +90,19 @@ const writeCliErrorJson = (err, opts) => {
   writeStderrLineSync(formatCliErrorJson(err, opts));
 };
 
-const installJsonCrashHandlers = () => {
+const installCrashHandlers = (writeError) => {
   let crashHandled = false;
-  const handleCrash = (err) => {
+  const handle = (kind) => (err) => {
+    if (process.listenerCount(kind) > 0) return;
     if (crashHandled) return;
     crashHandled = true;
-    writeCliErrorJson(err, { trimHint: true });
+    writeError(err);
     process.exit(1);
   };
-  process.once('uncaughtException', handleCrash);
-  process.once('unhandledRejection', handleCrash);
+  process.once('uncaughtException', handle('uncaughtException'));
+  process.once('unhandledRejection', handle('unhandledRejection'));
+};
+
+const installJsonCrashHandlers = () => {
+  installCrashHandlers((err) => writeCliErrorJson(err, { trimHint: true }));
 };

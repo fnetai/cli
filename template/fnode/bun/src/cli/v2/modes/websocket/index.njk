@@ -78,7 +78,7 @@ if (cliMode === 'websocket') {
     
     // Handle errors
     ws.on('error', (error) => {
-      console.error('WebSocket error:', error.message);
+      console.error('WebSocket error:', {% if cliView.secretsEnabled %}redactText(error.message){% else %}error.message{% endif %});
       clients.delete(ws);
     });
   });

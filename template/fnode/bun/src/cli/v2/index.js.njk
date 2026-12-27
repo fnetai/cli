@@ -87,7 +87,8 @@ import crypto from 'crypto';
 {%- endif %}
 
 {% include "./modes/error-facts.njk" %}
-{% include "./core/error-format.njk" %}
+{% include "./core/error-format.njk" %}{% if cliView.secretsEnabled %}
+{% include "./core/secrets-crash.njk" %}{% endif %}
 {% include "./modes/validate.njk" %}
 
 const cliErrorFormat = resolveCliErrorFormat(process.argv.slice(2), {{ cliView.errorFormat | dump | safe }});
@@ -122,7 +123,9 @@ const run = async () => {
 {% endif %}
   if (cliErrorFormat === 'json' && (cliMode === 'default' || cliMode === 'pipeline')) {
     installJsonCrashHandlers();
-  }
+  }{% if cliView.secretsEnabled %} else if (cliMode !== 'call') {
+    installTextCrashHandlers();
+  }{% endif %}
 {% if cliView.isFlow %}
   const cliInteractive = cliMode === 'default' || (
     cliMode !== 'pipeline' && cliMode !== 'call' &&
