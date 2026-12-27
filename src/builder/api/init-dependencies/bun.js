@@ -80,6 +80,16 @@ export default async function initDependenciesBun(apiContext) {
     packageDevDependencies.push({ package: "typescript", version: "^7" });
   }
 
+  // check: true: @types/bun lets bun check resolve node:* and Bun/process globals.
+  if (atom.doc.features.check_enabled) {
+    const hasTypesBun =
+      packageDevDependencies.some(d => d.package === '@types/bun') ||
+      packageDependencies.some(d => d.package === '@types/bun');
+    if (!hasTypesBun) {
+      packageDevDependencies.push({ package: '@types/bun', version: '^1.5.0' });
+    }
+  }
+
   // The player of the play lists goes through the forms in a DOM.
   if (atom.doc.features.play?.enabled === true) {
     // ~31.0: jsdom 31.1.0 (2026-12-10) calls undici's interceptors.decompress, which the undici

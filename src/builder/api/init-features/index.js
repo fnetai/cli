@@ -57,6 +57,11 @@ export default async function initFeatures(apiContext) {
 
   features.dts_enabled = features.dts === true || (typeof features.dts !== 'undefined' && features.dts !== false);
 
+  if (features.check !== undefined && features.check !== null && typeof features.check !== 'boolean') {
+    throw new Error(`features.check must be a boolean (true or false), not ${JSON.stringify(features.check)}.`);
+  }
+  if (features.check === true) features.check_enabled = true;
+
   const projectDir = path.resolve(context.project.projectDir);
 
   const appEntry = findEntryFile({ dir: path.resolve(projectDir, './app') });

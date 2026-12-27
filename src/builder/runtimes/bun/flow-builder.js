@@ -23,6 +23,7 @@ import createProjectReadme from "../../common/create-project-readme.js";
 import formatFiles from '../../api/format-files/index.js';
 import createDts from '../../api/create-dts/index.js';
 import installNpmPackages from '../../api/install-npm-packages/index.js';
+import runBunCheck from '../../api/run-bun-check/index.js';
 import runNpmBuild from '../../api/run-npm-build/index.js';
 import pickNpmVersions from '../../api/common/pick-npm-versions.js';
 import deployTo, { assertTargetsCanRun } from '../../deploy/deploy-to/index.js';
@@ -933,6 +934,7 @@ class Builder {
         if (this.#buildMode) {
 
           await installNpmPackages(this.#apiContext);
+          await runBunCheck(this.#apiContext);
           await runNpmBuild(this.#apiContext);
 
           if (this.#deployMode)

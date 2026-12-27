@@ -96,6 +96,9 @@ export default async function initFeaturesRust(apiContext) {
 
   // secrets: in fnode.yml (fnetai/cli#215 / #253 Phase 4).
   const secretNames = initSecrets({ atom, runtime: 'rust' });
+  if (features.check !== undefined && features.check !== null && typeof features.check !== 'boolean') {
+    throw new Error(`features.check must be a boolean (true or false), not ${JSON.stringify(features.check)}.`);
+  }
   const secretsEnabled = features.secrets_enabled === true && Array.isArray(secretNames);
   const secretEntries = secretsEnabled
     ? (() => {
