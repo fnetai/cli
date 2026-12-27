@@ -449,8 +449,11 @@ a cancelled call to its end.
   its path: `/grade/band/elseif-1`, `/grade/kind/case-2` (`reference/flows.md`, "Seeing the
   path"). Nothing is written in the flow for it.
 - **Cancel.** A client that cancels the call stops the flow: no step starts after it, not even
-  the steps of an `except` or of a `retry` (a stopped run is not tried again). A function step
-  that runs ends as it would, whereas steps that start external programs (`pipeline:`,
+  the steps of an `except` or of a `retry` (a stopped run is not tried again). An `http:`
+  request in flight, a `sleep:`, a `wait:` and a `parallel:` that still runs end at once, on Bun
+  and on Rust, and the branches of an `unordered: true` group start no further step. A function
+  step of the project that runs ends as it would (on Rust an `async` one stops at its next
+  `.await`), whereas steps that start external programs (`pipeline:`,
   `call: bin:`, `shell:`) stop their process trees (`SIGTERM`, the step's grace period, then
   `SIGKILL`), and the one after it does not start. The same abort runs when a tool pauses at a
   question. A background program left behind by an earlier finished step belongs to the program
@@ -878,8 +881,9 @@ Subscriptions are drawn too. A tool that says `changes:` ends in message end eve
   (below). The run that asked is stopped, so the branches of a `parallel` beside a question
   start no new step; the ones already running end as they would, and run again with the next
   answer. The build warns about a question inside `parallel`.
-- **A stop between steps.** A cancelled call starts no step after it; it does not break into a
-  step that runs (a `fetch`, a `shell`, a `sleep` ends as it would).
+- **What a cancel cannot end.** A function of the project that is running, a `fetch` in it
+  included, ends as it would on Bun unless it listens to the signal. The steps of Flownet itself
+  (`http:`, `sleep:`, `wait:`, `shell:`, `parallel:`) end: "Progress and cancel" above.
 - **A node is one tool.** `tool:` is a key of a flow.
 
 ## Before
