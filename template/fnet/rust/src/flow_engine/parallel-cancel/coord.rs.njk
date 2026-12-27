@@ -95,13 +95,7 @@ impl CancelCoord {
         &self,
         res: Result<Option<Value>, FlowStepError>,
     ) -> Result<Option<Value>, FlowStepError> {
-        let none_won = matches!(self.strategy, ParallelStrategy::Any)
-            && matches!(&res, Err(e) if e.name.as_deref() == Some("AggregateError"));
-        if res.is_ok() || none_won {
-            Err(make_stopped_error())
-        } else {
-            res
-        }
+        stopped_outcome(self.strategy, res)
     }
 
     pub async fn collect(

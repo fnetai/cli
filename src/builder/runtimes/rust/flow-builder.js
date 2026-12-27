@@ -452,6 +452,9 @@ class RustFlowBuilder {
     if (this.#flowReqs.needsParallel) {
       this.#atom.doc.features.rust.flowNeedsParallel = true;
     }
+    if (this.#flowReqs.needsUnorderedParallel && this.#atom.doc.features.rust.mcpEnabled) {
+      this.#atom.doc.features.rust.flowNeedsUnorderedParallel = true;
+    }
     if (this.#flowReqs.needsParallelCancel) {
       this.#atom.doc.features.rust.flowNeedsParallelCancel = true;
     }
@@ -627,6 +630,7 @@ class RustFlowBuilder {
         flowNeedsSignals: Boolean(this.#flowReqs?.needsSignals),
         flowNeedsParallel: Boolean(this.#flowReqs?.needsParallel),
         flowNeedsParallelCancel: Boolean(this.#flowReqs?.needsParallelCancel),
+        flowNeedsCancel: Boolean(rustFlags.flowNeedsCancel),
         flowNeedsProcess: Boolean(this.#flowReqs?.needsProcess),
         a2aEnabled: Boolean(this.#atom.doc.features.rust.a2aEnabled),
         promptReplay: rustFlags.flowNeedsPromptReplay,

@@ -27,7 +27,7 @@
 {{- handle_out('__try_out', step) }}
         }
         Err(__caught) => {
-{{- cancelMacros.check_cancel_tryexcept(flow.flowNeedsParallelCancel) }}
+{{- cancelMacros.check_cancel_tryexcept(flow.flowNeedsCancel) }}
 {%- if step.tryExceptBlock.exceptKeyLit %}
             let mut __eflow = flow.with_error(&__caught);
             let __exc_out = dispatch({{ step.tryExceptBlock.exceptKeyLit }}, &mut __eflow, ctx, input, args).await?;
@@ -39,7 +39,7 @@
 {{- stepMacros.modifiers_after(step) }}
 {%- if not step.hasCommonReturn %}
 {%- if step.tryExceptBlock.hasEndMods %}
-{{- stepMacros.end_block_handoff(step.tryExceptBlock.endOutputExpr, step.wait, step.flowNeedsParallelCancel) }}
+{{- stepMacros.end_block_handoff(step.tryExceptBlock.endOutputExpr, step.wait, flow.flowNeedsCancel) }}
 {%- endif %}
 {{- stepMacros.next_outcome(step) }}
 {%- endif %}

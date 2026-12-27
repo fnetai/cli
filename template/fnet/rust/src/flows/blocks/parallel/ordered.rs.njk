@@ -40,4 +40,17 @@
         }));
     }
 {%- endfor %}
+{%- if flow.flowNeedsCancel and not flow.flowNeedsParallelCancel %}
+    let __par_res = __join_fut.await;
+    let __par_res = if ctx.cancel.is_cancelled() {
+        crate::core::flow_engine::stopped_outcome(
+            crate::core::flow_engine::ParallelStrategy::{{ step.parallelBlock.strategyVariant }},
+            __par_res,
+        )
+    } else {
+        __par_res
+    };
+    let __step_result: Option<serde_json::Value> = __par_res?;
+{%- else %}
     let __step_result: Option<serde_json::Value> = __join_fut.await?;
+{%- endif %}

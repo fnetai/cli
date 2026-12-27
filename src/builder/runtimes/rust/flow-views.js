@@ -867,6 +867,7 @@ function buildStepView(ir, flowNodes, node, flowNameToMod, codegenCtx, helpers) 
     block,
     flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
     flowNeedsParallelCancel: Boolean(codegenCtx.flowNeedsParallelCancel),
+    flowNeedsCancel: Boolean(codegenCtx.flowNeedsCancel || codegenCtx.flowNeedsParallelCancel),
     isContainer:
       ['steps', 'for', 'switch', 'tryexcept', 'retry'].includes(block) ||
       (block === 'call' && node.payload?.callKind === 'subworkflow'),
@@ -986,7 +987,8 @@ export function buildFlowView(ir, flowKey, flowNameToMod, codegenCtx = {}) {
     flowNeedsSignals: Boolean(codegenCtx.flowNeedsSignals),
     flowNeedsParallel: Boolean(codegenCtx.flowNeedsParallel),
     flowNeedsParallelCancel: Boolean(codegenCtx.flowNeedsParallelCancel),
-    flowNeedsStepCancel: Boolean(codegenCtx.flowNeedsProcess || codegenCtx.flowNeedsParallelCancel),
+    flowNeedsCancel: Boolean(codegenCtx.flowNeedsCancel || codegenCtx.flowNeedsParallelCancel),
+    flowNeedsStepCancel: Boolean(codegenCtx.flowNeedsCancel || codegenCtx.flowNeedsParallelCancel),
     flowNeedsProcess: Boolean(codegenCtx.flowNeedsProcess),
     a2aEnabled: Boolean(codegenCtx.a2aEnabled),
     promptReplay: Boolean(codegenCtx.promptReplay),

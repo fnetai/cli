@@ -1,5 +1,6 @@
 {# Cancellation codegen macros for Rust flow blocks (sleep, step check, try/except rethrow, wait, and async atom calls); imported by `macros/step.rs.njk`, `blocks/tryexcept.rs.njk`, and `blocks/call/atom.rs.njk`. -#}
 {%- macro sleep_parallel(sleepExpr, needsCancel) %}{% if needsCancel %}ctx.sleep_ms_opt_cancel(({{ sleepExpr }}).as_ref()).await?;{% else %}ctx.sleep_ms_opt(({{ sleepExpr }}).as_ref()).await;{% endif %}{%- endmacro %}
+{%- macro sleep_plain(sleepExpr, needsCancel) %}{% if needsCancel %}ctx.sleep_ms_opt_cancel_plain(({{ sleepExpr }}).as_ref()).await?;{% else %}crate::core::flow_engine::sleep_ms_opt(({{ sleepExpr }}).as_ref()).await;{% endif %}{%- endmacro %}
 {%- macro check_cancel(needsCancel) %}{% if needsCancel %}
     if ctx.cancel.is_cancelled() { return Err(crate::core::flow_engine::make_stopped_error()); }{% endif %}{%- endmacro %}
 {%- macro check_cancel_tryexcept(needsCancel) %}{% if needsCancel %}

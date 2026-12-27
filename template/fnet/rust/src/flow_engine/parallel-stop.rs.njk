@@ -1,0 +1,41 @@
+{# Parallel outer-stop helpers (`sleep_ms_opt_cancel`, `stopped_outcome`); included by `flow_engine.rs.njk` when `rust.flowNeedsCancel and rust.flowNeedsParallel`. #}
+
+/// What a `parallel:` gives when the run around it was stopped: a branch's own error stays.
+pub fn stopped_outcome(
+    strategy: ParallelStrategy,
+    res: Result<Option<Value>, FlowStepError>,
+) -> Result<Option<Value>, FlowStepError> {
+    let none_won = matches!(strategy, ParallelStrategy::Any)
+        && matches!(&res, Err(e) if e.name.as_deref() == Some("AggregateError"));
+    if res.is_ok() || none_won {
+        Err(make_stopped_error())
+    } else {
+        res
+    }
+}
+
+impl FlowContext {
+    pub async fn sleep_ms_opt_cancel(&self, val: Option<&Value>) -> Result<(), FlowStepError> {
+        if self.cancel.is_cancelled() {
+            return Err(make_stopped_error());
+        }
+        let ms = value_to_u64_ms_opt(val, 0);
+        if ms > 0 {
+            tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err(make_stopped_error()),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(ms)) => {}
+            }
+        } else {
+            tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err(make_stopped_error()),
+                _ = sleep_zero() => {}
+            }
+        }
+        if self.cancel.is_cancelled() {
+            return Err(make_stopped_error());
+        }
+        Ok(())
+    }
+}

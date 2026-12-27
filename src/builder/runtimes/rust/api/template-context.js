@@ -138,7 +138,14 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
   );
   const flowNeedsSha2 = Boolean(base.flowNeedsCallBin || shellNeedsSha256);
   const flowNeedsParallelCancel = Boolean(base.flowNeedsParallelCancel);
-  const flowNeedsCancel = Boolean(base.flowNeedsProcess || base.flowNeedsSchedule || flowNeedsPromptWidgets || base.a2aEnabled || flowNeedsParallelCancel);
+  const flowNeedsCancel = Boolean(
+    base.flowNeedsProcess ||
+    base.flowNeedsSchedule ||
+    flowNeedsPromptWidgets ||
+    base.a2aEnabled ||
+    flowNeedsParallelCancel ||
+    (base.mcpEnabled && base.flowNeedsUnorderedParallel)
+  );
   const flowNeedsJiff = Boolean(shellNeedsTime || base.flowNeedsSchedule);
 
   return {

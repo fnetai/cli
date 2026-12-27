@@ -37,8 +37,10 @@
         Some((_, Err(__e))) => Err(__e),
         None => Ok(Some(serde_json::Value::Array(Vec::new()))),
     };
+{%- if not flow.flowNeedsCancel %}
     for __m in __monitors { crate::core::flow_engine::register_detached(__m); }
     let __step_result = __par_res?;
+{%- endif %}
 {%- elif step.parallelBlock.strategy == 'any' %}
     let mut __winner: Option<Option<serde_json::Value>> = None;
     let mut __failed = 0usize;
@@ -48,11 +50,18 @@
             Err(_) => { __failed += 1; if __failed >= {{ step.parallelBlock.count }} { break; } }
         }
     }
+{%- if flow.flowNeedsCancel %}
+    let __par_res: Result<Option<serde_json::Value>, FlowStepError> = match __winner {
+        Some(__v) => Ok(Some(serde_json::Value::Array(vec![__v.unwrap_or(serde_json::Value::Null)]))),
+        None => Err(FlowStepError::new("").with_name("AggregateError")),
+    };
+{%- else %}
     for __m in __monitors { crate::core::flow_engine::register_detached(__m); }
     let __step_result: Option<serde_json::Value> = match __winner {
         Some(__v) => Some(serde_json::Value::Array(vec![__v.unwrap_or(serde_json::Value::Null)])),
         None => return Err(FlowStepError::new("").with_name("AggregateError")),
     };
+{%- endif %}
 {%- elif step.parallelBlock.strategy == 'allsettled' %}
     let mut __slots: Vec<serde_json::Value> = vec![serde_json::Value::Null; {{ step.parallelBlock.count }}];
     let mut __done = 0usize;
@@ -61,8 +70,12 @@
         __done += 1;
         if __done >= {{ step.parallelBlock.count }} { break; }
     }
+{%- if flow.flowNeedsCancel %}
+    let __par_res: Result<Option<serde_json::Value>, FlowStepError> = Ok(Some(serde_json::Value::Array(__slots)));
+{%- else %}
     for __m in __monitors { crate::core::flow_engine::register_detached(__m); }
     let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(__slots));
+{%- endif %}
 {%- else %}
     let mut __slots: Vec<serde_json::Value> = vec![serde_json::Value::Null; {{ step.parallelBlock.count }}];
     let mut __done = 0usize;
@@ -73,7 +86,26 @@
             Err(__e) => { __first_err = Some(__e); break; }
         }
     }
+{%- if flow.flowNeedsCancel %}
+    let __par_res: Result<Option<serde_json::Value>, FlowStepError> = match __first_err {
+        Some(__e) => Err(__e),
+        None => Ok(Some(serde_json::Value::Array(__slots))),
+    };
+{%- else %}
     for __m in __monitors { crate::core::flow_engine::register_detached(__m); }
     if let Some(__e) = __first_err { return Err(__e); }
     let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(__slots));
+{%- endif %}
+{%- endif %}
+{%- if flow.flowNeedsCancel %}
+    for __m in __monitors { crate::core::flow_engine::register_detached(__m); }
+    let __par_res = if ctx.cancel.is_cancelled() {
+        crate::core::flow_engine::stopped_outcome(
+            crate::core::flow_engine::ParallelStrategy::{{ step.parallelBlock.strategyVariant }},
+            __par_res,
+        )
+    } else {
+        __par_res
+    };
+    let __step_result: Option<serde_json::Value> = __par_res?;
 {%- endif %}

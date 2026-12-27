@@ -9,10 +9,10 @@
     __http_{{ hook.field }} = {{ hook.fnIdent }}(flow, ctx, vec![__http_ctx.clone()]).await?;
 {%- endfor %}
 {%- endif %}
-    let __step_result: Option<serde_json::Value> = Some({% if flow.flowNeedsParallelCancel %}ctx.or_stopped({% endif %}crate::core::http_client::run_http(crate::core::http_client::HttpOpts {
+    let __step_result: Option<serde_json::Value> = Some({% if flow.flowNeedsCancel %}ctx.or_stopped({% endif %}crate::core::http_client::run_http(crate::core::http_client::HttpOpts {
         step: {{ step.httpBlock.stepLit }}.to_string(),
 {%- for f in step.httpBlock.fields %}
         {{ f.name }}: {% if step.httpBlock.hasHooks %}__http_{{ f.name }}{% else %}{{ f.expr }}{% endif %},
 {%- endfor %}
-    }){% if flow.flowNeedsParallelCancel %}){% endif %}.await?);
+    }){% if flow.flowNeedsCancel %}){% endif %}.await?);
 {{- stepMacros.result_tail(step) }}
