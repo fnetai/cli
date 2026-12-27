@@ -29,12 +29,13 @@
         let __monitor = tokio::spawn(async move {
             match __branch_handle.await {
                 Ok(__res) => {
-                    __coord_i.on_branch_done({{ br.idx }}, __res.is_err());
+                    let __is_err = __res.is_err();
                     let _ = __tx_i.send(({{ br.idx }}, __res));
+                    __coord_i.on_branch_done({{ br.idx }}, __is_err);
                 }
                 Err(__join_err) => {
-                    __coord_i.on_branch_done({{ br.idx }}, true);
                     let _ = __tx_i.send(({{ br.idx }}, Err(FlowStepError::new(format!("Parallel branch panicked: {__join_err}")).with_name("Panic"))));
+                    __coord_i.on_branch_done({{ br.idx }}, true);
                 }
             }
         });

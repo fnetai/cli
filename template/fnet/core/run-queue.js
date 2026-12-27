@@ -10,6 +10,7 @@ const BRANCH_OF = new WeakMap();
 const WAIT_ABORT = new WeakMap();
 
 let activeQueueCount = 0;
+let activeUnorderedBranches = 0;
 
 const scheduleMacrotask =
   typeof setImmediate === 'function'
@@ -61,7 +62,7 @@ function rootFlowOf(flow) {
  * Find the nearest branch or unordered scope owning `block`, or null if no queue is active.
  */
 function findOwner(block, flow) {
-  if (activeQueueCount === 0) return null;
+  if (activeQueueCount === 0 && activeUnorderedBranches === 0) return null;
 
   let cur = block;
   const seen = new Set();
@@ -97,10 +98,18 @@ export function resolveBranch(block, flow) {
   return branch;
 }
 
-export function bindClosureBranch(c, block, branch) {
-  if (!branch) return;
-  BRANCH_OF.set(block, branch);
-  if (c) BRANCH_OF.set(c, branch);
+export function bindClosureBranch(c, block, branch, flow) {
+  if (branch) {
+    BRANCH_OF.set(block, branch);
+    if (c) BRANCH_OF.set(c, branch);
+    return;
+  }
+  if (activeUnorderedBranches === 0) return;
+  const owner = findOwner(block, flow);
+  if (owner) {
+    BRANCH_OF.set(block, owner);
+    if (c) BRANCH_OF.set(c, owner);
+  }
 }
 
 export function registerChildBranch(block, branchOrScope) {
@@ -109,9 +118,17 @@ export function registerChildBranch(block, branchOrScope) {
 }
 
 export function inheritBranch(workflow, context) {
-  if (activeQueueCount === 0 || !context?.caller) return;
-  const owner = BRANCH_OF.get(context.caller);
-  if (owner) BRANCH_OF.set(workflow, owner);
+  if ((activeQueueCount === 0 && activeUnorderedBranches === 0) || !context?.caller) return;
+  let cur = context.caller;
+  const seen = new Set();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    if (BRANCH_OF.has(cur)) {
+      BRANCH_OF.set(workflow, BRANCH_OF.get(cur));
+      return;
+    }
+    cur = cur.caller;
+  }
 }
 
 export function finishRootFlow(workflow) {
@@ -728,10 +745,35 @@ export async function runParallel({
   };
 
   if (unordered) {
+    const finishUnorderedScope = (scope) => {
+      activeUnorderedBranches = Math.max(0, activeUnorderedBranches - 1);
+      if (scope.branch?.queue) {
+        scope.branch.queue.finishBranch(scope.branch);
+      }
+    };
+    const runUnordered = (fn, scope) => {
+      activeUnorderedBranches++;
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        finishUnorderedScope(scope);
+      };
+      let p;
+      try {
+        p = fn(scope);
+      } catch (e) {
+        cleanup();
+        throw e;
+      }
+      Promise.resolve(p).then(cleanup, cleanup);
+      return p;
+    };
+
     if (!cancel && !waitOnCancel) {
       const promises = makeRunners.map((fn) => {
         const scope = { unorderedScope: true, branch: null };
-        return trackDetached(detached, fn(scope));
+        return trackDetached(detached, runUnordered(fn, scope));
       });
       try {
         return await applyStrategy(strategy, promises);
@@ -743,7 +785,7 @@ export async function runParallel({
     if (!cancel && waitOnCancel) {
       const promises = makeRunners.map((fn) => {
         const scope = { unorderedScope: true, branch: null };
-        return trackDetached(detached, fn(scope));
+        return trackDetached(detached, runUnordered(fn, scope));
       });
       let result;
       let err;
@@ -766,6 +808,7 @@ export async function runParallel({
     const promises = makeRunners.map((fn, idx) => {
       const scope = { unorderedScope: true, branch: null };
       const childEngine = coord.childEngineOf(idx);
+      activeUnorderedBranches++;
       return trackDetached(
         detached,
         (async () => {
@@ -776,6 +819,8 @@ export async function runParallel({
           } catch (branchErr) {
             coord.onBranchDone(idx, true);
             throw branchErr;
+          } finally {
+            finishUnorderedScope(scope);
           }
         })()
       );

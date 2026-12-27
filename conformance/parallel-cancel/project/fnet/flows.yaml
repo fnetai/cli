@@ -222,3 +222,90 @@ cancel_false_preserves_detached:
           - b1: { assign: [ { _t: 1 } ], sleep: 60, print: DETACHED_RAN }
     - after: { assign: [ { _t: 1 } ], print: AFTER }
     - end: { sleep: 150, print: END, return: ok }
+
+# Helper subflow for case 16
+unordered_inner_sub:
+  steps:
+    - inner:
+        parallel:
+          - i1: { assign: [ { _t: 1 } ], sleep: 400 }
+          - i2: { assign: [ { _t: 1 } ], sleep: 400 }
+    - sub_end: { assign: [ { _t: 1 } ], print: SUB_END }
+
+# 15. Ordered parallel inside a cancelled unordered branch must not bind root flow
+unordered_cancel_nested_ordered_owner:
+  steps:
+    - g:
+        strategy: race
+        unordered: true
+        cancel: true
+        parallel:
+          - p:
+              steps:
+                - inner:
+                    parallel:
+                      - i1: { assign: [ { _t: 1 } ], sleep: 400 }
+                      - i2: { assign: [ { _t: 1 } ], sleep: 400 }
+                - nev: { assign: [ { _t: 1 } ], print: NEVER }
+          - q:
+              steps:
+                - live:
+                    strategy: race
+                    parallel:
+                      - l: { assign: [ { _t: 1 } ], sleep: 700 }
+                      - w: { assign: [ { _t: 1 } ], sleep: 30 }
+                - qd: { assign: [ { _t: 1 } ], print: Q_DONE }
+    - after: { assign: [ { _t: 1 } ], print: AFTER, return: ok }
+
+# 16. Ordered parallel inside a subflow called from a cancelled unordered branch must not bind root flow
+unordered_cancel_subflow_ordered_owner:
+  steps:
+    - g:
+        strategy: race
+        unordered: true
+        cancel: true
+        parallel:
+          - p:
+              steps:
+                - call_sub: { call: unordered_inner_sub }
+                - nev: { assign: [ { _t: 1 } ], print: NEVER }
+          - q:
+              steps:
+                - live:
+                    strategy: race
+                    parallel:
+                      - l: { assign: [ { _t: 1 } ], sleep: 700 }
+                      - w: { assign: [ { _t: 1 } ], sleep: 30 }
+                - qd: { assign: [ { _t: 1 } ], print: Q_DONE }
+    - after: { assign: [ { _t: 1 } ], print: AFTER, return: ok }
+
+# 17. Repeated unordered + cancel groups never let a cancelled branch beat the winner
+unordered_cancel_burst_loop:
+  steps:
+    - outer:
+        for:
+          as: i
+          in: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+          steps:
+            - inner:
+                for:
+                  as: j
+                  in: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+                  steps:
+                    - g:
+                        strategy: race
+                        unordered: true
+                        cancel: true
+                        parallel:
+                          - fast: { assign: [ { _w: 1 } ] }
+                          - slow: { assign: [ { _t: 1 } ], sleep: 5000 }
+                          - nested:
+                              strategy: any
+                              cancel: true
+                              parallel:
+                                - n1: { assign: [ { _t: 1 } ], sleep: 5000 }
+                                - n2:
+                                    steps:
+                                      - s1: { assign: [ { _t: 1 } ] }
+                                      - s2: { assign: [ { _t: 1 } ], sleep: 5000 }
+    - done: { assign: [ { _t: 1 } ], print: BURST_OK, return: ok }

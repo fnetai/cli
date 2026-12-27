@@ -76,7 +76,7 @@ if(!wait.signalled) {
               {% endif %}
               {% include "src/default/macros/block-run-header.js.njk" %}
               {% if flowView.parallelEnabled %}
-              if (_qBranch) bindClosureBranch(c, _this, _qBranch);
+              bindClosureBranch(c, _this, _qBranch, flow);
               {% endif %}
 
 

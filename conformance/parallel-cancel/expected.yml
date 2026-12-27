@@ -79,3 +79,20 @@ cases:
     flow: cancel_false_preserves_detached
     exact_trace: [W1, AFTER, DETACHED_RAN, END]
     expected_result: ok
+
+  - id: unordered_cancel_nested_ordered_owner
+    flow: unordered_cancel_nested_ordered_owner
+    must_contain: [Q_DONE, AFTER]
+    must_not_contain: [NEVER]
+    expected_result: ok
+
+  - id: unordered_cancel_subflow_ordered_owner
+    flow: unordered_cancel_subflow_ordered_owner
+    must_contain: [Q_DONE, AFTER]
+    must_not_contain: [NEVER, SUB_END]
+    expected_result: ok
+
+  - id: unordered_cancel_burst_loop
+    flow: unordered_cancel_burst_loop
+    exact_trace: [BURST_OK]
+    expected_result: ok

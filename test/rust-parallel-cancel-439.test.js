@@ -740,6 +740,61 @@ pub fn raise_run_stopped() -> Result<serde_json::Value, crate::FlowError> {
     flows.any_unord_fail_c = mkRustAnyAllFail(true, true, false);
     flows.any_ord_try_fail_c = mkRustAnyAllFail(false, true, true);
     flows.any_unord_try_fail_c = mkRustAnyAllFail(true, true, true);
+    const L30 = Array.from({ length: 30 }, (_, i) => i);
+    flows.unordered_cancel_900 = {
+      steps: [
+        { init: { assign: [{ a: L30 }, { b: L30 }] } },
+        {
+          outer: {
+            for: {
+              as: 'i',
+              in: 'v::a',
+              steps: [
+                {
+                  inner: {
+                    for: {
+                      as: 'j',
+                      in: 'v::b',
+                      steps: [
+                        {
+                          g: {
+                            strategy: 'race',
+                            unordered: true,
+                            cancel: true,
+                            parallel: [
+                              { p: { steps: [{ w: { assign: [{ x: 1 }] } }] } },
+                              { q: { steps: [{ sl: { assign: [{ x: 2 }], sleep: 5000 } }] } },
+                              {
+                                r: {
+                                  strategy: 'any',
+                                  cancel: true,
+                                  parallel: [
+                                    { r1: { steps: [{ s1: { assign: [{ x: 3 }], sleep: 5000 } }] } },
+                                    {
+                                      r2: {
+                                        steps: [
+                                          { s2: { assign: [{ x: 4 }] } },
+                                          { s3: { assign: [{ x: 5 }], sleep: 5000 } },
+                                        ],
+                                      },
+                                    },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+        { done: { assign: [{ _d: 1 }], print: 'BURST900_OK', return: 'ok' } },
+      ],
+    };
 
     fs.writeFileSync(path.join(projDir, 'fnet', 'flows.yaml'), JSON.stringify(flows, null, 2), 'utf8');
 
@@ -960,6 +1015,14 @@ async fn main() {
       expect(r.stdout, flowName).toContain('EXCEPT-RAN');
       expect(r.stdout, flowName).toContain('OK "AggregateError"');
     }
+  }, 60_000);
+
+  test('900 unordered cancel groups never let a cancelled branch beat the winner', async () => {
+    const r = await runBin(binPath, ['unordered_cancel_900', '0'], { timeoutMs: 30_000 });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toContain('BURST900_OK');
+    expect(r.stdout).toContain('OK "ok"');
+    expect(r.stdout).not.toContain('RUN_STOPPED');
   }, 60_000);
 
   test.skipIf(IS_WIN)('real OS subprocess Cases A, B, and C propagate SIGTERM and await teardown', async () => {

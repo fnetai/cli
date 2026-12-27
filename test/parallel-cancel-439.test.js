@@ -1424,6 +1424,62 @@ describe('parallel: cancel Bun runtime (#439 commit b)', () => {
       }
     }
   }, 60_000);
+
+  test('unordered parallel branch owner isolation: shapes a, b, c, d, e, g, h and 2-level subflow never bind root flow', async () => {
+    let id = 0;
+    const st = (...steps) => ({ steps: steps.map((s) => ({ [`z${++id}`]: s })) });
+    const A = (p, extra = {}) => ({ assign: [{ x: 1 }], print: p, ...extra });
+    const inner = () => ({ parallel: [{ i1: st(A('i1', { sleep: 400 })) }, { i2: st(A('i2', { sleep: 400 })) }] });
+    const live = () => ({ parallel: [{ l: st(A('left', { sleep: 700 })) }, { w: st(A('w', { sleep: 30 })) }], strategy: 'race' });
+
+    const flows = {
+      main: st({ return: 1 }),
+      sub: st(inner(), A('sub-end')),
+      sub1: st({ call: 'sub2' }, A('sub1-end')),
+      sub2: st(inner(), A('sub2-end')),
+      a: st({ parallel: [{ p: st(inner(), A('never')) }, { q: st(live(), A('q-done')) }], strategy: 'race', cancel: true, unordered: true }, A('after'), { return: 'x' }),
+      b: st({ parallel: [{ p: st(inner(), A('never')) }, { q: st(A('q-done', { sleep: 30 })) }], strategy: 'race', cancel: true, unordered: true }, A('after'), { return: 'x' }),
+      c: st({ parallel: [{ p: st(inner(), A('p-done')) }, { q: st(live(), A('q-done')) }], strategy: 'race', unordered: true }, A('after'), { return: 'x' }),
+      d: st({ parallel: [{ p: st({ call: 'sub' }, A('never')) }, { q: st(live(), A('q-done')) }], strategy: 'race', cancel: true, unordered: true }, A('after'), { return: 'x' }),
+      e: st({ parallel: [{ p: st({ call: 'sub' }, A('never')) }, { q: st(live(), A('q-done')) }], strategy: 'any', cancel: true, unordered: true }, A('after'), { return: 'x' }),
+      f2: st({ parallel: [{ p: st({ call: 'sub1' }, A('never')) }, { q: st(live(), A('q-done')) }], strategy: 'race', cancel: true, unordered: true }, A('after'), { return: 'x' }),
+      g: st(live(), { parallel: [{ p: st(inner(), A('never')) }, { q: st(A('q-done', { sleep: 30 })) }], strategy: 'race', cancel: true, unordered: true }, A('after'), { return: 'x' }),
+      h: st({ parallel: [{ p: st({ parallel: [{ p2: st(inner(), A('never')) }, { q2: st(A('q2', { sleep: 300 })) }], strategy: 'race', cancel: true, unordered: true }, A('never2')) }, { q: st(live(), A('q-done')) }], strategy: 'race', cancel: true, unordered: true }, A('after'), { return: 'x' }),
+    };
+
+    const { data } = await runFlowWithRunner(
+      {
+        'fnet.yml': 'name: unord-owner\nfeatures:\n  app: false\n  cli: false\n  print_steps: false\n  runtime:\n    type: bun\n',
+        'fnet/flows.yaml': JSON.stringify(flows),
+      },
+      [
+        "import Engine from './src/default/index.js';",
+        'const out = {};',
+        "for (const f of ['a', 'b', 'c', 'd', 'e', 'f2', 'g', 'h']) {",
+        '  const logs = [];',
+        '  const origLog = console.log;',
+        '  console.log = (...x) => logs.push(x.join(" "));',
+        '  let res;',
+        '  try { await new Engine({}).flow(f).run({}); res = { ok: true }; } catch (e) { res = { ok: false, message: e?.message ?? String(e) }; }',
+        '  await new Promise((r) => setTimeout(r, 850));',
+        '  console.log = origLog;',
+        '  out[f] = { ...res, logs };',
+        '}',
+        'process.stdout.write(JSON.stringify({ result: out }) + "\\n");',
+        'process.exit(0);',
+      ].join('\n')
+    );
+
+    const r = data.result;
+    for (const f of ['a', 'b', 'c', 'd', 'e', 'f2', 'g', 'h']) {
+      expect({ f, ok: r[f].ok, message: r[f].message }).toEqual({ f, ok: true, message: undefined });
+      expect(r[f].logs, f).toContain('after');
+      expect(r[f].logs, f).not.toContain('never');
+      expect(r[f].logs, f).not.toContain('sub-end');
+      expect(r[f].logs, f).not.toContain('sub1-end');
+      expect(r[f].logs, f).not.toContain('sub2-end');
+    }
+  }, 60_000);
 });
 
 describe('shared conformance/parallel-cancel corpus (Bun)', () => {
