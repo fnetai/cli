@@ -872,6 +872,39 @@ q5_race_leftover_wait_signal:
                 - p116: { assign: [ { _t: 1 } ], wait: g, print: P116 }
                 - p121: { assign: [ { _t: 1 } ], print: P121 }
 
+# 24d. Q5 race in a called flow keeps follow-up steps in the same queue behind the surviving loser
+q5_race_called_flow_sub:
+  steps:
+    - p:
+        strategy: race
+        parallel:
+          - l:
+              steps:
+                - l1: { assign: [ { _t: 1 } ], print: L1 }
+                - l2: { assign: [ { _t: 1 } ], print: L2 }
+                - l3: { assign: [ { _t: 1 } ], print: L3 }
+                - l4: { assign: [ { _t: 1 } ], print: L4 }
+          - w:
+              return: win
+              print: W1
+        result: res
+    - p1:
+        assign: [ { _t: 1 } ]
+        print: P1
+    - p2:
+        assign: [ { _t: 1 } ]
+        print: P2
+    - done:
+        return: v::res
+
+q5_race_called_flow_interleaves_loser:
+  steps:
+    - run_sub:
+        call: q5_race_called_flow_sub
+        result: res
+    - done:
+        return: v::res
+
 # 25. Q5 any early settle keeps remaining branches in same queue
 q5_any_early_settle:
   steps:

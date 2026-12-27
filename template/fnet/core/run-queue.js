@@ -65,23 +65,19 @@ function rootFlowOf(flow) {
 function findOwner(block, flow) {
   if (activeQueueCount === 0 && activeUnorderedBranches === 0) return null;
 
-  let cur = block;
-  const seen = new Set();
-  while (cur && !seen.has(cur)) {
-    seen.add(cur);
+  let cur = block || flow;
+  let seen = null;
+  let steps = 0;
+  while (cur) {
     if (BRANCH_OF.has(cur)) {
       return BRANCH_OF.get(cur);
     }
-    cur = cur.context?.parent;
-  }
-
-  let f = flow;
-  while (f && !seen.has(f)) {
-    seen.add(f);
-    if (BRANCH_OF.has(f)) {
-      return BRANCH_OF.get(f);
+    if (++steps > 16) {
+      if (!seen) seen = new Set();
+      if (seen.has(cur)) break;
+      seen.add(cur);
     }
-    f = f[CALLED_BY];
+    cur = cur.context?.parent ?? cur[CALLED_BY];
   }
   return null;
 }

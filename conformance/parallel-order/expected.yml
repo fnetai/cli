@@ -236,6 +236,13 @@ cases:
     repeat: 20
     expected_trace: [P47, P88, P111, P49, P94, P51, P116, P121]
 
+  - id: "24d"
+    flow: q5_race_called_flow_interleaves_loser
+    kind: result_and_trace
+    repeat: 20
+    expected_trace: [L1, W1, L2, P1, L3, P2, L4]
+    expected_result: [{ type: return, value: win }]
+
   - id: "25"
     flow: q5_any_early_settle
     kind: result_and_trace
