@@ -301,6 +301,7 @@ function wsSendAndExpectClose(url, message, timeoutMs = 10_000) {
   });
 }
 
+const CLEANUP_TIMEOUT_MS = 180_000;
 afterAll(() => {
   for (const proc of liveProcs) {
     try {
@@ -312,7 +313,7 @@ afterAll(() => {
       fs.rmSync(dir, { recursive: true, force: true });
     } catch {}
   }
-});
+}, CLEANUP_TIMEOUT_MS);
 
 describe('Server request/message body limits (#277, Bun)', () => {
   test('parseByteSize and normalizeCliMaxBody accept valid sizes and reject invalid ones', () => {
