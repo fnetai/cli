@@ -18,7 +18,7 @@ pub struct TaskSlot {
 }
 
 struct SchedulerState {
-    ready: std::collections::VecDeque<TaskId>,
+    ready: {% if rust.flowNeedsParallelCancel %}StopFirstQueue{% else %}std::collections::VecDeque<TaskId>{% endif %},
     states: std::collections::HashMap<TaskId, TaskSlot>,
     inbox: Vec<(TaskId, StaticBranchFut)>,
     push_frame_inbox: std::collections::HashMap<TaskId, StaticBranchFut>,
@@ -43,7 +43,7 @@ impl SchedulerShared {
                 yielded_this_poll: false,
             },
         );
-        let mut ready = std::collections::VecDeque::new();
+        let mut ready = {% if rust.flowNeedsParallelCancel %}StopFirstQueue::new(){% else %}std::collections::VecDeque::new(){% endif %};
         ready.push_back(0);
         Arc::new(Self {
             inner: Mutex::new(SchedulerState {

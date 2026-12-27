@@ -1,0 +1,69 @@
+{# `StopFirstQueue` ready queue (stopped branch tasks pop first using `cancel_epoch()`) and `SchedulerShared::{bind_cancel, unbind_cancel}`; included by `parallel-cancel/index.rs.njk`. #}
+
+/// Ready queue with the methods of `VecDeque` that the scheduler calls: tasks of a stopped branch
+/// leave first, in the order they were stopped.
+struct StopFirstQueue {
+    ready: std::collections::VecDeque<TaskId>,
+    stopped: std::collections::VecDeque<TaskId>,
+    tokens: std::collections::HashMap<TaskId, CancelToken>,
+    seen_epoch: u64,
+}
+
+impl StopFirstQueue {
+    fn new() -> Self {
+        Self {
+            ready: std::collections::VecDeque::new(),
+            stopped: std::collections::VecDeque::new(),
+            tokens: std::collections::HashMap::new(),
+            seen_epoch: 0,
+        }
+    }
+
+    fn is_stopped(&self, tid: TaskId) -> bool {
+        self.tokens.get(&tid).is_some_and(|t| t.is_cancelled())
+    }
+
+    fn push_back(&mut self, tid: TaskId) {
+        if self.is_stopped(tid) {
+            self.stopped.push_back(tid);
+        } else {
+            self.ready.push_back(tid);
+        }
+    }
+
+    fn pop_front(&mut self) -> Option<TaskId> {
+        let epoch = cancel_epoch();
+        if epoch != self.seen_epoch {
+            self.seen_epoch = epoch;
+            for tid in std::mem::take(&mut self.ready) {
+                self.push_back(tid);
+            }
+        }
+        self.stopped.pop_front().or_else(|| self.ready.pop_front())
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&TaskId) -> bool) {
+        self.ready.retain(&mut keep);
+        self.stopped.retain(&mut keep);
+        self.tokens.retain(|tid, _| keep(tid));
+    }
+
+    fn clear(&mut self) {
+        self.ready.clear();
+        self.stopped.clear();
+        self.tokens.clear();
+    }
+}
+
+impl SchedulerShared {
+    pub fn bind_cancel(&self, tid: TaskId, cancel: CancelToken) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.ready.tokens.insert(tid, cancel);
+    }
+
+    /// The last thing a branch does; without it `tokens` grows with every branch of the run.
+    pub fn unbind_cancel(&self, tid: TaskId) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.ready.tokens.remove(&tid);
+    }
+}

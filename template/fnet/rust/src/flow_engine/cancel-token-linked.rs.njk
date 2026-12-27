@@ -1,0 +1,109 @@
+{# Linked `CancelToken` with ancestor chaining and global `CANCEL_EPOCH` counter; included by `flow_engine.rs.njk` when `rust.flowNeedsParallelCancel`. #}
+
+static CANCEL_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn cancel_epoch() -> u64 {
+    CANCEL_EPOCH.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Zero-crate cooperative cancellation token propagated through `FlowContext` to `call: bin:`,
+/// `pipeline:`, and `shell:` steps (triggered by MCP `notifications/cancelled`, etc.).
+#[derive(Clone)]
+pub struct CancelToken {
+    tx: Arc<tokio::sync::watch::Sender<bool>>,
+
+    parent: Option<Arc<CancelToken>>,
+
+}
+
+impl Default for CancelToken {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CancelToken {
+    pub fn new() -> Self {
+        let (tx, _rx) = tokio::sync::watch::channel(false);
+        Self { tx: Arc::new(tx), parent: None }
+    }
+
+    /// Create a linked child token triggered by either this token (or any ancestor) or the child
+    /// itself. The link to the parent stays active for the lifetime of the child (matching
+    /// `AbortSignal.any` semantics so leftovers from a winning branch still hear outer stops).
+    pub fn child(&self) -> Self {
+        let (tx, _rx) = tokio::sync::watch::channel(self.is_cancelled());
+        Self {
+            tx: Arc::new(tx),
+            parent: Some(Arc::new(self.clone())),
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.tx.send_replace(true);
+
+        CANCEL_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Release);
+
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+
+        let mut cur: Option<&CancelToken> = Some(self);
+        while let Some(tok) = cur {
+            if *tok.tx.borrow() {
+                return true;
+            }
+            cur = tok.parent.as_deref();
+        }
+        false
+
+    }
+
+    pub async fn cancelled(&self) {
+
+        let mut rxs: Vec<tokio::sync::watch::Receiver<bool>> = Vec::new();
+        let mut cur: Option<&CancelToken> = Some(self);
+        while let Some(tok) = cur {
+            let rx = tok.tx.subscribe();
+            if *rx.borrow() {
+                return;
+            }
+            rxs.push(rx);
+            cur = tok.parent.as_deref();
+        }
+        if rxs.len() == 1 {
+            let mut rx = rxs.pop().unwrap();
+            while rx.changed().await.is_ok() {
+                if *rx.borrow() {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await;
+            return;
+        }
+        let mut futs: Vec<Pin<Box<dyn Future<Output = ()> + Send>>> = rxs
+            .into_iter()
+            .map(|mut rx| {
+                Box::pin(async move {
+                    while rx.changed().await.is_ok() {
+                        if *rx.borrow() {
+                            return;
+                        }
+                    }
+                    std::future::pending::<()>().await;
+                }) as Pin<Box<dyn Future<Output = ()> + Send>>
+            })
+            .collect();
+        std::future::poll_fn(|cx| {
+            for fut in futs.iter_mut() {
+                if fut.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(());
+                }
+            }
+            Poll::Pending
+        })
+        .await;
+
+    }
+}

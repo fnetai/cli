@@ -1,46 +1,4 @@
-{# Included by `blocks/index.rs.njk` when `step.block == 'parallel'` (branch fan-out and race/any/allsettled/all fan-in). #}
-{%- import "../macros/step.rs.njk" as stepMacros %}
-{%- if step.parallelBlock.count == 0 %}
-    let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(Vec::new()));
-{%- elif not step.parallelBlock.unordered %}
-    let __sched = ctx.scheduler.clone();
-    let (__join, __join_fut) = crate::core::flow_engine::create_parallel_join(
-{%- if step.parallelBlock.strategy == 'race' %}
-        crate::core::flow_engine::ParallelStrategy::Race,
-{%- elif step.parallelBlock.strategy == 'any' %}
-        crate::core::flow_engine::ParallelStrategy::Any,
-{%- elif step.parallelBlock.strategy == 'allsettled' %}
-        crate::core::flow_engine::ParallelStrategy::AllSettled,
-{%- else %}
-        crate::core::flow_engine::ParallelStrategy::All,
-{%- endif %}
-        {{ step.parallelBlock.count }},
-    );
-{%- for br in step.parallelBlock.branches %}
-    {
-        let __tid = __sched.alloc_task_id();
-        let __bctx = ctx.with_scheduler(std::sync::Arc::clone(&__sched), __tid);
-        let mut __bflow = flow.clone();
-        let __bin = input.clone();
-        let __bargs = args.clone();
-        let __j = std::sync::Arc::clone(&__join);
-{%- if flow.flowNeedsSignals %}
-        let __sig_lease = __bctx.acquire_signal_lease();
-{%- endif %}
-        __sched.submit_branch(__tid, Box::pin(async move {
-{%- if flow.flowNeedsSignals %}
-            let _sig_lease = __sig_lease;
-{%- endif %}
-            let __res = match crate::core::flow_engine::CatchUnwindFuture(dispatch({{ br.keyLit }}, &mut __bflow, &__bctx, __bin, __bargs)).await {
-                Ok(__r) => __r.map(crate::core::flow_engine::branch_outcome_to_value),
-                Err(__payload) => Err(crate::core::flow_engine::panic_payload_to_error(__payload)),
-            };
-            __j.finish({{ br.idx }}, __res);
-        }));
-    }
-{%- endfor %}
-    let __step_result: Option<serde_json::Value> = __join_fut.await?;
-{%- else %}
+{# Unordered `parallel:` branch fan-out without cancellation (verbatim legacy path for zero-diff parity). #}
     let (__tx, mut __rx) = tokio::sync::mpsc::unbounded_channel::<(usize, Result<Option<serde_json::Value>, FlowStepError>)>();
     let mut __monitors: Vec<tokio::task::JoinHandle<()>> = Vec::with_capacity({{ step.parallelBlock.count }});
 {%- for br in step.parallelBlock.branches %}
@@ -119,5 +77,3 @@
     if let Some(__e) = __first_err { return Err(__e); }
     let __step_result: Option<serde_json::Value> = Some(serde_json::Value::Array(__slots));
 {%- endif %}
-{%- endif %}
-{{- stepMacros.result_tail(step) }}

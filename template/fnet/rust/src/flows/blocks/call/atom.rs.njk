@@ -1,5 +1,6 @@
 {# Included by `blocks/call/index.rs.njk` when `step.callKind == 'atom'` (native Rust `src:` / `crate:` function call). #}
 {%- import "../../macros/step.rs.njk" as stepMacros %}
+{%- import "../../macros/cancel.rs.njk" as cancelMacros %}
 {%- macro render_call_args(atom) %}{% for param in atom.params %}{% if not loop.first %}, {% endif %}__arg_{{ param.idx }}{% if param.isValue %}_val{% endif %}{% endfor %}{% if atom.hasCtxParam %}{% if atom.params.length > 0 %}, {% endif %}__secrets_ctx_ref{% endif %}{% endmacro %}
 {%- if step.atom.hasSig %}
 {%- if step.atom.unpackMode == 'single_scalar' %}
@@ -23,10 +24,10 @@
     let __secrets_ctx_ref: &crate::Context = ctx.secrets.as_deref().unwrap_or(&__fallback_ctx);
 {%- endif %}
 {%- if step.atom.returnsUnit %}
-    let () = {{ step.atom.rustPath }}({{ render_call_args(step.atom) }}){% if step.atom.isAsync %}.await{% endif %}{% if step.atom.returnsResult %}.map_err(crate::core::flow_engine::IntoFlowStepError::into_flow_step_error)?{% endif %};
+    let () = {{ cancelMacros.atom_call(step.atom.rustPath, render_call_args(step.atom), step.atom.isAsync, flow.flowNeedsParallelCancel) }}{% if step.atom.returnsResult %}.map_err(crate::core::flow_engine::IntoFlowStepError::into_flow_step_error)?{% endif %};
     let __step_result: Option<serde_json::Value> = None;
 {%- else %}
-    let __step_result: Option<serde_json::Value> = Some(crate::core::flow_engine::into_json_value({{ step.atom.rustPath }}({{ render_call_args(step.atom) }}){% if step.atom.isAsync %}.await{% endif %}{% if step.atom.returnsResult %}.map_err(crate::core::flow_engine::IntoFlowStepError::into_flow_step_error)?{% endif %})?);
+    let __step_result: Option<serde_json::Value> = Some(crate::core::flow_engine::into_json_value({{ cancelMacros.atom_call(step.atom.rustPath, render_call_args(step.atom), step.atom.isAsync, flow.flowNeedsParallelCancel) }}{% if step.atom.returnsResult %}.map_err(crate::core::flow_engine::IntoFlowStepError::into_flow_step_error)?{% endif %})?);
 {%- endif %}
 {%- else %}
     let __step_result = WrapValue(Some({{ step.atom.rustPath }}({% for a in step.atom.fallbackArgs %}{% if not loop.first %}, {% endif %}{{ stepMacros.unwrap_null(a) }}{% endfor %}))).into_flow_opt()?;

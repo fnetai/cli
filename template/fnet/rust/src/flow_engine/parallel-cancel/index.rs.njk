@@ -1,0 +1,5 @@
+{# Everything `parallel: cancel: true` adds to the engine; included by `flow_engine.rs.njk` when `rust.flowNeedsParallelCancel`. #}
+{%- include "./stop.rs.njk" %}
+{%- include "./stop-first-queue.rs.njk" %}
+{%- include "./coord.rs.njk" %}
+{%- include "./join.rs.njk" %}

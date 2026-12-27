@@ -1,0 +1,100 @@
+{# `CancelJoin` wrapper around the plain ordered `ParallelJoinHandle` that unbinds tokens and waits for teardown on stop; included by `parallel-cancel/index.rs.njk`. #}
+
+struct CancelJoinState {
+    completed: usize,
+    tids: Vec<TaskId>,
+    parent_waker: Option<std::task::Waker>,
+}
+
+/// The plain ordered join, plus: who is told to stop, and waiting for every branch after a stop.
+pub struct CancelJoin {
+    join: Arc<ParallelJoinHandle>,
+    coord: Arc<CancelCoord>,
+    state: Mutex<CancelJoinState>,
+    scheduler: Arc<SchedulerShared>,
+}
+
+pub struct CancelJoinFuture {
+    join: Arc<CancelJoin>,
+}
+
+pub fn create_cancel_join(
+    ctx: &FlowContext,
+    strategy: ParallelStrategy,
+    total: usize,
+    cancel_all: bool,
+) -> (Arc<CancelJoin>, CancelJoinFuture) {
+    // The plain future is dropped unused: it would hold the waker and wake the parent too early.
+    let (join, _) = create_parallel_join(strategy, total);
+    let join = Arc::new(CancelJoin {
+        join,
+        coord: CancelCoord::new(strategy, total, &ctx.cancel, cancel_all),
+        state: Mutex::new(CancelJoinState {
+            completed: 0,
+            tids: vec![0; total],
+            parent_waker: None,
+        }),
+        scheduler: Arc::clone(&ctx.scheduler),
+    });
+    (Arc::clone(&join), CancelJoinFuture { join })
+}
+
+impl CancelJoin {
+    pub fn branch(&self, ctx: &FlowContext, idx: usize) -> (TaskId, FlowContext) {
+        let tid = self.scheduler.alloc_task_id();
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).tids[idx] = tid;
+        let bctx = ctx
+            .with_cancel_token(self.coord.branch_cancel(idx))
+            .with_scheduler(Arc::clone(&self.scheduler), tid);
+        (tid, bctx)
+    }
+
+    pub fn finish(&self, idx: usize, res: Result<Option<Value>, FlowStepError>) {
+        let is_err = res.is_err();
+        self.join.finish(idx, res);
+        let (tid, waker) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.completed += 1;
+            let stopped = self.coord.parent_cancel.is_cancelled();
+            let waker = if self.is_ready(&st, stopped) { st.parent_waker.take() } else { None };
+            (st.tids[idx], waker)
+        };
+        self.scheduler.unbind_cancel(tid);
+        self.coord.on_branch_done(idx, is_err);
+        if let Some(w) = waker {
+            w.wake();
+        }
+    }
+
+    fn is_ready(&self, st: &CancelJoinState, stopped: bool) -> bool {
+        let wait_all = self.coord.cancel_all || stopped;
+        let settled = {
+            let join = self.join.state.lock().unwrap_or_else(|e| e.into_inner());
+            join.settled.is_some()
+        };
+        settled && (!wait_all || st.completed >= self.coord.total)
+    }
+}
+
+impl Future for CancelJoinFuture {
+    type Output = Result<Option<Value>, FlowStepError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let this = &self.join;
+        let mut st = this.state.lock().unwrap_or_else(|e| e.into_inner());
+        let stopped = this.coord.parent_cancel.is_cancelled();
+        if !this.is_ready(&st, stopped) {
+            st.parent_waker = Some(cx.waker().clone());
+            return Poll::Pending;
+        }
+        let res = {
+            let mut join = this.join.state.lock().unwrap_or_else(|e| e.into_inner());
+            join.settled.take().unwrap()
+        };
+        if stopped {
+            Poll::Ready(this.coord.stopped_outcome(res))
+        } else {
+            Poll::Ready(res)
+        }
+    }
+}
