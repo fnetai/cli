@@ -609,6 +609,12 @@ discount:
 `,
     });
 
+    // parallel/03.yml twin (cancel: true stops losing branch before its write step runs)
+    assertRawBytesTwin('parallel-03', {
+      bun: readRefYaml('parallel/03.yml'),
+      rust: readRefYaml('parallel/03.yml'),
+    });
+
     // retry/01.yml & retry/02.yml twins
     assertRawBytesTwin('retry-01', {
       bun: readRefYaml('retry/01.yml'),

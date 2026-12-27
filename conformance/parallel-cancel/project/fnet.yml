@@ -1,0 +1,8 @@
+name: parallel-cancel
+description: "Shared conformance fixture for parallel: cancel: true (#439)"
+features:
+  app: false
+  cli: false
+  print_steps: false
+  runtime:
+    type: bun

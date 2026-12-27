@@ -1,0 +1,81 @@
+# Shared #439 parallel: cancel conformance expectations.
+# Consumed by both Bun (test/parallel-cancel-439.test.js) and Rust (test/rust-parallel-cancel-439.test.js).
+cases:
+  - id: race_cancel_ordered
+    flow: race_cancel_ordered
+    exact_trace: [W1, AFTER]
+    expected_result: ok
+
+  - id: race_cancel_skips_queued
+    flow: race_cancel_skips_queued
+    exact_trace: [W1, AFTER]
+    expected_result: ok
+
+  - id: any_cancel_ordered
+    flow: any_cancel_ordered
+    exact_trace: [W1, AFTER]
+    expected_result: ok
+
+  - id: any_all_fail_no_spurious_cancel
+    flow: any_all_fail_no_spurious_cancel
+    must_contain: [INNER_WIN, CAUGHT, LEFTOVER_ALIVE, AFTER]
+    expected_result: ok
+
+  - id: all_cancel_fail_fast
+    flow: all_cancel_fail_fast
+    exact_trace: [CAUGHT, AFTER]
+    expected_result: ok
+
+  - id: all_success_no_spurious_cancel
+    flow: all_success_no_spurious_cancel
+    must_contain: [INNER_WIN, LEFTOVER_ALIVE, AFTER]
+    expected_result: ok
+
+  - id: allsettled_cancel_noop
+    flow: allsettled_cancel_noop
+    exact_trace: [B0, B2]
+    expected_result: [1, null, 3]
+
+  - id: try_except_cancel_skips_except
+    flow: try_except_cancel_skips_except
+    exact_trace: [OUTER_CAUGHT, AFTER]
+    must_not_contain: [LATE, EXCEPT_RAN]
+    expected_result: ok
+
+  - id: wait_signal_cancel
+    flow: wait_signal_cancel
+    exact_trace: [W1, AFTER]
+    must_not_contain: [WAIT_LATE]
+    expected_result: ok
+
+  - id: retry_backoff_cancel
+    flow: retry_backoff_cancel
+    must_contain: [W1, AFTER]
+    max_occurrences:
+      RETRY_TRY: 1
+    expected_result: ok
+
+  - id: nested_plain_parallel_waits_on_cancel
+    flow: nested_plain_parallel_waits_on_cancel
+    exact_trace: [W1, AFTER]
+    must_not_contain: [INNER_LATE_1, INNER_LATE_2]
+    expected_result: ok
+
+  - id: subflow_cancel
+    flow: subflow_cancel
+    must_contain: [W1, AFTER]
+    must_not_contain: [SUB_LATE]
+    expected_result: ok
+
+  - id: unordered_race_cancel_loop
+    flow: unordered_race_cancel_loop
+    must_contain: [W1, AFTER, END]
+    silent_after:
+      marker: AFTER
+      forbidden: [LOSER]
+    expected_result: ok
+
+  - id: cancel_false_preserves_detached
+    flow: cancel_false_preserves_detached
+    exact_trace: [W1, AFTER, DETACHED_RAN, END]
+    expected_result: ok

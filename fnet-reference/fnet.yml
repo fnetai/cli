@@ -226,6 +226,7 @@ t::params-02::flows: g::file://./fnet/params/02.yml
 
 t::parallel-01::flows: g::file://./fnet/parallel/01.yml
 t::parallel-02::flows: g::file://./fnet/parallel/02.yml
+t::parallel-03::flows: g::file://./fnet/parallel/03.yml
 
 t::wait-01::flows: g::file://./fnet/wait/01.yml
 t::wait-02::flows: g::file://./fnet/wait/02.yml
@@ -618,6 +619,7 @@ commands:
       - frun params-02
       - frun parallel-01
       - frun parallel-02
+      - frun parallel-03
       - frun wait-01
       - frun wait-02
       - frun wait-03
@@ -856,6 +858,7 @@ commands:
     steps:
       - frun parallel-01
       - frun parallel-02
+      - frun parallel-03
 
   wait:
     usage: frun wait
@@ -1134,6 +1137,7 @@ commands:
 
   parallel-01: frun base --category parallel --index 01
   parallel-02: frun base --category parallel --index 02
+  parallel-03: frun base --category parallel --index 03
 
   wait-01: frun base --category wait --index 01
   wait-02: frun base --category wait --index 02

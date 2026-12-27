@@ -994,3 +994,106 @@ async fn main() {
     expect(rC.stdout).toContain('OK "ok"');
   }, 60_000);
 });
+
+describe.skipIf(!HAS_CARGO)('shared conformance/parallel-cancel corpus (Rust)', () => {
+  const CORPUS_DIR = path.join(ROOT, 'conformance', 'parallel-cancel');
+  const PROJECT_DIR = path.join(CORPUS_DIR, 'project');
+  const EXPECTED = yaml.parse(fs.readFileSync(path.join(CORPUS_DIR, 'expected.yml'), 'utf8'));
+
+  const unwrapSlot = (v) => (v && typeof v === 'object' && v.type === 'return' && 'value' in v ? v.value : v === undefined ? null : v);
+  const normalizeResult = (v) => (Array.isArray(v) ? v.map(unwrapSlot) : v === undefined ? null : v);
+
+  let confBinPath = '';
+
+  beforeAll(() => {
+    const dir = makeTempDir('fnet-439-conf-rust-');
+    fs.cpSync(PROJECT_DIR, dir, { recursive: true });
+    const fnetYml = fs.readFileSync(path.join(dir, 'fnet.yml'), 'utf8').replace('type: bun', 'type: rust');
+    fs.writeFileSync(path.join(dir, 'fnet.yml'), fnetYml, 'utf8');
+
+    const buildRes = spawnSync(process.execPath, [FNET_CLI, 'build', '--mode', 'file'], {
+      cwd: dir,
+      env: makeEnv(),
+      encoding: 'utf8',
+      timeout: 120_000,
+    });
+    expect({ step: 'conf-fnet-build', status: buildRes.status, err: buildRes.stderr }).toMatchObject({ status: 0 });
+
+    const binDir = path.join(dir, '.workspace', 'rust', 'src', 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(binDir, 'pc439_conf.rs'),
+      `use parallel_cancel::core::flow_engine::{CancelToken, FlowContext};
+use parallel_cancel::core::flows;
+use std::time::Duration;
+
+#[tokio::main]
+async fn main() {
+    let flow = std::env::args().nth(1).expect("missing flow name");
+    let cancel = CancelToken::new();
+    let ctx = FlowContext::with_cancel(cancel.clone());
+    let res = tokio::time::timeout(
+        Duration::from_secs(4),
+        flows::run_flow(&flow, serde_json::json!({}), &ctx),
+    )
+    .await;
+    cancel.cancel();
+    match res {
+        Err(_) => {
+            eprintln!("timeout running {flow}");
+            std::process::exit(124);
+        }
+        Ok(Err(e)) => {
+            eprintln!("error running {flow}: {}", e.message);
+            std::process::exit(1);
+        }
+        Ok(Ok(val)) => {
+            let json = serde_json::to_string(&val.unwrap_or(serde_json::Value::Null)).unwrap();
+            println!("@CONF_RESULT={json}");
+        }
+    }
+}
+`,
+      'utf8',
+    );
+
+    const cargoRes = spawnSync('cargo', ['build', '--bin', 'pc439_conf'], {
+      cwd: path.join(dir, '.workspace', 'rust'),
+      env: makeEnv(),
+      encoding: 'utf8',
+      timeout: 300_000,
+    });
+    expect({ step: 'conf-cargo-build', status: cargoRes.status, err: cargoRes.stderr }).toMatchObject({ status: 0 });
+    confBinPath = path.join(SHARED_CARGO_TARGET, 'debug', `pc439_conf${EXE_EXT}`);
+    expect(fs.existsSync(confBinPath)).toBe(true);
+  }, 360_000);
+
+  for (const c of EXPECTED.cases) {
+    test(`conformance: ${c.id}`, async () => {
+      const run = await runBin(confBinPath, [c.flow], { timeoutMs: 15_000 });
+      expect(run.code, `${c.id}: ${run.stdout}\n${run.stderr}`).toBe(0);
+      const lines = run.stdout.trim().split('\n').filter(Boolean);
+      const resLine = lines.find((l) => l.startsWith('@CONF_RESULT='));
+      expect(resLine, `${c.id}: missing @CONF_RESULT`).toBeDefined();
+      const trace = lines.filter((l) => !l.startsWith('@CONF_RESULT='));
+      const result = JSON.parse(resLine.slice('@CONF_RESULT='.length));
+      if (c.exact_trace) expect(trace).toEqual(c.exact_trace);
+      for (const tok of c.must_contain || []) expect(trace).toContain(tok);
+      for (const tok of c.must_not_contain || []) expect(trace).not.toContain(tok);
+      if (c.max_occurrences) {
+        for (const [tok, max] of Object.entries(c.max_occurrences)) {
+          expect(trace.filter((t) => t === tok).length).toBeLessThanOrEqual(max);
+        }
+      }
+      if (c.silent_after) {
+        const idx = trace.indexOf(c.silent_after.marker);
+        expect(idx).toBeGreaterThanOrEqual(0);
+        const after = trace.slice(idx + 1);
+        for (const tok of c.silent_after.forbidden) expect(after).not.toContain(tok);
+      }
+      if (Object.hasOwn(c, 'expected_result')) {
+        expect(normalizeResult(result)).toEqual(c.expected_result);
+      }
+    }, 20_000);
+  }
+});

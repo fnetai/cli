@@ -1,0 +1,224 @@
+main:
+  steps:
+    - ok:
+        return: true
+
+sub_slow:
+  steps:
+    - s1: { assign: [ { _t: 1 } ], print: SUB_START }
+    - s2: { assign: [ { _t: 1 } ], sleep: 3000, print: SUB_LATE }
+
+# 1. Ordered race + cancel: true cancels slow sibling
+race_cancel_ordered:
+  steps:
+    - p:
+        strategy: race
+        cancel: true
+        parallel:
+          - b0: { assign: [ { _t: 1 } ], sleep: 20, print: W1 }
+          - b1: { assign: [ { _t: 1 } ], sleep: 3000, print: LATE }
+    - after: { print: AFTER, return: ok }
+
+# 2. Ordered race + cancel: true skips queued sibling before it starts
+race_cancel_skips_queued:
+  steps:
+    - p:
+        strategy: race
+        cancel: true
+        parallel:
+          - b0: { assign: [ { _t: 1 } ], print: W1, return: fast }
+          - b1: { assign: [ { _t: 1 } ], print: SHOULD_NOT_START, return: slow }
+    - after: { print: AFTER, return: ok }
+
+# 3. Ordered any + cancel: true ignores failing branch and cancels slow sibling on first win
+any_cancel_ordered:
+  steps:
+    - p:
+        strategy: any
+        cancel: true
+        parallel:
+          - b0: { raise: f0 }
+          - b1: { assign: [ { _t: 1 } ], sleep: 20, print: W1, return: win }
+          - b2: { assign: [ { _t: 1 } ], sleep: 3000, print: LATE }
+    - after: { print: AFTER, return: ok }
+
+# 4. Ordered any + cancel: true ending in AggregateError must NOT cancel an already-settled branch leftover
+any_all_fail_no_spurious_cancel:
+  steps:
+    - t:
+        try:
+          steps:
+            - p:
+                strategy: any
+                cancel: true
+                parallel:
+                  - b0:
+                      steps:
+                        - inner:
+                            strategy: race
+                            parallel:
+                              - i0: { assign: [ { _t: 1 } ], print: INNER_WIN }
+                              - i1: { assign: [ { _t: 1 } ], sleep: 120, print: LEFTOVER_ALIVE }
+                        - fail0: { raise: f0 }
+                  - b1: { assign: [ { _t: 1 } ], sleep: 25, raise: f1 }
+        except:
+          assign: [ { _t: 1 } ]
+          print: CAUGHT
+    - after: { sleep: 250, print: AFTER, return: ok }
+
+# 5. Ordered all + cancel: true fails fast and cancels slow sibling
+all_cancel_fail_fast:
+  steps:
+    - t:
+        try:
+          steps:
+            - p:
+                strategy: all
+                cancel: true
+                parallel:
+                  - b0: { assign: [ { _t: 1 } ], sleep: 20, raise: fail_fast }
+                  - b1: { assign: [ { _t: 1 } ], sleep: 3000, print: LATE }
+        except:
+          assign: [ { _t: 1 } ]
+          print: CAUGHT
+    - after: { print: AFTER, return: ok }
+
+# 6. Ordered all + cancel: true succeeding with all Ok must NOT cancel an already-settled branch leftover
+all_success_no_spurious_cancel:
+  steps:
+    - p:
+        strategy: all
+        cancel: true
+        parallel:
+          - b0:
+              steps:
+                - inner:
+                    strategy: race
+                    parallel:
+                      - i0: { assign: [ { _t: 1 } ], print: INNER_WIN }
+                      - i1: { assign: [ { _t: 1 } ], sleep: 120, print: LEFTOVER_ALIVE }
+                - ok0: { return: a }
+          - b1: { assign: [ { _t: 1 } ], sleep: 25, return: b }
+    - after: { sleep: 250, print: AFTER, return: ok }
+
+# 7. strategy: allsettled + cancel: true does not cancel siblings
+allsettled_cancel_noop:
+  steps:
+    - p:
+        strategy: allsettled
+        cancel: true
+        parallel:
+          - b0: { assign: [ { _t: 1 } ], print: B0, return: 1 }
+          - b1: { raise: boom }
+          - b2: { assign: [ { _t: 1 } ], sleep: 30, print: B2, return: 3 }
+        result: r
+    - done: { return: v::r }
+
+# 8. Cancelled branch try/except does not run except
+try_except_cancel_skips_except:
+  steps:
+    - outer:
+        try:
+          steps:
+            - p:
+                strategy: all
+                cancel: true
+                parallel:
+                  - b0: { assign: [ { _t: 1 } ], sleep: 20, raise: first }
+                  - b1:
+                      try:
+                        assign: [ { _t: 1 } ]
+                        sleep: 3000
+                        print: LATE
+                      except:
+                        assign: [ { _t: 1 } ]
+                        print: EXCEPT_RAN
+        except:
+          assign: [ { _t: 1 } ]
+          print: OUTER_CAUGHT
+    - after: { print: AFTER, return: ok }
+
+# 9. wait: step is cancelled promptly when sibling wins
+wait_signal_cancel:
+  steps:
+    - p:
+        strategy: race
+        cancel: true
+        parallel:
+          - b0: { assign: [ { _t: 1 } ], sleep: 20, print: W1 }
+          - b1:
+              steps:
+                - w: { wait: never, assign: [ { x: 1 } ] }
+                - late: { assign: [ { _t: 1 } ], print: WAIT_LATE }
+    - after: { print: AFTER, return: ok }
+
+# 10. retry: backoff is interrupted promptly when sibling wins
+retry_backoff_cancel:
+  steps:
+    - p:
+        strategy: race
+        cancel: true
+        parallel:
+          - b0: { assign: [ { _t: 1 } ], sleep: 20, print: W1 }
+          - b1:
+              retry:
+                attempts: 10
+                delay: 2000
+              steps:
+                - fail: { print: RETRY_TRY, raise: nope }
+    - after: { print: AFTER, return: ok }
+
+# 11. Cancelled branch holding a plain nested parallel: cancels its children
+nested_plain_parallel_waits_on_cancel:
+  steps:
+    - p:
+        strategy: race
+        cancel: true
+        parallel:
+          - b0: { assign: [ { _t: 1 } ], sleep: 20, print: W1 }
+          - b1:
+              parallel:
+                - i0: { assign: [ { _t: 1 } ], sleep: 3000, print: INNER_LATE_1 }
+                - i1: { assign: [ { _t: 1 } ], sleep: 3000, print: INNER_LATE_2 }
+    - after: { print: AFTER, return: ok }
+
+# 12. Subflow running in a losing branch is cancelled promptly
+subflow_cancel:
+  steps:
+    - p:
+        strategy: race
+        cancel: true
+        parallel:
+          - b0: { assign: [ { _t: 1 } ], sleep: 20, print: W1 }
+          - b1: { call: sub_slow }
+    - after: { print: AFTER, return: ok }
+
+# 13. Unordered race + cancel: true stops losing for: loop before AFTER
+unordered_race_cancel_loop:
+  steps:
+    - p:
+        strategy: race
+        unordered: true
+        cancel: true
+        parallel:
+          - b0: { assign: [ { _t: 1 } ], sleep: 80, print: W1 }
+          - b1:
+              for:
+                as: i
+                in: [1, 2, 3, 4, 5, 6, 7, 8]
+                steps:
+                  - l: { assign: [ { _t: 1 } ], sleep: 35, print: LOSER }
+    - after: { assign: [ { _t: 1 } ], print: AFTER }
+    - end: { sleep: 200, print: END, return: ok }
+
+# 14. cancel: false preserves detached fire-and-forget behavior
+cancel_false_preserves_detached:
+  steps:
+    - p:
+        strategy: race
+        cancel: false
+        parallel:
+          - b0: { assign: [ { _t: 1 } ], print: W1 }
+          - b1: { assign: [ { _t: 1 } ], sleep: 60, print: DETACHED_RAN }
+    - after: { assign: [ { _t: 1 } ], print: AFTER }
+    - end: { sleep: 150, print: END, return: ok }

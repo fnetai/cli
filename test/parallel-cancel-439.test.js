@@ -1425,3 +1425,82 @@ describe('parallel: cancel Bun runtime (#439 commit b)', () => {
     }
   }, 60_000);
 });
+
+describe('shared conformance/parallel-cancel corpus (Bun)', () => {
+  const CORPUS_DIR = path.join(ROOT, 'conformance', 'parallel-cancel');
+  const PROJECT_DIR = path.join(CORPUS_DIR, 'project');
+  const EXPECTED = yaml.parse(fs.readFileSync(path.join(CORPUS_DIR, 'expected.yml'), 'utf8'));
+
+  const unwrapSlot = (v) => (v && typeof v === 'object' && v.type === 'return' && 'value' in v ? v.value : v === undefined ? null : v);
+  const normalizeResult = (v) => (Array.isArray(v) ? v.map(unwrapSlot) : v === undefined ? null : v);
+
+  let runnerPath = '';
+  let workDir = '';
+
+  beforeAll(() => {
+    const dir = makeTempDir('fnet-439-conf-bun-');
+    fs.cpSync(PROJECT_DIR, dir, { recursive: true });
+    const build = spawnSync(process.execPath, [FNET_CLI, 'build', '--mode', 'file'], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(build.status, `${build.stdout}\n${build.stderr}`).toBe(0);
+    workDir = path.join(dir, '.workspace', 'bun');
+    runnerPath = path.join(workDir, '__conf_run.mjs');
+    fs.writeFileSync(
+      runnerPath,
+      [
+        "import Engine from './src/default/index.js';",
+        'const flowName = process.argv[2];',
+        'const trace = [];',
+        'const origLog = console.log;',
+        'console.log = (...args) => trace.push(args.join(" "));',
+        'const ac = new AbortController();',
+        'const engine = new Engine({ signal: ac.signal });',
+        'let result = null;',
+        'try {',
+        '  result = await Promise.race([',
+        '    engine.flow(flowName).run({}),',
+        '    new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 4000)),',
+        '  ]);',
+        '} finally {',
+        '  ac.abort();',
+        '}',
+        'origLog(JSON.stringify({ trace, result: result === undefined ? null : result }));',
+        'process.exit(0);',
+      ].join('\n'),
+      'utf8'
+    );
+  }, 60_000);
+
+  for (const c of EXPECTED.cases) {
+    test(`conformance: ${c.id}`, () => {
+      const run = spawnSync(process.execPath, [runnerPath, c.flow], {
+        cwd: workDir,
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      expect(run.status, `${c.id}: ${run.stdout}\n${run.stderr}`).toBe(0);
+      const line = run.stdout.trim().split('\n').pop();
+      const { trace, result } = JSON.parse(line);
+      if (c.exact_trace) expect(trace).toEqual(c.exact_trace);
+      for (const tok of c.must_contain || []) expect(trace).toContain(tok);
+      for (const tok of c.must_not_contain || []) expect(trace).not.toContain(tok);
+      if (c.max_occurrences) {
+        for (const [tok, max] of Object.entries(c.max_occurrences)) {
+          expect(trace.filter((t) => t === tok).length).toBeLessThanOrEqual(max);
+        }
+      }
+      if (c.silent_after) {
+        const idx = trace.indexOf(c.silent_after.marker);
+        expect(idx).toBeGreaterThanOrEqual(0);
+        const after = trace.slice(idx + 1);
+        for (const tok of c.silent_after.forbidden) expect(after).not.toContain(tok);
+      }
+      if (Object.hasOwn(c, 'expected_result')) {
+        expect(normalizeResult(result)).toEqual(c.expected_result);
+      }
+    }, 20_000);
+  }
+});
