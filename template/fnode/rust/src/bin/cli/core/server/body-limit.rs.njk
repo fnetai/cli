@@ -1,0 +1,34 @@
+{# Tag-free shared HTTP request body byte-limit reader; included by cli.rs.njk when rust.httpServerEnabled or rust.mcpEnabled or rust.a2aEnabled. #}
+
+const DEFAULT_HTTP_MAX_BODY_BYTES: usize = 128 * 1024 * 1024;
+
+enum BodyLimitError {
+    TooLarge,
+    Read(#[allow(dead_code)] String),
+}
+
+async fn collect_http_body_limited(
+    headers: &hyper::HeaderMap,
+    body: hyper::body::Incoming,
+    max_bytes: usize,
+) -> Result<hyper::body::Bytes, BodyLimitError> {
+    use http_body_util::BodyExt;
+    if headers
+        .get(hyper::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .is_some_and(|n| n > max_bytes as u64)
+    {
+        return Err(BodyLimitError::TooLarge);
+    }
+    match http_body_util::Limited::new(body, max_bytes).collect().await {
+        Ok(collected) => Ok(collected.to_bytes()),
+        Err(err) => {
+            if err.downcast_ref::<http_body_util::LengthLimitError>().is_some() {
+                Err(BodyLimitError::TooLarge)
+            } else {
+                Err(BodyLimitError::Read(err.to_string()))
+            }
+        }
+    }
+}

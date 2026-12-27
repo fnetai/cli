@@ -26,9 +26,10 @@ function makeTempDir(prefix, files = {}) {
   return dir;
 }
 
+const CLEANUP_TIMEOUT_MS = 180_000;
 afterAll(() => {
   for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true });
-});
+}, CLEANUP_TIMEOUT_MS);
 
 function startServer(cmd, args, { cwd, env, readyRegex, timeoutMs = 10000 }) {
   return new Promise((resolve, reject) => {

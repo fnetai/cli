@@ -30,3 +30,23 @@ fn mcp_jsonrpc_error_response(
     .to_string();
     mcp_box_response(status, Some("application/json"), body)
 }
+
+fn mcp_jsonrpc_error_response_close(
+    status: hyper::StatusCode,
+    code: i32,
+    message: &str,
+) -> hyper::Response<McpBoxBody> {
+    use http_body_util::BodyExt;
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "error": { "code": code, "message": message },
+        "id": null
+    })
+    .to_string();
+    hyper::Response::builder()
+        .status(status)
+        .header(hyper::header::CONTENT_TYPE, "application/json")
+        .header(hyper::header::CONNECTION, "close")
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(body)).boxed())
+        .expect("valid HTTP response")
+}

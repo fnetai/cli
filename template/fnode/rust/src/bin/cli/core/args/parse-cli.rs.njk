@@ -191,6 +191,11 @@ fn parse_cli_args() -> Result<CliOptions, String> {
     } else {
         (3000u16, None)
     };
+    let cli_max_body = if {% for m in rust.serverModes %}{% if not loop.first %} || {% endif %}{% if m == 'mcp' %}cli_mode == "mcp" && mcp_transport == "http"{% else %}cli_mode == "{{ m }}"{% endif %}{% endfor %} {
+        extract_cli_max_body_opt(&raw_flag_map)?.or({% if rust.cliMaxBody %}Some({{ rust.cliMaxBody }}usize){% else %}None{% endif %})
+    } else {
+        None
+    };
 {%- endif %}
 {%- if rust.webhookEnabled %}
 
@@ -227,6 +232,7 @@ fn parse_cli_args() -> Result<CliOptions, String> {
 {%- if rust.anyServerEnabled %}
         cli_port,
         cli_host,
+        cli_max_body,
 {%- endif %}
 {%- if rust.webhookEnabled %}
         webhook_path,

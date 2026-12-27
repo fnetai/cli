@@ -9,6 +9,13 @@ import chalk from './color.js';
 import fnetConfig from '@fnet/config';
 import { runProcess } from './run-process.js';
 import { assertWorkspaceBuilt, cargoTargetDirOf, readWorkspaceMarker } from './workspace.js';
+import needBun from '../builder/common/need-bun.js';
+import {
+  assertBunCheckVersion,
+  buildBunCheckArgs,
+  ensureBunTypesInstalled,
+  writeCheckTsConfig,
+} from '../builder/api/run-bun-check/index.js';
 
 function rustCargoTargetEnv({ context, projectDir, baseEnv = process.env }) {
   const raw = typeof baseEnv?.CARGO_TARGET_DIR === 'string' ? baseEnv.CARGO_TARGET_DIR.trim() : '';
@@ -88,7 +95,7 @@ export function checkSingleDashCliFlags(rawArgv, { passthroughCommands = new Set
 }
 
 export const PASSTHROUGH_COMMANDS = new Set([
-  'bun', 'cargo', 'serve', 'watch', 'app', 'cli', 'cli:dev',
+  'bun', 'cargo', 'check', 'serve', 'watch', 'app', 'cli', 'cli:dev',
   'cli:compile', 'cli:compile:dev', 'compile', 'cdk', 'aws', 'with', 'run',
 ]);
 
@@ -528,6 +535,65 @@ export function bindInstallCommand(builder, { name, createContext }) {
         await installProject(context, argv);
       } catch (error) {
         console.error(chalk.red(`Failed to install binary: ${error.message}`));
+        process.exit(1);
+      }
+    }
+  );
+}
+
+/**
+ * Bind `check` (`fnode check` / `fnet check`):
+ * - Bun workspace: verifies Bun >= 1.5.0, installs `@types/bun` into the workspace if missing
+ *   (unless `--help`/`-h` is passed), then runs `bun check ...` with exit code and output passed through.
+ * - Rust workspace: runs `cargo check ...` in the workspace honoring `CARGO_TARGET_DIR`.
+ */
+export function bindCheckCommand(builder, { createContext, processManager }) {
+  return builder.command(
+    'check [options..]', 'Type check the built workspace (bun check / cargo check)',
+    (yargs) => {
+      return yargs
+        .option('fworkspace', { type: 'string', nargs: 1, describe: 'Workspace name under .workspace/' })
+        .help(false)
+        .version(false);
+    },
+    async (argv) => {
+      try {
+        const context = await createContext(argv);
+        assertContextWorkspaceBuilt(context);
+        const { projectDir } = context;
+        const rawArgs = withoutFworkspace(withoutFtag(process.argv.slice(3)));
+        const isRust = context?.project?.runtime?.type === 'rust' || readWorkspaceMarker(projectDir)?.marker?.runtime === 'rust';
+
+        if (isRust) {
+          await runInPlace('cargo', ['check', ...rawArgs], {
+            cwd: projectDir,
+            env: { ...rustCargoTargetEnv({ context, projectDir }) },
+            processManager,
+          });
+          return;
+        }
+
+        const bun = needBun('to type check the project');
+        await assertBunCheckVersion(bun, { processManager });
+        const wantsHelp = rawArgs.includes('--help') || rawArgs.includes('-h');
+        if (!wantsHelp) {
+          const displayDir = path.relative(context.project?.projectDir || process.cwd(), projectDir) || projectDir;
+          await ensureBunTypesInstalled({ bunBin: bun, projectDir, displayDir, processManager });
+        }
+        const { useCheckConfig, args: checkArgs } = buildBunCheckArgs(rawArgs, { projectDir });
+        if (useCheckConfig) {
+          writeCheckTsConfig(projectDir);
+        }
+        await runInPlace(bun, checkArgs, {
+          cwd: projectDir,
+          env: {
+            NODE_PATH: path.join(projectDir, 'node_modules'),
+            NODE_PRESERVE_SYMLINKS: 1,
+          },
+          processManager,
+        });
+      } catch (error) {
+        console.error(error.message);
         process.exit(1);
       }
     }

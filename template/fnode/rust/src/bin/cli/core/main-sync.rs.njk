@@ -72,7 +72,11 @@ fn main() {
                     std::process::exit(1);
                 }
             };
-            rt.block_on(run_http_server(opts.cli_host.as_deref(), opts.cli_port));
+            rt.block_on(run_http_server(
+                opts.cli_host.as_deref(),
+                opts.cli_port,
+                opts.cli_max_body.unwrap_or(DEFAULT_HTTP_MAX_BODY_BYTES),
+            ));
         }
 {%- endif %}
 {%- if rust.webhookEnabled %}
@@ -90,6 +94,7 @@ fn main() {
                 secret: opts.webhook_secret,
                 signature_header: opts.webhook_signature_header,
                 allow_headers,
+                max_body: opts.cli_max_body.unwrap_or(DEFAULT_HTTP_MAX_BODY_BYTES),
             };
             rt.block_on(run_webhook_server(opts.cli_host.as_deref(), opts.cli_port, cfg));
         }
@@ -103,7 +108,12 @@ fn main() {
                     std::process::exit(1);
                 }
             };
-            rt.block_on(run_websocket_server(opts.cli_host.as_deref(), opts.cli_port, opts.ws_heartbeat));
+            rt.block_on(run_websocket_server(
+                opts.cli_host.as_deref(),
+                opts.cli_port,
+                opts.ws_heartbeat,
+                opts.cli_max_body.unwrap_or(100 * 1024 * 1024),
+            ));
         }
 {%- endif %}
 {%- if rust.mcpEnabled %}
@@ -126,7 +136,7 @@ fn main() {
                         std::process::exit(1);
                     }
                 };
-                rt.block_on(run_mcp_http_server(opts.cli_host.as_deref(), opts.cli_port, opts.cli_verbose));
+                rt.block_on(run_mcp_http_server(opts.cli_host.as_deref(), opts.cli_port, opts.cli_verbose, opts.cli_max_body));
             }
             other => {
                 write_server_stderr_line(&format!("Unknown MCP transport type: {other}"));

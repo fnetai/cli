@@ -27,6 +27,7 @@ const DESCRIPTION: &str = {{ rust.description | dump | safe }};
 {%- include "./cli/modes/call/index.rs.njk" %}
 {%- if rust.httpServerEnabled or rust.mcpEnabled or rust.a2aEnabled %}
 {%- include "./cli/core/net/strict-http1.rs.njk" %}
+{%- include "./cli/core/server/body-limit.rs.njk" %}
 {%- endif %}
 {%- if rust.httpServerEnabled %}
 {%- include "./cli/core/server/response.rs.njk" %}

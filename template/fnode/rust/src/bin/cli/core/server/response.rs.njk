@@ -26,3 +26,22 @@ fn cors_response(
         .body(http_body_util::Full::new(hyper::body::Bytes::from(body)))
         .expect("valid HTTP response")
 }
+
+fn payload_too_large_response(
+    allow_headers: &str,
+    max_bytes: usize,
+) -> hyper::Response<http_body_util::Full<hyper::body::Bytes>> {
+    let body = serde_json::json!({
+        "error": format!("Payload Too Large: Request body must not exceed {max_bytes} bytes")
+    })
+    .to_string();
+    hyper::Response::builder()
+        .status(hyper::StatusCode::PAYLOAD_TOO_LARGE)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        .header("Access-Control-Allow-Headers", allow_headers)
+        .header("Content-Type", "application/json")
+        .header(hyper::header::CONNECTION, "close")
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(body)))
+        .expect("valid HTTP response")
+}

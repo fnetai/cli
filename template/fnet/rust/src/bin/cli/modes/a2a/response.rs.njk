@@ -80,6 +80,25 @@ fn a2a_json_response(status: hyper::StatusCode, value: &Value) -> hyper::Respons
     a2a_box_response(status, Some("application/json;charset=utf-8"), value.to_string())
 }
 
+fn a2a_payload_too_large_response(max_bytes: usize) -> hyper::Response<A2aBoxBody> {
+    use http_body_util::BodyExt;
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": {
+            "code": -32000,
+            "message": format!("Payload Too Large: Request body must not exceed {max_bytes} bytes"),
+        }
+    })
+    .to_string();
+    hyper::Response::builder()
+        .status(hyper::StatusCode::PAYLOAD_TOO_LARGE)
+        .header(hyper::header::CONTENT_TYPE, "application/json;charset=utf-8")
+        .header(hyper::header::CONNECTION, "close")
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(body)).boxed())
+        .expect("valid A2A HTTP response")
+}
+
 fn a2a_host_origin_error_response(
     status: hyper::StatusCode,
     _code: i32,

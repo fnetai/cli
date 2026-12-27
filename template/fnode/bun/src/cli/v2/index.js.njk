@@ -81,6 +81,10 @@ import crypto from 'crypto';
 
 {% include "./core/json-depth.njk" %}
 {%- endif %}
+{%- if cliView.anyServerEnabled %}
+
+{% include "./core/max-body.njk" %}
+{%- endif %}
 
 {% include "./modes/validate.njk" %}
 
@@ -92,6 +96,25 @@ import crypto from 'crypto';
 const run = async () => {
   const args = parseArgs();
   const cliMode = args['cli-mode'] || args.cli_mode || 'default';
+{% if cliView.anyServerEnabled %}
+  {
+    const _rawArgv = process.argv.slice(2);
+    const _sepIdx = _rawArgv.indexOf('--');
+    const _scanArgv = _sepIdx >= 0 ? _rawArgv.slice(0, _sepIdx) : _rawArgv;
+    const _wantsHelp = _scanArgv.includes('--help') || _scanArgv.includes('-h');
+    const _enabledServerModes = [{% if cliView.httpEnabled %}'http', {% endif %}{% if cliView.webhookEnabled %}'webhook', {% endif %}{% if cliView.websocketEnabled %}'websocket', {% endif %}{% if cliView.mcpEnabled %}'mcp', {% endif %}{% if cliView.a2aEnabled %}'a2a', {% endif %}];
+    if (_wantsHelp && _enabledServerModes.includes(cliMode)) {
+      console.log(`Server mode: ${cliMode}`);
+      console.log('Options:');
+      console.log('  --cli-mode <mode>       Execution mode');
+      console.log({{ ('  --cli-port <port>       Server port (default: ' + (cliView.port or 3000) + ')') | dump | safe }});
+      console.log({{ ('  --cli-host <host>       Server bind host (default: ' + (cliView.host or 'all interfaces') + ')') | dump | safe }});
+      console.log({{ ('  --cli-max-body <size>   Max request/message size (e.g. 512kb, 16mb, 1gb; default: ' + (cliView.maxBodyHelp or '128mb HTTP, 100mb WS, 16mb /mcp/ws') + ')') | dump | safe }});
+      console.log('  -h, --help              Print help');
+      process.exit(0);
+    }
+  }
+{% endif %}
 {% if cliView.isFlow %}
   const cliInteractive = cliMode === 'default' || (
     cliMode !== 'pipeline' && cliMode !== 'call' &&

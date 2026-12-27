@@ -1,6 +1,6 @@
 {# HTTP mode TCP server accept loop; included by cli/modes/http/index.rs.njk when rust.httpEnabled #}
 
-async fn run_http_server(host: Option<&str>, port: u16) {
+async fn run_http_server(host: Option<&str>, port: u16, max_body: usize) {
     let listener = match bind_http_listener(host, port).await {
         Ok(l) => l,
         Err(e) => {
@@ -25,7 +25,10 @@ async fn run_http_server(host: Option<&str>, port: u16) {
                         .max_buf_size(16 * 1024)
                         .timer(hyper_util::rt::TokioTimer::new())
                         .header_read_timeout(std::time::Duration::from_secs(12))
-                        .serve_connection(io, hyper::service::service_fn(handle_http_request))
+                        .serve_connection(
+                            io,
+                            hyper::service::service_fn(move |req| handle_http_request(req, max_body)),
+                        )
                         .await;
                 });
             }

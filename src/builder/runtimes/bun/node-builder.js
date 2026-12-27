@@ -20,6 +20,7 @@ import { readProjectResources, fillProjectResources, warnProjectResourcesOnSdk1 
 import formatFiles from '../../api/format-files/index.js';
 import createDts from '../../api/create-dts/index.js';
 import installNpmPackages from '../../api/install-npm-packages/index.js';
+import runBunCheck from '../../api/run-bun-check/index.js';
 import runNpmBuild from '../../api/run-npm-build/index.js';
 import pickNpmVersions from '../../api/common/pick-npm-versions.js';
 import { compilePartialFile, renderTemplate } from '../../common/render-template.js';
@@ -268,6 +269,8 @@ class NodeBuilder extends BuilderBase {
 
         if (this.buildMode) {
           await installNpmPackages(this.apiContext);
+
+          await runBunCheck(this.apiContext);
 
           await runNpmBuild(this.apiContext);
 

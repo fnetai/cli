@@ -71,11 +71,12 @@ async function waitForPidDead(pid, timeoutMs = 6000) {
   return !isPidAlive(pid);
 }
 
+const CLEANUP_TIMEOUT_MS = 180_000;
 afterAll(() => {
   for (const d of TMP_DIRS) {
     try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
   }
-});
+}, CLEANUP_TIMEOUT_MS);
 
 describe('pipeline: flow block fixes & backward compatibility (#319, #335)', () => {
   test('B4: flows with format: yaml, invalid timeout, or expression binary in dead branch STILL build with warnings (no HTML escaping)', () => {

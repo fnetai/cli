@@ -1,7 +1,7 @@
 /**
  * Closed, pure, non-mutating CLI view shared by Bun and Rust CLI/play templates.
  */
-import { assertValidCliServes } from '../cli-serves.js';
+import { assertValidCliServes, formatByteSize } from '../cli-serves.js';
 import { buildProjectView } from './project.js';
 
 export function buildCliView(atom, opts = {}) {
@@ -18,6 +18,7 @@ export function buildCliView(atom, opts = {}) {
   const websocketEnabled = cli.websocket?.enabled === true;
   const pipelineEnabled = cli.pipeline?.enabled === true;
   const mcpEnabled = cli.mcp?.enabled === true;
+  const anyServerEnabled = Boolean(httpEnabled || webhookEnabled || websocketEnabled || mcpEnabled || a2aEnabled);
   // Keep jsonDepthGuard on the raw flag so Bun node with cli.a2a.enabled: true stays byte-identical.
   const jsonDepthGuard = httpEnabled || webhookEnabled || websocketEnabled || mcpSdk2 || rawA2aEnabled;
   const rawMcpPath = String(cli.mcp?.path || 'mcp').replace(/^\/+/, '');
@@ -51,6 +52,11 @@ export function buildCliView(atom, opts = {}) {
     mcpEnabled,
     mcpSdk2,
     mcpBasePath: rawMcpPath || 'mcp',
+    anyServerEnabled,
+    port: cli.port ?? null,
+    host: cli.host ?? null,
+    maxBody: cli.max_body ?? null,
+    maxBodyHelp: typeof cli.max_body === 'number' ? formatByteSize(cli.max_body) : null,
     serves,
     cliExtend: cli.extend === true,
     receiveAsk,

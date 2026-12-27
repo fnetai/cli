@@ -16,10 +16,11 @@ const IS_WIN = process.platform === 'win32';
 const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-call-bin-')));
 linkRepoNodeModules(ROOT);
 const CACHE = process.env.BUN_INSTALL_CACHE_DIR || path.join(os.homedir(), '.bun', 'install', 'cache');
+const CLEANUP_TIMEOUT_MS = 180_000;
 afterAll(() => {
   unlinkRepoNodeModules(ROOT);
   fs.rmSync(ROOT, { recursive: true, force: true });
-});
+}, CLEANUP_TIMEOUT_MS);
 
 function makeEnv(homeDir, extraEnv = {}) {
   const baseEnv = { ...process.env };

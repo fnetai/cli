@@ -82,6 +82,7 @@ async fn handle_mcp_ws_stream(
 fn try_upgrade_mcp_ws(
     req: hyper::Request<hyper::body::Incoming>,
     upgrade_armed: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ws_max_body: usize,
 ) -> Option<hyper::Response<McpBoxBody>> {
     if req.method() != hyper::Method::GET {
         return None;
@@ -136,8 +137,8 @@ fn try_upgrade_mcp_ws(
         if let Ok(upgraded) = hyper::upgrade::on(req).await {
             let io = hyper_util::rt::TokioIo::new(upgraded);
             let mut ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
-            ws_cfg.max_message_size = Some(16 * 1024 * 1024);
-            ws_cfg.max_frame_size = Some(16 * 1024 * 1024);
+            ws_cfg.max_message_size = Some(ws_max_body);
+            ws_cfg.max_frame_size = Some(ws_max_body);
             let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
                 io,
                 tokio_tungstenite::tungstenite::protocol::Role::Server,

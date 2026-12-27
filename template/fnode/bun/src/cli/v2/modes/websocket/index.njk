@@ -14,7 +14,8 @@ if (cliMode === 'websocket') {
   
   // --cli-host: the address to listen on (127.0.0.1 for this machine alone); every address when it is not said, as before.
   const host = {{ hostOr(cliView.serves) }};
-  const wss = new WebSocketServer({ port, ...(host ? { host } : {}) });
+  const maxBody = parseMaxBody(args, {{ cliView.maxBody | dump | safe }}, 104857600);
+  const wss = new WebSocketServer({ port, maxPayload: maxBody, ...(host ? { host } : {}) });
   
   // Store active connections
   const clients = new Set();

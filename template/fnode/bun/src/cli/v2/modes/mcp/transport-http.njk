@@ -8,18 +8,47 @@
 {%- from "../../core/invoke.njk" import runCore with context %}
 
 // Use Streamable HTTP transport (official transport as of MCP 2025-03-26)
+const maxBody = parseMaxBody(args, {{ cliView.maxBody | dump | safe }}, 134217728);
+{% if mcpView.wsEnabled %}
+const wsMaxBody = parseMaxBody(args, {{ cliView.maxBody | dump | safe }}, 16777216);
+{% endif %}
+const basePath = {{ cliView.mcpBasePath | jsSingleString | safe }};
+const mcpEndpoint = `/${basePath}`;           // MCP protocol endpoint
 const app = express();
 {% if mcpView.wsEnabled %}
 // Enable WebSocket support
-expressWs(app);
+expressWs(app, undefined, { wsOptions: { maxPayload: wsMaxBody } });
 {% endif %}
-app.use(express.json());
+app.use((req, res, next) => {
+  const contentLen = parseStrictContentLength(req.headers['content-length']);
+  if (contentLen !== null && contentLen > maxBody) {
+    const payload = req.path === mcpEndpoint
+      ? JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: maxBodyMessage(maxBody) }, id: null })
+      : JSON.stringify({ error: maxBodyMessage(maxBody) });
+    sendNode413(req, res, maxBody, null, payload);
+    return;
+  }
+  next();
+});
+app.use(express.json({ limit: maxBody }));
+app.use((err, req, res, next) => {
+  if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+    res.set('Connection', 'close');
+    if (req.path === mcpEndpoint) {
+      return res.status(413).json({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: maxBodyMessage(maxBody) },
+        id: null
+      });
+    }
+    return res.status(413).json({ error: maxBodyMessage(maxBody) });
+  }
+  return next(err);
+});
 
 const port = {{ parseServerPort(cliView.serves) }};
 const configuredHost = {{ hostOr(cliView.serves) }};
 const host = configuredHost || '0.0.0.0';
-const basePath = {{ cliView.mcpBasePath | jsSingleString | safe }};
-const mcpEndpoint = `/${basePath}`;           // MCP protocol endpoint
 const verbose = args['cli-verbose'] || args.cli_verbose || false;
 
 // Optional endpoints (enabled via config)

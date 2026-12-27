@@ -152,7 +152,12 @@ async fn run_async_node_main() {
 {%- endif %}
 {%- if rust.httpEnabled %}
         "http" => {
-            run_http_server(opts.cli_host.as_deref(), opts.cli_port).await;
+            run_http_server(
+                opts.cli_host.as_deref(),
+                opts.cli_port,
+                opts.cli_max_body.unwrap_or(DEFAULT_HTTP_MAX_BODY_BYTES),
+            )
+            .await;
         }
 {%- endif %}
 {%- if rust.webhookEnabled %}
@@ -163,13 +168,20 @@ async fn run_async_node_main() {
                 secret: opts.webhook_secret,
                 signature_header: opts.webhook_signature_header,
                 allow_headers,
+                max_body: opts.cli_max_body.unwrap_or(DEFAULT_HTTP_MAX_BODY_BYTES),
             };
             run_webhook_server(opts.cli_host.as_deref(), opts.cli_port, cfg).await;
         }
 {%- endif %}
 {%- if rust.websocketEnabled %}
         "websocket" => {
-            run_websocket_server(opts.cli_host.as_deref(), opts.cli_port, opts.ws_heartbeat).await;
+            run_websocket_server(
+                opts.cli_host.as_deref(),
+                opts.cli_port,
+                opts.ws_heartbeat,
+                opts.cli_max_body.unwrap_or(100 * 1024 * 1024),
+            )
+            .await;
         }
 {%- endif %}
 {%- if rust.mcpEnabled %}
@@ -178,7 +190,7 @@ async fn run_async_node_main() {
                 run_mcp_stdio_server().await;
             }
             "http" => {
-                run_mcp_http_server(opts.cli_host.as_deref(), opts.cli_port, opts.cli_verbose).await;
+                run_mcp_http_server(opts.cli_host.as_deref(), opts.cli_port, opts.cli_verbose, opts.cli_max_body).await;
             }
             other => {
                 write_server_stderr_line(&format!("Unknown MCP transport type: {other}"));
@@ -189,7 +201,7 @@ async fn run_async_node_main() {
 {%- endif %}
 {%- if rust.a2aEnabled %}
         "a2a" => {
-            run_a2a_server(opts.cli_host.as_deref(), opts.cli_port, opts.cli_verbose).await;
+            run_a2a_server(opts.cli_host.as_deref(), opts.cli_port, opts.cli_verbose, opts.cli_max_body).await;
         }
 {%- endif %}
         other => {

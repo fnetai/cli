@@ -13,6 +13,7 @@ import {
   bindCompileCommand,
   bindCliInstallCommand,
   bindInstallCommand,
+  bindCheckCommand,
   checkSingleDashCliFlags,
   PASSTHROUGH_COMMANDS
 } from '../utils/cli-utils.js';
@@ -65,6 +66,7 @@ async function main() {
     // Add pass-through commands (all use centralized processManager)
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'bun', createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { bin: 'cargo', createContext, processManager });
+    cmdBuilder = bindCheckCommand(cmdBuilder, { createContext, processManager });
 
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "serve", bin: 'bun', preArgs: ['run', 'serve', '--'], createContext, processManager });
     cmdBuilder = bindSimpleContextCommand(cmdBuilder, { name: "watch", bin: 'bun', preArgs: ['run', 'watch', '--'], createContext, processManager });

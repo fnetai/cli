@@ -26,6 +26,9 @@ fn print_help() {
     println!("  --cli-port <port>           Server port (default: {{ rust.cliPort or 3000 }})");
     println!("  --cli-host <host>           Server bind host (default: {{ rust.cliHost or 'all interfaces' }})");
 {%- endif %}
+{%- if rust.anyServerEnabled %}
+    println!("  --cli-max-body <size>       Max request/message size (e.g. 512kb, 16mb, 1gb; default: {{ rust.cliMaxBodyHelp or '128mb HTTP, 100mb WS, 16mb /mcp/ws' }})");
+{%- endif %}
 {%- if rust.webhookEnabled %}
     println!("  --webhook-path <path>       Webhook endpoint path (default: /webhook)");
     println!("  --webhook-secret <secret>   HMAC-SHA256 secret (prefer WEBHOOK_SECRET env var)");

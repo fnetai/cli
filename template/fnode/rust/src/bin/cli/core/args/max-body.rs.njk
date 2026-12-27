@@ -1,0 +1,54 @@
+{# Tag-free --cli-max-body byte-size parser and option extractor; included by cli/core/args/index.rs.njk when rust.anyServerEnabled. #}
+
+fn parse_cli_max_body_bytes(raw: &str) -> Result<usize, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("Invalid value for --cli-max-body: {raw}"));
+    }
+    let digit_end = trimmed
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if digit_end == 0 {
+        return Err(format!("Invalid value for --cli-max-body: {raw}"));
+    }
+    let num_str = &trimmed[..digit_end];
+    let unit = trimmed[digit_end..].trim().to_ascii_lowercase();
+    let num: u64 = num_str
+        .parse()
+        .map_err(|_| format!("Invalid value for --cli-max-body: {raw}"))?;
+    if num == 0 {
+        return Err(format!("Invalid value for --cli-max-body: {raw}"));
+    }
+    let scale: u64 = match unit.as_str() {
+        "" | "b" => 1,
+        "kb" | "kib" => 1024,
+        "mb" | "mib" => 1024 * 1024,
+        "gb" | "gib" => 1024 * 1024 * 1024,
+        _ => return Err(format!("Invalid value for --cli-max-body: {raw}")),
+    };
+    let total = num
+        .checked_mul(scale)
+        .ok_or_else(|| format!("Invalid value for --cli-max-body: {raw}"))?;
+    usize::try_from(total).map_err(|_| format!("Invalid value for --cli-max-body: {raw}"))
+}
+
+fn extract_cli_max_body_opt(raw_map: &Map<String, Value>) -> Result<Option<usize>, String> {
+    for key in ["cli-max-body", "cli_max_body"] {
+        if let Some(val) = raw_map.get(key) {
+            match val {
+                Value::String(s) if s.is_empty() => {
+                    return Err("Invalid value for --cli-max-body: ".to_string());
+                }
+                Value::Array(arr) if matches!(arr.last(), Some(Value::String(s)) if s.is_empty()) => {
+                    return Err("Invalid value for --cli-max-body: ".to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+    match extract_raw_opt(raw_map, "cli-max-body", "cli_max_body")? {
+        Some(raw) => Ok(Some(parse_cli_max_body_bytes(&raw)?)),
+        None => Ok(None),
+    }
+}

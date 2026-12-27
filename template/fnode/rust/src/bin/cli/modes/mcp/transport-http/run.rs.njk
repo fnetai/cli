@@ -1,6 +1,8 @@
 {# MCP Streamable HTTP server startup and connection accept loop; included by cli/modes/mcp/transport-http/index.rs.njk when rust.mcpEnabled #}
 
-async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
+async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool, cli_max_body: Option<usize>) {
+    let max_body = cli_max_body.unwrap_or(DEFAULT_HTTP_MAX_BODY_BYTES);
+    let ws_max_body = cli_max_body.unwrap_or(16 * 1024 * 1024);
     let server = match FlownetMcpServer::new() {
         Ok(s) => std::sync::Arc::new(s),
         Err(e) => {
@@ -54,7 +56,7 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
         .disable_allowed_origins()
         .with_legacy_session_mode(true)
         .with_json_response(true)
-        .with_max_request_body_bytes(MCP_MAX_HTTP_BODY_BYTES);
+        .with_max_request_body_bytes(max_body);
 
     let factory_server = std::sync::Arc::clone(&server);
     let mcp_service = rmcp::transport::streamable_http_server::tower::StreamableHttpService::new(
@@ -98,6 +100,8 @@ async fn run_mcp_http_server(host: Option<&str>, port: u16, verbose: bool) {
         allowed_hosts,
         allowed_origins,
         verbose,
+        max_body,
+        ws_max_body,
     });
 
     loop {

@@ -4,7 +4,6 @@ async fn a2a_handle_request(
     req: hyper::Request<hyper::body::Incoming>,
     state: std::sync::Arc<A2aServerState>,
 ) -> Result<hyper::Response<A2aBoxBody>, std::convert::Infallible> {
-    use http_body_util::BodyExt;
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     if state.verbose {
@@ -48,9 +47,13 @@ async fn a2a_handle_request(
         .unwrap_or("0.3")
         .to_string();
 
-    let collected = match req.into_body().collect().await {
-        Ok(c) => c.to_bytes(),
-        Err(_) => {
+    let (parts, body) = req.into_parts();
+    let collected = match collect_http_body_limited(&parts.headers, body, state.max_body).await {
+        Ok(c) => c,
+        Err(BodyLimitError::TooLarge) => {
+            return Ok(a2a_payload_too_large_response(state.max_body));
+        }
+        Err(BodyLimitError::Read(_)) => {
             return Ok(a2a_sdk_error_response(Value::Null, A2aErrorKind::ParseError));
         }
     };

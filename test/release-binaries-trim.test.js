@@ -22,12 +22,13 @@ function makeTempDir(prefix) {
   return dir;
 }
 
+const CLEANUP_TIMEOUT_MS = 180_000;
 afterAll(() => {
   for (const dir of TMP_DIRS) {
     try { unlinkRepoNodeModules(dir); } catch {}
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
   }
-}, 60_000);
+}, CLEANUP_TIMEOUT_MS);
 
 describe('release binary trimming (#478 step 1)', () => {
   test('constants, compile option builder, arg parsing, and workflow wiring', () => {

@@ -1,6 +1,10 @@
 {# WebSocket HTTP upgrade and frame/heartbeat connection handler; included by cli/modes/websocket/index.rs.njk when rust.websocketEnabled #}
 
-async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbeat_ms: u64) {
+async fn handle_websocket_connection(
+    mut stream: tokio::net::TcpStream,
+    heartbeat_ms: u64,
+    ws_max_body: usize,
+) {
     use futures_util::{SinkExt, StreamExt};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_tungstenite::tungstenite::error::{CapacityError, ProtocolError};
@@ -131,8 +135,8 @@ async fn handle_websocket_connection(mut stream: tokio::net::TcpStream, heartbea
         inner: stream,
     };
     let mut ws_config = WebSocketConfig::default();
-    ws_config.max_message_size = Some(100 * 1024 * 1024);
-    ws_config.max_frame_size = Some(100 * 1024 * 1024);
+    ws_config.max_message_size = Some(ws_max_body);
+    ws_config.max_frame_size = Some(ws_max_body);
 
     let accept_cb = |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
                      mut resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
