@@ -192,4 +192,3 @@ Options:
 | Rust `--cli_mode` / `--cli-mode --name` | Leaked without server / consumed `--name` | Handled unconditionally; refuses `--`-prefixed mode value |
 | Node declaring `input.properties.json` | Rust could hijack `--json` | Treated as the node's own `json` property |
 | Closed schema undeclared flag on Bun | Both spellings added (2 faults) | Written spelling only (1 fault) |
-| `--json` with mode/server keys | Bun `parseCliEntry` read `res.input` | Isolated: `--json` never overrides mode, port, host, output format, or secret |
