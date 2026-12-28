@@ -1,26 +1,8 @@
-{# Static helper: terminal-safe single-line validation error formatter matching template/common/lines.js; included by ../index.rs.njk #}
-use super::{escape_control_only, escape_text, format_name_token};
+{# Static helper: compact single-line validation error formatter using builder-rendered phrases; included by ../index.rs.njk when emitInputFn #}
+use super::{escape_text, format_name_token};
 
 const DEFAULT_MAX_LINES: usize = 20;
 const MAX_ENUM_SHOWN: usize = 8;
-
-fn format_schema_value(v: &Value) -> String {
-    match v {
-        Value::String(s) => format!("\"{}\"", escape_text(s)),
-        other => escape_control_only(&serde_json::to_string(other).unwrap_or_else(|_| "null".to_string())),
-    }
-}
-
-fn format_schema_literal_raw(raw: &str) -> String {
-    match serde_json::from_str::<Value>(raw) {
-        Ok(v) => format_schema_value(&v),
-        Err(_) => format!("\"{}\"", escape_text(raw)),
-    }
-}
-
-fn param_of<'a>(err: &'a OwnErr, key: &str) -> Option<&'a str> {
-    err.params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_ref())
-}
 
 fn decode_pointer_seg(seg: &str) -> String {
     seg.replace("~1", "/").replace("~0", "~")
@@ -43,74 +25,6 @@ fn is_numeric_seg(seg: &str) -> bool {
     }
     let bytes = seg.as_bytes();
     matches!(bytes[0], b'1'..=b'9') && bytes[1..].iter().all(|b| b.is_ascii_digit())
-}
-
-fn type_phrase(t: &str) -> String {
-    match t {
-        "string" => String::from("a string"),
-        "number" => String::from("a number"),
-        "integer" => String::from("an integer"),
-        "boolean" => String::from("true or false"),
-        "null" => String::from("null"),
-        "array" => String::from("a list"),
-        "object" => String::from("an object"),
-        other => escape_text(other),
-    }
-}
-
-fn parse_type_list(raw: &str) -> Vec<String> {
-    if raw.starts_with('[') {
-        if let Ok(arr) = serde_json::from_str::<Vec<String>>(raw) {
-            return arr;
-        }
-    }
-    if raw.is_empty() {
-        Vec::new()
-    } else if raw.contains(',') {
-        raw.split(',').map(|s| s.to_string()).collect()
-    } else {
-        vec![raw.to_string()]
-    }
-}
-
-fn format_type_list(raw: &str) -> String {
-    let phrases: Vec<String> = parse_type_list(raw).into_iter().map(|t| type_phrase(&t)).collect();
-    match phrases.len() {
-        0 => String::new(),
-        1 => phrases[0].clone(),
-        2 => format!("{} or {}", phrases[0], phrases[1]),
-        _ => format!(
-            "{}, or {}",
-            phrases[..phrases.len() - 1].join(", "),
-            phrases[phrases.len() - 1]
-        ),
-    }
-}
-
-fn format_enum_list(raw: &str) -> String {
-    let Ok(Value::Array(vals)) = serde_json::from_str::<Value>(raw) else {
-        return String::new();
-    };
-    if vals.is_empty() {
-        return String::new();
-    }
-    if vals.len() <= MAX_ENUM_SHOWN {
-        return vals.iter().map(format_schema_value).collect::<Vec<_>>().join(", ");
-    }
-    let head = vals[..MAX_ENUM_SHOWN]
-        .iter()
-        .map(format_schema_value)
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("{head}, … (+{} more)", vals.len() - MAX_ENUM_SHOWN)
-}
-
-fn format_plural(count: &str, singular: &str, plural: &str) -> String {
-    if count == "1" {
-        format!("1 {singular}")
-    } else {
-        format!("{count} {plural}")
-    }
 }
 
 fn format_prop_path(segs: &[String], flags_mode: bool) -> String {
@@ -206,124 +120,62 @@ fn value_at_pointer<'a>(root: Option<&'a Value>, pointer: &str) -> Option<&'a Va
     Some(cur)
 }
 
-fn format_hint(fmt: &str) -> Option<&'static str> {
-    match fmt {
-        "date" => Some("must be a date like 2024-01-31"),
-        "time" => Some("must be a time like 10:30:00Z"),
-        "date-time" => Some("must be a date and time like 2024-01-31T10:30:00Z"),
-        "duration" => Some("must be a duration like PT1H30M"),
-        "uri" => Some("must be a full URL like https://example.com"),
-        "int32" => Some("must be a whole number that fits in 32 bits"),
-        "int64" => Some("must be a whole number that fits in 64 bits"),
-        _ => None,
+fn format_choice_list(values: &[&'static str]) -> String {
+    if values.len() <= MAX_ENUM_SHOWN {
+        return values.join(", ");
     }
+    let head = values[..MAX_ENUM_SHOWN].join(", ");
+    format!("{head}, … (+{} more)", values.len() - MAX_ENUM_SHOWN)
 }
 
-fn describe_fault(err: &OwnErr, flags_mode: bool, value: Option<&Value>) -> String {
-    match err.keyword {
-        "false schema" => String::from("is not allowed"),
-        "type" => {
-            let raw_t = param_of(err, "type").unwrap_or("");
-            if flags_mode && value.is_some() {
-                let raw_types = parse_type_list(raw_t);
-                if !raw_types.iter().any(|t| t == "array")
-                    && value_at_pointer(value, &err.instance_path).is_some_and(Value::is_array)
-                {
-                    return String::from("takes one value, but was given more than once");
-                }
-            }
-            format!("must be {}", format_type_list(raw_t))
-        }
-        "const" => format!("must be {}", format_schema_literal_raw(param_of(err, "allowedValue").unwrap_or("null"))),
-        "enum" => format!("must be one of: {}", format_enum_list(param_of(err, "allowedValues").unwrap_or("[]"))),
-        "maximum" | "minimum" | "exclusiveMaximum" | "exclusiveMinimum" => {
-            let cmp = param_of(err, "comparison").unwrap_or("");
-            let limit = param_of(err, "limit").unwrap_or("");
-            format!("must be {cmp} {limit}")
-        }
-        "multipleOf" => format!("must be a multiple of {}", param_of(err, "multipleOf").unwrap_or("")),
-        "minLength" => format!("must be at least {}", format_plural(param_of(err, "limit").unwrap_or("0"), "character", "characters")),
-        "maxLength" => format!("must be at most {}", format_plural(param_of(err, "limit").unwrap_or("0"), "character", "characters")),
-        "pattern" => format!("must match pattern \"{}\"", escape_text(param_of(err, "pattern").unwrap_or(""))),
-        "format" => {
-            let f = param_of(err, "format").unwrap_or("");
-            match format_hint(f) {
-                Some(h) => String::from(h),
-                None => format!("must be a valid {}", escape_text(f)),
-            }
-        }
-        "minItems" => format!("must have at least {}", format_plural(param_of(err, "limit").unwrap_or("0"), "item", "items")),
-        "maxItems" | "items" => format!("must have at most {}", format_plural(param_of(err, "limit").unwrap_or("0"), "item", "items")),
-        "contains" => {
-            let min_c = param_of(err, "minContains").unwrap_or("1");
-            if let Some(max_c) = param_of(err, "maxContains").filter(|s| !s.is_empty() && *s != "null") {
-                format!("must contain {min_c} to {max_c} matching items")
+fn describe_fault(err: &OwnErr, flags_mode: bool, value: Option<&Value>) -> Cow<'static, str> {
+    match &err.kind {
+        ErrKind::Type { allows_array } => {
+            if flags_mode
+                && !allows_array
+                && value_at_pointer(value, &err.instance_path).is_some_and(Value::is_array)
+            {
+                Cow::Borrowed("takes one value, but was given more than once")
             } else {
-                format!("must contain at least {}", format_plural(min_c, "matching item", "matching items"))
+                Cow::Borrowed(err.phrase)
             }
         }
-        "uniqueItems" => {
-            if let (Some(i_s), Some(j_s)) = (param_of(err, "i"), param_of(err, "j")) {
-                if let (Ok(i), Ok(j)) = (i_s.parse::<usize>(), j_s.parse::<usize>()) {
-                    let a = i.min(j) + 1;
-                    let b = i.max(j) + 1;
-                    return format!("must not have duplicate items (items {a} and {b} match)");
-                }
-            }
-            String::from("must not have duplicate items")
+        ErrKind::Const(lit) => Cow::Owned(format!("must be {lit}")),
+        ErrKind::Enum(vals) => Cow::Owned(format!("must be one of: {}", format_choice_list(vals))),
+        ErrKind::UniqueItems(Some((i, j))) => {
+            let a = (*i).min(*j) + 1;
+            let b = (*i).max(*j) + 1;
+            Cow::Owned(format!("must not have duplicate items (items {a} and {b} match)"))
         }
-        "minProperties" => format!("must have at least {}", format_plural(param_of(err, "limit").unwrap_or("0"), "property", "properties")),
-        "maxProperties" => format!("must have at most {}", format_plural(param_of(err, "limit").unwrap_or("0"), "property", "properties")),
-        "required" => String::from("is required"),
-        "additionalProperties" => String::from("is not known here"),
-        "propertyNames" => String::from("has an invalid property name"),
-        "dependentRequired" | "dependencies" => {
-            let prop = param_of(err, "property");
-            let (label, step_prefix) = resolve_location(&err.instance_path, flags_mode, prop, value);
-            let trigger = if !step_prefix.is_empty() {
-                format_name_token(prop.unwrap_or("")).0
+        ErrKind::DependentRequired { trigger } => {
+            let (label, step_prefix) =
+                resolve_location(&err.instance_path, flags_mode, Some(*trigger), value);
+            let trig = if !step_prefix.is_empty() {
+                format_name_token(trigger).0
             } else {
                 label
             };
-            format!("is required when {trigger} is set")
+            Cow::Owned(format!("is required when {trig} is set"))
         }
-        "not" => String::from("must not match the forbidden form"),
-        "anyOf" => String::from("does not fit any of the allowed forms"),
-        "oneOf" => {
-            if let Some(ps) = param_of(err, "passingSchemas") {
-                if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(ps) {
-                    if arr.len() > 1 {
-                        return String::from("matches more than one allowed form");
-                    }
-                }
-            }
-            String::from("does not fit any of the allowed forms")
-        }
-        _ => {
-            let m = err.message.as_ref();
-            if m.is_empty() {
-                String::from("is invalid")
-            } else {
-                escape_text(m)
-            }
-        }
+        ErrKind::OneOf { multi_match: true } => Cow::Borrowed("matches more than one allowed form"),
+        ErrKind::OneOf { multi_match: false } => Cow::Borrowed("does not fit any of the allowed forms"),
+        _ => Cow::Borrowed(err.phrase),
     }
 }
 
 fn format_fault_line(err: &OwnErr, flags_mode: bool, value: Option<&Value>) -> String {
-    let extra_prop = match err.keyword {
-        "required" | "dependentRequired" | "dependencies" => param_of(err, "missingProperty"),
-        "additionalProperties" => param_of(err, "additionalProperty"),
-        _ => None,
-    };
-    let (label, step_prefix) = resolve_location(&err.instance_path, flags_mode, extra_prop, value);
+    let (label, step_prefix) = resolve_location(
+        &err.instance_path,
+        flags_mode,
+        err.extra_prop.as_deref(),
+        value,
+    );
+    let desc = describe_fault(err, flags_mode, value);
     if let Some(pn) = err.property_name.as_deref() {
-        if err.keyword != "propertyNames" {
-            let desc = describe_fault(err, flags_mode, value);
+        if !matches!(err.kind, ErrKind::PropertyNames) {
             return format!("{label}: {step_prefix}property \"{}\" {desc}", escape_text(pn));
         }
     }
-    let desc = describe_fault(err, flags_mode, value);
     format!("{label}: {step_prefix}{desc}")
 }
 
@@ -339,10 +191,10 @@ fn branch_prefix_for(comb_path: &str, fault_schema_path: &str) -> Option<usize> 
 fn collapse_faults(faults: &[ErrItem]) -> Vec<ErrItem> {
     let mut out: Vec<ErrItem> = Vec::new();
     for f in faults {
-        if f.keyword == "if" {
+        if matches!(f.kind, ErrKind::If) {
             continue;
         }
-        if (f.keyword == "anyOf" || f.keyword == "oneOf") && !f.schema_path.is_empty() {
+        if matches!(f.kind, ErrKind::AnyOf | ErrKind::OneOf { .. }) && !f.schema_path.is_empty() {
             let comb_path = f.schema_path;
             let comb_inst = f.instance_path.as_str();
             let prefix = format!("{comb_path}/");
@@ -356,19 +208,14 @@ fn collapse_faults(faults: &[ErrItem]) -> Vec<ErrItem> {
             }
             collected.reverse();
 
-            if f.keyword == "oneOf" {
-                if let Some(ps) = param_of(f, "passingSchemas") {
-                    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(ps) {
-                        if arr.len() > 1 {
-                            out.push(std::rc::Rc::clone(f));
-                            continue;
-                        }
-                    }
-                }
+            if matches!(f.kind, ErrKind::OneOf { multi_match: true }) {
+                out.push(std::rc::Rc::clone(f));
+                continue;
             }
 
             let mut branch_order: Vec<usize> = Vec::new();
-            let mut by_branch: std::collections::HashMap<usize, Vec<ErrItem>> = std::collections::HashMap::new();
+            let mut by_branch: std::collections::HashMap<usize, Vec<ErrItem>> =
+                std::collections::HashMap::new();
             for sub in &collected {
                 if let Some(b) = branch_prefix_for(comb_path, sub.schema_path) {
                     if !by_branch.contains_key(&b) {
@@ -379,53 +226,50 @@ fn collapse_faults(faults: &[ErrItem]) -> Vec<ErrItem> {
             }
 
             if !by_branch.is_empty() {
-                let all_const_or_enum = branch_order.iter().all(|b| {
+                let all_choice = branch_order.iter().all(|b| {
                     let list = &by_branch[b];
                     let has_choice = list.iter().any(|sub| {
                         sub.instance_path == comb_inst
-                            && (sub.keyword == "const" || sub.keyword == "enum")
+                            && matches!(sub.kind, ErrKind::Const(_) | ErrKind::Enum(_))
                     });
                     let only_choice_or_type = list.iter().all(|sub| {
                         sub.instance_path == comb_inst
-                            && (sub.keyword == "const" || sub.keyword == "enum" || sub.keyword == "type")
+                            && matches!(
+                                sub.kind,
+                                ErrKind::Const(_) | ErrKind::Enum(_) | ErrKind::Type { .. }
+                            )
                     });
                     has_choice && only_choice_or_type
                 });
-                if all_const_or_enum {
-                    let mut seen_keys = std::collections::HashSet::new();
-                    let mut allowed_vals: Vec<Value> = Vec::new();
+                if all_choice {
+                    let mut seen_lits: std::collections::HashSet<&'static str> =
+                        std::collections::HashSet::new();
+                    let mut allowed: Vec<&'static str> = Vec::new();
                     for b in &branch_order {
                         for sub in &by_branch[b] {
-                            if sub.keyword == "const" {
-                                if let Some(raw) = param_of(sub, "allowedValue") {
-                                    if let Ok(v) = serde_json::from_str::<Value>(raw) {
-                                        let key = serde_json::to_string(&v).unwrap_or_default();
-                                        if seen_keys.insert(key) {
-                                            allowed_vals.push(v);
+                            match &sub.kind {
+                                ErrKind::Const(lit) => {
+                                    if seen_lits.insert(*lit) {
+                                        allowed.push(*lit);
+                                    }
+                                }
+                                ErrKind::Enum(vals) => {
+                                    for lit in vals.iter() {
+                                        if seen_lits.insert(*lit) {
+                                            allowed.push(*lit);
                                         }
                                     }
                                 }
-                            } else if sub.keyword == "enum" {
-                                if let Some(raw) = param_of(sub, "allowedValues") {
-                                    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw) {
-                                        for v in arr {
-                                            let key = serde_json::to_string(&v).unwrap_or_default();
-                                            if seen_keys.insert(key) {
-                                                allowed_vals.push(v);
-                                            }
-                                        }
-                                    }
-                                }
+                                _ => {}
                             }
                         }
                     }
-                    let json = serde_json::to_string(&Value::Array(allowed_vals)).unwrap_or_else(|_| "[]".to_string());
                     out.push(std::rc::Rc::new(OwnErr {
                         instance_path: comb_inst.to_string(),
                         schema_path: comb_path,
-                        keyword: "enum",
-                        params: vec![("allowedValues", Cow::Owned(json))],
-                        message: Cow::Borrowed("must be equal to one of the allowed values"),
+                        kind: ErrKind::Enum(Cow::Owned(allowed)),
+                        phrase: "",
+                        extra_prop: None,
                         property_name: None,
                     }));
                     continue;
@@ -437,7 +281,7 @@ fn collapse_faults(faults: &[ErrItem]) -> Vec<ErrItem> {
                 let list = &by_branch[b];
                 let wrong_type = list
                     .iter()
-                    .any(|s| s.keyword == "type" && s.instance_path == comb_inst);
+                    .any(|s| matches!(s.kind, ErrKind::Type { .. }) && s.instance_path == comb_inst);
                 if !wrong_type {
                     right_type.push(list);
                 }
@@ -450,18 +294,17 @@ fn collapse_faults(faults: &[ErrItem]) -> Vec<ErrItem> {
             continue;
         }
 
-        if f.keyword == "propertyNames" && !f.schema_path.is_empty() {
-            let prop_name = param_of(f, "propertyName");
-            let has_detail = out
-                .last()
-                .is_some_and(|prev| prev.property_name.as_deref() == prop_name && prop_name.is_some());
+        if matches!(f.kind, ErrKind::PropertyNames) && !f.schema_path.is_empty() {
+            let has_detail = out.last().is_some_and(|prev| {
+                prev.property_name.is_some() && prev.property_name == f.property_name
+            });
             if !has_detail {
                 out.push(std::rc::Rc::clone(f));
             }
             continue;
         }
 
-        if f.keyword == "contains" && !f.schema_path.is_empty() {
+        if matches!(f.kind, ErrKind::Contains) && !f.schema_path.is_empty() {
             let prefix = format!("{}/", f.schema_path);
             while let Some(prev) = out.last() {
                 if prev.schema_path.starts_with(&prefix) {
@@ -482,10 +325,11 @@ fn collapse_faults(faults: &[ErrItem]) -> Vec<ErrItem> {
 pub(super) fn format_own_errors(errors: &[ErrItem], flags_mode: bool, value: Option<&Value>) -> String {
     let collapsed = collapse_faults(errors);
     let mut unique: Vec<String> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for err in &collapsed {
         let line = format_fault_line(err, flags_mode, value);
-        if seen.insert(line.clone()) {
+        if !seen.contains(&line) {
+            seen.insert(line.clone());
             unique.push(line);
         }
     }

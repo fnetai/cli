@@ -7,7 +7,9 @@ mod {{ modName }} {
     use serde_json::Value;
 
 {% include "./helpers/error.rs.njk" %}
+{%- if emitInputFn %}
 {% include "./helpers/lines.rs.njk" %}
+{%- endif %}
 {%- if own.helpers.equal %}
 {% include "./helpers/equal.rs.njk" %}
 {%- endif %}
@@ -97,7 +99,7 @@ mod {{ modName }} {
     }
 {%- endif %}
 {%- for place in own.places %}
-{{ renderPlace(place, own.helpers.memo) }}
+{{ renderPlace(place, own.helpers.memo, emitInputFn) }}
 {%- endfor %}
 
     pub(super) fn validate_input_errors(input: &mut Value) -> Vec<ErrItem> {

@@ -314,6 +314,16 @@
       "faults": [{ "instancePath": "/name", "schemaPath": "#/properties/name/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" }],
       "flags": ["--name: takes one value, but was given more than once"],
       "pipeline": ["name: must be a string"]
+    },
+    {
+      "name": "unicode categories (Cf, Co, unassigned Cn)",
+      "faults": [
+        { "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "a\u200bb" }, "message": "must NOT have additional properties" },
+        { "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "a\ue000b" }, "message": "must NOT have additional properties" },
+        { "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "a\u0378b" }, "message": "must NOT have additional properties" }
+      ],
+      "flags": ["\"a\\u200bb\": is not known here", "\"a\\ue000b\": is not known here", "--a\u0378b: is not known here"],
+      "pipeline": ["\"a\\u200bb\": is not known here", "\"a\\ue000b\": is not known here", "a\u0378b: is not known here"]
     }
   ]
 }

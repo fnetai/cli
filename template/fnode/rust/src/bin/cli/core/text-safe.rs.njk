@@ -65,18 +65,6 @@ fn escape_text(s: &str) -> String {
     out
 }
 
-fn escape_control_only(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if is_unicode_c(c) {
-            push_escaped_control(&mut out, c);
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
 fn needs_quote_name(s: &str) -> bool {
     s.is_empty()
         || s.chars()

@@ -5,17 +5,17 @@
     {{ rule.fnName }}(d, p, errs{% if memo %}, __m{% endif %});
 {%- endmacro -%}
 
-{%- macro notRule(rule, memo) %}
+{%- macro notRule(rule, memo, emitInputFn=true) %}
 {%- if rule.fnName %}
     {
         let mut __e = Vec::new();
         {{ rule.fnName }}(d, p, &mut __e{% if memo %}, __m{% endif %});
         if __e.is_empty() {
-            {{ fail(rule) }}
+            {{ fail(rule, emitInputFn) }}
         }
     }
 {%- else %}
-    {{ fail(rule) }}
+    {{ fail(rule, emitInputFn) }}
 {%- endif %}
 {%- endmacro -%}
 
@@ -33,7 +33,7 @@
 {%- endfor %}
 {%- endmacro -%}
 
-{%- macro ifThenElse(rule, memo) %}
+{%- macro ifThenElse(rule, memo, emitInputFn=true) %}
     {
         let mut __if_e = Vec::new();
         {{ rule.ifFnName }}(d, p, &mut __if_e{% if memo %}, __m{% endif %});
@@ -42,7 +42,7 @@
             let __n = errs.len();
             {{ rule.thenFnName }}(d, p, errs{% if memo %}, __m{% endif %});
             if errs.len() > __n {
-                {{ fail(rule.thenErr) }}
+                {{ fail(rule.thenErr, emitInputFn) }}
             }
 {%- endif %}
         } else {
@@ -50,7 +50,7 @@
             let __n = errs.len();
             {{ rule.elseFnName }}(d, p, errs{% if memo %}, __m{% endif %});
             if errs.len() > __n {
-                {{ fail(rule.elseErr) }}
+                {{ fail(rule.elseErr, emitInputFn) }}
             }
 {%- endif %}
         }

@@ -1,12 +1,35 @@
-{# Static helper: OwnErr struct; included by ../index.rs.njk #}
+{# Static helper: OwnErr struct (slim for MCP, typed ErrKind + pre-rendered phrase for CLI input); included by ../index.rs.njk #}
+{%- if emitInputFn %}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ErrKind {
+    Other,
+    If,
+    Contains,
+    PropertyNames,
+    Type { allows_array: bool },
+    Const(&'static str),
+    Enum(Cow<'static, [&'static str]>),
+    AnyOf,
+    OneOf { multi_match: bool },
+    UniqueItems(Option<(usize, usize)>),
+    DependentRequired { trigger: &'static str },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct OwnErr {
     pub(super) instance_path: String,
     pub(super) schema_path: &'static str,
-    pub(super) keyword: &'static str,
-    pub(super) params: Vec<(&'static str, Cow<'static, str>)>,
-    pub(super) message: Cow<'static, str>,
+    pub(super) kind: ErrKind,
+    pub(super) phrase: &'static str,
+    pub(super) extra_prop: Option<Cow<'static, str>>,
     pub(super) property_name: Option<String>,
 }
+{%- else %}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct OwnErr {
+    pub(super) instance_path: String,
+    pub(super) message: Cow<'static, str>,
+}
+{%- endif %}
 
 pub(super) type ErrItem = std::rc::Rc<OwnErr>;

@@ -2,9 +2,10 @@
  * Human-readable single-line error formatter for schema validation faults.
  *
  * Text comes strictly from the schema and property names — never from the user's value.
- * Names and schema text containing whitespace, quotes, backslashes, or Unicode control/format
- * characters (`\p{C}`) are quoted and escaped so they can never break a line or inject
- * terminal escape codes.
+ * Names and schema text containing whitespace, quotes, backslashes, or Unicode control/format/
+ * private-use/surrogate characters (`Cc`, `Cf`, `Co`, `Cs`) are quoted and escaped so they can
+ * never break a line or inject terminal escape codes. Unassigned (`Cn`) characters are left alone
+ * so behavior does not drift across Unicode versions.
  */
 
 const DEFAULT_MAX_LINES = 20;
@@ -30,13 +31,13 @@ const FORMAT_HINT = /* @__PURE__ */ Object.freeze({
   int64: 'must be a whole number that fits in 64 bits',
 });
 
-const NEEDS_QUOTE_RE = /^$|[\s"\\\p{C}]/u;
-const ESCAPE_RE = /[\n\r\t"\\\p{C}]/gu;
+const NEEDS_QUOTE_RE = /^$|[\s"\\\p{Cc}\p{Cf}\p{Co}\p{Cs}]/u;
+const ESCAPE_RE = /[\n\r\t"\\\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
 const NUMERIC_SEG_RE = /^(?:0|[1-9]\d*)$/;
 
 const decodePointerSeg = (seg) => seg.replace(/~1/g, '/').replace(/~0/g, '~');
 
-const CONTROL_ONLY_RE = /\p{C}/gu;
+const CONTROL_ONLY_RE = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
 
 function escapeControlChar(ch) {
   switch (ch) {
@@ -70,7 +71,7 @@ export function formatNameToken(raw) {
   return { text: s, quoted: false };
 }
 
-function formatSchemaLiteral(value) {
+export function formatSchemaLiteral(value) {
   if (typeof value === 'string') return `"${escapeText(value)}"`;
   return JSON.stringify(value).replace(CONTROL_ONLY_RE, escapeControlChar);
 }
@@ -173,7 +174,7 @@ function getValueAtPointer(root, pointer) {
   return cur;
 }
 
-function describeFault(fault, mode, value) {
+export function describeFault(fault, mode, value) {
   const params = fault.params ?? {};
   switch (fault.keyword) {
     case 'false schema':

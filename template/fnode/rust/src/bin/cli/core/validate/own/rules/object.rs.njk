@@ -15,62 +15,77 @@
     }
 {%- endmacro -%}
 
-{%- macro propertyCount(rule) %}
+{%- macro propertyCount(rule, emitInputFn=true) %}
     if d.as_object().unwrap().len() {{ rule.failOp | safe }} {{ rule.limitExpr | safe }} {
-        {{ fail(rule) }}
+        {{ fail(rule, emitInputFn) }}
     }
 {%- endmacro -%}
 
-{%- macro required(rule) %}
+{%- macro required(rule, emitInputFn=true) %}
     {
         let obj = d.as_object().unwrap();
 {%- for item in rule.items %}
         if !obj.contains_key({{ item.keyLit | safe }}) {
-            {{ fail(item) }}
+            {{ fail(item, emitInputFn) }}
         }
 {%- endfor %}
     }
 {%- endmacro -%}
 
-{%- macro propertyNames(rule, memo) %}
+{%- macro propertyNames(rule, memo, emitInputFn=true) %}
     for __k in d.as_object().unwrap().keys() {
         // Key is always Value::String, so __memo_run skips it and its stack address is never cached.
         let mut __kv = Value::String(__k.clone());
         let mut __pe: Vec<ErrItem> = Vec::new();
         {{ rule.fnName }}(&mut __kv, p, &mut __pe{% if memo %}, __m{% endif %});
         if !__pe.is_empty() {
+{%- if emitInputFn %}
             for __child in __pe {
                 errs.push(std::rc::Rc::new(OwnErr {
                     instance_path: __child.instance_path.clone(),
                     schema_path: __child.schema_path,
-                    keyword: __child.keyword,
-                    params: __child.params.clone(),
-                    message: __child.message.clone(),
+                    kind: __child.kind.clone(),
+                    phrase: __child.phrase,
+                    extra_prop: __child.extra_prop.clone(),
                     property_name: Some(__k.clone()),
                 }));
             }
             errs.push(std::rc::Rc::new(OwnErr {
                 instance_path: p.to_string(),
                 schema_path: {{ rule.schemaPathLit | safe }},
-                keyword: {{ rule.keywordLit | safe }},
-                params: vec![("propertyName", Cow::Owned(__k.clone()))],
-                message: Cow::Borrowed({{ rule.messageLit | safe }}),
-                property_name: None,
+                kind: ErrKind::PropertyNames,
+                phrase: "has an invalid property name",
+                extra_prop: None,
+                property_name: Some(__k.clone()),
             }));
+{%- else %}
+            errs.extend(__pe);
+            errs.push(std::rc::Rc::new(OwnErr {
+                instance_path: p.to_string(),
+                message: Cow::Borrowed({{ rule.messageLit | safe }}),
+            }));
+{%- endif %}
         }
     }
 {%- endmacro -%}
 
-{%- macro additionalPropertiesFalse(rule) %}
+{%- macro additionalPropertiesFalse(rule, emitInputFn=true) %}
     for __k in __extra_keys(d.as_object().unwrap(), {{ rule.knownExpr | safe }}, {{ rule.patMatchExpr | safe }}) {
+{%- if emitInputFn %}
         errs.push(std::rc::Rc::new(OwnErr {
             instance_path: p.to_string(),
             schema_path: {{ rule.schemaPathLit | safe }},
-            keyword: {{ rule.keywordLit | safe }},
-            params: vec![("additionalProperty", Cow::Owned(__k))],
-            message: Cow::Borrowed({{ rule.messageLit | safe }}),
+            kind: ErrKind::Other,
+            phrase: "is not known here",
+            extra_prop: Some(Cow::Owned(__k)),
             property_name: None,
         }));
+{%- else %}
+        errs.push(std::rc::Rc::new(OwnErr {
+            instance_path: p.to_string(),
+            message: Cow::Borrowed({{ rule.messageLit | safe }}),
+        }));
+{%- endif %}
     }
 {%- endmacro -%}
 
@@ -119,14 +134,14 @@
     }
 {%- endmacro -%}
 
-{%- macro dependentRequired(rule) %}
+{%- macro dependentRequired(rule, emitInputFn=true) %}
     {
         let obj = d.as_object().unwrap();
 {%- for item in rule.items %}
         if obj.contains_key({{ item.keyLit | safe }}) {
 {%- for dep in item.deps %}
             if !obj.contains_key({{ dep.missingKeyLit | safe }}) {
-                {{ fail(dep) }}
+                {{ fail(dep, emitInputFn) }}
             }
 {%- endfor %}
         }

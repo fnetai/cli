@@ -56,10 +56,18 @@ fn parse_yargs_number(raw: &str) -> Option<Value> {
             if let Ok(u) = u64::from_str_radix(hex, 16) {
                 return Some(Value::Number(u.into()));
             }
-            if let Ok(f) = u128::from_str_radix(hex, 16).map(|v| v as f64) {
-                if f.is_finite() {
-                    return serde_json::Number::from_f64(f).map(Value::Number);
-                }
+            let mut acc = 0.0_f64;
+            for b in hex.bytes() {
+                let d = match b {
+                    b'0'..=b'9' => (b - b'0') as f64,
+                    b'a'..=b'f' => (b - b'a' + 10) as f64,
+                    b'A'..=b'F' => (b - b'A' + 10) as f64,
+                    _ => return None,
+                };
+                acc = acc * 16.0 + d;
+            }
+            if acc.is_finite() {
+                return serde_json::Number::from_f64(acc).map(Value::Number);
             }
         }
         return None;
