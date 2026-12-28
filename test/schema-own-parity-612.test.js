@@ -13,6 +13,7 @@ import { hasUnguardedSameValueCycle } from '../src/builder/schema/read.js';
 import { buildBunSchemaView } from '../src/builder/runtimes/bun/schema-view.js';
 import { createPartialEnv, compilePartialFile, renderFromOverlay, renderTemplate } from '../src/builder/common/render-template.js';
 import createInputArgs from '../src/builder/api/create-input-args/index.js';
+import { stripForbiddenForAjv } from './helpers/schema-ajv-parity.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const BUN_TPL_DIR = path.join(ROOT, 'template', 'fnode', 'bun');
@@ -245,7 +246,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         const d2 = structuredClone(v);
         expect(own(d2), `${JSON.stringify(schema)} ${JSON.stringify(v)}`).toBe(ajv(d1));
         expect(JSON.stringify(d2)).toBe(JSON.stringify(d1));
-        expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+        expect(JSON.stringify(stripForbiddenForAjv(own.errors))).toBe(JSON.stringify(ajv.errors));
       }
     }
 
@@ -287,7 +288,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         const d1 = structuredClone(v);
         const d2 = structuredClone(v);
         expect(own(d2), `${JSON.stringify(schema)} ${JSON.stringify(v)}`).toBe(ajv(d1));
-        expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+        expect(JSON.stringify(stripForbiddenForAjv(own.errors))).toBe(JSON.stringify(ajv.errors));
       }
     }
   });
@@ -309,7 +310,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         const d2 = structuredClone(v);
         expect(own(d2), `${JSON.stringify(schema)} ${JSON.stringify(v)}`).toBe(ajv(d1));
         expect(JSON.stringify(d2)).toBe(JSON.stringify(d1));
-        expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+        expect(JSON.stringify(stripForbiddenForAjv(own.errors))).toBe(JSON.stringify(ajv.errors));
       }
     }
     // Root $anchor works per JSON Schema 2020-12.
@@ -338,7 +339,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
       const own = await compileOwn(schema);
       for (const v of vals) {
         expect(own(structuredClone(v)), `${JSON.stringify(schema)} ${JSON.stringify(v)}`).toBe(ajv(structuredClone(v)));
-        expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+        expect(JSON.stringify(stripForbiddenForAjv(own.errors))).toBe(JSON.stringify(ajv.errors));
       }
     }
     expect(decide({ schema: { nullable: true, minLength: 2 }, runtime: 'bun' }).mode).toBe('error');
@@ -376,7 +377,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         const d2 = structuredClone(v);
         expect(own(d2), `${JSON.stringify(schema)} ${JSON.stringify(v)}`).toBe(ajv(d1));
         expect(JSON.stringify(d2)).toBe(JSON.stringify(d1));
-        expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+        expect(JSON.stringify(stripForbiddenForAjv(own.errors))).toBe(JSON.stringify(ajv.errors));
       }
     }
   });
@@ -393,7 +394,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
     const own = await compileOwn(schema);
     const val = { ab: true, ax: 1, xb: 's' };
     expect(own(structuredClone(val))).toBe(ajv(structuredClone(val)));
-    expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+    expect(JSON.stringify(stripForbiddenForAjv(own.errors))).toBe(JSON.stringify(ajv.errors));
   });
 
   test('filling $ref defaults in anyOf/oneOf match Ajv; if/not never fill defaults (intentional difference vs Ajv)', async () => {
@@ -454,7 +455,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         } else {
           expect(JSON.stringify(d2), `${name} defaults for ${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
         }
-        expect(JSON.stringify(own.errors), `${name} errors for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
+        expect(JSON.stringify(stripForbiddenForAjv(own.errors)), `${name} errors for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
       }
     }
   });
@@ -497,7 +498,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
           expect(d2.c, `${name} root default`).toBe('q');
           expect(Object.hasOwn(d2.a, 'c'), `${name} nested value inside if/not stays unfilled`).toBe(false);
         }
-        expect(JSON.stringify(own.errors), `${name} errors for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
+        expect(JSON.stringify(stripForbiddenForAjv(own.errors)), `${name} errors for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
       }
     }
   });
@@ -608,7 +609,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         const d1 = structuredClone(v);
         const d2 = structuredClone(v);
         expect(own(d2), `verdict in ${f} for ${JSON.stringify(v)}`).toBe(ajv(d1));
-        expect(JSON.stringify(own.errors), `errors in ${f} for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
+        expect(JSON.stringify(stripForbiddenForAjv(own.errors)), `errors in ${f} for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
         expect(JSON.stringify(d2), `defaults in ${f} for ${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
       }
     }
@@ -740,7 +741,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
           const queryRef = hasQueryRef(s);
           if (!hasMulOf && !queryRef) {
             expect(r2, `seed=${seedInit} verdict schema=${sJson} val=${JSON.stringify(v)}`).toBe(r1);
-            expect(JSON.stringify(own.errors), `seed=${seedInit} errors schema=${sJson} val=${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
+            expect(JSON.stringify(stripForbiddenForAjv(own.errors)), `seed=${seedInit} errors schema=${sJson} val=${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
           } else if (!queryRef && r1 === true && r2 === false) {
             throw new Error(`seed=${seedInit} own refused what Ajv accepted with multipleOf: ${sJson} val=${JSON.stringify(v)} ownErr=${JSON.stringify(own.errors)}`);
           }

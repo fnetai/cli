@@ -242,6 +242,12 @@ export function describeFault(fault, mode, value) {
       return `is required when ${trigger} is set`;
     }
     case 'not':
+      if (Array.isArray(fault.forbidden) && fault.forbidden.length > 0) {
+        if (fault.forbidden.length === 1) {
+          return `must not be ${formatSchemaLiteral(fault.forbidden[0])}`;
+        }
+        return `must not be one of: ${formatEnumList(fault.forbidden)}`;
+      }
       return 'must not match the forbidden form';
     case 'anyOf':
       return 'does not fit any of the allowed forms';

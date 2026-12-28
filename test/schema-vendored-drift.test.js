@@ -72,6 +72,9 @@ const SAMPLE_SCHEMAS = [
         if: { properties: { kind: { const: 'x' } }, required: ['kind'] },
         then: { required: ['value'] },
       },
+      blocked: { not: { enum: ['admin', 'root'] } },
+      singleBlocked: { not: { const: 'root' } },
+      complexBlocked: { not: { enum: ['admin'], minLength: 3 } },
     },
   },
 ];

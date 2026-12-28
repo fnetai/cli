@@ -34,6 +34,7 @@ function makeErrFields(schemaPath, keyword, params, message) {
     keywordLit: jsDoubleString(keyword),
     paramsExpr: jsonExpr(params),
     messageLit: jsDoubleString(message),
+    forbiddenExpr: null,
   };
 }
 
@@ -55,7 +56,7 @@ function fnNameFor(placeId) {
  *
  * @param {object} model
  */
-export function lowerBunSchemaModel(model) {
+export function lowerBunSchemaModel(model, { includeNotForbidden = true } = {}) {
   const regexes = [];
   const regexIdxByKey = new Map();
   const addRegex = (pattern, flags = 'u') => {
@@ -131,6 +132,7 @@ export function lowerBunSchemaModel(model) {
           kind: 'not',
           fnName: rule.placeId !== null ? fnNameFor(rule.placeId) : null,
           ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          forbiddenExpr: includeNotForbidden && rule.forbidden !== undefined ? jsonExpr(rule.forbidden) : null,
         };
       case 'anyOf':
         return {
@@ -453,7 +455,7 @@ export function buildBunMcpSchemaView({ atom = {}, mcpView = {}, kind = 'node' }
         : '';
       throw new Error(`${label} cannot be compiled: ${detail}${hint}`);
     }
-    const own = lowerBunSchemaModel(buildSchemaModel(norm.schema, { useDefaults: false }));
+    const own = lowerBunSchemaModel(buildSchemaModel(norm.schema, { useDefaults: false }), { includeNotForbidden: false });
     for (const h of Object.keys(helpers)) {
       if (own.helpers[h]) helpers[h] = true;
     }

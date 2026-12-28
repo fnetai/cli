@@ -14,6 +14,7 @@ summary: |
 
 queries:
   - "How does a Flownet program read a flag?"
+  - "What does a program print when a value is wrong?"
   - "What does --help of a Flownet program print?"
   - "How do I pass a list or an object as a CLI flag?"
   - "What happens when I repeat a CLI flag?"
@@ -107,9 +108,12 @@ greet --name Ada --opts '{"host":"a","port":1}' --opts.port 2
 # {"name":"Ada","opts":{"host":"a","port":2},"count":1}
 ```
 
-## 6. What is an error, and what does it say?
+## 6. What does a program print when a value is wrong?
 
 No error line repeats a flag value, because a value may contain a secret and logs often keep stderr.
+Schema validation errors use the same single-line format on both Bun and Rust (including simple
+`not` rules such as `not: { const: "admin" }` → `--name: must not be "admin"` and
+`not: { enum: ["admin", "root"] }` → `--name: must not be one of: "admin", "root"`).
 
 | Written | Exit | stderr |
 | --- | --- | --- |
@@ -182,11 +186,11 @@ Options:
 | `--x='"1"'` | `1` | Rust `fnode`: `"1"` · Rust flow: `"\"1\""` |
 | Programs without `input:` | matches `yargs-parser` 22.0.1 (no `@fnet/args` dep) | raw-string fallback when untyped coercion fails |
 
-## 10. What changed in this version?
+## 10. What changed from the older reader?
 
 | Case | Before | After |
 | --- | --- | --- |
-| Bun flag reader | `@fnet/args` + `yargs-parser` + `ajv` (`~3 MB` in `node_modules`) | Built-in reader (`0 KB` in `node_modules`) |
+| Bun flag reader | External `@fnet/args` (`yargs-parser` + Ajv) | Built-in reader (no runtime dependency) |
 | Bun `--help` | Raw YAML schema (unresolved `$ref`) | Curated `Input:` + `Options:` (same as Rust; `--help=schema` prints JSON) |
 | Missing value (`--s`, `--i`, `--stdout-format`) | Bun: `""` or type error | `--<flag>: needs a value` (`--s=` and `--s ""` stay `""`) |
 | Booleans (`--b yes`, `--b=1`, `--no-b=false`) | Bun: `true`; `--no-b=false` set `no-b` | Refused (strict `true`/`false` only; `--no-b=` refused) |

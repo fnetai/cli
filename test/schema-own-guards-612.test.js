@@ -13,6 +13,7 @@ import { hasUnsupportedRustRegex, inspectSchema, UNCOVERED_KEYWORDS } from '../s
 import { buildSchemaModel, RULE_KINDS } from '../src/builder/schema/model.js';
 import { buildBunSchemaView, lowerBunSchemaModel } from '../src/builder/runtimes/bun/schema-view.js';
 import { renderFromOverlay } from '../src/builder/common/render-template.js';
+import { stripForbiddenForAjv } from './helpers/schema-ajv-parity.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const BUN_TPL_DIR = path.join(ROOT, 'template', 'fnode', 'bun');
@@ -442,7 +443,7 @@ describe('schema own validator — scalar Ajv parity (#612)', () => {
       const own = compileInMemory(await renderOwnCode(schema));
       for (const v of vals) {
         expect(own(v), `format=${fmt} value=${JSON.stringify(v)}`).toBe(ajv(v));
-        expect(JSON.stringify(own.errors), `format=${fmt} errors for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
+        expect(JSON.stringify(stripForbiddenForAjv(own.errors)), `format=${fmt} errors for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
       }
     }
   });

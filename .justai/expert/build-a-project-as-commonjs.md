@@ -72,7 +72,7 @@ What a consumer gets:
 
 | Project | `import x from 'pkg'` | `require('pkg')` |
 | --- | --- | --- |
-| a flow (`fnet`) | the engine | `{ default: engine }` |
+| a flow (`fnet`) | the engine | `engine` (the Engine class itself, with non-enumerable `default` and `__esModule: true`; proven by `fnet-reference/fnet/call/12.yml`) |
 | a node (`fnode`) | `{ default: fn }` | `fn` (with non-enumerable `default` and `__esModule: true`) |
 
 A node written as CommonJS (`module.exports = fn`) gives its function directly from `require('pkg')` too (with non-enumerable `default` pointing to itself and `__esModule: true`), unless it has named exports or its own `default` property. A non-function default stays `{ default: value }`.

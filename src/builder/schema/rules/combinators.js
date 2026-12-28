@@ -3,6 +3,20 @@
  * in exact Ajv error order. Pure data, zero code text.
  */
 
+import { KNOWN_KEYWORDS, UNCOVERED_KEYWORDS } from '../read.js';
+
+function extractSimpleNotForbidden(sub) {
+  if (!sub || typeof sub !== 'object' || Array.isArray(sub)) return undefined;
+  const keys = Object.keys(sub).filter((k) => KNOWN_KEYWORDS.has(k) || UNCOVERED_KEYWORDS.has(k));
+  if (keys.length === 1 && keys[0] === 'enum' && Array.isArray(sub.enum) && sub.enum.length > 0) {
+    return sub.enum;
+  }
+  if (keys.length === 1 && keys[0] === 'const' && sub.const !== undefined) {
+    return [sub.const];
+  }
+  return undefined;
+}
+
 export function buildCombinatorRules(schema, schemaPath, allowDefaults, ctx) {
   const rules = [];
 
@@ -18,6 +32,7 @@ export function buildCombinatorRules(schema, schemaPath, allowDefaults, ctx) {
       });
     } else {
       const placeId = ctx.compileQueryPlace(schema.not, `${schemaPath}/not`);
+      const forbidden = extractSimpleNotForbidden(schema.not);
       rules.push({
         kind: 'not',
         keyword: 'not',
@@ -25,6 +40,7 @@ export function buildCombinatorRules(schema, schemaPath, allowDefaults, ctx) {
         schemaPath: `${schemaPath}/not`,
         params: {},
         message: 'must NOT be valid',
+        ...(forbidden !== undefined ? { forbidden } : {}),
       });
     }
   }
