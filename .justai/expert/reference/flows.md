@@ -728,6 +728,11 @@ or a regular expression, gives a different value.
   `switch`, `try`/`except`, `retry`, called flows) claim the turn before evaluating their own
   conditions/expressions and take zero extra turns of their own; nothing of a branch runs between
   its turns. The end work of a container is a step of its own in the order.
+- **Called flows and modules share that queue:** a `parallel:` in a called flow, or in a function
+  of `modules:`, uses the queue of the run it is in, also when it is not the first one there.
+  So after a `race` or `any` without `cancel: true`, the next steps of the called flow take turns
+  with the branches that lost and still run. Rust always did this; up to 1.75.0 Bun lost the
+  queue after the first `parallel:` of a called flow (`fnetai/cli#601`).
 - **Waiting and returning to the back:** a branch that waits (`sleep`, `wait`, `retry` delay, a
   pending HTTP request or `call: bin:`, or an inner `parallel`) leaves the queue and re-enters
   at the **back** when ready. A step that waited keeps its turn into the branch's next step
