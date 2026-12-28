@@ -47,9 +47,6 @@ export default async function initDependenciesBun(apiContext) {
     // Add MCP dependencies if MCP mode is enabled
     if (atom.doc.features.cli.mcp && atom.doc.features.cli.mcp.enabled === true) {
       if (atom.doc.features.cli.mcp.sdk === 2) {
-        if (userDependencies.some(d => d.package === '@modelcontextprotocol/server')) {
-          atom.doc.features.cli.mcp._core_uses_server_sdk = true;
-        }
         // The SDK v2 serves stdio itself and HTTP on Bun.serve: no web framework.
         packageDependencies.push({ package: "@modelcontextprotocol/server", version: "^2.4" });
       } else {

@@ -8,6 +8,7 @@ import {
   assertMcpServerShimsExport,
   buildMcpCompileConfig,
   findExternalMcpServerImporters,
+  resolveMcpShimTarget,
   splitExecArgv,
 } from '../src/utils/fbin/mcp-shim.js';
 import { compileBinary } from '../src/utils/fbin/compile.js';
@@ -115,7 +116,6 @@ describe('leave @modelcontextprotocol/server Ajv validator out of compiled MCP b
     expect(cfg).toEqual({
       entrypoints: ['/ws/dist/cli/esm/index.js'],
       sourcemap: 'linked',
-      metafile: true,
       bytecode: true,
       external: ['fsevents'],
       compile: {
@@ -145,7 +145,6 @@ describe('leave @modelcontextprotocol/server Ajv validator out of compiled MCP b
     expect(offCfg).toEqual({
       entrypoints: ['/ws/entry.js'],
       sourcemap: 'none',
-      metafile: true,
       compile: { outfile: '/out/app' },
     });
   });
@@ -234,7 +233,7 @@ features:
     }
   }, 60_000);
 
-  test('Core directly importing @modelcontextprotocol/server omits mcpShim and keeps Ajv', async () => {
+  test('Core directly importing @modelcontextprotocol/server warns and keeps Ajv via ordinary compile', async () => {
     const tmp = mkTmp('fnet-624-core-sdk-');
     try {
       fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
@@ -255,16 +254,182 @@ export default async () => {
 `);
       execFileSync(process.execPath, [FNODE_BIN, 'build'], { cwd: tmp, stdio: 'pipe' });
       const ws = path.join(tmp, '.workspace', 'bun');
-      expect(readProject(ws).mcpShim).toBe(false);
-
-      const pkg = JSON.parse(fs.readFileSync(path.join(ws, 'package.json'), 'utf8'));
-      expect(Object.hasOwn(pkg.flownet, 'mcpShim')).toBe(false);
+      expect(readProject(ws).mcpShim).toBe(true);
 
       const out = path.join(tmp, 'mcp-core-bin');
-      await compileBinary({ entry: path.join(ws, 'dist', 'cli', 'esm', 'index.js'), outfile: out, cwd: ws, trim: true });
+      const c = spawnSync(process.execPath, [FBIN_BIN, 'compile', path.join(ws, 'dist', 'cli', 'esm', 'index.js'), '-o', out, '--yes'], {
+        cwd: ws,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(c.status).toBe(0);
+      expect(c.stderr + c.stdout).toMatch(/keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(c.stderr + c.stdout).toContain('src/index.js');
+
       const r = spawnSync(out, ['--stdout-format', 'json'], { encoding: 'utf8', timeout: 15_000 });
       expect(r.status).toBe(0);
       expect(JSON.parse(r.stdout.trim())).toEqual({ created: true });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('cli.extend cli/index.js constructing McpServer warns and keeps Ajv when compiled', async () => {
+    const tmp = mkTmp('fnet-624-cli-extend-');
+    try {
+      fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(tmp, 'cli'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'fnode.yml'), `
+name: mcp-cli-extend
+features:
+  app: false
+  cli:
+    extend: true
+    mcp:
+      enabled: true
+`);
+      fs.writeFileSync(path.join(tmp, 'src', 'index.js'), 'export default async () => ({ ok: true });\n');
+      fs.writeFileSync(path.join(tmp, 'cli', 'index.js'), `
+import { McpServer } from '@modelcontextprotocol/server';
+export default async () => {
+  const s = new McpServer({ name: 'ext', version: '1.0.0' });
+  console.log(JSON.stringify({ extCreated: Boolean(s) }));
+};
+`);
+      execFileSync(process.execPath, [FNODE_BIN, 'build'], { cwd: tmp, stdio: 'pipe' });
+      const ws = path.join(tmp, '.workspace', 'bun');
+      expect(readProject(ws).mcpShim).toBe(true);
+
+      const out = path.join(tmp, 'mcp-ext-bin');
+      const c = spawnSync(process.execPath, [FBIN_BIN, 'compile', path.join(ws, 'dist', 'cli', 'esm', 'index.js'), '-o', out, '--yes'], {
+        cwd: ws,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(c.status).toBe(0);
+      expect(c.stderr + c.stdout).toMatch(/keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(c.stderr + c.stdout).toContain('cli/index.js');
+
+      const r = spawnSync(out, [], { encoding: 'utf8', timeout: 15_000 });
+      expect(r.status).toBe(0);
+      expect(JSON.parse(r.stdout.trim())).toEqual({ extCreated: true });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('Core namespace import of a module that re-exports @modelcontextprotocol/server warns and keeps Ajv', async () => {
+    const tmp = mkTmp('fnet-624-reexport-');
+    try {
+      fs.mkdirSync(path.join(tmp, 'src', 'lib'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'fnode.yml'), `
+name: mcp-reexport
+features:
+  app: false
+  cli:
+    mcp:
+      enabled: true
+`);
+      fs.writeFileSync(path.join(tmp, 'src', 'lib', 'a.js'), "export * from '@modelcontextprotocol/server';\n");
+      fs.writeFileSync(path.join(tmp, 'src', 'index.js'), `
+import * as sdk from './lib/a.js';
+export default async () => ({ created: Boolean(new sdk.McpServer({ name: 'reexp', version: '1.0.0' })) });
+`);
+      execFileSync(process.execPath, [FNODE_BIN, 'build'], { cwd: tmp, stdio: 'pipe' });
+      const ws = path.join(tmp, '.workspace', 'bun');
+      expect(readProject(ws).mcpShim).toBe(true);
+
+      const out = path.join(tmp, 'mcp-reexp-bin');
+      const c = spawnSync(process.execPath, [FBIN_BIN, 'compile', path.join(ws, 'dist', 'cli', 'esm', 'index.js'), '-o', out, '--yes'], {
+        cwd: ws,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(c.status).toBe(0);
+      expect(c.stderr + c.stdout).toMatch(/keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(c.stderr + c.stdout).toContain('lib/a.js');
+
+      const r = spawnSync(out, ['--stdout-format', 'json'], { encoding: 'utf8', timeout: 15_000 });
+      expect(r.status).toBe(0);
+      expect(JSON.parse(r.stdout.trim())).toEqual({ created: true });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('workspace bunfig.toml preload does NOT run during fbin compile', async () => {
+    const tmp = mkTmp('fnet-624-preload-');
+    try {
+      fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'fnode.yml'), `
+name: mcp-preload
+features:
+  app: false
+  cli:
+    mcp:
+      enabled: true
+`);
+      fs.writeFileSync(path.join(tmp, 'src', 'index.js'), 'export default async () => ({ ok: true });\n');
+      execFileSync(process.execPath, [FNODE_BIN, 'build'], { cwd: tmp, stdio: 'pipe' });
+      const ws = path.join(tmp, '.workspace', 'bun');
+      const marker = path.join(tmp, 'preload-ran.txt');
+      fs.writeFileSync(path.join(ws, 'preload.js'), `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, 'ran');\n`);
+      fs.writeFileSync(path.join(ws, 'bunfig.toml'), 'preload = ["./preload.js"]\n');
+
+      const out = path.join(tmp, 'mcp-preload-bin');
+      // Invoke compileBinary directly with cwd: ws (as a compiled fbin binary runs) so an outer test launcher bun does not load ws/bunfig.toml itself.
+      await compileBinary({
+        entry: path.join(ws, 'dist', 'cli', 'esm', 'index.js'),
+        outfile: out,
+        cwd: ws,
+        trim: true,
+      });
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.existsSync(out)).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('other entry inside workspace or missing src/cli/index.js does NOT get shimmed', async () => {
+    const tmp = mkTmp('fnet-624-strict-entry-');
+    try {
+      fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'fnode.yml'), `
+name: mcp-strict
+features:
+  app: false
+  cli:
+    mcp:
+      enabled: true
+`);
+      fs.writeFileSync(path.join(tmp, 'src', 'index.js'), 'export default async () => ({ ok: true });\n');
+      execFileSync(process.execPath, [FNODE_BIN, 'build'], { cwd: tmp, stdio: 'pipe' });
+      const ws = path.join(tmp, '.workspace', 'bun');
+      const other = path.join(ws, 'other.js');
+      fs.writeFileSync(other, `
+import { McpServer } from '@modelcontextprotocol/server';
+const s = new McpServer({ name: 'other', version: '1.0.0' });
+console.log(JSON.stringify({ otherCreated: Boolean(s) }));
+`);
+      expect(resolveMcpShimTarget({ entry: other, entryProject: readProject(ws) }).eligible).toBe(false);
+      expect(resolveMcpShimTarget({ entry: path.join(ws, 'dist', 'cli', 'esm', 'index.js'), entryProject: readProject(ws) }).eligible).toBe(true);
+      expect(resolveMcpShimTarget({ entry: path.join(ws, 'src', 'cli', 'index.js'), entryProject: readProject(ws) }).eligible).toBe(true);
+
+      const out = path.join(tmp, 'other-bin');
+      const c = spawnSync(process.execPath, [FBIN_BIN, 'compile', other, '-o', out, '--yes'], {
+        cwd: ws,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(c.status).toBe(0);
+      expect(c.stderr + c.stdout).not.toMatch(/keeping @modelcontextprotocol\/server default Ajv validator/);
+      const r = spawnSync(out, [], { encoding: 'utf8', timeout: 15_000 });
+      expect(r.status).toBe(0);
+      expect(JSON.parse(r.stdout.trim())).toEqual({ otherCreated: true });
+
+      fs.rmSync(path.join(ws, 'src', 'cli', 'index.js'));
+      expect(resolveMcpShimTarget({ entry: path.join(ws, 'dist', 'cli', 'esm', 'index.js'), entryProject: readProject(ws) }).eligible).toBe(false);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

@@ -86,9 +86,6 @@ class NodeBuilder extends BuilderBase {
 
       const packageDeps = atomLib.doc.dependencies?.filter(w => typeof w.repo === 'undefined' || w.repo === 'npm');
       packageDeps?.forEach(npmDep => {
-        if (npmDep.package === '@modelcontextprotocol/server' && this.atom?.doc?.features?.cli?.mcp?.enabled === true) {
-          this.atom.doc.features.cli.mcp._core_uses_server_sdk = true;
-        }
         const found = packageDependencies.find(w => w.package === npmDep.package);
         if (found) {
           if (typeof npmDep.path === 'string') {

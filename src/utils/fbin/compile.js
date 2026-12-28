@@ -30,7 +30,13 @@ import { runProcess as sharedRunProcess } from '../run-process.js';
 import { BinErrorCode, fail } from './errors.js';
 import { resolveTargets } from './targets.js';
 import { readProject } from './project.js';
-import { assertMcpServerShimsExport, buildMcpCompileConfig, runMcpShimmedBunBuild } from './mcp-shim.js';
+import {
+  analyzeMcpServerImporters,
+  assertMcpServerShimsExport,
+  buildMcpCompileConfig,
+  resolveMcpShimTarget,
+  runMcpShimmedBunBuild,
+} from './mcp-shim.js';
 
 /**
  * The Bun that compiles, as { file, env }.
@@ -167,14 +173,28 @@ export const compileBinary = async (options) => {
   const bunVersion = (await runProcess(bun.file, ['--version'], { env: bun.env })).stdout.trim() || null;
   const project = readProject(cwd);
   const entryProject = readProject(path.dirname(entry));
-  const useMcpShim = Boolean(
-    entryProject.mcpShim &&
-    entryProject.workspaceDir &&
-    !path.relative(entryProject.workspaceDir, entry).startsWith('..') &&
-    !path.isAbsolute(path.relative(entryProject.workspaceDir, entry))
-  );
-  if (useMcpShim) {
-    assertMcpServerShimsExport(entryProject.workspaceDir);
+  const mcpShimTarget = resolveMcpShimTarget({ entry, entryProject });
+  let useMcpShim = false;
+  if (mcpShimTarget.eligible) {
+    const analysis = await analyzeMcpServerImporters({
+      bun,
+      srcEntry: mcpShimTarget.srcEntry,
+      workspaceDir: entryProject.workspaceDir,
+      external: options.external,
+      runProcess,
+    });
+    if (!analysis.ok) {
+      process.stderr.write(
+        `Warning: keeping @modelcontextprotocol/server default Ajv validator because analyzing src/cli/index.js failed${analysis.error ? ` (${analysis.error})` : ''}.\n`
+      );
+    } else if (analysis.externalImporters.length > 0) {
+      process.stderr.write(
+        `Warning: keeping @modelcontextprotocol/server default Ajv validator because ${analysis.externalImporters.join(', ')} also imports @modelcontextprotocol/server.\n`
+      );
+    } else {
+      assertMcpServerShimsExport(entryProject.workspaceDir);
+      useMcpShim = true;
+    }
   }
   const sourcemap = options.sourcemap !== false;
   const bytecode = options.bytecode === true;
@@ -233,8 +253,6 @@ export const compileBinary = async (options) => {
       result = await runMcpShimmedBunBuild({
         bun,
         config: mcpConfig,
-        entry,
-        workspaceDir: entryProject.workspaceDir,
         cwd,
         inherit: options.inherit,
         runProcess,

@@ -2,10 +2,18 @@
  * Leaves `@modelcontextprotocol/server`'s unused default Ajv validator out of compiled
  * Flownet MCP SDK v2 programs (`fnetai/cli#624`).
  *
- * Only runs for Flownet workspaces that mark `"flownet": { "mcpShim": true }` (MCP SDK v2
- * enabled and Core does not import `@modelcontextprotocol/server` itself). Uses `Bun.build`
- * with an `onResolve` plugin in a child `bun` process so the project's `tsconfig.json` stays
- * untouched and `metafile: true` catches any transitive package that also imports the SDK.
+ * Only runs when `package.json` marks `"flownet": { "mcpShim": true }` (MCP SDK v2 is on)
+ * AND the compiled entry is literally Flownet's own `<workspace>/dist/cli/esm/index.js` or
+ * `<workspace>/src/cli/index.js` AND `<workspace>/src/cli/index.js` exists.
+ *
+ * Before compiling, one `Bun.build` analysis runs on `<workspace>/src/cli/index.js`
+ * (`target: 'bun'`, `metafile: true`, `write: false`, packages included) with an empty
+ * `--config=<temp>/empty-bunfig.toml` so project `bunfig.toml` `preload` scripts never run.
+ * The parent process reads `metafile.json` directly: if any module outside
+ * `node_modules/@modelcontextprotocol/server/` and Flownet's own `<workspace>/src/cli/`
+ * imports `@modelcontextprotocol/server` (Core, `cli.extend`, re-exports, dynamic `import()`,
+ * `require`, or transitive packages), Flownet warns and falls back to ordinary
+ * `bun build --compile`. Otherwise it runs one shimmed `Bun.build({ compile })`.
  * `@modelcontextprotocol/client/_shims` is never intercepted.
  */
 import fs from 'node:fs';
@@ -27,6 +35,45 @@ export class DefaultJsonSchemaValidator {
 
 export { process };
 `;
+
+function canonicalPath(p) {
+  const resolved = path.resolve(p);
+  try {
+    return fs.realpathSync.native ? fs.realpathSync.native(resolved) : fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function normForCompare(p) {
+  const posix = String(p || '').replace(/\\/g, '/');
+  return process.platform === 'win32' ? posix.toLowerCase() : posix;
+}
+
+/**
+ * Decide whether the entry is eligible for MCP server shim analysis.
+ * Requires `mcpShim === true`, a known `workspaceDir`, an existing `<workspace>/src/cli/index.js`,
+ * and `entry` matching `<workspace>/dist/cli/esm/index.js` or `<workspace>/src/cli/index.js`.
+ *
+ * @param {{ entry: string, entryProject: { mcpShim?: boolean, workspaceDir?: string|null } }} params
+ * @returns {{ eligible: boolean, srcEntry?: string }}
+ */
+export function resolveMcpShimTarget({ entry, entryProject }) {
+  if (!entryProject?.mcpShim || !entryProject?.workspaceDir) return { eligible: false };
+  const wsDir = entryProject.workspaceDir;
+  const srcEntry = path.join(wsDir, 'src', 'cli', 'index.js');
+  if (!fs.existsSync(srcEntry)) return { eligible: false };
+
+  const distEntry = path.join(wsDir, 'dist', 'cli', 'esm', 'index.js');
+  const entryCanon = normForCompare(canonicalPath(entry));
+  const srcCanon = normForCompare(canonicalPath(srcEntry));
+  const distCanon = normForCompare(canonicalPath(distEntry));
+
+  if (entryCanon !== distCanon && entryCanon !== srcCanon) {
+    return { eligible: false };
+  }
+  return { eligible: true, srcEntry };
+}
 
 /**
  * Split an `execArgv` string into an argument array for `Bun.build({ compile: { execArgv } })`.
@@ -95,40 +142,22 @@ export function assertMcpServerShimsExport(workspaceDir) {
 }
 
 /**
- * Inspect a `Bun.build` metafile and return sorted module paths outside
- * `node_modules/@modelcontextprotocol/server/` and Flownet's own CLI entry that import
- * `@modelcontextprotocol/server` (or any subpath of it).
- *
- * Self-contained so it can be serialized into the child `bun` runner script even when
- * Flownet itself runs as a compiled executable.
+ * Inspect a `Bun.build` metafile produced from `<workspace>/src/cli/index.js` and return
+ * sorted module paths outside `node_modules/@modelcontextprotocol/server/` and Flownet's own
+ * generated `<workspace>/src/cli/` files that import `@modelcontextprotocol/server` (or any
+ * subpath of it).
  *
  * @param {object} metafile
- * @param {{ entry: string, workspaceDir: string, cwd?: string }} ctx
+ * @param {{ workspaceDir: string, cwd?: string }} ctx
  * @returns {string[]}
  */
 export function findExternalMcpServerImporters(metafile, ctx) {
   const inputs = metafile && metafile.inputs;
   if (!inputs || typeof inputs !== 'object') return [];
   const norm = (p) => String(p || '').replace(/\\/g, '/');
-  const resolveAbs = (p) => {
-    const s = String(p || '').replace(/\\/g, '/');
-    if (!s) return '';
-    if (s.startsWith('/') || /^[A-Za-z]:\//.test(s)) return s;
-    const base = String(ctx.cwd || ctx.workspaceDir || '').replace(/\\/g, '/').replace(/\/+$/, '');
-    const parts = (base ? base + '/' + s : s).split('/');
-    const out = [];
-    for (const part of parts) {
-      if (!part || part === '.') continue;
-      if (part === '..') out.pop();
-      else out.push(part);
-    }
-    return (base.startsWith('/') ? '/' : '') + out.join('/');
-  };
-  const entryAbs = resolveAbs(ctx.entry);
-  const wsAbs = resolveAbs(ctx.workspaceDir).replace(/\/+$/, '');
-  const cliDirPrefix = wsAbs + '/src/cli/';
-  const ownBuiltEntry = wsAbs + '/dist/cli/esm/index.js';
-  const ownSrcEntry = wsAbs + '/src/cli/index.js';
+  const baseCwd = ctx.cwd || ctx.workspaceDir;
+  const wsCanon = normForCompare(canonicalPath(ctx.workspaceDir)).replace(/\/+$/, '');
+  const cliDirPrefix = wsCanon + '/src/cli/';
 
   const found = [];
   const seen = new Set();
@@ -142,18 +171,23 @@ export function findExternalMcpServerImporters(metafile, ctx) {
       const impPath = norm(imp && imp.path);
       if (
         orig === '@modelcontextprotocol/server' ||
-        orig.indexOf('@modelcontextprotocol/server/') === 0 ||
-        impPath.indexOf('node_modules/@modelcontextprotocol/server/') !== -1
+        orig.startsWith('@modelcontextprotocol/server/') ||
+        impPath.includes('node_modules/@modelcontextprotocol/server/')
       ) {
         importsServer = true;
         break;
       }
     }
     if (!importsServer) continue;
-    const abs = resolveAbs(inputKey);
-    if (abs.indexOf('node_modules/@modelcontextprotocol/server/') !== -1) continue;
-    if (abs === entryAbs || abs === ownBuiltEntry || abs === ownSrcEntry) continue;
-    if (abs.indexOf(cliDirPrefix) === 0) continue;
+
+    const absInput = path.isAbsolute(inputKey) ? inputKey : path.resolve(baseCwd, inputKey);
+    const absCanon = normForCompare(canonicalPath(absInput));
+    if (
+      normForCompare(absInput).includes('node_modules/@modelcontextprotocol/server/') ||
+      absCanon.includes('node_modules/@modelcontextprotocol/server/')
+    ) continue;
+    if (absCanon.startsWith(cliDirPrefix)) continue;
+
     const label = norm(inputKey);
     if (!seen.has(label)) {
       seen.add(label);
@@ -217,7 +251,6 @@ export function buildMcpCompileConfig({
   const config = {
     entrypoints: [entry],
     sourcemap: sourcemap ? 'linked' : 'none',
-    metafile: true,
     compile,
   };
   if (bytecode === true) config.bytecode = true;
@@ -226,15 +259,79 @@ export function buildMcpCompileConfig({
 }
 
 /**
- * Compile one Flownet MCP SDK v2 entry using `Bun.build` in a child `bun` process,
- * substituting `@modelcontextprotocol/server/_shims` unless a non-CLI module imports
- * `@modelcontextprotocol/server` (detected via `metafile`).
+ * Analyze `<workspace>/src/cli/index.js` with `Bun.build({ target: 'bun', metafile: true, write: false })`
+ * in a child `bun` process started with an empty `--config=<temp>/empty-bunfig.toml` so project
+ * `bunfig.toml` `preload` scripts never run. The parent reads `metafile.json` directly.
+ *
+ * @returns {Promise<{ ok: boolean, externalImporters: string[], error?: string }>}
+ */
+export async function analyzeMcpServerImporters({
+  bun,
+  srcEntry,
+  workspaceDir,
+  external,
+  processManager,
+  runProcess,
+}) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-mcp-analyze-'));
+  try {
+    const emptyConfigPath = path.join(tmpDir, 'empty-bunfig.toml');
+    const configPath = path.join(tmpDir, 'analyze-config.json');
+    const metafilePath = path.join(tmpDir, 'metafile.json');
+    const runnerPath = path.join(tmpDir, 'analyze.mjs');
+
+    fs.writeFileSync(emptyConfigPath, '', 'utf8');
+    const buildConfig = {
+      entrypoints: [srcEntry],
+      target: 'bun',
+      metafile: true,
+      write: false,
+    };
+    if (Array.isArray(external) && external.length > 0) buildConfig.external = [...external];
+    fs.writeFileSync(configPath, JSON.stringify({ buildConfig, metafilePath }), 'utf8');
+
+    const runnerSource = `import fs from 'node:fs';
+const { buildConfig, metafilePath } = JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8'));
+const formatLogs = (logs) => (logs || []).map((l) => l?.message || String(l)).join('\\n');
+const res = await Bun.build(buildConfig);
+if (!res.success) {
+  const msg = formatLogs(res.logs);
+  if (msg) process.stderr.write(msg + '\\n');
+  process.exit(1);
+}
+fs.writeFileSync(metafilePath, JSON.stringify(res.metafile || {}), 'utf8');
+`;
+    fs.writeFileSync(runnerPath, runnerSource, 'utf8');
+
+    const res = await runProcess(bun.file, [`--config=${emptyConfigPath}`, runnerPath], {
+      cwd: workspaceDir,
+      inherit: false,
+      env: bun.env,
+      processManager,
+    });
+    if (res.code !== 0 || !fs.existsSync(metafilePath)) {
+      const detail = (res.stderr || res.stdout || '').trim();
+      return { ok: false, externalImporters: [], error: detail || `bun exited with ${res.code}` };
+    }
+    const metafile = JSON.parse(fs.readFileSync(metafilePath, 'utf8'));
+    const externalImporters = findExternalMcpServerImporters(metafile, {
+      workspaceDir,
+      cwd: workspaceDir,
+    });
+    return { ok: true, externalImporters };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Compile one Flownet MCP SDK v2 entry using `Bun.build({ compile })` in a child `bun` process
+ * with `@modelcontextprotocol/server/_shims` replaced by the throwing stub and an empty
+ * `--config=<temp>/empty-bunfig.toml` so project `bunfig.toml` `preload` scripts never run.
  */
 export async function runMcpShimmedBunBuild({
   bun,
   config,
-  entry,
-  workspaceDir,
   cwd,
   inherit = false,
   processManager,
@@ -242,20 +339,16 @@ export async function runMcpShimmedBunBuild({
 }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-mcp-shim-'));
   try {
+    const emptyConfigPath = path.join(tmpDir, 'empty-bunfig.toml');
     const shimPath = path.join(tmpDir, 'mcp-server-shims.mjs');
     const configPath = path.join(tmpDir, 'config.json');
-    const resultPath = path.join(tmpDir, 'result.json');
     const runnerPath = path.join(tmpDir, 'runner.mjs');
 
+    fs.writeFileSync(emptyConfigPath, '', 'utf8');
     fs.writeFileSync(shimPath, MCP_SERVER_SHIM_SOURCE, 'utf8');
-    fs.writeFileSync(
-      configPath,
-      JSON.stringify({ buildConfig: config, entry, workspaceDir, cwd, shimPath, resultPath }),
-      'utf8'
-    );
+    fs.writeFileSync(configPath, JSON.stringify({ buildConfig: config, shimPath }), 'utf8');
     const runnerSource = `import fs from 'node:fs';
-const { buildConfig, entry, workspaceDir, cwd, shimPath, resultPath } = JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8'));
-const findExternalMcpServerImporters = (${findExternalMcpServerImporters.toString()});
+const { buildConfig, shimPath } = JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8'));
 const shimPlugin = {
   name: 'fnet-mcp-server-shims',
   setup(build) {
@@ -263,45 +356,21 @@ const shimPlugin = {
   },
 };
 const formatLogs = (logs) => (logs || []).map((l) => l?.message || String(l)).join('\\n');
-const pass1 = await Bun.build({ ...buildConfig, plugins: [shimPlugin] });
-if (!pass1.success) {
-  const msg = formatLogs(pass1.logs);
+const res = await Bun.build({ ...buildConfig, plugins: [shimPlugin] });
+if (!res.success) {
+  const msg = formatLogs(res.logs);
   if (msg) process.stderr.write(msg + '\\n');
   process.exit(1);
-}
-const externalImporters = findExternalMcpServerImporters(pass1.metafile, { entry, workspaceDir, cwd });
-if (externalImporters.length > 0) {
-  process.stderr.write(
-    \`Warning: keeping @modelcontextprotocol/server default Ajv validator because \${externalImporters.join(', ')} also imports @modelcontextprotocol/server.\\n\`
-  );
-  const pass2 = await Bun.build(buildConfig);
-  if (!pass2.success) {
-    const msg = formatLogs(pass2.logs);
-    if (msg) process.stderr.write(msg + '\\n');
-    process.exit(1);
-  }
-  fs.writeFileSync(resultPath, JSON.stringify({ shimmed: false, externalImporters }));
-} else {
-  fs.writeFileSync(resultPath, JSON.stringify({ shimmed: true, externalImporters: [] }));
 }
 `;
     fs.writeFileSync(runnerPath, runnerSource, 'utf8');
 
-    const res = await runProcess(bun.file, [runnerPath], {
+    return await runProcess(bun.file, [`--config=${emptyConfigPath}`, runnerPath], {
       cwd,
       inherit,
       env: bun.env,
       processManager,
     });
-    let meta = null;
-    if (fs.existsSync(resultPath)) {
-      try {
-        meta = JSON.parse(fs.readFileSync(resultPath, 'utf8'));
-      } catch {
-        meta = null;
-      }
-    }
-    return { ...res, mcpShim: meta };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
