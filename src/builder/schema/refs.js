@@ -22,59 +22,64 @@ const _anchorCache = new WeakMap();
  * Results are cached per root object in a WeakMap (never traverses `const`/`enum`/`default`/`examples`).
  *
  * @param {object|boolean} root
- * @returns {{ ok: boolean, anchors: Map<string, { target: object|boolean, canonicalRef: string }>, reason: string|null }}
+ * @returns {{ ok: boolean, anchors: Map<string, { target: object|boolean, canonicalRef: string, path: string }>, faults: Array<{ path: string, keyword: string, message: string }>, reason: string|null }}
  */
 export function collectAnchors(root) {
   if (!isPlainObject(root)) {
-    return { ok: true, anchors: new Map(), reason: null };
+    return { ok: true, anchors: new Map(), faults: [], reason: null };
   }
   const cached = _anchorCache.get(root);
   if (cached) return cached;
 
   const anchors = new Map();
   const seen = new WeakSet();
-  let reason = null;
+  const faults = [];
 
-  const visit = (node) => {
+  const visit = (node, path) => {
     if (!isPlainObject(node) || seen.has(node)) return;
     seen.add(node);
 
     if (Object.hasOwn(node, '$anchor')) {
       const val = node.$anchor;
+      const anchorPath = `${path}/$anchor`;
       if (typeof val !== 'string' || !ANCHOR_RE.test(val)) {
-        if (!reason) reason = `invalid $anchor "${String(val)}"`;
+        faults.push({ path: anchorPath, keyword: '$anchor', message: `invalid $anchor "${String(val)}"` });
       } else if (anchors.has(val)) {
-        if (!reason) reason = `duplicate $anchor "${val}"`;
+        faults.push({ path: anchorPath, keyword: '$anchor', message: `duplicate $anchor "${val}"` });
       } else {
-        anchors.set(val, { target: node, canonicalRef: `#${val}` });
+        anchors.set(val, { target: node, canonicalRef: `#${val}`, path });
       }
     }
 
     for (const mapKey of ['$defs', 'definitions', 'properties', 'patternProperties', 'dependentSchemas']) {
       if (Object.hasOwn(node, mapKey) && isPlainObject(node[mapKey])) {
-        for (const sub of Object.values(node[mapKey])) visit(sub);
+        for (const [k, sub] of Object.entries(node[mapKey])) {
+          visit(sub, `${path}/${mapKey}/${encodePointerSegment(k)}`);
+        }
       }
     }
     if (Object.hasOwn(node, 'dependencies') && isPlainObject(node.dependencies)) {
-      for (const val of Object.values(node.dependencies)) {
-        if (!Array.isArray(val)) visit(val);
+      for (const [k, val] of Object.entries(node.dependencies)) {
+        if (!Array.isArray(val)) visit(val, `${path}/dependencies/${encodePointerSegment(k)}`);
       }
     }
-    for (const singleKey of ['additionalProperties', 'propertyNames', 'contains', 'not', 'if', 'then', 'else']) {
-      if (Object.hasOwn(node, singleKey)) visit(node[singleKey]);
+    for (const singleKey of ['additionalProperties', 'propertyNames', 'contains', 'not', 'if', 'then', 'else', 'contentSchema']) {
+      if (Object.hasOwn(node, singleKey)) visit(node[singleKey], `${path}/${singleKey}`);
     }
     if (Object.hasOwn(node, 'items') && !Array.isArray(node.items)) {
-      visit(node.items);
+      visit(node.items, `${path}/items`);
     }
     for (const arrKey of ['prefixItems', 'allOf', 'anyOf', 'oneOf']) {
       if (Object.hasOwn(node, arrKey) && Array.isArray(node[arrKey])) {
-        for (const sub of node[arrKey]) visit(sub);
+        for (let i = 0; i < node[arrKey].length; i++) {
+          visit(node[arrKey][i], `${path}/${arrKey}/${i}`);
+        }
       }
     }
   };
 
-  visit(root);
-  const res = { ok: reason === null, anchors, reason };
+  visit(root, '');
+  const res = { ok: faults.length === 0, anchors, faults, reason: faults[0]?.message ?? null };
   _anchorCache.set(root, res);
   return res;
 }
