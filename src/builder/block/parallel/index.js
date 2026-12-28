@@ -44,12 +44,17 @@ async function init({ node, initNode }) {
   node.resolve = resolve;
 }
 
+const VALID_PARALLEL_STRATEGIES = ['all', 'race', 'any', 'allsettled'];
+const STRATEGY_EXPR_RE = /^(v|e|m|for|f|raw-e)::/i;
+
 async function resolve({ node, transformExpression, resolveNextBlock, resolveTypeCommon }) {
   // Parallel steps don't have a single "next" child
   // They all execute concurrently
 
   node.context.transform = node.context.transform || structuredClone(node.definition);
+  const rawStrategy = node.definition.strategy;
   node.context.transform.strategy = node.context.transform.strategy || 'all';
+  const strategy = node.context.transform.strategy;
 
   if (Object.prototype.hasOwnProperty.call(node.definition, 'unordered')) {
     if (typeof node.definition.unordered !== 'boolean') {
@@ -60,6 +65,29 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
     node.context.transform.unordered = node.definition.unordered;
   }
 
+  const cancelTrue = Object.prototype.hasOwnProperty.call(node.definition, 'cancel') && node.definition.cancel === true;
+  if (!cancelTrue && !VALID_PARALLEL_STRATEGIES.includes(strategy) && !node.context._warnedUnknownStrategy) {
+    node.context._warnedUnknownStrategy = true;
+    const isExpr = typeof rawStrategy === 'string' && STRATEGY_EXPR_RE.test(rawStrategy.trim());
+    if (isExpr) {
+      warn(
+        `Parallel step ${stepPath(node)} uses expression strategy ${JSON.stringify(rawStrategy)}; ` +
+        `Flownet runs it as 'all' today (valid static names: ${VALID_PARALLEL_STRATEGIES.join(', ')}).`
+      );
+    } else if (strategy === 'allSettled' || strategy === 'all-settled') {
+      warn(
+        `Parallel step ${stepPath(node)} has unknown strategy ${JSON.stringify(strategy)}: ` +
+        `use 'allsettled' (all lower-case, no hyphen). Today it runs as 'all' ` +
+        `(valid names: ${VALID_PARALLEL_STRATEGIES.join(', ')}).`
+      );
+    } else {
+      warn(
+        `Parallel step ${stepPath(node)} has unknown strategy ${JSON.stringify(strategy)}; ` +
+        `today it runs as 'all' (valid names: ${VALID_PARALLEL_STRATEGIES.join(', ')}).`
+      );
+    }
+  }
+
   if (Object.prototype.hasOwnProperty.call(node.definition, 'cancel')) {
     if (typeof node.definition.cancel !== 'boolean') {
       throw new Error(
@@ -68,8 +96,7 @@ async function resolve({ node, transformExpression, resolveNextBlock, resolveTyp
     }
     node.context.transform.cancel = node.definition.cancel;
     if (node.definition.cancel === true) {
-      const strategy = node.context.transform.strategy;
-      if (strategy !== 'all' && strategy !== 'race' && strategy !== 'any' && strategy !== 'allsettled') {
+      if (!VALID_PARALLEL_STRATEGIES.includes(strategy)) {
         throw new Error(
           `Parallel step ${stepPath(node)} has invalid strategy ${JSON.stringify(strategy)} with cancel: true; expected all, race, any, or allsettled.`
         );

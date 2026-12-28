@@ -761,6 +761,15 @@ or a regular expression, gives a different value.
   exits on both success and error (both Bun and Rust; see `call-a-node-binary-from-a-flow.md`).
   In default CLI mode, both Bun and Rust drain remaining siblings on success, and both exit
   immediately without draining on error.
+  **`strategy:` values (all lower-case; any unknown name warns and runs as `all` unless `cancel: true`, which stops the build):**
+
+  | `strategy` | Waits for | Returns | When a branch fails |
+  | --- | --- | --- | --- |
+  | `all` (default) | every branch to finish (or the first error) | array of branch results in written order | rejects with the first error |
+  | `race` | the first branch to settle (win or fail) | the first branch's result | rejects if the first settling branch fails |
+  | `any` | the first branch to succeed (or all to fail) | the first successful branch's result | keeps waiting; if all fail, rejects with `AggregateError` |
+  | `allsettled` | every branch to settle (never cancels siblings) | array of `{ status: 'fulfilled', value }` / `{ status: 'rejected', reason }` objects | records the rejection in its entry and keeps waiting |
+
 - **`cancel: true` (opt-in sibling cancellation, `fnetai/cli#439`):** optional boolean sibling key
   next to `parallel:` (accepts only `true` or `false`; any other value stops the build with the
   step path). The default (omitted or `cancel: false`) keeps the fire-and-forget behavior above.
