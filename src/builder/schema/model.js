@@ -143,9 +143,14 @@ export function buildSchemaModel(rootSchema) {
     }
 
     const groups = [];
-    const types = Object.hasOwn(schema, 'type')
+    const isNullable = schema.nullable === true;
+    const rawTypes = Object.hasOwn(schema, 'type')
       ? (Array.isArray(schema.type) ? schema.type : [schema.type])
       : [];
+    const types = isNullable && Array.isArray(schema.type) && !rawTypes.includes('null')
+      ? [...rawTypes, 'null']
+      : rawTypes;
+    const typeParam = isNullable && Array.isArray(schema.type) ? types : schema.type;
 
     const hasGroup = {
       number: hasNumberRules(schema),
@@ -163,7 +168,8 @@ export function buildSchemaModel(rootSchema) {
     const singleGroupType = types.length === 1 && Object.hasOwn(hasGroup, types[0]) && inGroup(types[0])
       ? types[0]
       : null;
-    const typeErr = types.length > 0 ? typeRule(types, schema.type, schemaPath) : null;
+    const typeErr = types.length > 0 ? typeRule(types, typeParam, schemaPath, isNullable) : null;
+    const elseSkipNull = Boolean(singleGroupType && isNullable);
 
     if (types.includes('object') || hasGroup.object) {
       helpers.isObject = true;
@@ -191,13 +197,14 @@ export function buildSchemaModel(rootSchema) {
     for (const r of combinators) topRules.push(r);
 
     if (topRules.length > 0) {
-      groups.push({ guardType: null, elseTypeError: null, rules: topRules });
+      groups.push({ guardType: null, elseTypeError: null, elseSkipNull: false, rules: topRules });
     }
 
     if (hasGroup.number || singleGroupType === 'number') {
       groups.push({
         guardType: 'number',
         elseTypeError: singleGroupType === 'number' ? typeErr : null,
+        elseSkipNull: singleGroupType === 'number' ? elseSkipNull : false,
         rules: hasGroup.number ? buildNumberRules(schema, schemaPath, helpers, state) : [],
       });
     }
@@ -205,6 +212,7 @@ export function buildSchemaModel(rootSchema) {
       groups.push({
         guardType: 'string',
         elseTypeError: singleGroupType === 'string' ? typeErr : null,
+        elseSkipNull: singleGroupType === 'string' ? elseSkipNull : false,
         rules: hasGroup.string ? buildStringRules(schema, schemaPath, helpers, state) : [],
       });
     }
@@ -212,6 +220,7 @@ export function buildSchemaModel(rootSchema) {
       groups.push({
         guardType: 'array',
         elseTypeError: singleGroupType === 'array' ? typeErr : null,
+        elseSkipNull: singleGroupType === 'array' ? elseSkipNull : false,
         rules: buildArrayRules(schema, schemaPath, allowDefaults, ctx),
       });
     }
@@ -219,6 +228,7 @@ export function buildSchemaModel(rootSchema) {
       groups.push({
         guardType: 'object',
         elseTypeError: singleGroupType === 'object' ? typeErr : null,
+        elseSkipNull: singleGroupType === 'object' ? elseSkipNull : false,
         rules: buildObjectRules(schema, schemaPath, allowDefaults, ctx),
       });
     }

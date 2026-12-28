@@ -224,6 +224,11 @@ function buildDeterministicTable() {
     dependentSchemas: { a: { required: ['c'] } },
     dependencies: { a: ['d'], x: { required: ['y'] } },
   }, [{ a: 1, x: 1 }]);
+  add('nullable-single', { type: 'string', nullable: true, minLength: 2 }, [null, 'ab', 'a', 123]);
+  add('nullable-enum', { type: 'string', enum: ['a', 'b'], nullable: true }, [null, 'a', 'c', 1]);
+  add('nullable-multi', { type: ['string', 'integer'], nullable: true, minLength: 2, format: 'email' }, [null, 'a', 'a@b.co', 5, true]);
+  add('nullable-obj', { type: 'object', required: ['x'], nullable: true }, [null, {}, { x: 1 }, 5]);
+  add('nullable-false', { type: 'string', nullable: false }, [null, 'a']);
 
   add('object-full', {
     type: 'object',

@@ -84,7 +84,7 @@ function {{ place.fnName }}(d, p, E{% if memo %}, __m{% endif %}) {
 {%- endif %}
 {%- endfor %}
 {%- if group.guardExpr %}
-  }{% if group.elseErr %} else {
+  }{% if group.elseErr %} else{% if group.elseSkipNull %} if (d !== null){% endif %} {
     {{ fail(group.elseErr) }}
   }{% endif %}
 {%- endif %}

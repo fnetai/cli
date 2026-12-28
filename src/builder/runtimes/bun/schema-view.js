@@ -133,7 +133,7 @@ export function lowerBunSchemaModel(model) {
       case 'type':
         return {
           kind: 'type',
-          testExpr: lowerTypeExpr(rule.types),
+          testExpr: lowerTypeExpr(rule.testTypes ?? rule.types),
           ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
         };
       case 'ref':
@@ -379,6 +379,7 @@ export function lowerBunSchemaModel(model) {
             group.elseTypeError.message
           )
         : null,
+      elseSkipNull: Boolean(group.elseSkipNull),
       rules: markStrictArray(group.rules.map(lowerRule)),
     }))),
   }));

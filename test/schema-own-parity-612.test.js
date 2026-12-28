@@ -284,6 +284,28 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
     }
   });
 
+  test('nullable matches Ajv across single/multi types, enum/const, and invalid uses', async () => {
+    const cases = [
+      [{ type: 'string', nullable: true, minLength: 2 }, [null, 'ab', 'a', 123]],
+      [{ type: 'string', enum: ['a', 'b'], nullable: true }, [null, 'a', 'c', 1]],
+      [{ type: 'string', const: 'a', nullable: true }, [null, 'a', 'b']],
+      [{ type: 'object', required: ['x'], nullable: true }, [null, {}, { x: 1 }, 5]],
+      [{ type: ['string', 'integer'], nullable: true, minLength: 2, format: 'email' }, [null, 'a', 'a@b.co', 5, true]],
+      [{ type: 'null', nullable: true }, [null, 1]],
+      [{ type: 'string', nullable: false }, [null, 'a']],
+    ];
+    for (const [schema, vals] of cases) {
+      const ajv = compileAjv(schema);
+      const own = await compileOwn(schema);
+      for (const v of vals) {
+        expect(own(structuredClone(v)), `${JSON.stringify(schema)} ${JSON.stringify(v)}`).toBe(ajv(structuredClone(v)));
+        expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+      }
+    }
+    expect(decide({ schema: { nullable: true, minLength: 2 }, runtime: 'bun' }).mode).toBe('library');
+    expect(decide({ schema: { type: 'null', nullable: false }, runtime: 'bun' }).mode).toBe('library');
+  });
+
   test('dependentSchemas and dependencies match Ajv order and defaults', async () => {
     const cases = [
       [{ type: 'object', dependentSchemas: { a: { required: ['b'], properties: { b: { type: 'number', default: 5 } } } } }, [{}, { a: 1 }, { a: 1, b: 'x' }]],

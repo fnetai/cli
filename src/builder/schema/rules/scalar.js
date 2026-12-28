@@ -16,11 +16,13 @@ export function falseSchemaRule(schemaPath) {
   };
 }
 
-export function typeRule(types, typeParam, schemaPath) {
+export function typeRule(types, typeParam, schemaPath, allowNull = false) {
   const normalized = Array.isArray(typeParam) ? [...typeParam] : typeParam;
+  const testTypes = allowNull && !types.includes('null') ? [...types, 'null'] : [...types];
   return {
     kind: 'type',
     types: [...types],
+    testTypes,
     typeParam: normalized,
     schemaPath: `${schemaPath}/type`,
     keyword: 'type',

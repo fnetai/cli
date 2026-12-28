@@ -23,7 +23,7 @@ const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-612-own-'));
 let modSeq = 0;
 
 const COVERED_KEYWORDS = new Set([
-  'type', 'enum', 'const',
+  'type', 'nullable', 'enum', 'const',
   'maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum', 'multipleOf',
   'maxLength', 'minLength', 'pattern', 'format',
   'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items', 'contains', 'minContains', 'maxContains',

@@ -151,7 +151,7 @@ export const VALID_TYPES = new Set([
 ]);
 
 export const KNOWN_KEYWORDS = new Set([
-  'type', 'enum', 'const',
+  'type', 'nullable', 'enum', 'const',
   'maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum', 'multipleOf',
   'maxLength', 'minLength', 'pattern', 'format',
   'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items', 'contains', 'minContains', 'maxContains',
@@ -164,7 +164,7 @@ export const UNCOVERED_KEYWORDS = new Set([
   '$dynamicRef', '$dynamicAnchor', '$anchor', '$recursiveRef', '$recursiveAnchor',
   '$async',
   'unevaluatedItems', 'unevaluatedProperties',
-  'nullable', 'discriminator',
+  'discriminator',
   'formatMinimum', 'formatMaximum', 'formatExclusiveMinimum', 'formatExclusiveMaximum',
   'id',
 ]);
@@ -323,6 +323,18 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
 
     if (Object.hasOwn(node, 'type') && !isValidTypeValue(node.type)) {
       addReason(`invalid type ${JSON.stringify(node.type)}`, { invalid: true });
+    }
+    if (Object.hasOwn(node, 'nullable')) {
+      if (typeof node.nullable !== 'boolean') {
+        addReason('nullable must be a boolean', { invalid: true });
+      } else if (!Object.hasOwn(node, 'type')) {
+        addReason('"nullable" cannot be used without "type"', { invalid: true });
+      } else if (node.nullable === false) {
+        const ts = Array.isArray(node.type) ? node.type : [node.type];
+        if (ts.includes('null')) {
+          addReason('type: null contradicts nullable: false', { invalid: true });
+        }
+      }
     }
     if (Object.hasOwn(node, 'enum') && (!Array.isArray(node.enum) || node.enum.length === 0)) {
       addReason('enum must be a non-empty array', { invalid: true });
