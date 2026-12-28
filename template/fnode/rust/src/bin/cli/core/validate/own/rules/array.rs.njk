@@ -1,0 +1,45 @@
+{# Array rule macros for Rust own schema validator; imported by ../place.rs.njk #}
+{%- from "./fail.rs.njk" import fail -%}
+
+{%- macro arrayLength(rule) %}
+    if arr.len() {{ rule.failOp | safe }} {{ rule.limitExpr | safe }} {
+        {{ fail(rule) }}
+    }
+{%- endmacro -%}
+
+{%- macro prefixItems(rule) %}
+{%- for item in rule.items %}
+    if arr.len() > {{ item.index }} {
+        let __p = format!("{p}/{{ item.index }}");
+        {{ item.fnName }}(&mut arr[{{ item.index }}], &__p, errs);
+    }
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro itemsMax(rule) %}
+    if arr.len() > {{ rule.limitExpr | safe }} {
+        {{ fail(rule) }}
+    }
+{%- endmacro -%}
+
+{%- macro items(rule) %}
+    for __i in {{ rule.startIndex }}..arr.len() {
+        let __p = format!("{p}/{__i}");
+        {{ rule.fnName }}(&mut arr[__i], &__p, errs);
+    }
+{%- endmacro -%}
+
+{%- macro uniqueItems(rule) %}
+    if let Some((__i, __j)) = __dup(arr, {{ rule.scalarPredExpr | safe }}) {
+        errs.push(OwnErr {
+            instance_path: p.to_string(),
+            schema_path: {{ rule.schemaPathLit | safe }},
+            keyword: {{ rule.keywordLit | safe }},
+            params: vec![
+                ("i", Cow::Owned(__i.to_string())),
+                ("j", Cow::Owned(__j.to_string())),
+            ],
+            message: Cow::Owned(format!("must NOT have duplicate items (items ## {__j} and {__i} are identical)")),
+        });
+    }
+{%- endmacro -%}

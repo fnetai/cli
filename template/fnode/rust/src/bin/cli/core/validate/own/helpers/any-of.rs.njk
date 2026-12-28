@@ -1,0 +1,31 @@
+{# Static helper: anyOf combinator evaluator running every branch; included by ../index.rs.njk when schemaView.own.helpers.anyOf #}
+fn __any_of(
+    d: &mut Value,
+    p: &str,
+    errs: &mut Vec<OwnErr>,
+    fns: &[fn(&mut Value, &str, &mut Vec<OwnErr>)],
+    sp: &'static str,
+) {
+    let mut ok = false;
+    let mut branch_errs: Vec<OwnErr> = Vec::new();
+    for f in fns {
+        let mut e: Vec<OwnErr> = Vec::new();
+        f(d, p, &mut e);
+        if e.is_empty() {
+            ok = true;
+        } else if !ok {
+            branch_errs.extend(e);
+        }
+    }
+    if ok {
+        return;
+    }
+    errs.extend(branch_errs);
+    errs.push(OwnErr {
+        instance_path: p.to_string(),
+        schema_path: sp,
+        keyword: "anyOf",
+        params: Vec::new(),
+        message: Cow::Borrowed("must match a schema in anyOf"),
+    });
+}

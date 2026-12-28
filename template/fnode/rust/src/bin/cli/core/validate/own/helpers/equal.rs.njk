@@ -1,0 +1,24 @@
+{# Static helper: key-order-insensitive deep JSON equality; included by ../index.rs.njk when schemaView.own.helpers.equal #}
+fn __eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Number(x), Value::Number(y)) => {
+            if let (Some(i), Some(j)) = (x.as_i64(), y.as_i64()) {
+                i == j
+            } else if let (Some(u), Some(v)) = (x.as_u64(), y.as_u64()) {
+                u == v
+            } else {
+                x.as_f64() == y.as_f64()
+            }
+        }
+        (Value::String(x), Value::String(y)) => x == y,
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y.iter()).all(|(u, v)| __eq(u, v))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| __eq(v, w)))
+        }
+        _ => false,
+    }
+}

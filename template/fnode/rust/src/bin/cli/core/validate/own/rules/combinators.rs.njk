@@ -1,0 +1,58 @@
+{# Combinator and $ref rule macros for Rust own schema validator; imported by ../place.rs.njk #}
+{%- from "./fail.rs.njk" import fail -%}
+
+{%- macro ref(rule) %}
+    {{ rule.fnName }}(d, p, errs);
+{%- endmacro -%}
+
+{%- macro notRule(rule) %}
+{%- if rule.fnName %}
+    {
+        let mut __e = Vec::new();
+        {{ rule.fnName }}(d, p, &mut __e);
+        if __e.is_empty() {
+            {{ fail(rule) }}
+        }
+    }
+{%- else %}
+    {{ fail(rule) }}
+{%- endif %}
+{%- endmacro -%}
+
+{%- macro anyOf(rule) %}
+    __any_of(d, p, errs, &[{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});
+{%- endmacro -%}
+
+{%- macro oneOf(rule) %}
+    __one_of(d, p, errs, &[{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});
+{%- endmacro -%}
+
+{%- macro allOf(rule) %}
+{%- for fnName in rule.fns %}
+    {{ fnName }}(d, p, errs);
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro ifThenElse(rule) %}
+    {
+        let mut __if_e = Vec::new();
+        {{ rule.ifFnName }}(d, p, &mut __if_e);
+        if __if_e.is_empty() {
+{%- if rule.thenFnName %}
+            let __n = errs.len();
+            {{ rule.thenFnName }}(d, p, errs);
+            if errs.len() > __n {
+                {{ fail(rule.thenErr) }}
+            }
+{%- endif %}
+        } else {
+{%- if rule.elseFnName %}
+            let __n = errs.len();
+            {{ rule.elseFnName }}(d, p, errs);
+            if errs.len() > __n {
+                {{ fail(rule.elseErr) }}
+            }
+{%- endif %}
+        }
+    }
+{%- endmacro -%}

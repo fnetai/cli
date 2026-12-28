@@ -2648,6 +2648,66 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'src/index.js': NODE_INDEX_JS,
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
 
+  // Coverage fixtures for Flownet's own Rust schema validator + jsonschema fallback (#612)
+  addSynth('rn-cov-612-own-full', 'fnode', {
+    'fnode.yml': [
+      `name: rn-cov-612-own-full`,
+      `features:`,
+      `  s::runtime.type: rust`,
+      `input:`,
+      `  type: object`,
+      `  $defs:`,
+      `    tag: { type: string, minLength: 1, maxLength: 8, pattern: "^[a-z]+$", format: email }`,
+      `  required: [a]`,
+      `  minProperties: 1`,
+      `  maxProperties: 10`,
+      `  dependentRequired: { a: [b] }`,
+      `  properties:`,
+      `    a: { $ref: "#/$defs/tag", default: "a@b.co" }`,
+      `    b: { type: integer, minimum: 0, maximum: 9, exclusiveMinimum: -1, exclusiveMaximum: 10, multipleOf: 0.5, format: int32 }`,
+      `    c: { type: "null", const: null }`,
+      `    d: { enum: [x, { k: 1 }] }`,
+      `    arr: { type: array, minItems: 0, maxItems: 5, prefixItems: [{ type: string }], items: { type: number }, uniqueItems: true }`,
+      `    tup: { type: array, prefixItems: [{ type: boolean }], items: false }`,
+      `    m: { type: object, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } } }`,
+      `  allOf:`,
+      `    - { type: object, not: false }`,
+      `    - { not: {} }`,
+      `    - { anyOf: [{ type: object }, { not: { type: string } }] }`,
+      `    - { oneOf: [{ type: object }, { type: "null" }] }`,
+      `    - { if: { type: object }, then: { required: [a] } }`,
+      `    - { if: { type: object }, else: { required: [a] } }`,
+      `  additionalProperties: false`,
+      '',
+    ].join('\n'),
+    'src/index.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', expectedExit: 0, mustExist: ['src/bin/cli.rs'] });
+
+  addSynth('rn-cov-612-own-min', 'fnode', {
+    'fnode.yml': [
+      `name: rn-cov-612-own-min`,
+      `features:`,
+      `  s::runtime.type: rust`,
+      `input:`,
+      `  type: string`,
+      '',
+    ].join('\n'),
+    'src/index.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', expectedExit: 0, mustExist: ['src/bin/cli.rs'] });
+
+  addSynth('rn-cov-612-lib', 'fnode', {
+    'fnode.yml': [
+      `name: rn-cov-612-lib`,
+      `features:`,
+      `  s::runtime.type: rust`,
+      `input:`,
+      `  type: array`,
+      `  contains: { type: string }`,
+      '',
+    ].join('\n'),
+    'src/index.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', expectedExit: 0, mustExist: ['src/bin/cli.rs'] });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },

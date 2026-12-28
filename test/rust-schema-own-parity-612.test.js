@@ -1,0 +1,475 @@
+/**
+ * Single-crate Rust-vs-Bun parity harness for fnetai/cli#612.
+ *
+ * Compiles ONE Cargo crate containing:
+ *   1. Deterministic table covering all 28 RULE_KINDS, formats, multipleOf edges,
+ *      zz-if/zz-if2/zz-def own cases, hard keys, 1 vs 1.0, and Arabic digits.
+ *   2. ~200 seeded random nested schemas compared on verdict, exact error text,
+ *      and default-filled JSON value against Bun's own validator.
+ *   3. ~150 seeded random regex patterns translated via translateJsRegexToRust
+ *      and checked against JS `new RegExp(p, 'u')` across tricky Unicode strings.
+ *
+ * Named `rust-*.test.js` so it runs only in the Rust test lane.
+ */
+import { describe, test, expect } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { decide } from '../src/builder/schema/decide.js';
+import { buildBunSchemaView } from '../src/builder/runtimes/bun/schema-view.js';
+import { buildRustSchemaView, rustStringLit } from '../src/builder/runtimes/rust/schema-view.js';
+import { translateJsRegexToRust } from '../src/builder/runtimes/rust/regex-translate.js';
+import { createPartialEnv, compilePartialFile, renderPartialFile, renderTemplate } from '../src/builder/common/render-template.js';
+
+const ROOT = path.resolve(import.meta.dir, '..');
+const BUN_TPL_DIR = path.join(ROOT, 'template', 'fnode', 'bun');
+const RUST_TPL_DIR = path.join(ROOT, 'template', 'fnode', 'rust');
+const RUST_VALIDATE_INDEX = path.join(RUST_TPL_DIR, 'src/bin/cli/core/validate/index.rs.njk');
+
+const _bunEnv = createPartialEnv([BUN_TPL_DIR]);
+const _bunTpl = compilePartialFile(path.join(BUN_TPL_DIR, 'src/default/validate_input.js.njk'), _bunEnv);
+const _rustEnv = createPartialEnv(RUST_TPL_DIR);
+
+function formatBunErrors(errors) {
+  let out = 'Validation Errors:';
+  for (const err of errors || []) {
+    out += `\n- instancePath: ${err.instancePath || ''}\n  schemaPath: ${err.schemaPath || ''}\n  keyword: ${err.keyword || ''}`;
+    const entries = err.params && typeof err.params === 'object' ? Object.entries(err.params) : [];
+    if (entries.length > 0) {
+      out += '\n  params:';
+      for (const [k, v] of entries) {
+        const rendered = (v !== null && typeof v === 'object') ? JSON.stringify(v) : String(v);
+        out += `\n    ${k}: ${rendered}`;
+      }
+    }
+    out += `\n  message: ${err.message || 'invalid'}`;
+  }
+  return out;
+}
+
+async function compileBunOwn(schema) {
+  const decision = decide({ schema, runtime: 'bun' });
+  if (decision.mode !== 'own') {
+    throw new Error(`Expected Bun own mode for ${JSON.stringify(schema)}: ${decision.reasons.join('; ')}`);
+  }
+  const code = await renderTemplate(
+    _bunTpl,
+    { schemaView: buildBunSchemaView({ schema, decision }) },
+    'src/default/validate_input.js.njk'
+  );
+  const js = code
+    .replace(/^export const schema = /m, 'const schema = ')
+    .replace(/^export default function validate/m, 'return function validate');
+  return new Function(js)();
+}
+
+async function renderRustOwnModule(schema) {
+  const decision = decide({ schema, runtime: 'rust' });
+  if (decision.mode !== 'own') {
+    throw new Error(`Expected Rust own mode for ${JSON.stringify(schema)}: ${decision.reasons.join('; ')}`);
+  }
+  const schemaView = buildRustSchemaView({
+    schema,
+    decision,
+    mcpNeedsValidation: false,
+    needsFormats: false,
+  });
+  return renderPartialFile(
+    RUST_VALIDATE_INDEX,
+    _rustEnv,
+    { schemaView },
+    'src/bin/cli/core/validate/index.rs.njk'
+  );
+}
+
+function buildDeterministicTable() {
+  const cases = [];
+  const add = (name, schema, values) => cases.push({ name, schema, values });
+
+  add('bool-true', true, [1, 'x', null, {}, []]);
+  add('bool-false', false, [1, 'x', null, {}, []]);
+  add('type-single', { type: 'string' }, ['ok', 1, true, null, [], {}]);
+  add('type-array', { type: ['string', 'null'] }, ['ok', null, 1, false]);
+  add('type-integer', { type: 'integer' }, [0, 1, -5, 1.0, 1.5, '1', true, null]);
+  add('const-scalar', { const: 'ok' }, ['ok', 'no', 1]);
+  add('const-obj', { const: { a: 1, b: [true, null] } }, [
+    { b: [true, null], a: 1 },
+    { a: 1.0, b: [true, null] },
+    { a: 2, b: [true, null] },
+  ]);
+  add('enum-mixed', { enum: [1, '1', true, null, { x: 2 }] }, [1, 1.0, '1', true, false, null, { x: 2 }, { x: 3 }]);
+  add('number-bounds', { type: 'number', minimum: 1, maximum: 5, exclusiveMinimum: 1, exclusiveMaximum: 5 }, [1, 1.5, 5, 0, 6, 'a']);
+  add('multipleOf-edges', { type: 'number', multipleOf: 0.1 }, [0, 0.3, 1.1, 15.700000000000001, 0.35, -0.3]);
+  add('multipleOf-big-7', { type: 'number', multipleOf: 7 }, [0, 14, 1e300, 1e22]);
+  add('multipleOf-big-2', { type: 'number', multipleOf: 2 }, [0, 4, 1e300, 1e300 + 1]);
+  add('multipleOf-big-0.7', { type: 'number', multipleOf: 0.7 }, [0, 1.4, 1.5e21]);
+  add('multipleOf-big-3', { type: 'number', multipleOf: 3 }, [0, 9, 1e21]);
+  add('multipleOf-0.01', { type: 'number', multipleOf: 0.01 }, [0.07, 19.99, 4.35, 4.355]);
+  add('string-length-unicode', { type: 'string', minLength: 2, maxLength: 3 }, ['a', 'ab', 'abc', 'abcd', '👍', '👍👍', '👍👍👍', '👍👍👍👍']);
+  add('pattern-ascii-vs-unicode', { type: 'string', pattern: '^\\d{2}-\\w+-.+$' }, ['12-ab-c', '١٢-ab-c', '12-é-c', '12-ab-\u2028']);
+  add('pattern-class-dash', { type: 'string', pattern: '^[ --~]+$' }, [' ', '-', '+', '~', 'a', '']);
+  add('pattern-class-range', { type: 'string', pattern: '^[a-c-e]$' }, ['a', 'b', 'c', '-', 'e', 'd']);
+
+  const formatSamples = {
+    date: ['2024-02-29', '2023-02-29', '2024-13-01', '٢٠٢٤-12-01', 'bad', 123],
+    time: ['12:30:00Z', '23:59:60Z', '12:30:00', '25:00:00Z', '١٢:٣٠:٠٠Z', 'bad'],
+    'date-time': ['2024-02-29T12:30:00Z', '2024-02-29 12:30:00+02:00', '2023-02-29T12:30:00Z', '2024-02-29T12:30:00'],
+    'iso-time': ['12:30:00', '12:30:00Z', '99:00:00'],
+    'iso-date-time': ['2024-02-29T12:30:00', '2024-02-29 12:30:00Z', 'bad'],
+    duration: ['P1Y2M3DT4H5M6S', 'P2W', 'P', 'PT', 'P٢W', 'bad'],
+    uri: ['https://example.com/a?b=1#c', 'urn:isbn:0451450523', 'not a uri', 'foo'],
+    'uri-reference': ['/a/b', '../x', 'https://a.b', 'http://bad host'],
+    'uri-template': ['https://example.com/{id}', '{+path}/here', '{bad'],
+    url: ['https://example.com/x', 'http://127.0.0.1/a', 'not-a-url'],
+    email: ['a@b.co', 'user+tag@sub.example.com', 'bad@', 'nope'],
+    hostname: ['example.com', 'a-b.example', '-bad.com', 'bad..com'],
+    ipv4: ['127.0.0.1', '255.255.255.0', '256.0.0.1', '1.2.3', '١٢٧.٠.٠.١'],
+    ipv6: ['::1', '2001:db8::1', '2001:db8:::1', 'bad'],
+    uuid: ['550e8400-e29b-41d4-a716-446655440000', 'urn:uuid:550e8400-e29b-41d4-a716-446655440000', 'not-a-uuid'],
+    'json-pointer': ['/a/b~0c~1d', '', 'no-slash', '/bad~2'],
+    'json-pointer-uri-fragment': ['#/a/b%20c', '#', 'a/b'],
+    'relative-json-pointer': ['0', '1/a/b', '0#', '/a'],
+    byte: ['aGVsbG8=', '', 'not base64!'],
+    int32: [0, 2147483647, -2147483648, 2147483648, 1.5, '123'],
+    int64: [0, 2147483648, 1.5, '123'],
+    float: [1.5, 'str'],
+    double: [1.5, 'str'],
+    password: ['secret', 123],
+    binary: ['abc', 123],
+    'unknown-custom-format': ['anything', 123],
+  };
+  for (const [fmt, vals] of Object.entries(formatSamples)) {
+    add(`format-${fmt}`, { format: fmt }, vals);
+  }
+
+  add('array-full', {
+    type: 'array',
+    minItems: 1,
+    maxItems: 4,
+    prefixItems: [{ type: 'string' }, { type: 'integer' }],
+    items: { type: 'boolean' },
+    uniqueItems: true,
+  }, [[], ['a'], ['a', 1, true, false], ['a', 1, true, true], [1, 'x'], ['a', 1, true, false, true]]);
+  add('items-false', { type: 'array', prefixItems: [{ type: 'number' }], items: false }, [[1], [1, 2], []]);
+  add('unique-scalar-1-vs-1.0', { type: 'array', items: { type: 'number' }, uniqueItems: true }, [[1, 2, 1.0], [1, 2, 3], [0, -0]]);
+  add('unique-deep', { type: 'array', uniqueItems: true }, [[{ a: 1, b: 2 }, { b: 2, a: 1 }], [{ a: 1 }, { a: 2 }], [1, '1']]);
+
+  add('object-full', {
+    type: 'object',
+    minProperties: 1,
+    maxProperties: 4,
+    required: ['a'],
+    dependentRequired: { a: ['b'] },
+    properties: {
+      a: { type: 'string', default: 'hi' },
+      b: { type: 'integer', default: 2 },
+      nested: { type: 'object', default: { k: [] } },
+    },
+    patternProperties: { '^x': { type: 'string' }, 'y$': { type: 'number' } },
+    additionalProperties: { type: 'boolean' },
+  }, [{}, { a: null }, { a: 'ok', b: 1, xy: 1, z: true }, { a: 'ok', b: 1, z: 'bad' }]);
+  add('object-addl-false', {
+    type: 'object',
+    properties: { a: { type: 'string' } },
+    additionalProperties: false,
+  }, [{ a: 'ok' }, { a: 'ok', extra: 1 }]);
+  add('object-hard-keys', {
+    type: 'object',
+    properties: {
+      'a"b': { type: 'string', default: 'q' },
+      'a\\b': { type: 'string', default: 'bs' },
+      'a/b~c': { type: 'integer' },
+      '{{x}}': { type: 'boolean', default: true },
+      '{% if %}': { type: 'string' },
+      '{# c #}': { type: 'string' },
+      '👍': { type: 'string', default: 'ok' },
+    },
+    required: ['a/b~c'],
+  }, [{}, { 'a/b~c': 1 }, { 'a/b~c': 'bad' }]);
+
+  // Combinators & filling $ref defaults (zz-if / zz-if2 / zz-def own subset)
+  const defs = {
+    L: { type: 'integer' },
+    A: { type: 'object', properties: { x: { $ref: '#/$defs/L' } } },
+    B: { type: 'object', properties: { x: { $ref: '#/$defs/L' }, port: { default: 80 } } },
+  };
+  add('anyOf-runs-all', { $defs: defs, anyOf: [{ $ref: '#/$defs/A' }, { $ref: '#/$defs/B' }] }, [{}, { x: 1 }, { x: 'no' }, 5]);
+  add('oneOf-stops-at-2', { $defs: defs, oneOf: [{}, {}, { $ref: '#/$defs/B' }] }, [{}, { x: 1 }, { x: 'no' }]);
+  add('oneOf-ref-defaults', { $defs: defs, oneOf: [{ $ref: '#/$defs/A' }, { $ref: '#/$defs/B' }] }, [{}, { x: 1 }]);
+  add('allOf-defaults', { allOf: [{ type: 'object', properties: { p: { default: 7 } } }, { type: 'object', required: ['q'] }] }, [{}, { q: 1 }]);
+  add('if-then-else', {
+    type: 'object',
+    if: { properties: { kind: { const: 'a' } }, required: ['kind'] },
+    then: { properties: { a: { type: 'integer', default: 1 } }, required: ['a'] },
+    else: { properties: { b: { type: 'string', default: 'x' } }, required: ['b'] },
+  }, [{ kind: 'a' }, { kind: 'b' }, { kind: 'a', a: 'bad' }]);
+  add('not-rule', { not: { type: 'string' } }, [1, 'no', null]);
+  add('false-in-then', { if: { type: 'number' }, then: false }, [1, 'ok']);
+
+  return cases;
+}
+
+function buildRandomSchemas(count = 200) {
+  const KEYS = ['a', 'b', 'c', 'x/y', 'z~ %'];
+  const TYPES = ['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'];
+  let seed = 61201;
+  const R = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+  const pick = (a) => a[Math.floor(R() * a.length)];
+  const ch = (p) => R() < p;
+
+  const val = (d) => {
+    const r = R();
+    if (r < 0.25) return pick(['', 'a', 'ab', 'abc', '👍', '2024-02-29', '2023-02-29', 'q@w.co', '1']);
+    if (r < 0.5) return pick([0, 1, 2, 3, -1, 1.5, 0.3, 5]);
+    if (r < 0.6) return ch(0.5);
+    if (r < 0.66) return null;
+    if (d <= 0) return 1;
+    if (r < 0.8) return Array.from({ length: Math.floor(R() * 4) }, () => val(d - 1));
+    const o = {};
+    for (const k of KEYS) if (ch(0.4)) o[k] = val(d - 1);
+    return o;
+  };
+
+  const sch = (d) => {
+    if (ch(0.05)) return ch(0.5);
+    const s = {};
+    if (ch(0.75)) s.type = ch(0.8) ? pick(TYPES) : [...new Set([pick(TYPES), pick(TYPES)])];
+    if (ch(0.08)) s.enum = [...new Map(Array.from({ length: 3 }, () => val(1)).map((v) => [JSON.stringify(v), v])).values()];
+    if (ch(0.05)) s.const = val(1);
+    if (ch(0.12)) s.maximum = pick([1, 2, 3]);
+    if (ch(0.12)) s.minimum = pick([0, 1, 2]);
+    if (ch(0.08)) s.multipleOf = pick([2, 0.5, 0.1]);
+    if (ch(0.12)) s.maxLength = pick([1, 2]);
+    if (ch(0.12)) s.minLength = pick([1, 2]);
+    if (ch(0.08)) s.pattern = pick(['^a', 'b$', '^\\d+$']);
+    if (ch(0.1)) s.format = pick(['email', 'date', 'time', 'uri', 'ipv4', 'int32', 'uuid', 'byte', 'date-time']);
+    if (ch(0.1)) s.maxItems = 2;
+    if (ch(0.1)) s.minItems = 1;
+    if (ch(0.1)) s.uniqueItems = ch(0.9);
+    if (ch(0.1)) s.maxProperties = 2;
+    if (ch(0.1)) s.minProperties = 1;
+    if (ch(0.25)) s.required = KEYS.filter(() => ch(0.4));
+    if (ch(0.06)) s.dependentRequired = { a: ['b', 'c'].filter(() => ch(0.7)), b: ['x/y'] };
+    if (d > 0) {
+      if (ch(0.45)) {
+        s.properties = {};
+        for (const q of KEYS) if (ch(0.5)) {
+          let x = sch(d - 1);
+          if (typeof x === 'object' && ch(0.35)) x = { ...x, default: val(1) };
+          s.properties[q] = x;
+        }
+      }
+      if (ch(0.15)) s.additionalProperties = ch(0.5) ? false : sch(d - 1);
+      if (ch(0.08)) s.patternProperties = { '^[ab]': sch(d - 1), '[bc]$': sch(d - 1) };
+      if (ch(0.2)) s.items = ch(0.1) ? false : sch(d - 1);
+      if (ch(0.07)) s.prefixItems = Array.from({ length: 1 + Math.floor(R() * 2) }, () => sch(d - 1));
+      if (ch(0.08)) s.anyOf = Array.from({ length: 1 + Math.floor(R() * 3) }, () => sch(d - 1));
+      if (ch(0.08)) s.oneOf = Array.from({ length: 1 + Math.floor(R() * 3) }, () => sch(d - 1));
+      if (ch(0.08)) s.allOf = Array.from({ length: 1 + Math.floor(R() * 3) }, () => sch(d - 1));
+      if (ch(0.06)) s.not = sch(d - 1);
+      if (ch(0.08)) {
+        s.if = sch(d - 1);
+        if (ch(0.7)) s.then = sch(d - 1);
+        if (ch(0.5)) s.else = sch(d - 1);
+      }
+    }
+    return s;
+  };
+
+  const out = [];
+  let tries = 0;
+  while (out.length < count && tries < count * 5) {
+    tries++;
+    const schema = sch(2);
+    if (decide({ schema, runtime: 'rust' }).mode !== 'own') continue;
+    if (decide({ schema, runtime: 'bun' }).mode !== 'own') continue;
+    const values = Array.from({ length: 6 }, () => val(2));
+    out.push({ name: `rand-${out.length}`, schema, values });
+  }
+  return out;
+}
+
+function buildRandomRegexCases(count = 150) {
+  let seed = 61202;
+  const R = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+  const pick = (a) => a[Math.floor(R() * a.length)];
+  const pieces = [
+    'a', 'b', '0', '-', '+', '~', '.', '\\d', '\\D', '\\w', '\\W', '\\s', '\\S',
+    '[a-c]', '[a-c-e]', '[ --~]', '[+--a]', '[\\w-]', '[\\-a]', '[[a&~-]', '[^a-c]',
+    '[]', '[^]', '(|a)', '(a|b)', '(?:ab)', '\\/\\v\\f\\0',
+  ];
+  const quants = ['', '', '', '?', '+', '*', '{2}', '{1,3}', '{2}?'];
+  const alphabet = ['-', '~', '+', 'a', 'b', '0', '9', '[', '&', ']', ' ', '\n', '\r', '\u0085', '\u2028', '\u2029', '\ufeff', '٣', 'é', '👍'];
+  const strings = ['', ...alphabet];
+  for (let i = 0; i < 16; i++) {
+    const len = 1 + Math.floor(R() * 4);
+    let s = '';
+    for (let k = 0; k < len; k++) s += pick(alphabet);
+    strings.push(s);
+  }
+
+  const out = [];
+  let attempts = 0;
+  while (out.length < count && attempts < count * 20) {
+    attempts++;
+    const n = 1 + Math.floor(R() * 3);
+    let pat = R() < 0.5 ? '^' : '';
+    for (let k = 0; k < n; k++) {
+      let piece = pick(pieces);
+      if (R() < 0.25) piece = `(${piece})`;
+      pat += piece + pick(quants);
+    }
+    if (R() < 0.5) pat += '$';
+    let re;
+    try { re = new RegExp(pat, 'u'); } catch { continue; }
+    const tr = translateJsRegexToRust(pat);
+    if (!tr.ok) continue;
+    const expected = strings.map((s) => re.test(s));
+    out.push({ jsPat: pat, rustPat: tr.pattern, expected });
+  }
+  return { strings, cases: out };
+}
+
+describe('Rust own validator single-crate parity (#612)', () => {
+  test('deterministic table + 200 random schemas + 150 random regexes match Bun in one crate', async () => {
+    const allCases = [...buildDeterministicTable(), ...buildRandomSchemas(200)];
+    const { strings: rxStrings, cases: rxCases } = buildRandomRegexCases(150);
+    expect(rxCases.length).toBeGreaterThanOrEqual(100);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-612-rust-parity-'));
+    try {
+      fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, 'Cargo.toml'),
+        `[package]
+name = "parity_612"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+regex = "1"
+`
+      );
+
+      const modLines = [];
+      const callLines = [];
+      for (let idx = 0; idx < allCases.length; idx++) {
+        const c = allCases[idx];
+        const bunFn = await compileBunOwn(c.schema);
+        const rustMod = await renderRustOwnModule(c.schema);
+        modLines.push(`mod case_${idx} {\n    use serde_json::Value;\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
+
+        for (let vi = 0; vi < c.values.length; vi++) {
+          const input = c.values[vi];
+          const bunCopy = structuredClone(input);
+          const ok = bunFn(bunCopy);
+          const errText = ok ? '' : formatBunErrors(bunFn.errors);
+          const filledJson = JSON.stringify(bunCopy);
+          callLines.push(`    check_case(${rustStringLit(`${c.name}[${vi}]`)}, ${rustStringLit(JSON.stringify(input))}, ${ok}, ${rustStringLit(errText)}, ${rustStringLit(filledJson)}, case_${idx}::run, &mut failures);`);
+        }
+      }
+
+      const rxLines = rxCases.map((rc, i) => {
+        const expBool = rc.expected.map((b) => (b ? 'true' : 'false')).join(',');
+        return `    check_regex(${i}, ${rustStringLit(rc.jsPat)}, ${rustStringLit(rc.rustPat)}, &[${expBool}], &rx_strings, &mut failures);`;
+      });
+
+      const mainRs = `use serde_json::Value;
+use std::borrow::Cow;
+
+${modLines.join('\n\n')}
+
+fn json_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
+        (Value::String(x), Value::String(y)) => x == y,
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y.iter()).all(|(u, v)| json_eq(u, v)),
+        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| json_eq(v, w))),
+        _ => false,
+    }
+}
+
+fn check_case(
+    name: &str,
+    input_json: &str,
+    expected_ok: bool,
+    expected_err: &str,
+    expected_filled_json: &str,
+    run: fn(&mut Value) -> Result<(), String>,
+    failures: &mut Vec<String>,
+) {
+    let mut val: Value = serde_json::from_str(input_json).unwrap();
+    let res = run(&mut val);
+    let actual_ok = res.is_ok();
+    if actual_ok != expected_ok {
+        failures.push(format!("VERDICT {name}: expected {expected_ok}, got {actual_ok}, err={res:?}"));
+        return;
+    }
+    if !expected_ok {
+        let actual_err = res.unwrap_err();
+        if actual_err != expected_err {
+            failures.push(format!("ERROR {name}:\\nEXPECTED:\\n{expected_err}\\nACTUAL:\\n{actual_err}"));
+        }
+    }
+    let expected_val: Value = serde_json::from_str(expected_filled_json).unwrap();
+    if !json_eq(&val, &expected_val) {
+        failures.push(format!("DEFAULTS {name}: expected {expected_filled_json}, got {}", val));
+    }
+}
+
+fn check_regex(
+    idx: usize,
+    js_pat: &str,
+    rust_pat: &str,
+    expected: &[bool],
+    strings: &[&str],
+    failures: &mut Vec<String>,
+) {
+    let re = match regex::RegexBuilder::new(rust_pat).size_limit(32 * 1024 * 1024).build() {
+        Ok(r) => r,
+        Err(e) => {
+            failures.push(format!("REGEX_COMPILE [{idx}] js={js_pat:?} rust={rust_pat:?}: {e}"));
+            return;
+        }
+    };
+    for (si, s) in strings.iter().enumerate() {
+        let actual = re.is_match(s);
+        if actual != expected[si] {
+            failures.push(format!("REGEX_MATCH [{idx}] js={js_pat:?} rust={rust_pat:?} str={s:?}: expected {}, got {actual}", expected[si]));
+        }
+    }
+}
+
+fn main() {
+    let mut failures: Vec<String> = Vec::new();
+    let _unused: Cow<'static, str> = Cow::Borrowed("");
+${callLines.join('\n')}
+    let rx_strings: Vec<&str> = vec![${rxStrings.map(rustStringLit).join(', ')}];
+${rxLines.join('\n')}
+    if !failures.is_empty() {
+        for f in failures.iter().take(40) {
+            eprintln!("{f}");
+        }
+        eprintln!("TOTAL_FAILURES={}", failures.len());
+        std::process::exit(1);
+    }
+    println!("PARITY_OK cases={} regexes={}", ${allCases.length}, ${rxCases.length});
+}
+`;
+      fs.writeFileSync(path.join(tmpDir, 'src/main.rs'), mainRs);
+
+      const out = execFileSync('cargo', ['run', '--quiet'], {
+        cwd: tmpDir,
+        encoding: 'utf8',
+        timeout: 180_000,
+      });
+      expect(out.trim()).toMatch(/^PARITY_OK cases=\d+ regexes=\d+$/);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 240_000);
+});

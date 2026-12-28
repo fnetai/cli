@@ -1,0 +1,84 @@
+{# Object rule macros for Rust own schema validator; imported by ../place.rs.njk #}
+{%- from "./fail.rs.njk" import fail -%}
+
+{%- macro defaults(rule) %}
+{%- for item in rule.items %}
+    if !obj.contains_key({{ item.keyLit | safe }}) {
+        obj.insert({{ item.keyLit | safe }}.to_string(), {{ item.valueExpr | safe }});
+    }
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro propertyCount(rule) %}
+    if obj.len() {{ rule.failOp | safe }} {{ rule.limitExpr | safe }} {
+        {{ fail(rule) }}
+    }
+{%- endmacro -%}
+
+{%- macro required(rule) %}
+{%- for item in rule.items %}
+    if !obj.contains_key({{ item.keyLit | safe }}) {
+        {{ fail(item) }}
+    }
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro additionalPropertiesFalse(rule) %}
+    for __k in __extra_keys(obj, {{ rule.knownExpr | safe }}, {{ rule.patMatchExpr | safe }}) {
+        errs.push(OwnErr {
+            instance_path: p.to_string(),
+            schema_path: {{ rule.schemaPathLit | safe }},
+            keyword: {{ rule.keywordLit | safe }},
+            params: vec![("additionalProperty", Cow::Owned(__k))],
+            message: Cow::Borrowed({{ rule.messageLit | safe }}),
+        });
+    }
+{%- endmacro -%}
+
+{%- macro additionalPropertiesSchema(rule) %}
+    for __k in __extra_keys(obj, {{ rule.knownExpr | safe }}, {{ rule.patMatchExpr | safe }}) {
+        if let Some(__v) = obj.get_mut(&__k) {
+            let __p = format!("{p}/{}", __esc(&__k));
+            {{ rule.fnName }}(__v, &__p, errs);
+        }
+    }
+{%- endmacro -%}
+
+{%- macro properties(rule) %}
+{%- for item in rule.items %}
+    if let Some(__v) = obj.get_mut({{ item.keyLit | safe }}) {
+        let __p = format!("{p}{}", {{ item.pointerSuffixLit | safe }});
+        {{ item.fnName }}(__v, &__p, errs);
+    }
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro patternProperties(rule) %}
+{%- for item in rule.items %}
+    {
+        let __keys: Vec<String> = obj
+            .keys()
+            .filter(|__k| __regex_at({{ item.regexIdx }}).is_match(__k.as_str()))
+            .cloned()
+            .collect();
+        for __k in __keys {
+            if let Some(__v) = obj.get_mut(&__k) {
+                let __p = format!("{p}/{}", __esc(&__k));
+                {{ item.fnName }}(__v, &__p, errs);
+            }
+        }
+    }
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro dependentRequired(rule) %}
+{%- for item in rule.items %}
+    if obj.contains_key({{ item.keyLit | safe }}) {
+{%- for dep in item.deps %}
+        if !obj.contains_key({{ dep.missingKeyLit | safe }}) {
+            {{ fail(dep) }}
+        }
+{%- endfor %}
+    }
+{%- endfor %}
+{%- endmacro -%}

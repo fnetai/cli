@@ -1,4 +1,123 @@
 import { resolveLocalRef, isFillingRefTarget } from './refs.js';
+import { translateJsRegexToRust } from '../runtimes/rust/regex-translate.js';
+
+const U64_MAX = 18446744073709551615n;
+
+/**
+ * Parse a finite positive JS number into stripped decimal `(digits, exp)` for Rust's `u64`
+ * digit-by-digit `multipleOf` helper. Returns `null` if the mantissa exceeds `u64::MAX`.
+ *
+ * @param {unknown} m
+ * @returns {{ digits: string, exp: number } | null}
+ */
+export function parseRustMultipleOfDivisor(m) {
+  if (typeof m !== 'number' || !Number.isFinite(m) || m <= 0) return null;
+  const match = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(String(m));
+  if (!match) return null;
+  const frac = match[2] || '';
+  let dg = (match[1] + frac).replace(/^0+/, '') || '0';
+  let ex = (match[3] ? Number(match[3]) : 0) - frac.length;
+  while (dg.length > 1 && dg.endsWith('0')) {
+    dg = dg.slice(0, -1);
+    ex++;
+  }
+  let val;
+  try {
+    val = BigInt(dg);
+  } catch {
+    return null;
+  }
+  if (val <= 0n || val > U64_MAX) return null;
+  return { digits: dg, exp: ex };
+}
+
+/**
+ * Detect whether a schema can re-enter a `$ref` on the SAME value without descending into
+ * `properties`/`patternProperties`/`additionalProperties`/`items`/`prefixItems`, which would
+ * abort a Rust binary via stack overflow.
+ *
+ * @param {object|boolean} root
+ * @returns {boolean}
+ */
+export function hasUnguardedSameValueCycle(root) {
+  if (!isPlainObject(root)) return false;
+  const active = new WeakSet();
+  const safeDone = new WeakSet();
+  const reachableVisited = new WeakSet();
+
+  const dfsSameValue = (node, crossedRef) => {
+    if (!isPlainObject(node)) return false;
+    if (active.has(node)) return crossedRef;
+    if (safeDone.has(node)) return false;
+    active.add(node);
+
+    if (Object.hasOwn(node, '$ref')) {
+      const res = resolveLocalRef(root, node.$ref);
+      if (res.ok && isPlainObject(res.target)) {
+        if (active.has(res.target)) {
+          active.delete(node);
+          return true;
+        }
+        if (dfsSameValue(res.target, true)) {
+          active.delete(node);
+          return true;
+        }
+      }
+    }
+    for (const arrKey of ['allOf', 'anyOf', 'oneOf']) {
+      if (Object.hasOwn(node, arrKey) && Array.isArray(node[arrKey])) {
+        for (const sub of node[arrKey]) {
+          if (dfsSameValue(sub, crossedRef)) {
+            active.delete(node);
+            return true;
+          }
+        }
+      }
+    }
+    for (const singleKey of ['not', 'if', 'then', 'else']) {
+      if (Object.hasOwn(node, singleKey) && dfsSameValue(node[singleKey], crossedRef)) {
+        active.delete(node);
+        return true;
+      }
+    }
+
+    active.delete(node);
+    safeDone.add(node);
+    return false;
+  };
+
+  const scan = (node) => {
+    if (!isPlainObject(node) || reachableVisited.has(node)) return false;
+    reachableVisited.add(node);
+    if (dfsSameValue(node, false)) return true;
+
+    if (Object.hasOwn(node, '$ref')) {
+      const res = resolveLocalRef(root, node.$ref);
+      if (res.ok && scan(res.target)) return true;
+    }
+    for (const mapKey of ['properties', 'patternProperties']) {
+      if (Object.hasOwn(node, mapKey) && isPlainObject(node[mapKey])) {
+        for (const sub of Object.values(node[mapKey])) {
+          if (scan(sub)) return true;
+        }
+      }
+    }
+    for (const singleKey of ['additionalProperties', 'not', 'if', 'then', 'else']) {
+      if (Object.hasOwn(node, singleKey) && scan(node[singleKey])) return true;
+    }
+    if (Object.hasOwn(node, 'items') && !Array.isArray(node.items) && scan(node.items)) return true;
+    for (const arrKey of ['prefixItems', 'allOf', 'anyOf', 'oneOf']) {
+      if (Object.hasOwn(node, arrKey) && Array.isArray(node[arrKey])) {
+        for (const sub of node[arrKey]) {
+          if (scan(sub)) return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  return scan(root);
+}
 
 export const VALID_TYPES = new Set([
   'string', 'number', 'integer', 'boolean', 'null', 'array', 'object',
@@ -176,10 +295,13 @@ function validatePattern(pat, keyLabel, runtime, addReason) {
     addReason(`invalid ${keyLabel} regex "${pat}": ${err.message}`, { invalid: true });
     return;
   }
-  if (runtime === 'rust' && hasUnsupportedRustRegex(pat)) {
-    addReason(`${keyLabel} "${pat}" uses lookaround or backreference unsupported on Rust`, {
-      label: `pattern "${pat}" on Rust`,
-    });
+  if (runtime === 'rust') {
+    const tr = translateJsRegexToRust(pat);
+    if (!tr.ok) {
+      addReason(`${keyLabel} "${pat}" unsupported on Rust: ${tr.reason}`, {
+        label: `pattern "${pat}" on Rust`,
+      });
+    }
   }
 }
 
@@ -273,7 +395,16 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
     if (Object.hasOwn(node, 'multipleOf')) {
       if (typeof node.multipleOf !== 'number' || !Number.isFinite(node.multipleOf) || node.multipleOf <= 0) {
         addReason('multipleOf must be a finite positive number', { invalid: true });
+      } else if (runtime === 'rust' && !parseRustMultipleOfDivisor(node.multipleOf)) {
+        addReason(`multipleOf ${node.multipleOf} divisor exceeds Rust u64 limit`, {
+          label: 'multipleOf divisor on Rust',
+        });
       }
+    }
+    if (runtime === 'rust' && Object.hasOwn(node, 'format') && node.format === 'regex') {
+      addReason('format "regex" requires JS regex semantics on Rust', {
+        label: 'format "regex" on Rust',
+      });
     }
     for (const nonNegKey of ['minLength', 'maxLength', 'minItems', 'maxItems', 'minProperties', 'maxProperties']) {
       if (Object.hasOwn(node, nonNegKey)) {
@@ -377,5 +508,10 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
   };
 
   walk(root, true, false);
+  if (runtime === 'rust' && hasUnguardedSameValueCycle(root)) {
+    addReason('unguarded recursive $ref cycle on Rust', {
+      label: 'unguarded recursive "$ref" on Rust',
+    });
+  }
   return { ok: reasons.length === 0, reasons, uncoveredLabels, invalid };
 }

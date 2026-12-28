@@ -1,0 +1,40 @@
+{# Static helper: oneOf combinator evaluator breaking at second match; included by ../index.rs.njk when schemaView.own.helpers.oneOf #}
+fn __one_of(
+    d: &mut Value,
+    p: &str,
+    errs: &mut Vec<OwnErr>,
+    fns: &[fn(&mut Value, &str, &mut Vec<OwnErr>)],
+    sp: &'static str,
+) {
+    let mut branch_errs: Vec<OwnErr> = Vec::new();
+    let mut first_hit: Option<usize> = None;
+    let mut second_hit: Option<usize> = None;
+    for (i, f) in fns.iter().enumerate() {
+        let mut e: Vec<OwnErr> = Vec::new();
+        f(d, p, &mut e);
+        if e.is_empty() {
+            if first_hit.is_some() {
+                second_hit = Some(i);
+                break;
+            }
+            first_hit = Some(i);
+        } else {
+            branch_errs.extend(e);
+        }
+    }
+    if first_hit.is_some() && second_hit.is_none() {
+        return;
+    }
+    let passing = match (first_hit, second_hit) {
+        (Some(a), Some(b)) => Cow::Owned(format!("[{a},{b}]")),
+        _ => Cow::Borrowed("null"),
+    };
+    errs.extend(branch_errs);
+    errs.push(OwnErr {
+        instance_path: p.to_string(),
+        schema_path: sp,
+        keyword: "oneOf",
+        params: vec![("passingSchemas", passing)],
+        message: Cow::Borrowed("must match exactly one schema in oneOf"),
+    });
+}

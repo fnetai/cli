@@ -1,0 +1,15 @@
+{# Static helper: own keys not matched by properties or patternProperties; included by ../index.rs.njk when schemaView.own.helpers.extraKeys #}
+fn __extra_keys<F>(obj: &serde_json::Map<String, Value>, known: &[&str], pat_match: F) -> Vec<String>
+where
+    F: Fn(&str) -> bool,
+{
+    let mut out = Vec::new();
+    for k in obj.keys() {
+        let ks = k.as_str();
+        if known.contains(&ks) || pat_match(ks) {
+            continue;
+        }
+        out.push(k.clone());
+    }
+    out
+}

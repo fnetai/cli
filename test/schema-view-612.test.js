@@ -89,17 +89,20 @@ describe('schemaView contract (#612 commit 1)', () => {
     expect(decide({ schema: { allOf: [] }, runtime: 'bun' }).mode).toBe('library');
 
     expect(decide({ schema: { type: 'object' }, runtime: 'rust' })).toEqual({
-      mode: 'library',
-      reasons: ['rust runtime uses library validator'],
+      mode: 'own',
+      reasons: [],
     });
     expect(decide({ schema: true, runtime: 'rust' })).toEqual({
-      mode: 'library',
-      reasons: ['rust runtime uses library validator'],
+      mode: 'own',
+      reasons: [],
     });
     expect(decide({ schema: false, runtime: 'rust' })).toEqual({
-      mode: 'library',
-      reasons: ['rust runtime uses library validator'],
+      mode: 'own',
+      reasons: [],
     });
+    const rustContains = decide({ schema: { contains: { const: 1 } }, runtime: 'rust' });
+    expect(rustContains.mode).toBe('library');
+    expect(rustContains.notice).toContain('input: is checked with jsonschema');
   });
 
   test('resolveRustSchemaDecision reads only atom.doc.input and throws on invalid schema', () => {
@@ -108,16 +111,16 @@ describe('schemaView contract (#612 commit 1)', () => {
       reasons: [],
     });
     expect(resolveRustSchemaDecision({ doc: { input: { type: 'object' }, features: { rust: { validateInput: true } } } })).toEqual({
-      mode: 'library',
-      reasons: ['rust runtime uses library validator'],
+      mode: 'own',
+      reasons: [],
     });
     expect(resolveRustSchemaDecision({ doc: { input: true, features: { rust: { validateInput: true } } } })).toEqual({
-      mode: 'library',
-      reasons: ['rust runtime uses library validator'],
+      mode: 'own',
+      reasons: [],
     });
     expect(resolveRustSchemaDecision({ doc: { input: false, features: { rust: { validateInput: true } } } })).toEqual({
-      mode: 'library',
-      reasons: ['rust runtime uses library validator'],
+      mode: 'own',
+      reasons: [],
     });
 
     for (const badInput of [undefined, null, [], 'not-a-schema', 42]) {
@@ -172,15 +175,21 @@ describe('schemaView contract (#612 commit 1)', () => {
 
   test('Rust schemaView has fixed keys, no undefined values, seals strictly, and matches validate templates bidirectionally', () => {
     const noneView = buildRustSchemaView({ inputSchemaJson: null, decision: { mode: 'none', reasons: [] }, mcpNeedsValidation: false });
-    expect(noneView).toEqual({ mode: 'none', needsFormats: false, library: null });
+    expect(noneView).toEqual({ mode: 'none', needsFormats: false, library: null, own: null });
 
     const mcpOnlyView = buildRustSchemaView({ inputSchemaJson: null, decision: { mode: 'none', reasons: [] }, mcpNeedsValidation: true });
-    expect(mcpOnlyView).toEqual({ mode: 'none', needsFormats: true, library: null });
+    expect(mcpOnlyView).toEqual({ mode: 'none', needsFormats: true, library: null, own: null });
 
     const libView = buildRustSchemaView({ inputSchemaJson: '{"type":"object"}', decision: { mode: 'library', reasons: [] }, mcpNeedsValidation: false });
-    expect(libView).toEqual({ mode: 'library', needsFormats: true, library: { inputSchemaJson: '{"type":"object"}' } });
+    expect(libView).toEqual({ mode: 'library', needsFormats: true, library: { inputSchemaJson: '{"type":"object"}' }, own: null });
     for (const v of Object.values(libView)) expect(v).not.toBeUndefined();
     for (const v of Object.values(libView.library)) expect(v).not.toBeUndefined();
+
+    const ownView = buildRustSchemaView({ schema: { type: 'object', required: ['a'] }, decision: { mode: 'own', reasons: [] }, mcpNeedsValidation: false });
+    expect(ownView.mode).toBe('own');
+    expect(ownView.needsFormats).toBe(false);
+    expect(ownView.library).toBe(null);
+    expect(Object.keys(ownView)).toEqual(['mode', 'needsFormats', 'library', 'own']);
 
     const sealed = sealStrictViews({ schemaView: libView }, 'cli/core/validate/index.rs.njk');
     expect(() => sealed.schemaView.unknownKey).toThrow(/Unknown key "unknownKey"/);
@@ -191,9 +200,13 @@ describe('schemaView contract (#612 commit 1)', () => {
       path.join(RUST_VALIDATE_DIR, 'formats.rs.njk'),
       path.join(RUST_VALIDATE_DIR, 'library/defaults.rs.njk'),
       path.join(RUST_VALIDATE_DIR, 'library/validator.rs.njk'),
+      path.join(RUST_VALIDATE_DIR, 'own/index.rs.njk'),
     ];
     expect(collectTemplateKeys(rustFiles, 'schemaView', { exclude: ['unhandledMode'] })).toEqual(new Set(Object.keys(libView)));
     expect(collectNestedTemplateKeys(rustFiles, 'schemaView\\.library')).toEqual(new Set(Object.keys(libView.library)));
+    expect(collectNestedTemplateKeys(rustFiles, 'schemaView\\.own')).toEqual(
+      new Set(Object.keys(ownView.own).filter((k) => k !== 'needsRegex'))
+    );
     expect(fs.readFileSync(rustFiles[0], 'utf8')).toContain('schemaView.unhandledMode');
   });
 
@@ -213,7 +226,7 @@ describe('schemaView contract (#612 commit 1)', () => {
         renderPartialFile(
           path.join(RUST_VALIDATE_DIR, 'index.rs.njk'),
           rustEnv,
-          { schemaView: { mode: badMode, needsFormats: false, library: null } },
+          { schemaView: { mode: badMode, needsFormats: false, library: null, own: null } },
           'src/bin/cli/core/validate/index.rs.njk'
         )
       ).rejects.toThrow(/Unknown key "unhandledMode"/);

@@ -110,7 +110,7 @@ features:
     probe: input-schema-validation
     cells:
       bun:    { level: run, note: "Flownet's own standalone validator with built-in `ajv-formats` full parity (no `ajv-formats` dep; automatic Ajv 2020-12 fallback for uncovered/invalid schemas; default ON across default/call/pipeline-JSON/http/webhook/websocket, opt out via features.runtime.validate_input: false)" }
-      rust:   { level: run, note: "jsonschema crate (draft 2020-12/7, $ref, ajv-formats parity) + defaults pass; default ON when input: is declared across default/call/pipeline-JSON/http/webhook/websocket (opt out via features.runtime.validate_input: false; requires rustc 1.88+)" }
+      rust:   { level: run, note: "Flownet's own standalone Rust validator from the shared schema model (Bun/Ajv message, params, and default parity; no jsonschema crate; regex crate only for patterns/regex formats; automatic jsonschema fallback requiring rustc 1.88+ for uncovered/invalid schemas, format: regex, unsupported patterns, oversized multipleOf divisors, or unguarded recursive $ref cycles)" }
 
   - id: output-schema
     group: Schema, Validation & Output
