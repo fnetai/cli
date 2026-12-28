@@ -146,8 +146,10 @@ features:
     bin: fnet-db-setup
 ```
 
-An older CLI published two names at once, the name of the project and `params.bin`. Today a
-package has one. Look at who calls the program before you choose:
+An older CLI published two names at once, the name of the project and `params.bin`. For an
+`npm` target, `params.bin` can be one name or a list of unique non-empty names that all point
+to the same program (`bin: [fnet-db-setup, db-setup]`). Look at who calls the program before you
+choose:
 
 ```bash
 npm view @fnet/db-setup@0.1.47 bin

@@ -143,7 +143,7 @@ export function rustJsonExpr(value) {
   return `serde_json::from_str::<Value>(${rustStringLit(JSON.stringify(value))}).unwrap()`;
 }
 
-function makeErrFields(schemaPath, keyword, params, message, emitInputFn = true) {
+function makeErrFields(schemaPath, keyword, params, message, emitInputFn = true, forbidden = undefined) {
   if (!emitInputFn) {
     return {
       schemaPathLit: rustStringLit(schemaPath),
@@ -180,6 +180,11 @@ function makeErrFields(schemaPath, keyword, params, message, emitInputFn = true)
   } else if (keyword === 'required') {
     phraseLit = '"is required"';
     extraPropExpr = `Some(Cow::Borrowed(${rustStringLit(p.missingProperty ?? '')}))`;
+  } else if (keyword === 'not') {
+    const fault = forbidden !== undefined
+      ? { keyword, params: p, message, instancePath: '', forbidden }
+      : { keyword, params: p, message, instancePath: '' };
+    phraseLit = rustStringLit(describeFault(fault, 'pipeline'));
   } else {
     phraseLit = rustStringLit(describeFault({ keyword, params: p, message, instancePath: '' }, 'pipeline'));
   }
@@ -313,7 +318,7 @@ export function lowerRustSchemaModel(model, { emitInputFn = true } = {}) {
         return {
           kind: 'not',
           fnName: rule.placeId !== null ? fnNameFor(rule.placeId) : null,
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn, rule.forbidden),
         };
       case 'anyOf':
         return {

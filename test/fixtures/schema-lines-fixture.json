@@ -243,6 +243,24 @@
       "pipeline": ["token: must not match the forbidden form"]
     },
     {
+      "name": "not single forbidden value",
+      "faults": [{ "instancePath": "/name", "schemaPath": "#/properties/name/not", "keyword": "not", "params": {}, "message": "must NOT be valid", "forbidden": ["admin"] }],
+      "flags": ["--name: must not be \"admin\""],
+      "pipeline": ["name: must not be \"admin\""]
+    },
+    {
+      "name": "not multiple forbidden values",
+      "faults": [{ "instancePath": "/name", "schemaPath": "#/properties/name/not", "keyword": "not", "params": {}, "message": "must NOT be valid", "forbidden": ["admin", "root"] }],
+      "flags": ["--name: must not be one of: \"admin\", \"root\""],
+      "pipeline": ["name: must not be one of: \"admin\", \"root\""]
+    },
+    {
+      "name": "not forbidden values capped at 8",
+      "faults": [{ "instancePath": "/name", "schemaPath": "#/properties/name/not", "keyword": "not", "params": {}, "message": "must NOT be valid", "forbidden": ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"] }],
+      "flags": ["--name: must not be one of: \"v0\", \"v1\", \"v2\", \"v3\", \"v4\", \"v5\", \"v6\", \"v7\", … (+2 more)"],
+      "pipeline": ["name: must not be one of: \"v0\", \"v1\", \"v2\", \"v3\", \"v4\", \"v5\", \"v6\", \"v7\", … (+2 more)"]
+    },
+    {
       "name": "if/then drops summary line",
       "faults": [
         { "instancePath": "", "schemaPath": "#/if/then/required", "keyword": "required", "params": { "missingProperty": "b" }, "message": "must have required property 'b'" },

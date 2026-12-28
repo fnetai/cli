@@ -4,6 +4,7 @@ import { runProcess as sharedRunProcess } from '../../../utils/run-process.js';
 import semver from 'semver';
 
 import which from '../../common/which.js';
+import { assertSingleDeployBin } from '../../common/deploy-bin.js';
 import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
 import { sha256 } from '../../../utils/fbin/compile.js';
 import { cargoTargetDirOf, projectRootOf } from '../../../utils/workspace.js';
@@ -529,6 +530,7 @@ export default async function deployToBinary({
   }
 
   const params = target?.params || {};
+  assertSingleDeployBin(params.bin, targetName, 'binary');
   const rust = atom?.doc?.features?.rust || {};
   const crateName = rust.crateName || toCrateName(atom?.doc?.['cargo::name'] || atom?.doc?.name || atom?.id);
   const libIdent = rust.libIdent || crateName.replace(/-/g, '_');

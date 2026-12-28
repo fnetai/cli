@@ -383,7 +383,11 @@ features:
                 resolve({ code, signal });
               });
             });
+            // The pipe must be closed before the request is sent: an answer written into a pipe that is
+            // still open gives no EPIPE, and the program rightly waits for the next request.
+            const closed = new Promise((resolve) => epipeChild.stdout.once('close', resolve));
             epipeChild.stdout.destroy();
+            await closed;
             epipeChild.stdin.on('error', () => {});
             epipeChild.stdin.write(listReq + '\n');
             const res = await exitP;

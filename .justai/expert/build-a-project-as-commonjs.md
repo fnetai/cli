@@ -72,10 +72,10 @@ What a consumer gets:
 
 | Project | `import x from 'pkg'` | `require('pkg')` |
 | --- | --- | --- |
-| a flow (`fnet`) | the engine | `{ default: engine }` |
-| a node (`fnode`) | `{ default: fn }` | `{ default: fn }` |
+| a flow (`fnet`) | the engine | `engine` (the Engine class itself, with non-enumerable `default` and `__esModule: true`; proven by `fnet-reference/fnet/call/12.yml`) |
+| a node (`fnode`) | `{ default: fn }` | `fn` (with non-enumerable `default` and `__esModule: true`) |
 
-A node written as CommonJS (`module.exports = fn`) gives its function under `default`.
+A node written as CommonJS (`module.exports = fn`) gives its function directly from `require('pkg')` too (with non-enumerable `default` pointing to itself and `__esModule: true`), unless it has named exports or its own `default` property. A non-function default stays `{ default: value }`.
 
 ## An ES module package that others require (bun)
 
@@ -99,6 +99,13 @@ moves from the removed node runtime to bun unchanged (since 1.48.0, fnetai/cli#1
 `fnet-reference/fnet/call/12.yml` (`frun call-12`): flows that call an npm package itself, a
 part of it and a class, played through `require()`.
 
+- When `default` is the only export and it is a function (or async function or class),
+  `require('pkg')` returns that function directly with non-enumerable `default` (pointing to
+  itself) and `__esModule: true`, so `require('pkg')(…)`, `require('pkg').default(…)`, and
+  bundler interop all work — matching what the removed node runtime gave. When named exports
+  are also present, when `default` is not a function (e.g. an object or primitive), or when
+  the function already has its own `default` property (or is non-extensible), the wrapper
+  object is left unchanged.
 - `import.meta.url`, `.dirname` and `.filename` in the project's own files are read when the
   CommonJS library runs, from what Node gives it (`__filename`, `__dirname`), as rollup did;
   not the build machine's paths.

@@ -1,0 +1,5 @@
+{# CommonJS default-only function export footer (matches Rollup's module.exports = fn); included by build.js.njk when defaultCjs is built. -#}
+// Rollup wrote `module.exports = fn` when `default` is the sole export and is a function/class;
+// Bun writes `{ __esModule: true, default: fn }`. Unwrap at the end of the CJS bundle without
+// shifting source-map lines (Bun places `footer` right before `//# debugId=...`).
+const DEFAULT_CJS_FOOTER = ";(function(){var e=module.exports;if(!e||typeof e!=='object')return;var k=Object.getOwnPropertyNames(e).filter(function(n){return n!=='__esModule';});if(k.length!==1||k[0]!=='default'||typeof e.default!=='function')return;var d=e.default;if(!Object.isExtensible(d)||Object.prototype.hasOwnProperty.call(d,'default'))return;Object.defineProperty(d,'default',{value:d});if(!Object.prototype.hasOwnProperty.call(d,'__esModule'))Object.defineProperty(d,'__esModule',{value:true});module.exports=d;})();";

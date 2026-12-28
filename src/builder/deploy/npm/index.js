@@ -14,6 +14,7 @@ import {
   resolveDeploySecret,
   validateTargetTokenConfig,
 } from '../../common/deploy-secret.js';
+import { resolveNpmBinNames } from '../../common/deploy-bin.js';
 
 import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -44,13 +45,12 @@ export default async function deployToNpm({ atom, setProgress, context, deployme
 
   packageJSON.version = semver.inc(target.version, "patch");
 
-  const binName = target.params.bin?.name || target.params.bin;
-  const binEnabled = target.params.bin?.enabled !== false;
+  const binNames = resolveNpmBinNames(target.params.bin, target.name || 'npm');
 
-  if (binEnabled && binName && typeof binName === 'string') {
-    packageJSON.bin = {
-      [binName]: 'dist/cli/esm/index.js'
-    }
+  if (binNames.length > 0) {
+    packageJSON.bin = Object.fromEntries(
+      binNames.map((name) => [name, 'dist/cli/esm/index.js'])
+    );
   }
 
   delete packageJSON.scripts;

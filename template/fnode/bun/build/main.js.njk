@@ -29,7 +29,8 @@ async function main() {
         outdir: "./dist/default/cjs",
         packages: "external",
         // index.cjs: the file package.json names, which Node reads as CommonJS whatever "type" says.
-        naming: "[dir]/[name].cjs"{% if buildView.cjsLibrary %},
+        naming: "[dir]/[name].cjs",
+        footer: DEFAULT_CJS_FOOTER{% if buildView.cjsLibrary %},
         banner: IMPORT_META_AS_COMMONJS_BANNER,
         plugins: [importMetaAsCommonJs]{% endif %}
       });

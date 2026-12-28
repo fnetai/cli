@@ -1,2 +1,2 @@
 {# Shared error-push macro; imported by rule partials under validate/own/rules/ and ../place.js.njk #}
-{%- macro fail(rule) -%}E.push({ instancePath: p, schemaPath: {{ rule.schemaPathLit | safe }}, keyword: {{ rule.keywordLit | safe }}, params: {{ rule.paramsExpr | safe }}, message: {{ rule.messageLit | safe }} });{%- endmacro -%}
+{%- macro fail(rule) -%}E.push({ instancePath: p, schemaPath: {{ rule.schemaPathLit | safe }}, keyword: {{ rule.keywordLit | safe }}, params: {{ rule.paramsExpr | safe }}, message: {{ rule.messageLit | safe }}{% if rule.forbiddenExpr %}, forbidden: {{ rule.forbiddenExpr | safe }}{% endif %} });{%- endmacro -%}
