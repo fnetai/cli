@@ -415,6 +415,122 @@ function wrapRustExpr(code) {
   return trimmed;
 }
 
+const CONST_JSON_THRESHOLD = 16;
+const CONST_JSON_MAX_DEPTH = 120;
+
+function inspectRustConstant(expr, depth = 0) {
+  if (
+    expr === undefined ||
+    expr === null ||
+    typeof expr === 'boolean' ||
+    typeof expr === 'number' ||
+    typeof expr === 'string'
+  ) {
+    return { isConst: true, nodeCount: 1, maxDepth: depth };
+  }
+  if (Array.isArray(expr)) {
+    let nodeCount = 1;
+    let maxDepth = depth;
+    for (const item of expr) {
+      const sub = inspectRustConstant(item, depth + 1);
+      if (!sub.isConst) return { isConst: false, nodeCount: 0, maxDepth: depth };
+      nodeCount += sub.nodeCount;
+      if (sub.maxDepth > maxDepth) maxDepth = sub.maxDepth;
+    }
+    return { isConst: true, nodeCount, maxDepth };
+  }
+  if (isExprIR(expr)) {
+    if (expr.$expr !== 'object') {
+      return { isConst: false, nodeCount: 0, maxDepth: depth };
+    }
+    let nodeCount = 1;
+    let maxDepth = depth;
+    for (const [, v] of expr.entries || []) {
+      if (v === undefined) continue;
+      const sub = inspectRustConstant(v, depth + 1);
+      if (!sub.isConst) return { isConst: false, nodeCount: 0, maxDepth: depth };
+      nodeCount += sub.nodeCount;
+      if (sub.maxDepth > maxDepth) maxDepth = sub.maxDepth;
+    }
+    return { isConst: true, nodeCount, maxDepth };
+  }
+  if (typeof expr === 'object') {
+    let nodeCount = 1;
+    let maxDepth = depth;
+    for (const [, v] of Object.entries(expr)) {
+      if (v === undefined) continue;
+      const sub = inspectRustConstant(v, depth + 1);
+      if (!sub.isConst) return { isConst: false, nodeCount: 0, maxDepth: depth };
+      nodeCount += sub.nodeCount;
+      if (sub.maxDepth > maxDepth) maxDepth = sub.maxDepth;
+    }
+    return { isConst: true, nodeCount, maxDepth };
+  }
+  return { isConst: false, nodeCount: 0, maxDepth: depth };
+}
+
+function serializeRustConstantJson(expr) {
+  if (expr === undefined || expr === null) return 'null';
+  if (typeof expr === 'boolean') return expr ? 'true' : 'false';
+  if (typeof expr === 'number') {
+    if (!Number.isFinite(expr)) return 'null';
+    if (Object.is(expr, -0)) return '-0.0';
+    if (Number.isSafeInteger(expr)) return String(expr);
+    const s = String(expr);
+    if (Number.isInteger(expr) && !/[.eE]/.test(s)) return `${s}.0`;
+    return s;
+  }
+  if (typeof expr === 'string') return JSON.stringify(expr);
+  if (Array.isArray(expr)) {
+    return `[${expr.map((item) => serializeRustConstantJson(item)).join(',')}]`;
+  }
+  const entries = isExprIR(expr) && expr.$expr === 'object' ? expr.entries : Object.entries(expr);
+  const parts = [];
+  for (const [k, v] of entries) {
+    if (v === undefined) continue;
+    parts.push(`${JSON.stringify(String(k))}:${serializeRustConstantJson(v)}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
+function toRustRawStringLiteral(str) {
+  let hashes = 1;
+  while (str.includes(`"${'#'.repeat(hashes)}`)) {
+    hashes++;
+  }
+  const pad = '#'.repeat(hashes);
+  return `r${pad}"${str}"${pad}`;
+}
+
+function maybeEmitLazyConstant(expr) {
+  const info = inspectRustConstant(expr, 0);
+  if (!info.isConst || info.nodeCount < CONST_JSON_THRESHOLD || info.maxDepth > CONST_JSON_MAX_DEPTH) {
+    return null;
+  }
+  const json = serializeRustConstantJson(expr);
+  return `{ static __C: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| serde_json::from_str(${toRustRawStringLiteral(json)}).unwrap()); Some(__C.clone()) }`;
+}
+
+function emitRustScalarValue(expr) {
+  if (expr === undefined || expr === null) return 'serde_json::Value::Null';
+  if (typeof expr === 'boolean') return `serde_json::Value::Bool(${expr ? 'true' : 'false'})`;
+  if (typeof expr === 'number') {
+    if (!Number.isFinite(expr)) return 'serde_json::Value::Null';
+    if (Object.is(expr, -0)) return 'serde_json::json!(-0.0_f64)';
+    if (Number.isSafeInteger(expr)) return `serde_json::json!(${expr}_i64)`;
+    return `serde_json::json!(${JSON.stringify(expr)}_f64)`;
+  }
+  if (typeof expr === 'string') return `serde_json::Value::String(${toRustStringLiteral(expr)}.to_string())`;
+  return null;
+}
+
+function emitRustArrayItem(item, opts) {
+  const scalar = emitRustScalarValue(item);
+  if (scalar !== null) return scalar;
+  if (Array.isArray(item) && item.length === 0) return 'serde_json::Value::Array(Vec::new())';
+  return `(${emitRustExpr(item, opts)}).unwrap_or(serde_json::Value::Null)`;
+}
+
 function emitRustObjectEntries(entries, opts) {
   if (entries.length === 0) {
     return 'Some(serde_json::Value::Object(serde_json::Map::new()))';
@@ -437,24 +553,15 @@ export function emitRustExpr(expr, opts = {}) {
   if (expr === undefined) {
     return 'None';
   }
-  if (expr === null) {
-    return 'Some(serde_json::Value::Null)';
-  }
-  if (typeof expr === 'boolean') {
-    return `Some(serde_json::Value::Bool(${expr ? 'true' : 'false'}))`;
-  }
-  if (typeof expr === 'number') {
-    if (!Number.isFinite(expr)) return 'Some(serde_json::Value::Null)';
-    if (Object.is(expr, -0)) return 'Some(serde_json::json!(-0.0_f64))';
-    if (Number.isSafeInteger(expr)) return `Some(serde_json::json!(${expr}_i64))`;
-    return `Some(serde_json::json!(${JSON.stringify(expr)}_f64))`;
-  }
-  if (typeof expr === 'string') {
-    return `Some(serde_json::Value::String(${toRustStringLiteral(expr)}.to_string()))`;
+  const scalar = emitRustScalarValue(expr);
+  if (scalar !== null) {
+    return `Some(${scalar})`;
   }
   if (Array.isArray(expr)) {
     if (expr.length === 0) return 'Some(serde_json::Value::Array(Vec::new()))';
-    const items = expr.map((item) => `(${emitRustExpr(item, opts)}).unwrap_or(serde_json::Value::Null)`);
+    const lazy = maybeEmitLazyConstant(expr);
+    if (lazy) return lazy;
+    const items = expr.map((item) => emitRustArrayItem(item, opts));
     return `Some(serde_json::Value::Array(vec![${items.join(', ')}]))`;
   }
   if (isExprIR(expr)) {
@@ -480,11 +587,16 @@ export function emitRustExpr(expr, opts = {}) {
         const rustCode = substituteRustMarkers(expr.source, opts);
         return `WrapValue(Some(${wrapRustExpr(rustCode)})).into_flow_opt()?`;
       }
-      case 'object':
+      case 'object': {
+        const lazy = maybeEmitLazyConstant(expr);
+        if (lazy) return lazy;
         return emitRustObjectEntries(expr.entries, opts);
+      }
     }
   }
 
+  const lazy = maybeEmitLazyConstant(expr);
+  if (lazy) return lazy;
   return emitRustObjectEntries(Object.entries(expr), opts);
 }
 
