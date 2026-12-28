@@ -117,6 +117,9 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                 }
                 (k, Some(v.to_string()))
             } else if let Some(neg) = rest.strip_prefix("no-").filter(|_| !is_short && find_schema_node(rest).is_none()) {
+                if neg.is_empty() {
+                    return Err("Empty flag name".to_string());
+                }
                 if neg.split('.').any(|seg| matches!(seg, "__proto__" | "constructor" | "prototype")) {
                     return Err(format!("Refused flag name: --{rest}"));
                 }
@@ -138,7 +141,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                 let prefix = if is_short { "-" } else { "--" };
                 let rest_node = find_schema_node(rest);
                 let rest_type = rest_node.and_then(|n| n.primary_type);
-                let is_bool_scalar = rest_type == Some("boolean");
+                let is_bool_scalar = rest_node.is_some_and(|n| n.types == ["boolean"] && !n.nullable);
                 let is_bool_arr = rest_type == Some("array") && rest_node.and_then(|n| n.item_type) == Some("boolean");
                 if is_bool_scalar || is_bool_arr {
                     if i + 1 < args.len() {
@@ -175,7 +178,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
             let replace_bool = stype == Some("boolean");
             let canonical_key = resolved
                 .as_ref()
-                .map(|(_, parts)| parts.join("."))
+                .map(|(_, parts)| parts.join("\0"))
                 .unwrap_or_else(|| key.to_string());
 
             match explicit_val {

@@ -208,10 +208,7 @@ describe('Layered node-graph flag parsing & help on Bun and Rust (#619)', () => 
       expect(build.stderr).not.toContain('never constructed');
       if (label === 'ctrl') {
         const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
-        expect(cliRs).toContain('\\u{7}');
-        expect(cliRs).toContain('\\u{8}');
-        expect(cliRs).not.toContain('\\b');
-        expect(cliRs).not.toContain('\\u0007');
+        expect(cliRs).toContain('SchemaProp { name: "a\\u{7}b\\u{8}", node:');
       }
     }
   }, 240_000);

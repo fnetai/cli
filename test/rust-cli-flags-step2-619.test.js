@@ -240,14 +240,17 @@ describe('Rust CLI flags step 2 (#619)', () => {
     expect(JSON.parse(run(bin, ['--dot.ted', 'x']).stdout)).toEqual({ 'dot.ted': 'x' });
     expect(JSON.parse(run(bin, ['--a.b.c', '5']).stdout)).toEqual({ 'a.b': { c: '5' } });
 
-    // Declared single-letter short flags work, including after bare boolean (--b -s a)
+    // Declared single-letter short flags work, including after bare boolean (--b -s a); --S must NOT fold to s
     expect(JSON.parse(run(bin, ['-s', 'ada']).stdout)).toEqual({ s: 'ada' });
     expect(JSON.parse(run(bin, ['--b', '-s', 'ada']).stdout)).toEqual({ b: true, s: 'ada' });
+    expect(run(bin, ['--S', 'ada']).status).toBe(1);
     expect(run(bin, ['-x', '1']).status).toBe(1);
 
     // Refused names (empty name and prototype-pollution keys)
     expect(run(bin, ['--=x']).status).toBe(1);
     expect(run(bin, ['--=x']).stderr).toContain('Empty flag name');
+    expect(run(bin, ['--no-']).status).toBe(1);
+    expect(run(bin, ['--no-']).stderr).toContain('Empty flag name');
     for (const bad of ['--__proto__.x', '--constructor.x', '--prototype.x', '--no-__proto__']) {
       const r = run(bin, [bad, '1']);
       expect(r.status, bad).toBe(1);
