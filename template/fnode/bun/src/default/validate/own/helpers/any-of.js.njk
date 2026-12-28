@@ -1,0 +1,16 @@
+{# Static helper: anyOf combinator evaluator; included by ../index.js.njk when schemaView.own.helpers.anyOf #}
+const __anyOf = (d, p, E, fns, sp) => {
+  let ok = false;
+  const errs = [];
+  for (let i = 0; i < fns.length; i++) {
+    const e = [];
+    fns[i](d, p, e);
+    if (!e.length) ok = true;
+    else if (!ok) {
+      for (let j = 0; j < e.length; j++) errs.push(e[j]);
+    }
+  }
+  if (ok) return;
+  for (let i = 0; i < errs.length; i++) E.push(errs[i]);
+  E.push({ instancePath: p, schemaPath: sp, keyword: "anyOf", params: {}, message: "must match a schema in anyOf" });
+};

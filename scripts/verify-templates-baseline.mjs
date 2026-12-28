@@ -2566,6 +2566,88 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     ].join('\n'),
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/index.js'] });
 
+  // Coverage fixtures for Flownet's own Bun schema validator + Ajv fallback (#612)
+  addSynth('bn-cov-612-own-full', 'fnode', {
+    'fnode.yml': [
+      `name: bn-cov-612-own-full`,
+      `features:`,
+      `  s::runtime.type: bun`,
+      `  app: false`,
+      `  cli: true`,
+      `input:`,
+      `  type: object`,
+      `  $defs:`,
+      `    tag: { type: string, minLength: 1, maxLength: 8, pattern: "^[a-z]+$", format: email }`,
+      `  minProperties: 1`,
+      `  maxProperties: 10`,
+      `  required: [a]`,
+      `  dependentRequired:`,
+      `    a: [b]`,
+      `  allOf:`,
+      `    - { not: true }`,
+      `    - { not: { type: "null" } }`,
+      `    - { anyOf: [{ const: { k: 1 } }, { enum: [1, 2] }] }`,
+      `    - { oneOf: [{ type: number, multipleOf: 0.5 }, { type: integer }] }`,
+      `    - { if: { type: object }, then: { required: [a] }, else: false }`,
+      `  properties:`,
+      `    a: { $ref: "#/$defs/tag", default: "ok" }`,
+      `    b: { type: array, minItems: 1, maxItems: 5, uniqueItems: true, prefixItems: [{ type: string }], items: false }`,
+      `    c: { type: object, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } } }`,
+      `    d: { type: array, items: { type: string } }`,
+      `    e: { if: { type: object }, then: { required: [a] } }`,
+      `    f: { if: { type: object }, else: { required: [a] } }`,
+      `  additionalProperties: false`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
+
+  addSynth('bn-cov-612-own-min', 'fnode', {
+    'fnode.yml': [
+      `name: bn-cov-612-own-min`,
+      `features:`,
+      `  s::runtime.type: bun`,
+      `  app: false`,
+      `  cli: true`,
+      `input:`,
+      `  type: string`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
+
+  addSynth('bn-cov-612-lib-nofmt', 'fnode', {
+    'fnode.yml': [
+      `name: bn-cov-612-lib-nofmt`,
+      `features:`,
+      `  s::runtime.type: bun`,
+      `  app: false`,
+      `  cli: true`,
+      `input:`,
+      `  type: array`,
+      `  contains: { type: string }`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
+
+  addSynth('bn-cov-612-lib-fmt', 'fnode', {
+    'fnode.yml': [
+      `name: bn-cov-612-lib-fmt`,
+      `features:`,
+      `  s::runtime.type: bun`,
+      `  app: false`,
+      `  cli: true`,
+      `input:`,
+      `  type: object`,
+      `  properties:`,
+      `    d: { type: string, format: date }`,
+      `    tags: { type: array, contains: { type: string } }`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
+
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [
     { id: 'REAL:end-tree', abs: path.join(HOME, 'Desktop', 'flownet', 'fnet', 'end-tree'), kind: 'fnode', tags: [] },

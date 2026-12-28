@@ -68,11 +68,38 @@ function collectNestedTemplateKeys(files, prefix) {
 }
 
 describe('schemaView contract (#612 commit 1)', () => {
-  test('decide({ schema, runtime }) always returns library mode with empty reasons in commit 1', () => {
-    expect(decide({ schema: { type: 'object' }, runtime: 'bun' })).toEqual({ mode: 'library', reasons: [] });
-    expect(decide({ schema: { type: 'object' }, runtime: 'rust' })).toEqual({ mode: 'library', reasons: [] });
-    expect(decide({ schema: true, runtime: 'bun' })).toEqual({ mode: 'library', reasons: [] });
-    expect(decide({ schema: false, runtime: 'rust' })).toEqual({ mode: 'library', reasons: [] });
+  test('decide({ schema, runtime }) routes covered Bun schemas to own and keeps Rust/uncovered/invalid on library', () => {
+    expect(decide({ schema: { type: 'string', minLength: 1 }, runtime: 'bun' })).toEqual({ mode: 'own', reasons: [] });
+    expect(decide({ schema: { type: 'object', properties: { a: { type: 'string' } } }, runtime: 'bun' })).toEqual({ mode: 'own', reasons: [] });
+    expect(decide({ schema: true, runtime: 'bun' })).toEqual({ mode: 'own', reasons: [] });
+    expect(decide({ schema: false, runtime: 'bun' })).toEqual({ mode: 'own', reasons: [] });
+
+    const uncoveredBun = decide({ schema: { contains: { const: 1 } }, runtime: 'bun' });
+    expect(uncoveredBun.mode).toBe('library');
+    expect(uncoveredBun.reasons.some((r) => r.includes('contains'))).toBe(true);
+
+    const refUncovered = decide({ schema: { components: { X: { contains: { const: 1 } } }, $ref: '#/components/X' }, runtime: 'bun' });
+    expect(refUncovered.mode).toBe('library');
+    expect(refUncovered.reasons.some((r) => r.includes('contains'))).toBe(true);
+
+    expect(decide({ schema: { formatMinimum: '2020-01-01', format: 'date' }, runtime: 'bun' }).mode).toBe('library');
+    expect(decide({ schema: { $async: true, type: 'string' }, runtime: 'bun' }).mode).toBe('library');
+    expect(decide({ schema: { minLength: 2.5 }, runtime: 'bun' }).mode).toBe('library');
+    expect(decide({ schema: { enum: [] }, runtime: 'bun' }).mode).toBe('library');
+    expect(decide({ schema: { allOf: [] }, runtime: 'bun' }).mode).toBe('library');
+
+    expect(decide({ schema: { type: 'object' }, runtime: 'rust' })).toEqual({
+      mode: 'library',
+      reasons: ['rust runtime uses library validator'],
+    });
+    expect(decide({ schema: true, runtime: 'rust' })).toEqual({
+      mode: 'library',
+      reasons: ['rust runtime uses library validator'],
+    });
+    expect(decide({ schema: false, runtime: 'rust' })).toEqual({
+      mode: 'library',
+      reasons: ['rust runtime uses library validator'],
+    });
   });
 
   test('resolveRustSchemaDecision reads only atom.doc.input and throws on invalid schema', () => {
@@ -82,15 +109,15 @@ describe('schemaView contract (#612 commit 1)', () => {
     });
     expect(resolveRustSchemaDecision({ doc: { input: { type: 'object' }, features: { rust: { validateInput: true } } } })).toEqual({
       mode: 'library',
-      reasons: [],
+      reasons: ['rust runtime uses library validator'],
     });
     expect(resolveRustSchemaDecision({ doc: { input: true, features: { rust: { validateInput: true } } } })).toEqual({
       mode: 'library',
-      reasons: [],
+      reasons: ['rust runtime uses library validator'],
     });
     expect(resolveRustSchemaDecision({ doc: { input: false, features: { rust: { validateInput: true } } } })).toEqual({
       mode: 'library',
-      reasons: [],
+      reasons: ['rust runtime uses library validator'],
     });
 
     for (const badInput of [undefined, null, [], 'not-a-schema', 42]) {
@@ -105,24 +132,28 @@ describe('schemaView contract (#612 commit 1)', () => {
   });
 
   test('Bun schemaView has fixed keys, no undefined values, does not mutate schema, and seals strictly', () => {
-    const schema = {
+    const libSchema = {
       type: 'object',
+      contains: { const: 1 },
       properties: { name: { type: 'string', minLength: 1 } },
       required: ['name'],
     };
-    const snapshot = JSON.stringify(schema);
-    const view = buildBunSchemaView({ schema, decision: decide({ schema, runtime: 'bun' }) });
+    const snapshot = JSON.stringify(libSchema);
+    const view = buildBunSchemaView({ schema: libSchema, decision: decide({ schema: libSchema, runtime: 'bun' }) });
 
-    expect(JSON.stringify(schema)).toBe(snapshot);
-    expect(Object.keys(view).sort()).toEqual(['library', 'mode']);
+    expect(JSON.stringify(libSchema)).toBe(snapshot);
+    expect(Object.keys(view).sort()).toEqual(['library', 'mode', 'own']);
+    expect(view.mode).toBe('library');
+    expect(view.own).toBe(null);
     expect(Object.keys(view.library).sort()).toEqual(['code', 'needsFormats']);
     for (const v of Object.values(view)) expect(v).not.toBeUndefined();
     for (const v of Object.values(view.library)) expect(v).not.toBeUndefined();
 
-    expect(buildBunSchemaView({ schema, decision: { mode: 'own', reasons: [] } })).toEqual({
-      mode: 'own',
-      library: null,
-    });
+    const ownView = buildBunSchemaView({ schema: { type: 'string', minLength: 1 }, decision: { mode: 'own', reasons: [] } });
+    expect(Object.keys(ownView).sort()).toEqual(['library', 'mode', 'own']);
+    expect(ownView.mode).toBe('own');
+    expect(ownView.library).toBe(null);
+    expect(Object.keys(ownView.own).sort()).toEqual(['consts', 'helpers', 'places', 'regexes', 'rootFn', 'schemaExpr']);
 
     const sealed = sealStrictViews({ schemaView: view }, 'validate_input.js.njk');
     expect(() => sealed.schemaView.unknownKey).toThrow(/Unknown key "unknownKey"/);
@@ -131,9 +162,11 @@ describe('schemaView contract (#612 commit 1)', () => {
     const bunFiles = [
       path.join(BUN_TPL_DIR, 'src/default/validate_input.js.njk'),
       path.join(BUN_TPL_DIR, 'src/default/validate/library.js.njk'),
+      path.join(BUN_TPL_DIR, 'src/default/validate/own/index.js.njk'),
     ];
     expect(collectTemplateKeys(bunFiles, 'schemaView', { exclude: ['unhandledMode'] })).toEqual(new Set(Object.keys(view)));
     expect(collectNestedTemplateKeys(bunFiles, 'schemaView\\.library')).toEqual(new Set(Object.keys(view.library)));
+    expect(collectNestedTemplateKeys(bunFiles, 'schemaView\\.own')).toEqual(new Set(Object.keys(ownView.own)));
     expect(fs.readFileSync(bunFiles[0], 'utf8')).toContain('schemaView.unhandledMode');
   });
 
@@ -165,12 +198,12 @@ describe('schemaView contract (#612 commit 1)', () => {
   });
 
   test('unknown schemaView.mode fails closed on both Bun and Rust switches', async () => {
-    for (const badMode of ['own', 'libary']) {
+    for (const badMode of ['bogus', 'libary']) {
       await expect(
         renderFromOverlay({
           dirs: [BUN_TPL_DIR],
           file: 'src/default/validate_input.js.njk',
-          context: { schemaView: { mode: badMode, library: null } },
+          context: { schemaView: { mode: badMode, library: null, own: null } },
           name: 'src/default/validate_input.js.njk',
         })
       ).rejects.toThrow(/Unknown key "unhandledMode"/);
@@ -210,7 +243,7 @@ describe('schemaView contract (#612 commit 1)', () => {
     ];
 
     for (const { name, schema } of schemas) {
-      const schemaView = buildBunSchemaView({ schema, decision: decide({ schema, runtime: 'bun' }) });
+      const schemaView = buildBunSchemaView({ schema, decision: { mode: 'library', reasons: [] } });
       const rendered = await renderFromOverlay({
         dirs: [BUN_TPL_DIR],
         file: 'src/default/validate_input.js.njk',

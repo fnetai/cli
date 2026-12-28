@@ -1,0 +1,48 @@
+{# Combinator and $ref rule macros; imported by ../place.js.njk #}
+{%- from "./fail.js.njk" import fail -%}
+
+{%- macro ref(rule) %}
+  {{ rule.fnName }}(d, p, E);
+{%- endmacro -%}
+
+{%- macro notRule(rule) %}
+{%- if rule.fnName %}
+  { const __e = []; {{ rule.fnName }}(d, p, __e); if (!__e.length) {{ fail(rule) }} }
+{%- else %}
+  {{ fail(rule) }}
+{%- endif %}
+{%- endmacro -%}
+
+{%- macro anyOf(rule) %}
+  __anyOf(d, p, E, [{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});
+{%- endmacro -%}
+
+{%- macro oneOf(rule) %}
+  __oneOf(d, p, E, [{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});
+{%- endmacro -%}
+
+{%- macro allOf(rule) %}
+{%- for fnName in rule.fns %}
+  {{ fnName }}(d, p, E);
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro ifThenElse(rule) %}
+  {
+    const __ifE = [];
+    {{ rule.ifFnName }}(d, p, __ifE);
+    if (!__ifE.length) {
+{%- if rule.thenFnName %}
+      const __n = E.length;
+      {{ rule.thenFnName }}(d, p, E);
+      if (E.length > __n) {{ fail(rule.thenErr) }}
+{%- endif %}
+    } else {
+{%- if rule.elseFnName %}
+      const __n = E.length;
+      {{ rule.elseFnName }}(d, p, E);
+      if (E.length > __n) {{ fail(rule.elseErr) }}
+{%- endif %}
+    }
+  }
+{%- endmacro -%}

@@ -1,0 +1,18 @@
+{# Static helper: find duplicate array items matching Ajv pair order; included by ../index.js.njk when schemaView.own.helpers.duplicate #}
+const __dup = (a, scalar) => {
+  if (scalar) {
+    const seen = new Map();
+    for (let i = a.length; i--;) {
+      if (!scalar(a[i])) continue;
+      if (seen.has(a[i])) return [i, seen.get(a[i])];
+      seen.set(a[i], i);
+    }
+    return null;
+  }
+  for (let i = a.length; i--;) {
+    for (let j = i; j--;) {
+      if (__eq(a[i], a[j])) return [i, j];
+    }
+  }
+  return null;
+};

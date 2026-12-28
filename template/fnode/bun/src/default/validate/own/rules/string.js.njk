@@ -1,0 +1,14 @@
+{# String and format rule macros; imported by ../place.js.njk #}
+{%- from "./fail.js.njk" import fail -%}
+
+{%- macro stringLength(rule) %}
+    if (__len(d) {{ rule.failOp | safe }} {{ rule.limitExpr | safe }}) {{ fail(rule) }}
+{%- endmacro -%}
+
+{%- macro pattern(rule) %}
+    if (!__re[{{ rule.regexIdx }}].test(d)) {{ fail(rule) }}
+{%- endmacro -%}
+
+{%- macro format(rule) %}
+    if (!__fmtOk({{ rule.formatLit | safe }}, d)) {{ fail(rule) }}
+{%- endmacro -%}

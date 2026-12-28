@@ -1,0 +1,10 @@
+{# Numeric rule macros; imported by ../place.js.njk #}
+{%- from "./fail.js.njk" import fail -%}
+
+{%- macro numberBound(rule) %}
+    if (d {{ rule.failOp | safe }} {{ rule.limitExpr | safe }} || Number.isNaN(d)) {{ fail(rule) }}
+{%- endmacro -%}
+
+{%- macro multipleOf(rule) %}
+    if (!__mulOf(d, {{ rule.divisorExpr | safe }})) {{ fail(rule) }}
+{%- endmacro -%}
