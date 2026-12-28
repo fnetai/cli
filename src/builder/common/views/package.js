@@ -31,6 +31,7 @@ export function buildPackageView(atom, opts = {}) {
     cliCompileTrimFlag: trimFlagOf(trim, { dev: false }),
     cliCompileDevTrimFlag: trimFlagOf(trim, { dev: true }),
     mcpEnabled: features.cli?.mcp?.enabled === true,
+    mcpShim: project.mcpSdk2,
     appDir: features.app?.dir ?? '',
     playEnabled: project.isFlow && features.play?.enabled === true,
     typeLabel: project.kind,

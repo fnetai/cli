@@ -30,6 +30,13 @@ import { runProcess as sharedRunProcess } from '../run-process.js';
 import { BinErrorCode, fail } from './errors.js';
 import { resolveTargets } from './targets.js';
 import { readProject } from './project.js';
+import {
+  analyzeMcpServerImporters,
+  assertMcpServerShimsExport,
+  buildMcpCompileConfig,
+  resolveMcpShimTarget,
+  runMcpShimmedBunBuild,
+} from './mcp-shim.js';
 
 /**
  * The Bun that compiles, as { file, env }.
@@ -165,6 +172,31 @@ export const compileBinary = async (options) => {
   const bun = findBun();
   const bunVersion = (await runProcess(bun.file, ['--version'], { env: bun.env })).stdout.trim() || null;
   const project = readProject(cwd);
+  const entryProject = readProject(path.dirname(entry));
+  const mcpShimTarget = resolveMcpShimTarget({ entry, entryProject });
+  let useMcpShim = false;
+  if (mcpShimTarget.eligible) {
+    const analysis = await analyzeMcpServerImporters({
+      bun,
+      srcEntry: mcpShimTarget.srcEntry,
+      entry,
+      workspaceDir: entryProject.workspaceDir,
+      external: options.external,
+      runProcess,
+    });
+    if (!analysis.ok) {
+      process.stderr.write(
+        `Note: keeping @modelcontextprotocol/server default Ajv validator because analyzing the project failed${analysis.error ? `: ${analysis.error}` : ''}\n`
+      );
+    } else if (analysis.externalImporters.length > 0) {
+      process.stderr.write(
+        `Note: keeping @modelcontextprotocol/server default Ajv validator because ${analysis.externalImporters.join(', ')} also imports @modelcontextprotocol/server.\n`
+      );
+    } else {
+      assertMcpServerShimsExport(entryProject.workspaceDir);
+      useMcpShim = true;
+    }
+  }
   const sourcemap = options.sourcemap !== false;
   const bytecode = options.bytecode === true;
   const trimOption = options.trim === undefined ? true : options.trim;
@@ -202,7 +234,33 @@ export const compileBinary = async (options) => {
     fs.rmSync(file, { force: true });
     fs.rmSync(`${file}.fbin.json`, { force: true });
     const started = Date.now();
-    const result = await runProcess(bun.file, args, { cwd, inherit: options.inherit, env: bun.env });
+    let result;
+    if (useMcpShim) {
+      const mcpConfig = buildMcpCompileConfig({
+        entry,
+        outfile: file,
+        target,
+        sourcemap,
+        bytecode,
+        trimOption,
+        autoloadDotenv: options.autoloadDotenv,
+        autoloadBunfig: options.autoloadBunfig,
+        assets: options.assets,
+        execArgv: options.execArgv,
+        external: options.external,
+        windows: options.windows,
+        cwd,
+      });
+      result = await runMcpShimmedBunBuild({
+        bun,
+        config: mcpConfig,
+        cwd,
+        inherit: options.inherit,
+        runProcess,
+      });
+    } else {
+      result = await runProcess(bun.file, args, { cwd, inherit: options.inherit, env: bun.env });
+    }
     if (result.code !== 0 || !fs.existsSync(file)) {
       fail(BinErrorCode.COMPILE_FAILED, `Compiling ${entry} for ${target.name} failed (bun exited with ${result.code}${fs.existsSync(file) ? '' : ', and wrote no binary'})${result.stderr.trim() ? `: ${result.stderr.trim()}` : ''}`, { command: [bun.file, ...args], stdout: result.stdout, stderr: result.stderr });
     }

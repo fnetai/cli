@@ -314,6 +314,7 @@ By Flownet's own check, written into the program at build time from the input sc
 - `features.runtime.validate_input: false` does not switch this off. An MCP server always checks its arguments.
 - A tool's schema may name draft-06, draft-07, 2019-09 or 2020-12 in `$schema`. `tools/list` gives it to the client as it was written.
 - A keyword that Flownet does not support stops the build and is named with its place (the list: `reference/bun.md`, "Which JSON Schema keywords does `input:` support?").
+- When compiling a Bun MCP SDK v2 program with `fbin compile` (`fnode install` / `fnet install`), Flownet checks `<workspace>/src/cli/index.js` (`packages: 'external'`) and the compiled entry (packages bundled) in one child `bun` process (with an empty `--config` so project `bunfig.toml` preloads never run) and, if nothing outside Flownet's generated `src/cli/` imports `@modelcontextprotocol/server`, replaces `@modelcontextprotocol/server/_shims` with a stub whose `DefaultJsonSchemaValidator` throws, leaving the SDK's unused Ajv validator out of the binary. If Core, `cli.extend`, a re-export, or any package it uses also imports `@modelcontextprotocol/server`, Flownet prints a short `Note:` and compiles normally with `bun build --compile`. `@modelcontextprotocol/client` keeps its own `_shims` unchanged.
 
 ## Questions: a tool that asks
 
