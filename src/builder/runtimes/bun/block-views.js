@@ -407,7 +407,7 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, libra
       const forwardsModule = Boolean(flowView?.parallelEnabled && isPlainCall);
       const racesStop = Boolean(flowView?.parallelCancelEnabled && isPlainCall);
       const runQueueNames = [];
-      if (flowView?.parallelCancelEnabled && asks) runQueueNames.push('raceSignal');
+      if (asks) runQueueNames.push('raceSignal');
       if (forwardsModule) runQueueNames.push('forCaller');
       if (racesStop) runQueueNames.push('raceCall');
       const runQueueImports = runQueueNames.join(', ');

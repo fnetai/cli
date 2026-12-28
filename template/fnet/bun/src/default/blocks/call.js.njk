@@ -98,10 +98,10 @@
          (a tool of an MCP server asks its client); when interactive is false, refuse immediately
          with PROMPT_NOT_ASKED without touching stdin; else @fnet/prompt, in the terminal. #}
       const callLib = typeof engine?.ask === 'function'
-        ? (question) => {% if flowView.parallelCancelEnabled %}raceSignal(engine.ask(question, {{ stepView.indexKey | dump | safe }}), engine?.signal){% else %}engine.ask(question, {{ stepView.indexKey | dump | safe }}){% endif %}
+        ? (question) => raceSignal(engine.ask(question, {{ stepView.indexKey | dump | safe }}), engine?.signal)
         : engine?.interactive === false
           ? async () => { const error = new Error("Cannot ask 'prompt' in a non-interactive mode; run the flow in a terminal."); error.code = 'PROMPT_NOT_ASKED'; throw error; }
-          : {% if flowView.parallelCancelEnabled %}(question, opts) => (engine?.signal && !(opts && 'signal' in opts) ? lib(question, { ...(opts || {}), signal: engine.signal }) : lib(question, opts)){% else %}lib{% endif %};
+          : (question, opts) => (engine?.signal && !(opts && 'signal' in opts) ? lib(question, { ...(opts || {}), signal: engine.signal }) : lib(question, opts));
     {% else %}
       const callLib = {% if stepView.payload.forwardsModule %}forCaller(lib, engine, _this){% else %}lib{% endif %};
     {% endif %}
