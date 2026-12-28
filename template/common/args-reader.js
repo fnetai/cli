@@ -521,6 +521,13 @@ export function readCliArgs(words, opts = {}) {
       continue;
     }
 
+    // `---`, `---=`, `----`, etc. are positional arguments (matches yargs-parser 22.0.1).
+    if (arg.replace(/^-{3,}/, '---').match(/^---+(=|$)/)) {
+      positionals.push(parseYargsNumber(arg));
+      ignored.push(i + 1);
+      continue;
+    }
+
     // Long flag `--...`
     if (arg.startsWith('--')) {
       const rest = arg.slice(2);

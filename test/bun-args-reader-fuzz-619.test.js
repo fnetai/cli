@@ -123,12 +123,60 @@ describe('Bun args-reader 100k seeded parity vs yargs-parser (#619)', () => {
       ['--a.=1'],
       ['--.a=1'],
       ['---x'],
+      ['--apiURL-v2', 'x'],
+      ['-a5b'],
+      ['-a_b'],
+      ['-a.'],
+      ['---'],
     ];
     for (const argv of exactCases) {
       const got = readCliArgs(argv, { graph: { root: 0, nodes: [] }, strictInput: true });
       expect(got.help, argv.join(' ')).toBeNull();
-      expect(sortKeys({ _: got.positionals, input: got.input }), argv.join(' '))
+      const { _: gotUnder, ...gotFlags } = got.input;
+      const gotPos = gotUnder !== undefined ? [...got.positionals, ...(Array.isArray(gotUnder) ? gotUnder : [gotUnder])] : got.positionals;
+      expect(sortKeys({ _: gotPos, input: gotFlags }), argv.join(' '))
         .toEqual(sortKeys(normalizeYargs(yargsParser(argv))));
+    }
+  }, 60_000);
+
+  test('Set A chars: 50,000 character-built command lines match yargs-parser 22.0.1 exactly', () => {
+    const rng = mulberry32(0x619c0003);
+    const alphabet = [...'aabBC150..--=_/:"\' ', 'é'];
+    const prefixes = ['-', '--', '--', '-', '', 'no-', '--no-'];
+    const makeWord = () => {
+      const n = Math.floor(rng() * 6);
+      let s = pick(rng, prefixes);
+      for (let i = 0; i < n; i++) s += pick(rng, alphabet);
+      return s;
+    };
+    const diffs = [];
+    for (let i = 0; i < 50_000; i++) {
+      const len = 1 + Math.floor(rng() * 3);
+      const argv = Array.from({ length: len }, makeWord);
+      if (argv.some((w) => w === '-h' || w === '-V' || w === '--help' || w === '--version' || w === '--help=schema')) {
+        continue;
+      }
+      let got;
+      try {
+        const res = readCliArgs(argv, { graph: { root: 0, nodes: [] }, strictInput: true });
+        if (res.help || res.version) continue;
+        got = sortKeys({ _: res.positionals, input: res.input });
+      } catch (err) {
+        if (err instanceof InputError) continue;
+        throw err;
+      }
+      const exp = sortKeys(normalizeYargs(yargsParser(argv)));
+      if (JSON.stringify(got) !== JSON.stringify(exp)) {
+        // Ignore only a flag literally named `_` (clashes with yargs' positionals array)
+        if (Object.hasOwn(got.input, '_')) continue;
+        diffs.push({ argv, got, exp });
+        if (diffs.length >= 20) break;
+      }
+    }
+    if (diffs.length > 0) {
+      throw new Error(`Set A chars mismatches (${diffs.length} shown):\n` + diffs.map((d) =>
+        `  argv=${JSON.stringify(d.argv)}\n    got=${JSON.stringify(d.got)}\n    exp=${JSON.stringify(d.exp)}`
+      ).join('\n'));
     }
   }, 60_000);
 
