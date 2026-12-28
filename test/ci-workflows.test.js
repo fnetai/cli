@@ -298,7 +298,7 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(sectionTypes).toContain('docs');
   });
 
-  test('release-binaries.yml bounds every job with timeout-minutes, routes only npm/bun macOS verifies to RUNNER_MACOS, guards arm64 build, and packages templates once on linux-arm64', () => {
+  test('release-binaries.yml bounds every job with timeout-minutes, routes only npm/bun macOS verifies to RUNNER_MACOS, builds every target on a machine of its own, and packages templates once on linux-arm64', () => {
     const { doc } = readWorkflow('release-binaries.yml');
     const jobs = doc.jobs || {};
     expect(Object.keys(jobs).length).toBeGreaterThanOrEqual(9);
@@ -309,11 +309,22 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
       expect(job['timeout-minutes'], `job '${jobId}' timeout-minutes must be <= 60`).toBeLessThanOrEqual(60);
     }
 
-    const darwinArm64 = jobs.build.strategy.matrix.include.find((m) => m.target === 'bun-darwin-arm64');
-    expect(darwinArm64?.runner).toBe('macos-latest');
+    // `--aot` cannot compile for another system (#611): a target on the wrong machine stops.
+    expect(Object.fromEntries(jobs.build.strategy.matrix.include.map((m) => [m.target, m.runner]))).toEqual({
+      'bun-darwin-arm64': 'macos-latest',
+      'bun-darwin-x64': 'macos-15-intel',
+      'bun-linux-x64': 'ubuntu-latest',
+      'bun-linux-arm64': 'ubuntu-24.04-arm',
+      'bun-windows-x64': 'windows-latest',
+    });
+    expect(jobs.build.defaults.run.shell).toBe('bash');
     const compileStep = jobs.build.steps.find((s) => s.name === 'Compile binaries');
-    expect(String(compileStep?.run || '')).toContain('uname -m');
-    expect(String(compileStep?.run || '')).toContain('arm64');
+    expect(String(compileStep?.run || '')).toContain('process.arch');
+    expect(String(compileStep?.run || '')).toContain('exit 1');
+    expect(String(compileStep?.run || '')).not.toContain('--target');
+    const stepNames = jobs.build.steps.map((s) => s.name);
+    expect(stepNames.indexOf('Run every binary')).toBeGreaterThan(stepNames.indexOf('Sign and verify macOS binaries'));
+    expect(stepNames.indexOf('Run every binary')).toBeLessThan(stepNames.indexOf('Package binaries (tar.gz)'));
 
     const tplStep = jobs.build.steps.find((s) => String(s.name || '').startsWith('Package templates'));
     expect(String(tplStep?.if || '')).toContain("steps.platform.outputs.os == 'linux'");

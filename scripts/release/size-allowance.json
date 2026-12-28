@@ -1,5 +1,8 @@
 {
   "maxGrowthPercent": 10,
   "minBaselineBytes": 1000000,
-  "allow": []
+  "allow": [
+    { "tag": "v1.76.0", "pattern": "fnode-darwin-arm64.tar.gz", "reason": "compiled ahead of time (#611): 9.5% larger than v1.75.0, starts 2.5 to 5 times faster" },
+    { "tag": "v1.76.0", "pattern": "fnet-darwin-arm64.tar.gz", "reason": "compiled ahead of time (#611): 9.5% larger than v1.75.0, starts 2.5 to 5 times faster" }
+  ]
 }

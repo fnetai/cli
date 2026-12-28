@@ -34,19 +34,24 @@ jobs:
     if: inputs.tag != '' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     timeout-minutes: 25
     strategy:
+      # `--aot` compiles only for the system it runs on (fnetai/cli#611), so every target has a
+      # machine of its own. macos-15-intel is GitHub's last image for Intel Macs.
       matrix:
         include:
           - target: bun-darwin-arm64
             runner: macos-latest
           - target: bun-darwin-x64
-            runner: ubuntu-latest
+            runner: macos-15-intel
           - target: bun-linux-x64
             runner: ubuntu-latest
           - target: bun-linux-arm64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04-arm
           - target: bun-windows-x64
-            runner: ubuntu-latest
+            runner: windows-latest
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout
@@ -60,7 +65,7 @@ jobs:
           bun-version: 1.5.0
 
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Build project
         run: bun run build.js
@@ -81,22 +86,16 @@ jobs:
       - name: Compile binaries
         run: |
           TARGET="${{ steps.platform.outputs.target }}"
-          RUNNER_OS="${{ runner.os }}"
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            if [ "$(uname -m)" != "arm64" ]; then
-              echo "✗ expected arm64 macOS runner for $TARGET, got $(uname -m)" >&2
-              exit 1
-            fi
-            # Build natively on macOS to get proper code signing
-            bun scripts/release/compile-binaries.mjs --outdir release
-          else
-            bun scripts/release/compile-binaries.mjs --target "$TARGET" --outdir release
+          HOST="bun-$(bun -p 'process.platform === "win32" ? "windows" : process.platform')-$(bun -p process.arch)"
+          if [ "$HOST" != "$TARGET" ]; then
+            echo "✗ expected a machine for $TARGET, got $HOST" >&2
+            exit 1
           fi
+          bun scripts/release/compile-binaries.mjs --outdir release
 
       # Apple silicon kills a binary whose signature does not match its content
       # (fnetai/cli#19: every darwin-arm64 binary of v1.26.1). Sign ad hoc again,
-      # check the signature against the file (`codesign -d` only displays it), and
-      # run each binary, so that one that cannot start is never released.
+      # and check the signature against the file (`codesign -d` only displays it).
       - name: Sign and verify macOS binaries
         if: runner.os == 'macOS'
         run: |
@@ -104,7 +103,19 @@ jobs:
             echo "Signing and verifying release/$CLI..."
             codesign --force --sign - release/$CLI
             codesign --verify --strict --verbose=2 release/$CLI
-            ./release/$CLI --version
+          done
+
+      # A binary that cannot start here is never released.
+      - name: Run every binary
+        run: |
+          EXPECTED=$(bun -p 'require("./package.json").version')
+          for CLI in frun fbin fservice fnode fnet; do
+            ACTUAL=$("./release/${CLI}${{ steps.platform.outputs.ext }}" --version | tr -d '[:space:]')
+            if [ "$ACTUAL" != "$EXPECTED" ]; then
+              echo "✗ $CLI: expected $EXPECTED, got $ACTUAL" >&2
+              exit 1
+            fi
+            echo "✓ $CLI $ACTUAL"
           done
 
       - name: Package binaries (tar.gz)
@@ -127,7 +138,7 @@ jobs:
           cd release
           for CLI in frun.exe fbin.exe fservice.exe fnode.exe fnet.exe; do
             NAME="${CLI%.exe}"
-            zip "${NAME}-${OS}-${ARCH}.zip" $CLI
+            7z a -tzip "${NAME}-${OS}-${ARCH}.zip" $CLI
             rm $CLI
           done
 

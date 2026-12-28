@@ -8,7 +8,8 @@
  * while Bun's `--trim` remains experimental (fnetai/cli#478).
  *
  * `RELEASE_AOT` is the same switch for `--aot` (machine code at build time, no JIT in the
- * binary; fnetai/cli#611). Bun compiles it only for the system it runs on: no `--target`.
+ * binary; fnetai/cli#611). Bun compiles it only for the system it runs on: for another
+ * `--target` add `--no-aot`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,9 +21,9 @@ export const RELEASE_CLIS = ['frun', 'fbin', 'fservice', 'fnode', 'fnet'];
 // One-line switch back to untrimmed release binaries (#478).
 export const RELEASE_TRIM = true;
 
-// One-line switch for ahead-of-time compiled release binaries (#611). Off: the release
-// workflow still cross-compiles four of its five targets on one Linux machine.
-export const RELEASE_AOT = false;
+// One-line switch back to release binaries with a JIT while Bun's `--aot` remains
+// experimental (#611).
+export const RELEASE_AOT = true;
 
 // Explicit compile.trim.allow list (verified via `bun check --aot --explain=trim`).
 // Empty because none of the five CLIs call the trimmed APIs (sqlite, sql, worker,
@@ -42,7 +43,12 @@ export function buildReleaseCompileOptions({
 }) {
   const compile = { outfile };
   if (target) compile.target = target;
-  if (aot) compile.aot = true;
+  if (aot) {
+    compile.aot = true;
+    // Off by default with `aot`, on without it. `frun` hands the `.env` of the folder it runs
+    // in to the commands it starts, so it has to stay on.
+    compile.autoloadDotenv = true;
+  }
   if (trim) compile.trim = { allow: [...allow] };
   return {
     entrypoints: [entry],
@@ -98,7 +104,7 @@ export function parseCompileArgs(argv = [], env = process.env) {
     throw new Error('Expected at least one CLI name in --clis.');
   }
   if (opts.aot && opts.target) {
-    throw new Error('--aot compiles only for the system it runs on; leave out --target.');
+    throw new Error('--aot compiles only for the system it runs on; leave out --target, or add --no-aot.');
   }
   return opts;
 }

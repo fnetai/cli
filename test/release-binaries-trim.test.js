@@ -38,7 +38,7 @@ describe('release binary trimming (#478 step 1)', () => {
     expect(Array.isArray(RELEASE_TRIM_ALLOW)).toBe(true);
 
     expect(
-      buildReleaseCompileOptions({ entry: '/a/index.js', outfile: '/b/fnet', target: 'bun-linux-x64', trim: true, allow: ['sqlite'] })
+      buildReleaseCompileOptions({ entry: '/a/index.js', outfile: '/b/fnet', target: 'bun-linux-x64', trim: true, allow: ['sqlite'], aot: false })
     ).toEqual({
       entrypoints: ['/a/index.js'],
       compile: {
@@ -49,13 +49,13 @@ describe('release binary trimming (#478 step 1)', () => {
     });
 
     expect(
-      buildReleaseCompileOptions({ entry: '/a/index.js', outfile: '/b/fnet', trim: false })
+      buildReleaseCompileOptions({ entry: '/a/index.js', outfile: '/b/fnet', trim: false, aot: false })
     ).toEqual({
       entrypoints: ['/a/index.js'],
       compile: { outfile: '/b/fnet' },
     });
 
-    const parsed = parseCompileArgs(['--outdir', 'out', '--dist-dir=d', '--target', 'bun-linux-x64', '--clis=fbin,fnet', '--no-trim'], {});
+    const parsed = parseCompileArgs(['--outdir', 'out', '--dist-dir=d', '--target', 'bun-linux-x64', '--clis=fbin,fnet', '--no-trim', '--no-aot'], {});
     expect(parsed).toEqual({
       distDir: 'd',
       outdir: 'out',
@@ -67,25 +67,25 @@ describe('release binary trimming (#478 step 1)', () => {
     expect(parseCompileArgs([], { FNET_RELEASE_TRIM: '0' }).trim).toBe(false);
     expect(parseCompileArgs(['--trim'], { FNET_RELEASE_TRIM: '0' }).trim).toBe(true);
 
-    // --aot (#611): off by default, and only for the system it runs on.
-    expect(RELEASE_AOT).toBe(false);
-    expect(parseCompileArgs(['--aot'], {}).aot).toBe(true);
+    // --aot (#611): on by default, and only for the system it runs on.
+    expect(RELEASE_AOT).toBe(true);
+    expect(parseCompileArgs([], {}).aot).toBe(true);
+    expect(() => parseCompileArgs(['--target', 'bun-linux-x64'], {})).toThrow('--no-aot');
     expect(parseCompileArgs(['--aot', '--no-aot'], {}).aot).toBe(false);
     expect(() => parseCompileArgs(['--aot', '--target', 'bun-linux-x64'], {})).toThrow('--target');
     expect(buildReleaseCompileOptions({ entry: '/a/index.js', outfile: '/b/fnet', trim: false, aot: true })).toEqual({
       entrypoints: ['/a/index.js'],
-      compile: { outfile: '/b/fnet', aot: true },
+      compile: { outfile: '/b/fnet', aot: true, autoloadDotenv: true },
     });
 
     const releaseWf = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-binaries.yml'), 'utf8');
     expect(releaseWf).toContain('bun scripts/release/compile-binaries.mjs --outdir release');
-    expect(releaseWf).toContain('bun scripts/release/compile-binaries.mjs --target "$TARGET" --outdir release');
 
     const regWf = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/regression.yml'), 'utf8');
     expect(regWf).toContain('bun scripts/release/compile-binaries.mjs --outdir /tmp/fnet-compiled');
   });
 
-  test('trimmed fbin and fnet binaries stay small and run real file + BPMN + Ajv builds without ERR_FEATURE_REMOVED', async () => {
+  test('trimmed fbin, fnet and frun binaries stay small, run real builds without ERR_FEATURE_REMOVED, and frun hands .env to its commands', async () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
     const externals = [
       ...Object.keys(pkg.dependencies || {}),
@@ -98,10 +98,11 @@ describe('release binary trimming (#478 step 1)', () => {
     const binDir = path.join(work, 'bin');
     const templateDir = path.join(work, 'template');
 
-    // Bundle only fbin and fnet into temp distDir (never mutate repo dist/).
+    // Bundle only fbin, fnet and frun into temp distDir (never mutate repo dist/).
     for (const { name, entry } of [
       { name: 'fbin', entry: path.join(REPO_ROOT, 'src/fbin-cli/index.js') },
       { name: 'fnet', entry: path.join(REPO_ROOT, 'src/fnet-cli/index.js') },
+      { name: 'frun', entry: path.join(REPO_ROOT, 'src/frun-cli/index.js') },
     ]) {
       const outdir = path.join(distDir, name);
       const res = await Bun.build({
@@ -126,9 +127,9 @@ describe('release binary trimming (#478 step 1)', () => {
       rootDir: REPO_ROOT,
       distDir,
       outdir: binDir,
-      clis: ['fbin', 'fnet'],
+      clis: ['fbin', 'fnet', 'frun'],
     });
-    expect(compiled).toHaveLength(2);
+    expect(compiled).toHaveLength(3);
 
     // Copy templates beside binDir so resolveTemplatePath finds `<work>/template`.
     fs.cpSync(path.join(REPO_ROOT, 'template'), templateDir, { recursive: true });
@@ -192,6 +193,20 @@ describe('release binary trimming (#478 step 1)', () => {
     expect(rBpmn.status, `${rBpmn.stdout}\n${rBpmn.stderr}`).toBe(0);
     expect(rBpmn.stderr).not.toContain('ERR_FEATURE_REMOVED');
     expect(fs.existsSync(path.join(projDir, 'fnet', 'flows.bpmn'))).toBe(true);
+
+    // `--aot` leaves `.env` alone unless it is told to load it (#611).
+    const envDir = path.join(work, 'dotenv');
+    fs.mkdirSync(envDir);
+    fs.writeFileSync(path.join(envDir, '.env'), 'FNET_611_DOTENV=from-dotenv\n', 'utf8');
+    fs.writeFileSync(path.join(envDir, 'show.js'), 'console.log(`got=${process.env.FNET_611_DOTENV}`);\n', 'utf8');
+    fs.writeFileSync(path.join(envDir, 'fnet.yml'), 'name: dotenv\ncommands:\n  show: bun --no-env-file show.js\n', 'utf8');
+    const rEnv = spawnSync(compiled.find((c) => c.cli === 'frun').outfile, ['show'], {
+      cwd: envDir,
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(rEnv.status, `${rEnv.stdout}\n${rEnv.stderr}`).toBe(0);
+    expect(rEnv.stdout).toContain('got=from-dotenv');
 
     // Verify `fbin list` on a fresh machine (no ~/.fnet/bin or metadata file) exits 0 cleanly.
     const freshHome = makeTempDir('fnet-478-fresh-home-');

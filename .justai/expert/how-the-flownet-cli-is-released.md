@@ -93,10 +93,23 @@ from `dist/`. Two lines in it decide how:
 | Constant | Today | What it does |
 | --- | --- | --- |
 | `RELEASE_TRIM` | `true` | Bun's `--trim`: leaves out the APIs the program does not use. `--no-trim` or `FNET_RELEASE_TRIM=0` turns it off for one run. |
-| `RELEASE_AOT` | `false` | Bun's `--aot`: machine code at build time and no JIT in the binary. `--aot` turns it on for one run. It compiles only for the system it runs on, so it refuses `--target`. |
+| `RELEASE_AOT` | `true` | Bun's `--aot`: machine code at build time and no JIT in the binary. `--no-aot` turns it off for one run. It compiles only for the system it runs on; with `--target` add `--no-aot`. |
 
-The released binaries are not compiled ahead of time yet (`fnetai/cli#611`). To see what it
-would change on the machine you are on:
+**The released binaries are compiled ahead of time (`fnetai/cli#611`).** A command starts 2.5 to 5
+times faster than with a JIT and a small `fnet build` takes about half the time; a build of 300
+steps takes about as long as before. `fnet` and `fnode` are 3 to 9 MB larger.
+
+- **Every target is compiled on a machine of its own** (`release-binaries.yml`), because `--aot`
+  cannot compile for another system. The job stops when the machine is not the target, and runs
+  every binary before it is packed.
+- **`.env` is loaded as before.** With `--aot` Bun leaves the `.env` of the folder alone unless
+  `compile.autoloadDotenv` is set. The script sets it: `frun` hands those variables to the
+  commands it starts.
+- **The binaries do not depend on the processor of the build machine.** Six x64 processors, with
+  and without AVX-512, compiled the same bytes. What a binary needs is what Bun itself needs.
+- **The way back is one line:** `RELEASE_AOT = false`.
+
+To compare the two on the machine you are on:
 
 ```bash
 bun run build

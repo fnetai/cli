@@ -22,12 +22,15 @@ queries:
   - "How do I see what commands a Flownet project has?"
   - "How do I run the build or test of a Flownet project?"
   - "What is the commands section of a Flownet project?"
+  - "Does frun read a .env file?"
+  - "How do I give environment variables to the commands of a Flownet project?"
 
   # Noun/keyword phrases
   - "frun"
   - "frun --list"
   - "Command groups"
   - "commands: section"
+  - "frun .env .env.local"
 
   # Imperative/task forms
   - "List the commands of a project"
@@ -68,6 +71,27 @@ not jump back to the owning project root via `.fnet-workspace.json`.
 
 The groups are run by the node `@fnet/shell-flow`; its documents describe everything a group
 can contain.
+
+## Does `frun` read a `.env` file?
+
+Yes. `frun` loads `.env` and `.env.local` of the folder you run it in, and its commands get those
+variables:
+
+```yaml
+# fnet.yml
+commands:
+  show: echo "API=$API_URL"
+```
+
+```bash
+echo 'API_URL=http://localhost:3000' > .env
+frun show                  # API=http://localhost:3000
+API_URL=other frun show    # API=other
+```
+
+What the shell already has wins over the files, and `.env.local` wins over `.env`. Only the current
+folder counts, not the folders above it. Bun does the loading (`reference/bun.md`, "Environment"), and
+the released binaries do the same as `frun` from npm. Keep `.env` out of git.
 
 ## How it ends
 
