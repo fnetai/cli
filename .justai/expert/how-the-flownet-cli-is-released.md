@@ -27,6 +27,7 @@ queries:
   - "How do I merge a pull request in fnetai/cli?"
   - "How are the Flownet CLI release binaries compiled?"
   - "Are the Flownet CLI binaries compiled ahead of time (--aot)?"
+  - "How do I run the Flownet CLI tests against the compiled binaries?"
 
   # Noun/keyword phrases
   - "release trains"
@@ -39,6 +40,7 @@ queries:
   - "rules RT1 to RT12"
   - "RELEASE_AOT RELEASE_TRIM compile-binaries.mjs"
   - "aot-trial.yml try-aot.mjs"
+  - "FNET_TEST_CLI_BIN_DIR swap-cli.js"
 
   # Imperative/task forms
   - "Install @fnet/cli@next"
@@ -121,6 +123,24 @@ It compiles the five both ways and compares size, `--version` and `--help`, the 
 writes something else; times are only shown. The workflow `.github/workflows/aot-trial.yml` runs
 the same script on a machine of each release target (`gh workflow run aot-trial.yml`). It is
 started by hand only, publishes nothing and reads no secret.
+
+### How do I run the tests against the compiled binaries?
+
+`FNET_TEST_CLI_BIN_DIR` names a folder with the five binaries; the templates lie beside it. The
+tests then start `fnet`, `fnode`, `frun`, `fbin` and `fservice` from there instead of from `src/`:
+
+```bash
+bun run build
+bun scripts/release/compile-binaries.mjs --outdir /tmp/fnet-aot/bin
+cp -R template /tmp/fnet-aot/template
+export FNET_TEST_CLI_BIN_DIR=/tmp/fnet-aot/bin
+bun scripts/conformance/run.mjs --runtime bun      # and --runtime rust
+bun scripts/process-corpus/run.mjs --runtime bun --mode all
+bun test --preload ./test/helpers/swap-cli.js test/cli-strict-commands.test.js
+```
+
+The preload switches the starts of the CLI in the test files and prints how many it switched and
+which files had none: those did not test the binaries.
 
 ## Installing the nightly `next` channel
 

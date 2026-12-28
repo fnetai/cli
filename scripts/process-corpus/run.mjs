@@ -28,6 +28,7 @@ import {
 
 import { startLocalRegistry } from './local-registry.mjs';
 import { assertNotNpmCache } from './assert-local-packages.mjs';
+import { cliCommand } from '../../test/helpers/cli-bin.js';
 
 const ROOT = path.resolve(import.meta.dir, '..', '..');
 const FNET_CLI = process.env.FNET_CORPUS_FNET_CLI || path.join(ROOT, 'src', 'fnet-cli', 'index.js');
@@ -204,8 +205,25 @@ function writeHelperDir(baseDir) {
 
 let activeRegistry = null;
 
-function cliArgv(entry, args) {
-  return activeRegistry ? ['--preload', activeRegistry.preloadPath, entry, ...args] : [entry, ...args];
+function corpusCli(name, entry, args = [], { preload = false } = {}) {
+  const overrideVar = `FNET_CORPUS_${name.toUpperCase()}_CLI`;
+  const hasExplicit = Boolean(process.env[overrideVar]);
+  let spec;
+  if (hasExplicit) {
+    const isScript = /\.(m|c)?(j|t)s$/i.test(entry);
+    spec = isScript
+      ? { cmd: process.execPath, args: [entry, ...args], isBinary: false }
+      : { cmd: entry, args: [...args], isBinary: true };
+  } else {
+    spec = cliCommand(name, entry, args);
+  }
+  if (preload && activeRegistry) {
+    if (spec.isBinary) {
+      throw new Error(`Cannot combine compiled ${name} binary with localRegistry (--preload).`);
+    }
+    return { cmd: spec.cmd, args: ['--preload', activeRegistry.preloadPath, ...spec.args], isBinary: false };
+  }
+  return spec;
 }
 
 function assertBuiltFlowPackageVersions(ws, name, { usesShell = false } = {}) {
@@ -264,7 +282,8 @@ function buildFlowProject({ projDir, name, runtime, flowsYaml, env, extraFnet = 
   fs.writeFileSync(path.join(projDir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
 
   if (runtime === 'rust') {
-    const gen = spawnSync(process.execPath, [FNET_CLI, 'build', '--mode', 'file'], {
+    const c = corpusCli('fnet', FNET_CLI, ['build', '--mode', 'file']);
+    const gen = spawnSync(c.cmd, c.args, {
       cwd: projDir, encoding: 'utf8', env, timeout: 60000,
     });
     if (gen.status !== 0) throw new Error(`fnet build --mode file (rust, ${name}) failed:\n${gen.stdout}\n${gen.stderr}`);
@@ -290,7 +309,8 @@ function buildFlowProject({ projDir, name, runtime, flowsYaml, env, extraFnet = 
     return { cmd: [binPath], projDir, ws, binPath };
   }
 
-  const built = spawnSync(process.execPath, cliArgv(FNET_CLI, ['build']), {
+  const fc = corpusCli('fnet', FNET_CLI, ['build'], { preload: true });
+  const built = spawnSync(fc.cmd, fc.args, {
     cwd: projDir, encoding: 'utf8', env, timeout: 120000,
   });
   if (built.status !== 0) throw new Error(`fnet build (bun, ${name}) failed:\n${built.stdout}\n${built.stderr}`);
@@ -310,7 +330,8 @@ function buildNodeProject({ projDir, name, runtime, codeJs, codeRs, env, extraFn
   );
   if (runtime === 'rust') {
     fs.writeFileSync(path.join(projDir, 'src', 'index.rs'), codeRs, 'utf8');
-    const built = spawnSync(process.execPath, [FNODE_CLI, 'build'], {
+    const nc = corpusCli('fnode', FNODE_CLI, ['build']);
+    const built = spawnSync(nc.cmd, nc.args, {
       cwd: projDir, encoding: 'utf8', env: { ...env, CARGO_TARGET_DIR: env.CARGO_TARGET_DIR }, timeout: 240000,
     });
     if (built.status !== 0) throw new Error(`fnode build (rust, ${name}) failed:\n${built.stdout}\n${built.stderr}`);
@@ -319,7 +340,8 @@ function buildNodeProject({ projDir, name, runtime, codeJs, codeRs, env, extraFn
     return { cmd: [binPath], projDir, ws, binPath };
   }
   fs.writeFileSync(path.join(projDir, 'src', 'index.js'), codeJs, 'utf8');
-  const built = spawnSync(process.execPath, [FNODE_CLI, 'build'], {
+  const nc = corpusCli('fnode', FNODE_CLI, ['build']);
+  const built = spawnSync(nc.cmd, nc.args, {
     cwd: projDir, encoding: 'utf8', env, timeout: 120000,
   });
   if (built.status !== 0) throw new Error(`fnode build (bun, ${name}) failed:\n${built.stdout}\n${built.stderr}`);
@@ -452,13 +474,15 @@ function installBuiltBinary(built, name, env) {
   let source = built.binPath;
   if (!source) {
     // Bun node: compile via `fnode cli:compile` so the sidecar gets `protocols: ["call/1"]` and `runtime: "bun"`.
-    const comp = spawnSync(process.execPath, [FNODE_CLI, 'cli:compile'], {
+    const cc = corpusCli('fnode', FNODE_CLI, ['cli:compile']);
+    const comp = spawnSync(cc.cmd, cc.args, {
       cwd: built.projDir, encoding: 'utf8', env, timeout: 120000,
     });
     if (comp.status !== 0) throw new Error(`fnode cli:compile ${name} failed:\n${comp.stdout}\n${comp.stderr}`);
     source = path.join(built.ws, '.bin', `${name}${EXE_EXT}`);
   }
-  const inst = spawnSync(process.execPath, [FBIN_CLI, 'install', source, '--name', name, '--force', '--yes'], {
+  const bc = corpusCli('fbin', FBIN_CLI, ['install', source, '--name', name, '--force', '--yes']);
+  const inst = spawnSync(bc.cmd, bc.args, {
     cwd: built.ws, encoding: 'utf8', env, timeout: 60000,
   });
   if (inst.status !== 0) throw new Error(`fbin install ${name} failed:\n${inst.stderr}`);
@@ -493,19 +517,23 @@ async function runSingleExecution({ testCase, runtime, mode, built, helpers, tmp
     const metaSpec = testCase.runMeta({ helpers, marker, tmpDir, hbDir });
     cmd = metaSpec.cmd;
   } else if (testCase.projectKind === 'frun-raw' || testCase.projectKind === 'frun-parallel' || testCase.projectKind === 'frun-hot' || testCase.projectKind === 'frun-fnet-cli' || testCase.projectKind === 'frun-fork-idle' || testCase.projectKind === 'frun-fork-two-cmds' || testCase.projectKind === 'frun-fork-retry-delay') {
-    cmd = [process.execPath, FRUN_CLI, 'dev'];
+    const rc = corpusCli('frun', FRUN_CLI, ['dev']);
+    cmd = [rc.cmd, ...rc.args];
     cwd = built.projDir;
   } else if (testCase.projectKind === 'linux-subreaper-orphan') {
     cmd = ['python3', built.subreaperPy, ...built.cmd];
     cwd = built.projDir;
   } else if (testCase.projectKind === 'fnode-cli') {
-    cmd = [process.execPath, FNODE_CLI, 'cli'];
+    const nc = corpusCli('fnode', FNODE_CLI, ['cli']);
+    cmd = [nc.cmd, ...nc.args];
     cwd = built.projDir;
   } else if (testCase.runViaFnetCli) {
-    cmd = [process.execPath, FNET_CLI, 'cli'];
+    const fc = corpusCli('fnet', FNET_CLI, ['cli']);
+    cmd = [fc.cmd, ...fc.args];
     cwd = built.projDir;
   } else if (testCase.projectKind === 'play') {
-    cmd = [process.execPath, FNET_CLI, 'play'];
+    const fc = corpusCli('fnet', FNET_CLI, ['play']);
+    cmd = [fc.cmd, ...fc.args];
     cwd = built.projDir;
   } else if (testCase.projectKind === 'mcp') {
     cmd = [...built.cmd, '--cli-mode', 'mcp'];
@@ -925,9 +953,10 @@ ${step}    - done:
 `;
     // `fnet cli` runs what was built: without a build it ends at once, and nothing is measured.
     buildFlowProject({ projDir: caseDir, name: slug, runtime, flowsYaml, env });
+    const fc = corpusCli('fnet', FNET_CLI, ['cli']);
     fs.appendFileSync(
       path.join(caseDir, 'fnet.yml'),
-      `commands:\n  dev:\n    - ${JSON.stringify(`${process.execPath} ${FNET_CLI} cli`)}\n`,
+      `commands:\n  dev:\n    - ${JSON.stringify([fc.cmd, ...fc.args].join(' '))}\n`,
       'utf8'
     );
     return { projDir: caseDir };
