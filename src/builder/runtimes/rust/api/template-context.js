@@ -30,7 +30,11 @@ export function resolveRustSchemaDecision(atom) {
       `Cannot decide input schema validator for Rust: expected atom.doc.input to be an object or boolean, got ${Array.isArray(schema) ? 'array' : (schema === null ? 'null' : typeof schema)}.`
     );
   }
-  return decide({ schema, runtime: 'rust' });
+  const decision = decide({ schema, runtime: 'rust' });
+  if (decision.mode !== 'own') {
+    throw new Error(decision.errorMessage || decision.reasons.join('; '));
+  }
+  return decision;
 }
 
 /**
@@ -90,11 +94,10 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
     base.mcpEnabled &&
     (base.mcpToolHasInputSchema || base.mcpToolOutputSchemaJson || base.mcpFlowTools || mcpNeedsElicitation)
   );
-  const inputSchemaMode = base.validateInput ? (opts.schemaMode || 'library') : 'none';
-  const inputUsesLibrary = inputSchemaMode === 'library';
+  const inputSchemaMode = base.validateInput ? (opts.schemaMode || 'own') : 'none';
   const inputUsesOwn = inputSchemaMode === 'own';
   const needsSchemaValidator = Boolean(base.validateInput || mcpNeedsValidation);
-  const needsJsonschemaCrate = Boolean(inputUsesLibrary || mcpNeedsValidation);
+  const needsJsonschemaCrate = Boolean(mcpNeedsValidation);
   const needsFormats = needsJsonschemaCrate;
   const mcpHasProjectResources = resources.length > 0;
   const mcpHasResources = Boolean(mcpHasProjectResources || mcpHasFlowResources);
@@ -254,7 +257,6 @@ export function buildRustTemplateContext(atom, extra = {}) {
   const base = atom?.doc?.features?.rust || {};
   const decision = resolveRustSchemaDecision(atom);
   const preSchemaView = buildRustSchemaView({
-    inputSchemaJson: base.inputSchemaJson ?? null,
     schema: decision.mode === 'own' ? atom?.doc?.input : null,
     decision,
     mcpNeedsValidation: false,

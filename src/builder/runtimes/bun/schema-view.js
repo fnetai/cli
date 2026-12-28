@@ -1,13 +1,6 @@
-import Ajv from 'ajv/dist/2020.js';
-import { _ } from 'ajv/dist/compile/codegen/index.js';
-import standaloneCode from 'ajv/dist/standalone/index.js';
-import addFormats from 'ajv-formats';
 import { jsDoubleString } from '../../common/js-escape.js';
 import { markStrictArray } from '../../common/render-template.js';
 import { buildSchemaModel } from '../../schema/model.js';
-
-const AJV_RUNTIME_REQUIRE_RE =
-  /^const\s+([A-Za-z_$][\w$]*)\s*=\s*require\("ajv\/dist\/runtime\/([A-Za-z0-9_]+)(?:\.js)?"\)\.([A-Za-z_$][\w$]*)\s*;$/gm;
 
 const TYPE_PREDICATE = Object.freeze({
   string: (v) => `typeof ${v} === "string"`,
@@ -31,28 +24,6 @@ function jsonSafe(value) {
 function jsonExpr(value) {
   const json = jsonSafe(value);
   return json.includes('"__proto__"') ? `JSON.parse(${jsDoubleString(json)})` : json;
-}
-
-/**
- * Rewrite Ajv standaloneCode's CommonJS `require("ajv/dist/runtime/*")` calls into static
- * ESM imports so Bun's compiler bundles every helper into single-file executables (#610).
- * Returns input unchanged byte-for-byte when no runtime require is present.
- */
-export function rewriteAjvRuntimeRequires(code) {
-  const modules = new Set();
-  const rewritten = code.replace(AJV_RUNTIME_REQUIRE_RE, (_match, ident, modName, prop) => {
-    modules.add(modName);
-    const ns = `__ajvRt_${modName}`;
-    if (prop === 'default') {
-      return `const ${ident} = typeof ${ns}.default === 'function' ? ${ns}.default : (${ns}.default?.default ?? ${ns});`;
-    }
-    return `const ${ident} = ${ns}.${prop} ?? ${ns}.default?.${prop};`;
-  });
-  if (modules.size === 0) return code;
-  const importsHeader = [...modules]
-    .map((modName) => `import * as __ajvRt_${modName} from 'ajv/dist/runtime/${modName}.js';`)
-    .join('\n') + '\n';
-  return importsHeader + rewritten;
 }
 
 function makeErrFields(schemaPath, keyword, params, message) {
@@ -409,48 +380,20 @@ export function lowerBunSchemaModel(model) {
 /**
  * Build the sealed `schemaView` for Bun `src/default/validate_input.js.njk`.
  *
- * Fixed keys (`mode`, `library`, `own`), zero `undefined`, never mutates `schema`.
+ * Fixed keys (`mode`, `own`), zero `undefined`, never mutates `schema`.
  *
  * @param {{ schema: object|boolean, decision: { mode: string, reasons?: string[] }, model?: object }} params
  */
 export function buildBunSchemaView({ schema, decision, model }) {
-  if (decision.mode === 'library') {
-    const ajv = new Ajv({
-      allErrors: true,
-      useDefaults: true,
-      formats: {},
-      strict: false,
-      code: {
-        esm: true,
-        lines: true,
-        optimize: false,
-        source: true,
-        formats: _`__ajvFormats`,
-      },
-    });
-    addFormats(ajv);
-    const validate = ajv.compile(schema);
-    const code = rewriteAjvRuntimeRequires(standaloneCode(ajv, validate));
-    return {
-      mode: 'library',
-      library: {
-        needsFormats: code.includes('__ajvFormats'),
-        code,
-      },
-      own: null,
-    };
-  }
   if (decision.mode === 'own') {
     const m = model ?? buildSchemaModel(schema);
     return {
       mode: 'own',
-      library: null,
       own: lowerBunSchemaModel(m),
     };
   }
   return {
     mode: decision.mode,
-    library: null,
     own: null,
   };
 }

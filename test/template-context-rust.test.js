@@ -206,15 +206,11 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
         expect(hasRegex).toBe(false);
       }
     }
-    const fallbackAtom = {
+    const uncoveredAtom = {
       doc: { input: { type: 'object', unevaluatedProperties: false }, features: { rust: { validateInput: true, mcpEnabled: false } } },
     };
-    await initDependenciesRust({ atom: fallbackAtom, setProgress: async () => {} });
-    const fbLines = fallbackAtom.rustDependencies.map((d) => d.tomlLine);
-    const fbFlags = buildRustTemplateContext(fallbackAtom).rust;
-    expect(fbLines.some((l) => l.startsWith('jsonschema ='))).toBe(fbFlags.needsJsonschemaCrate);
-    expect(fbFlags.needsJsonschemaCrate).toBe(true);
-    expect(fbLines.some((l) => l.startsWith('regex ='))).toBe(fbFlags.needsRegexCrate);
+    await expect(initDependenciesRust({ atom: uncoveredAtom, setProgress: async () => {} })).rejects.toThrow(/unevaluatedProperties.*features\.runtime\.validate_input: false/s);
+    expect(() => buildRustTemplateContext(uncoveredAtom)).toThrow(/unevaluatedProperties.*features\.runtime\.validate_input: false/s);
   });
 
   test('buildRustTemplateContext never mutates atom.doc.features.rust and forwards extra keys', () => {
@@ -241,7 +237,6 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     expect(ctx.schemaView).toEqual({
       mode: 'none',
       needsFormats: false,
-      library: null,
       own: null,
     });
 
@@ -257,10 +252,9 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     const validatedCtx = buildRustTemplateContext(validatedAtom);
     expect(validatedCtx.schemaView.mode).toBe('own');
     expect(validatedCtx.schemaView.needsFormats).toBe(false);
-    expect(validatedCtx.schemaView.library).toBe(null);
     expect(validatedCtx.schemaView.own).not.toBe(null);
 
-    const fallbackAtom = {
+    const uncoveredAtom = {
       doc: {
         name: 'demo',
         input: { type: 'object', unevaluatedProperties: false },
@@ -269,13 +263,7 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
         },
       },
     };
-    const fallbackCtx = buildRustTemplateContext(fallbackAtom);
-    expect(fallbackCtx.schemaView).toEqual({
-      mode: 'library',
-      needsFormats: true,
-      library: { inputSchemaJson: '{"type":"object","unevaluatedProperties":false}' },
-      own: null,
-    });
+    expect(() => buildRustTemplateContext(uncoveredAtom)).toThrow(/unevaluatedProperties.*features\.runtime\.validate_input: false/s);
   });
 
   test('sampled combinatorial render across all 7 Rust templates (step 64) satisfies flag invariants with zero render errors', () => {

@@ -38,28 +38,23 @@ async function compileOwn(schema) {
 }
 
 describe('schema own validator — compound Ajv parity (#612)', () => {
-  test('fallback prints user-facing Ajv notice for uncovered keywords and stays silent on invalid schemas', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-612-warn-'));
+  test('uncovered keywords and invalid schemas fail the build naming keyword, path, and validate_input: false', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-612-err-'));
     fs.mkdirSync(path.join(tmpDir, 'src', 'default'), { recursive: true });
-    const origWarn = console.warn;
-    const warns = [];
-    console.warn = (...args) => warns.push(args.join(' '));
     try {
-      await createInputArgs({
-        atom: {
-          doc: {
-            features: { cli: { enabled: true } },
-            input: { type: 'object', unevaluatedProperties: false },
+      await expect(
+        createInputArgs({
+          atom: {
+            doc: {
+              features: { cli: { enabled: true } },
+              input: { type: 'object', unevaluatedProperties: false },
+            },
           },
-        },
-        setProgress: async () => {},
-        context: { kind: 'fnode', templateDirs: [BUN_TPL_DIR], projectDir: tmpDir },
-      });
-      expect(warns).toEqual([
-        `input: is checked with Ajv, because Flownet's own check does not cover "unevaluatedProperties" yet.`,
-      ]);
+          setProgress: async () => {},
+          context: { kind: 'fnode', templateDirs: [BUN_TPL_DIR], projectDir: tmpDir },
+        })
+      ).rejects.toThrow(/\/unevaluatedProperties \(unevaluatedProperties\).*features\.runtime\.validate_input: false/s);
 
-      warns.length = 0;
       await expect(
         createInputArgs({
           atom: {
@@ -71,10 +66,8 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
           setProgress: async () => {},
           context: { kind: 'fnode', templateDirs: [BUN_TPL_DIR], projectDir: tmpDir },
         })
-      ).rejects.toThrow();
-      expect(warns).toEqual([]);
+      ).rejects.toThrow(/\/minLength \(minLength\)/);
     } finally {
-      console.warn = origWarn;
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
@@ -324,8 +317,8 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
     expect(rootAnchorOwn({ a: {} })).toBe(true);
     expect(rootAnchorOwn({ a: 1 })).toBe(false);
     // Invalid and duplicate anchors are rejected.
-    expect(decide({ schema: { $defs: { a: { $anchor: '1bad', type: 'string' } }, $ref: '#1bad' }, runtime: 'bun' }).mode).toBe('library');
-    expect(decide({ schema: { $defs: { a: { $anchor: 'dup', type: 'string' }, b: { $anchor: 'dup', type: 'number' } }, $ref: '#dup' }, runtime: 'bun' }).mode).toBe('library');
+    expect(decide({ schema: { $defs: { a: { $anchor: '1bad', type: 'string' } }, $ref: '#1bad' }, runtime: 'bun' }).mode).toBe('error');
+    expect(decide({ schema: { $defs: { a: { $anchor: 'dup', type: 'string' }, b: { $anchor: 'dup', type: 'number' } }, $ref: '#dup' }, runtime: 'bun' }).mode).toBe('error');
   });
 
   test('nullable matches Ajv across single/multi types, enum/const, and invalid uses', async () => {
@@ -348,8 +341,8 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
       }
     }
-    expect(decide({ schema: { nullable: true, minLength: 2 }, runtime: 'bun' }).mode).toBe('library');
-    expect(decide({ schema: { type: 'null', nullable: false }, runtime: 'bun' }).mode).toBe('library');
+    expect(decide({ schema: { nullable: true, minLength: 2 }, runtime: 'bun' }).mode).toBe('error');
+    expect(decide({ schema: { type: 'null', nullable: false }, runtime: 'bun' }).mode).toBe('error');
   });
 
   test('dependentSchemas and dependencies match Ajv order and defaults', async () => {

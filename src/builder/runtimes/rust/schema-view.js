@@ -560,10 +560,9 @@ export function lowerRustSchemaModel(model) {
  *
  * Fixed keys, zero `undefined`, pure data only.
  *
- * @param {{ inputSchemaJson?: string|null, schema?: object|boolean|null, model?: object|null, decision?: { mode: string, reasons: string[] }, mcpNeedsValidation?: boolean, needsFormats?: boolean }} [params]
+ * @param {{ schema?: object|boolean|null, model?: object|null, decision?: { mode: string, reasons: string[] }, mcpNeedsValidation?: boolean, needsFormats?: boolean }} [params]
  */
 export function buildRustSchemaView({
-  inputSchemaJson = null,
   schema = null,
   model = null,
   decision = { mode: 'none', reasons: [] },
@@ -578,8 +577,7 @@ export function buildRustSchemaView({
     mode,
     needsFormats: needsFormats !== undefined
       ? Boolean(needsFormats)
-      : Boolean(mode === 'library' || mcpNeedsValidation),
-    library: mode === 'library' ? { inputSchemaJson } : null,
+      : Boolean(mcpNeedsValidation),
     own,
   };
 }

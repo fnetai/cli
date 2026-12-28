@@ -2623,39 +2623,7 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'src/index.js': NODE_INDEX_JS,
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
 
-  addSynth('bn-cov-612-lib-nofmt', 'fnode', {
-    'fnode.yml': [
-      `name: bn-cov-612-lib-nofmt`,
-      `features:`,
-      `  s::runtime.type: bun`,
-      `  app: false`,
-      `  cli: true`,
-      `input:`,
-      `  type: object`,
-      `  unevaluatedProperties: false`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
-
-  addSynth('bn-cov-612-lib-fmt', 'fnode', {
-    'fnode.yml': [
-      `name: bn-cov-612-lib-fmt`,
-      `features:`,
-      `  s::runtime.type: bun`,
-      `  app: false`,
-      `  cli: true`,
-      `input:`,
-      `  type: object`,
-      `  unevaluatedProperties: false`,
-      `  properties:`,
-      `    d: { type: string, format: date }`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
-
-  // Coverage fixtures for Flownet's own Rust schema validator + jsonschema fallback (#612)
+  // Coverage fixtures for Flownet's own Rust schema validator (#612)
   addSynth('rn-cov-612-own-full', 'fnode', {
     'fnode.yml': [
       `name: rn-cov-612-own-full`,
@@ -2768,19 +2736,6 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     ].join('\n'),
     'src/index.js': 'export default async function () { return true; }\n',
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
-
-  addSynth('rn-cov-612-lib', 'fnode', {
-    'fnode.yml': [
-      `name: rn-cov-612-lib`,
-      `features:`,
-      `  s::runtime.type: rust`,
-      `input:`,
-      `  type: object`,
-      `  unevaluatedProperties: false`,
-      '',
-    ].join('\n'),
-    'src/index.rs': NODE_INDEX_RS,
-  }, { expectedRuntime: 'rust', expectedExit: 0, mustExist: ['src/bin/cli.rs'] });
 
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [

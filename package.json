@@ -42,8 +42,6 @@
     "@fnet/shell-flow": "^0.12.0",
     "@fnet/up-list-files": "^0.1.14",
     "@fnet/yaml": "^0.1.52",
-    "ajv": "^8.20.0",
-    "ajv-formats": "^3.0.1",
     "bpmn-moddle": "^9.0.4",
     "cli-table3": "^0.6.5",
     "dagre": "^0.8.5",
@@ -60,6 +58,8 @@
     "fservice": "bin/fservice"
   },
   "devDependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "node-cron": "4.6.2",
     "typescript": "5.9.3"
   }

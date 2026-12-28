@@ -3,9 +3,7 @@ import path from "node:path";
 import { renderFromOverlay } from '../../common/render-template.js';
 import { buildInputArgsView } from '../../common/views/input-args.js';
 import { decide } from '../../schema/decide.js';
-import { buildBunSchemaView, rewriteAjvRuntimeRequires } from '../../runtimes/bun/schema-view.js';
-
-export { rewriteAjvRuntimeRequires };
+import { buildBunSchemaView } from '../../runtimes/bun/schema-view.js';
 
 function extractFlowParamsInfo(params) {
   const names = [];
@@ -90,8 +88,8 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
   fs.writeFileSync(filePath, templateRender, 'utf8');
 
   const decision = decide({ schema, runtime: 'bun' });
-  if (decision.mode === 'library' && decision.notice) {
-    console.warn(decision.notice);
+  if (decision.mode !== 'own') {
+    throw new Error(decision.errorMessage || decision.reasons.join('; '));
   }
   const schemaView = buildBunSchemaView({ schema, decision });
   const validateRender = await renderFromOverlay({

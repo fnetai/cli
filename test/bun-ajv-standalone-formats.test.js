@@ -153,9 +153,9 @@ input:
     expect(bad.stderr).toContain('Validation Errors:');
   }, 120_000);
 
-  test('Ajv fallback path (uncovered keyword) still imports ajv-formats/dist/formats.js cleanly', () => {
-    const dir = makeTempDir('fnet-ajv-fallback-fmts-', {
-      'fnode.yml': `name: bun-fallback-fmts
+  test('uncovered keyword fails the build naming keyword, path, and validate_input: false', () => {
+    const dir = makeTempDir('fnet-ajv-uncovered-', {
+      'fnode.yml': `name: bun-uncovered
 features:
   s::runtime.type: bun
   app: false
@@ -168,8 +168,9 @@ input:
       'src/index.js': 'export default async (args) => args;\n',
     });
 
-    expect(runCli(FNODE_CLI, dir, ['build', '--mode', 'file']).status).toBe(0);
-    const validateJs = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'validate_input.js'), 'utf8');
-    expect(validateJs).toContain('ajv-formats/dist/formats.js');
+    const res = runCli(FNODE_CLI, dir, ['build', '--mode', 'file']);
+    expect(res.status).not.toBe(0);
+    expect(`${res.stdout}\n${res.stderr}`).toContain('unevaluatedProperties');
+    expect(`${res.stdout}\n${res.stderr}`).toContain('features.runtime.validate_input: false');
   }, 60_000);
 });

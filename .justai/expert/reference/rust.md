@@ -192,13 +192,9 @@ Measured cost on macOS arm64 cold `--release` (small node with `input:`, fresh `
 - **`regress` notes:** `format: "regex"` accepts `\b{2}` and `a\B{1}` on Rust (rejected in JS), and `regress` has no backtracking limit on pathological patterns (same as JS/Bun).
 - Object key iteration order differs for numeric-looking keys (`"10"` before `"a"` in JS vs text order in `serde_json`), and fallback schemas keep `jsonschema`'s wording for rare keywords.
 
-#### When `jsonschema` is still used
+#### Uncovered keywords and invalid schemas
 
-Uncovered keywords (e.g. `unevaluated*`, `$dynamicRef`, `$recursiveRef`), `multipleOf` divisors exceeding `u64::MAX`, and unguarded same-value recursive `$ref` cycles automatically fall back to the `jsonschema` crate (requiring Rust `1.88+`) with one build line:
-
-`input: is checked with jsonschema, because Flownet's own check does not cover <items> yet.`
-
-Invalid schemas also go through `jsonschema` silently so existing build errors remain unchanged.
+Flownet no longer falls back to the `jsonschema` crate for `input:` validation (MCP tool schema validation still uses it temporarily). If a reachable schema uses an uncovered keyword (e.g. `unevaluated*`, `$dynamicRef`, `$recursiveRef`, external `$ref`, subschema `$id`), a `multipleOf` divisor exceeding `u64::MAX`, or an unguarded same-value recursive `$ref` cycle, the build fails with an error naming the JSON Pointer path, the keyword, and `features.runtime.validate_input: false`. Invalid schemas fail the build naming every fault and its JSON Pointer path. Unused `$defs`/`definitions` entries skip uncovered-keyword, pattern, and `$ref` resolution checks while still enforcing meta-schema shape rules.
 
 #### How to turn input validation off
 

@@ -88,9 +88,6 @@ export default async function initDependenciesRust(apiContext) {
 
   const rust = atom.doc.features.rust;
   const schemaDecision = resolveRustSchemaDecision(atom);
-  if (schemaDecision.mode === 'library' && schemaDecision.notice) {
-    console.warn(schemaDecision.notice);
-  }
   const schemaView = schemaDecision.mode === 'own'
     ? buildRustSchemaView({ schema: atom?.doc?.input, decision: schemaDecision })
     : null;

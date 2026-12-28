@@ -1,23 +1,43 @@
 import { inspectSchema } from './read.js';
 
 /**
+ * Format all schema faults with JSON Pointer path, keyword, and message.
+ * When any fault is an uncovered feature, note how to opt out with `features.runtime.validate_input: false`.
+ */
+export function formatSchemaBuildError(check, { runtime = 'bun' } = {}) {
+  const faults = Array.isArray(check?.faults) && check.faults.length > 0
+    ? check.faults
+    : (check?.reasons || []).map((message) => ({ path: '', keyword: 'schema', message, invalid: Boolean(check?.invalid) }));
+  const hasUncovered = faults.some((f) => !f.invalid);
+  const lines = faults.map((f) => `  - ${f.path || '/'} (${f.keyword}): ${f.message}`);
+  const header = hasUncovered
+    ? `Input schema uses features not covered by Flownet's ${runtime} validator:`
+    : `Input schema is invalid:`;
+  const hint = hasUncovered
+    ? `\nTo skip input schema validation, set features.runtime.validate_input: false.`
+    : '';
+  return `${header}\n${lines.join('\n')}${hint}`;
+}
+
+/**
  * Decide which input schema validator backend a runtime uses for a given schema.
  *
  * Pure decision logic: takes only `{ schema, runtime }` (never `atom` or build `context`),
  * so Bun, Rust, and future callers share a single decision point.
  *
  * @param {{ schema?: object|boolean|null, runtime?: 'bun'|'rust' }} [input]
- * @returns {{ mode: 'own'|'library', reasons: string[], notice?: string|null, faults?: Array<{ path: string, keyword: string, message: string, invalid: boolean, label: string|null }> }}
+ * @returns {{ mode: 'own'|'error', reasons: string[], faults?: Array<{ path: string, keyword: string, message: string, invalid: boolean, label: string|null }>, invalid?: boolean, errorMessage?: string }}
  */
 export function decide({ schema, runtime = 'bun' } = {}) {
   const check = inspectSchema(schema, { runtime });
-  const fallbackLib = runtime === 'rust' ? 'jsonschema' : 'Ajv';
   if (!check.ok) {
-    // Emit no fallback notice when the schema itself is invalid (the library will refuse it next).
-    const notice = !check.invalid && check.uncoveredLabels.length > 0
-      ? `input: is checked with ${fallbackLib}, because Flownet's own check does not cover ${check.uncoveredLabels.join(', ')} yet.`
-      : null;
-    return { mode: 'library', reasons: check.reasons, notice, faults: check.faults };
+    return {
+      mode: 'error',
+      reasons: check.reasons,
+      faults: check.faults,
+      invalid: check.invalid,
+      errorMessage: formatSchemaBuildError(check, { runtime }),
+    };
   }
   return { mode: 'own', reasons: [] };
 }

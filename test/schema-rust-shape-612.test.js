@@ -143,8 +143,10 @@ describe('Rust own validator shape (#612)', () => {
     expect(hasUnguardedSameValueCycle({ allOf: [{ $ref: '#' }] })).toBe(true);
     expect(hasUnguardedSameValueCycle({ properties: { child: { $ref: '#' } } })).toBe(false);
     expect(hasUnguardedSameValueCycle({ items: { $ref: '#' } })).toBe(false);
-    expect(decide({ schema: { not: { anyOf: [{ $ref: '#' }] } }, runtime: 'rust' }).mode).toBe('library');
-    expect(decide({ schema: { not: { anyOf: [{ $ref: '#' }] } }, runtime: 'rust' }).notice).toContain('unguarded recursive "$ref" on Rust');
+    const cycDecision = decide({ schema: { not: { anyOf: [{ $ref: '#' }] } }, runtime: 'rust' });
+    expect(cycDecision.mode).toBe('error');
+    expect(cycDecision.errorMessage).toContain('unguarded recursive $ref cycle on Rust');
+    expect(cycDecision.errorMessage).toContain('features.runtime.validate_input: false');
 
     // rx.mjs regressions
     expect(translateJsRegexToRust('^[]$').ok).toBe(false);
@@ -167,7 +169,6 @@ describe('Rust own validator shape (#612)', () => {
     const schemaView = {
       mode: 'own',
       needsFormats: false,
-      library: null,
       own: lowerRustSchemaModel(model),
     };
     const env = createPartialEnv(RUST_TPL_DIR);
