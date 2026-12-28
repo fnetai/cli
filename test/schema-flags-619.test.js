@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { extractFlags } from '../src/builder/schema/flags.js';
 import {
+  flagNodesForBun,
   flagNodesForRust,
   flagHelpLinesFromTable,
   schemaDeclaresRootProp,
@@ -236,5 +237,39 @@ describe('src/builder/schema/flags.js node graph (#619)', () => {
       idx = prop.node;
     }
     expect(rustNodes[idx].types).toEqual(['string']);
+  });
+
+  test('tracks per-node closed flag across layers and projects flagNodesForBun', () => {
+    expect(flagNodesForBun(extractFlags(null))).toEqual({ root: 0, nodes: [] });
+
+    const schema = {
+      type: 'object',
+      additionalProperties: false,
+      $defs: {
+        OpenObj: { type: 'object', properties: { a: { type: 'string' } } },
+        ClosedObj: { type: 'object', additionalProperties: false, properties: { b: { type: 'integer' } } },
+      },
+      properties: {
+        open: { $ref: '#/$defs/OpenObj' },
+        box: { type: 'object', additionalProperties: false, properties: { dryRun: { type: 'boolean' } } },
+        closedTarget: { $ref: '#/$defs/ClosedObj' },
+        closedOuter: { $ref: '#/$defs/OpenObj', additionalProperties: false },
+      },
+    };
+    const table = extractFlags(schema);
+    const bunGraph = flagNodesForBun(table);
+    expect(bunGraph.root).toBe(0);
+    expect(bunGraph.nodes.length).toBe(table.nodes.length);
+
+    const rootNode = bunGraph.nodes[bunGraph.root];
+    expect(rootNode.closed).toBe(true);
+    const propIdx = (name) => rootNode.props.find((p) => p.name === name).node;
+
+    expect(bunGraph.nodes[propIdx('open')].closed).toBe(false);
+    expect(bunGraph.nodes[propIdx('box')].closed).toBe(true);
+    expect(bunGraph.nodes[propIdx('closedTarget')].closed).toBe(true);
+    expect(bunGraph.nodes[propIdx('closedOuter')].closed).toBe(true);
+    // Distinct node indices because closedOuter adds additionalProperties: false
+    expect(propIdx('closedOuter')).not.toBe(propIdx('open'));
   });
 });

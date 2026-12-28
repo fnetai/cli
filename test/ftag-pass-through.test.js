@@ -238,7 +238,8 @@ describe('pass-through commands', () => {
       const rb = await run('fnode', bunDir, ['build', '--mode', 'file']);
       expect(rb.status).toBe(0);
       const argsJs = fs.readFileSync(path.join(bunDir, '.workspace', 'bun', 'src', 'default', 'input.args.js'), 'utf8');
-      expect(argsJs).toContain('get_fargs');
+      expect(argsJs).toContain('loadFargsInitial');
+      expect(argsJs).toContain('fargsEnabled: true');
 
       // Rust with fargs: true -> refused
       const rustTrue = path.join(tmp, 'rust-true');

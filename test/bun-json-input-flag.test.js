@@ -124,10 +124,11 @@ input:
     expect(rBadMin.status).toBe(1);
     expect(rBadMin.stderr).toContain('Validation Errors:');
 
-    // 5. Invalid JSON, non-object JSON, and missing value exit 1 with `Error: ` prefix
-    const rBadJson = runCli(['--json', '{not-json']);
+    // 5. Invalid JSON, non-object JSON, and missing value exit 1 with `Error: ` prefix (no echoed secret)
+    const rBadJson = runCli(['--json', '{s3cr3t']);
     expect(rBadJson.status).toBe(1);
-    expect(rBadJson.stderr).toContain('Error: Invalid JSON for --json:');
+    expect(rBadJson.stderr).toContain('Error: --json: not valid JSON');
+    expect(rBadJson.stderr).not.toContain('s3cr3t');
 
     const rArrJson = runCli(['--json', '[1,2,3]']);
     expect(rArrJson.status).toBe(1);
@@ -137,12 +138,14 @@ input:
     expect(rMissing.status).toBe(1);
     expect(rMissing.stderr).toContain('Error: Missing value for --json');
 
-    // 6. Flag-like value (--name=--json and --name --json) is not hijacked as --json input
+    // 6. Flag-like value (--name=--json) is not hijacked as --json input;
+    //    space-separated `--name --json` refuses `--json` as a value (matching Rust `!next.startsWith('--')`).
     const rValEq = runCli(['--name=--json', '--stdout-format', 'json']);
     expect(rValEq.status).toBe(0);
     expect(JSON.parse(rValEq.stdout)).toEqual({ name: '--json', count: 1, flag: false });
     const rValSp = runCli(['--name', '--json', '--stdout-format', 'json']);
-    expect(rValSp.status).toBe(0);
+    expect(rValSp.status).toBe(1);
+    expect(rValSp.stderr).toContain('Missing value for --name');
     expect(rValSp.stderr).not.toContain('Missing value for --json');
   }, 120_000);
 

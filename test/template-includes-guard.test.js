@@ -490,6 +490,8 @@ describe('Template include & git-tracking guard (#356)', () => {
     const LIVE_FILE_ROOTS = [
       'template/icon.svg',
       'template/schemas/to-npm.yaml',
+      'template/common/args-reader.js',
+      'template/common/args-yargs.js',
       'template/common/ask.js.njk',
       'template/common/call-bin.js.njk',
       'template/common/end-tree.js',

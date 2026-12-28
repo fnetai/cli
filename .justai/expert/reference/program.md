@@ -136,19 +136,12 @@ fnet cli --name Ada --stdout-format json  # the result as JSON, for a program th
   project that declares `input:` without a `json` property, whose Core reads an undeclared
   `args.json`, now gets `--json` treated as JSON input; declaring `json` in `input:` keeps the
   old behavior.
-- A flag is read by the type the schema gives it (`@fnet/args` 0.1.35, at a project's next
-  build). A boolean is `--flag`, `--no-flag`, `--flag false` or `--flag=true`. A string keeps
-  digits as text (`--port 8080` is `"8080"`). A nested property is named with dots
-  (`--server.port`). A flag written twice is a list. The reference of `@fnet/args`
-  (`fnetai/args`, `reference/args.md`) has every case.
-- `--help` prints the name, the version and the input schema. `--version` prints the version:
-  the one in the `package.json` beside the program, as the build wrote it
-  (`npm::version`, else `0.1.0`), or a deploy, for a published package. A program compiled into
-  one executable (an ES module program: every bun project) has no package.json beside it and
-  says the same, built in (since 1.45.0; it said `Unknown` before).
+- **Flags and `--help`:** Both Bun and Rust read declared flags from `input:` with the same rules, share one `--help` layout across all modes (`--help=schema` prints the JSON schema), and never echo values in reader error lines. See `reference/flags.md` for every rule, table, example, and change.
 - **Config-file arguments (`features.cli.fargs`):** on the `bun` runtime, `features.cli.fargs: true`
   (shorthand for `{ enabled: true }`) or `{ enabled: true, default: <name>, tags: [...] }` loads
-  initial input from `@fnet/config` when `--fargs <name>` is passed (with optional `--ftag`).
+  initial input from `@fnet/config` when `--fargs <name>` or `--fargs=<name>` is passed (with
+  optional `--ftag <tag>` or `--ftag=<tag>`). `--fargs` and `--ftag` are stripped before schema
+  validation and never appear in the node/flow input (so closed schemas work cleanly).
   `features.cli.fargs` is not supported on the Rust runtime yet and is refused at build time;
   for a dual-runtime project, turn it off for Rust with `t::rust::s::features.cli.fargs: false`.
 - **Two dashes on CLI flags:** Flownet's own flags are `--ftag`, `--fargs`, and `--fworkspace`.

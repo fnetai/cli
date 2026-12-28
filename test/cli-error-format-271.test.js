@@ -188,7 +188,7 @@ describe('Structured CLI error format (--cli-error-format, #271, Bun)', () => {
     expect(badJson.status).toBe(1);
     const badJsonParsed = JSON.parse(badJson.stderr.trim());
     expect(badJsonParsed.error.name).toBe('InputError');
-    expect(badJsonParsed.error.message).toContain('Invalid JSON for --json');
+    expect(badJsonParsed.error.message).toBe('--json: not valid JSON');
 
     const badVal = runCli(entry, ['--cli-error-format', 'json']);
     expect(badVal.status).toBe(1);

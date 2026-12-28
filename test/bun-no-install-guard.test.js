@@ -168,6 +168,7 @@ function argsIncludeNoInstall(argsNode, noInstallVars) {
  * flaky Windows `Slow filesystem detected` stderr warnings (#442).
  */
 export function findRawWorkspaceSpawnsWithoutNoInstall(source, relPath) {
+  if (!source.includes('.workspace')) return [];
   const ast = parse(source, { sourceType: 'module', plugins: ['importAttributes'] });
 
   // Collect variables whose initializers directly or transitively reference `.workspace/src`,
@@ -224,6 +225,7 @@ export function findRawWorkspaceSpawnsWithoutNoInstall(source, relPath) {
  * over a linked/junctioned repo `node_modules`).
  */
 export function findUnpairedNodeModulesLinks(source, relPath) {
+  if (!source.includes('linkRepoNodeModules')) return [];
   const ast = parse(source, { sourceType: 'module', plugins: ['importAttributes'] });
   const linkLines = [];
   let hasUnlink = false;
@@ -257,16 +259,30 @@ function listTestFiles(dir) {
   return out.sort();
 }
 
+function scanRawWorkspaceSpawns(testDir = TEST_DIR) {
+  const offenders = [];
+  for (const file of listTestFiles(testDir)) {
+    const rel = path.relative(REPO_ROOT, file);
+    const src = fs.readFileSync(file, 'utf8');
+    offenders.push(...findRawWorkspaceSpawnsWithoutNoInstall(src, rel));
+  }
+  return offenders;
+}
+
+function scanUnpairedNodeModulesLinks(testDir = TEST_DIR) {
+  const offenders = [];
+  for (const file of listTestFiles(testDir)) {
+    const rel = path.relative(REPO_ROOT, file);
+    const src = fs.readFileSync(file, 'utf8');
+    offenders.push(...findUnpairedNodeModulesLinks(src, rel));
+  }
+  return offenders;
+}
+
 describe('Raw .workspace/src --no-install guard (#442)', () => {
   test('every test spawning Bun against raw .workspace/src passes --no-install or bunNoInstallArgs', () => {
-    const offenders = [];
-    for (const file of listTestFiles(TEST_DIR)) {
-      const rel = path.relative(REPO_ROOT, file);
-      const src = fs.readFileSync(file, 'utf8');
-      offenders.push(...findRawWorkspaceSpawnsWithoutNoInstall(src, rel));
-    }
-    expect(offenders).toEqual([]);
-  });
+    expect(scanRawWorkspaceSpawns()).toEqual([]);
+  }, 30_000);
 
   test('detector catches direct and transitive .workspace/src Bun spawns without --no-install while allowing safe calls', () => {
     const sample = `
@@ -307,13 +323,7 @@ describe('Raw .workspace/src --no-install guard (#442)', () => {
   });
 
   test('every test calling linkRepoNodeModules pairs it with unlinkRepoNodeModules before cleanup', () => {
-    const offenders = [];
-    for (const file of listTestFiles(TEST_DIR)) {
-      const rel = path.relative(REPO_ROOT, file);
-      const src = fs.readFileSync(file, 'utf8');
-      offenders.push(...findUnpairedNodeModulesLinks(src, rel));
-    }
-    expect(offenders).toEqual([]);
+    expect(scanUnpairedNodeModulesLinks()).toEqual([]);
 
     const bad = `
       import { linkRepoNodeModules } from './helpers/bun-workspace.js';
@@ -327,7 +337,31 @@ describe('Raw .workspace/src --no-install guard (#442)', () => {
       unlinkRepoNodeModules('/tmp/x');
     `;
     expect(findUnpairedNodeModulesLinks(good, 'good.test.js')).toEqual([]);
-  });
+  }, 30_000);
+
+  test('directory scans detect an offending test file inside the scanned directory', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-guard-probe-'));
+    const badFile = path.join(tmpDir, 'bad-probe.test.js');
+    const badRel = path.relative(REPO_ROOT, badFile);
+    fs.writeFileSync(
+      badFile,
+      [
+        "import path from 'node:path';",
+        "import { spawnSync } from 'node:child_process';",
+        "import { linkRepoNodeModules } from './helpers/bun-workspace.js';",
+        "const entry = path.join('/tmp/x', '.workspace', 'src', 'default', 'index.js');",
+        "spawnSync('bun', [entry]);",
+        "linkRepoNodeModules('/tmp/x');",
+      ].join('\n'),
+      'utf8'
+    );
+    try {
+      expect(scanRawWorkspaceSpawns(tmpDir)).toEqual([{ file: badRel, line: 5 }]);
+      expect(scanUnpairedNodeModulesLinks(tmpDir)).toEqual([{ file: badRel, line: 6 }]);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   test('linkRepoNodeModules + unlinkRepoNodeModules + recursive rmSync leaves repo node_modules intact', () => {
     const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-link-safety-')));

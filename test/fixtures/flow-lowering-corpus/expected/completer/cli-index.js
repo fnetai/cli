@@ -1,6 +1,6 @@
 import "./arm-root.js";
 import { divertStdoutToStderr, writeStderrLineSync } from "./divert.js";
-import argv, { argsParser } from "../default/input.args.js";
+import argv, { parseCliEntry, InputError } from "../default/input.args.js";
 import validateInput, {
   schema as inputSchema,
 } from "../default/validate_input.js";
@@ -46,8 +46,17 @@ import {
 } from "@modelcontextprotocol/server/stdio";
 import { Transform, Writable } from "node:stream";
 
-const parseArgs = () => {
-  return argsParser(process.argv.slice(2));
+const parseArgs = async () => {
+  try {
+    return await parseCliEntry(process.argv.slice(2));
+  } catch (err) {
+    if (err instanceof InputError) {
+      if (cliErrorFormat === "json") writeCliErrorJson(err);
+      else console.error(`Error: ${err.message}`);
+      process.exit(1);
+    }
+    throw err;
+  }
 };
 
 const checkJsonDepth = (src, maxDepth = 127) => {
@@ -496,34 +505,8 @@ const formatAjvValidationErrors = (errors) => {
 const cliErrorFormat = resolveCliErrorFormat(process.argv.slice(2), "text");
 
 const run = async () => {
-  const args = parseArgs();
+  const args = await parseArgs();
   const cliMode = args["cli-mode"] || args.cli_mode || "default";
-
-  {
-    const _rawArgv = process.argv.slice(2);
-    const _sepIdx = _rawArgv.indexOf("--");
-    const _scanArgv = _sepIdx >= 0 ? _rawArgv.slice(0, _sepIdx) : _rawArgv;
-    const _wantsHelp = _scanArgv.includes("--help") || _scanArgv.includes("-h");
-    const _enabledServerModes = ["mcp"];
-    if (_wantsHelp && _enabledServerModes.includes(cliMode)) {
-      console.log(`Server mode: ${cliMode}`);
-      console.log("Options:");
-      console.log("  --cli-mode <mode>       Execution mode");
-      console.log(
-        "  --cli-error-format <fmt>  Error format on stderr: text (default) or json",
-      );
-      console.log("  --cli-port <port>       Server port (default: 3000)");
-      console.log(
-        "  --cli-host <host>       Server bind host (default: all interfaces)",
-      );
-      console.log(
-        "  --cli-max-body <size>   Max request/message size (e.g. 512kb, 16mb, 1gb; default: 128mb HTTP, 100mb WS, 16mb /mcp/ws)",
-      );
-      console.log("  -h, --help              Print help");
-      process.exit(0);
-    }
-  }
-
   if (
     cliErrorFormat === "json" &&
     (cliMode === "default" || cliMode === "pipeline")
@@ -545,7 +528,11 @@ const run = async () => {
     // Default mode code
     const _defaultInput =
       cliErrorFormat === "json"
-        ? await argv({ skipValidate: true, throwOnJsonError: true })
+        ? await argv({
+            skipValidate: true,
+            throwOnError: true,
+            throwOnJsonError: true,
+          })
         : await argv();
 
     const engine = new Engine();
