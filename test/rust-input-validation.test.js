@@ -127,7 +127,7 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     expect(fnodeYml).toContain('s::runtime.validate_input: true');
   }, 60_000);
 
-  test('existing Rust project with validate_input: false omits jsonschema and does NOT resolve $ref in schema_type', () => {
+  test('existing Rust project with validate_input: false omits validator and still resolves $ref in schema_type', () => {
     const dir = makeTempDir('fnet-rust-no-val-', {
       'fnode.yml': `name: rust-legacy\nfeatures:\n  s::runtime.type: rust\n  s::runtime.validate_input: false\ninput:\n  type: object\n  $defs:\n    Tag: { type: string }\n    Node:\n      type: object\n      properties:\n        child: { $ref: "#/$defs/Node" }\n  required: [name]\n  properties:\n    name: { type: string }\n    tag: { $ref: "#/$defs/Tag" }\n    tree: { $ref: "#/$defs/Node" }\n`,
       'src/index.rs': ECHO_CORE_RS,
@@ -140,7 +140,8 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cargoToml).not.toContain('jsonschema');
     expect(cliRs).not.toContain('validate_input_value');
-    expect(cliRs).not.toContain('"tag" => Some("string")');
+    expect(cliRs).toContain('"tag" => Some("string")');
+    expect(cliRs).toContain('"tree" => Some("object")');
   }, 60_000);
 
   test('existing Rust project with validate_input: false keeps >16 levels of non-$ref nested schema_type entries', () => {

@@ -7,9 +7,10 @@ import { normalizeCliErrorFormat } from '../../../common/cli-error-format.js';
 import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
 import {
   resolveLocalRef,
-  extractInputSchemaFields,
-  extractInputSchemaHelpLines as extractInputSchemaHelpPlainLines,
+  flagFieldsFromTable,
+  flagHelpLinesFromTable,
 } from '../../../common/input-schema.js';
+import { extractFlags } from '../../../schema/flags.js';
 import { readProjectResources } from '../../../api/project-resources/index.js';
 import { isInputValidationEnabled } from '../../../schema/decide.js';
 import { rustViewFlags } from './template-context.js';
@@ -79,10 +80,6 @@ export function escapeRustComment(str) {
     .replace(/\n/g, '\\n')
     .replace(/\u2028/g, '\\u{2028}')
     .replace(/\u2029/g, '\\u{2029}');
-}
-
-function extractInputSchemaHelpLines(schema) {
-  return extractInputSchemaHelpPlainLines(schema).map(toRustStringLiteral);
 }
 
 /**
@@ -212,8 +209,9 @@ export default async function initFeaturesRust(apiContext) {
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
   const validateInput = isInputValidationEnabled(features) && hasInputSchema;
-  const inputSchemaFields = extractInputSchemaFields(atom.doc.input, { resolveRefs: validateInput });
-  const inputSchemaHelpLiterals = extractInputSchemaHelpLines(atom.doc.input);
+  const inputFlags = extractFlags(atom.doc.input);
+  const inputSchemaFields = flagFieldsFromTable(inputFlags);
+  const inputSchemaHelpLiterals = flagHelpLinesFromTable(inputFlags).map(toRustStringLiteral);
 
   features.rust = {
     crateName,
