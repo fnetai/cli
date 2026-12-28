@@ -518,7 +518,9 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(isPathReferencedByProcess('/tmp/fnet-bus', ['bun test /tmp/fnet-busy/run.js'])).toBe(false);
 
     const entries = [
-      { name: 'fnet-old-orphan', fullPath: '/tmp/fnet-old-orphan', realPath: '/tmp/fnet-old-orphan', mtimeMs: oldMtime },
+      { name: 'fnet-old-orphan', fullPath: '/tmp/fnet-old-orphan', realPath: '/tmp/fnet-old-orphan', mtimeMs: oldMtime, newestMtimeMs: oldMtime },
+      { name: 'fnet-old-active-child', fullPath: '/tmp/fnet-old-active-child', realPath: '/tmp/fnet-old-active-child', mtimeMs: oldMtime, newestMtimeMs: freshMtime },
+      { name: 'fnet-other-repo-wt', fullPath: '/tmp/fnet-other-repo-wt', realPath: '/tmp/fnet-other-repo-wt', mtimeMs: oldMtime, newestMtimeMs: oldMtime, hasDotGitFile: true },
       { name: 'fnet-recent', fullPath: '/tmp/fnet-recent', realPath: '/tmp/fnet-recent', mtimeMs: freshMtime },
       { name: 'other-old', fullPath: '/tmp/other-old', realPath: '/tmp/other-old', mtimeMs: oldMtime },
       { name: 'fnet-preflight-macos-cargo-target', fullPath: '/tmp/fnet-preflight-macos-cargo-target', realPath: '/tmp/fnet-preflight-macos-cargo-target', mtimeMs: oldMtime },

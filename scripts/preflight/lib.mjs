@@ -299,7 +299,9 @@ export function selectStaleTmpFnetDirs(
   for (const entry of entries) {
     if (!entry || typeof entry.name !== 'string' || !entry.name.startsWith('fnet-')) continue;
     if (excludedNames.has(entry.name)) continue;
-    if (!Number.isFinite(entry.mtimeMs) || nowMs - entry.mtimeMs <= maxAgeMs) continue;
+    if (entry.hasDotGitFile) continue;
+    const newestMtime = Number.isFinite(entry.newestMtimeMs) ? entry.newestMtimeMs : entry.mtimeMs;
+    if (!Number.isFinite(newestMtime) || nowMs - newestMtime <= maxAgeMs) continue;
     const candidate = String(entry.fullPath || entry.name).replace(/[\\/]+$/, '');
     const realCandidate = entry.realPath ? String(entry.realPath).replace(/[\\/]+$/, '') : candidate;
     if (worktrees.some((wt) => isSameOrNestedPath(candidate, wt) || isSameOrNestedPath(realCandidate, wt))) {
