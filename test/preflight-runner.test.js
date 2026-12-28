@@ -37,6 +37,12 @@ import {
   runCmdAsync,
   selectLeftoverPreflightVolumes,
   selectStaleStageDirs,
+  selectStaleTmpFnetDirs,
+  parseGitWorktreePaths,
+  isPathReferencedByProcess,
+  shouldClearCargoCache,
+  DEFAULT_TMP_SWEEP_MAX_AGE_MS,
+  DEFAULT_CARGO_CACHE_CAP_BYTES,
   verifyWorkflowParity,
 } from '../scripts/preflight/lib.mjs';
 import { normalizeText } from '../scripts/verify-templates-baseline.mjs';
@@ -495,5 +501,43 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(prLine).toContain('ex 3/3');
     expect(prLine).toContain('mx 2/2');
     expect(prLine).toContain('fbin 2/2');
+  });
+
+  test('selectStaleTmpFnetDirs skips recent, non-fnet, excluded, worktree, and in-use dirs', () => {
+    const now = 1_700_000_000_000;
+    const oldMtime = now - DEFAULT_TMP_SWEEP_MAX_AGE_MS - 1_000;
+    const freshMtime = now - DEFAULT_TMP_SWEEP_MAX_AGE_MS + 1_000;
+    const wt = parseGitWorktreePaths([
+      'worktree /tmp/fnet-wt-registered',
+      'HEAD abcdef',
+      'branch refs/heads/feat',
+      '',
+    ].join('\n'));
+    expect(wt.has('/tmp/fnet-wt-registered')).toBe(true);
+    expect(isPathReferencedByProcess('/tmp/fnet-busy', ['bun test /tmp/fnet-busy/run.js'])).toBe(true);
+    expect(isPathReferencedByProcess('/tmp/fnet-bus', ['bun test /tmp/fnet-busy/run.js'])).toBe(false);
+
+    const entries = [
+      { name: 'fnet-old-orphan', fullPath: '/tmp/fnet-old-orphan', realPath: '/tmp/fnet-old-orphan', mtimeMs: oldMtime },
+      { name: 'fnet-recent', fullPath: '/tmp/fnet-recent', realPath: '/tmp/fnet-recent', mtimeMs: freshMtime },
+      { name: 'other-old', fullPath: '/tmp/other-old', realPath: '/tmp/other-old', mtimeMs: oldMtime },
+      { name: 'fnet-preflight-macos-cargo-target', fullPath: '/tmp/fnet-preflight-macos-cargo-target', realPath: '/tmp/fnet-preflight-macos-cargo-target', mtimeMs: oldMtime },
+      { name: 'fnet-wt-registered', fullPath: '/tmp/fnet-wt-registered', realPath: '/tmp/fnet-wt-registered', mtimeMs: oldMtime },
+      { name: 'fnet-busy', fullPath: '/tmp/fnet-busy', realPath: '/tmp/fnet-busy', mtimeMs: oldMtime },
+    ];
+    const picked = selectStaleTmpFnetDirs(entries, {
+      nowMs: now,
+      registeredWorktrees: wt,
+      activeProcessLines: ['bun test /tmp/fnet-busy/run.js'],
+      excludedNames: new Set(['fnet-preflight-macos-cargo-target']),
+    });
+    expect(picked.map((e) => e.name)).toEqual(['fnet-old-orphan']);
+  });
+
+  test('shouldClearCargoCache triggers strictly above 15 GiB cap', () => {
+    expect(shouldClearCargoCache(DEFAULT_CARGO_CACHE_CAP_BYTES)).toBe(false);
+    expect(shouldClearCargoCache(DEFAULT_CARGO_CACHE_CAP_BYTES + 1)).toBe(true);
+    expect(shouldClearCargoCache(1024)).toBe(false);
+    expect(shouldClearCargoCache(NaN)).toBe(false);
   });
 });

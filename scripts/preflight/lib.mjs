@@ -239,6 +239,90 @@ export function selectStaleStageDirs(
   return stale;
 }
 
+export const DEFAULT_TMP_SWEEP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_CARGO_CACHE_CAP_BYTES = 15 * 1024 * 1024 * 1024;
+
+/**
+ * Parse `worktree <path>` lines from `git worktree list --porcelain`.
+ */
+export function parseGitWorktreePaths(porcelainOutput = '') {
+  const out = new Set();
+  for (const rawLine of String(porcelainOutput).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith('worktree ')) continue;
+    const p = line.slice('worktree '.length).trim();
+    if (p) out.add(p.replace(/[\\/]+$/, ''));
+  }
+  return out;
+}
+
+function isSameOrNestedPath(a, b) {
+  const na = String(a || '').replace(/[\\/]+$/, '');
+  const nb = String(b || '').replace(/[\\/]+$/, '');
+  if (!na || !nb) return false;
+  return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
+}
+
+/**
+ * Returns true if any running-process line references `targetPath` at a path boundary.
+ */
+export function isPathReferencedByProcess(targetPath, processLines = []) {
+  const target = String(targetPath || '').replace(/[\\/]+$/, '');
+  if (!target) return false;
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(?:^|[\\s"'=:])${escaped}(?:$|[\\s"'/:\\\\])`);
+  for (const line of processLines) {
+    if (re.test(String(line || ''))) return true;
+  }
+  return false;
+}
+
+/**
+ * Selects stale `fnet-*` temp directories safe to remove:
+ * - name starts with `fnet-` and is not in `excludedNames`
+ * - older than `maxAgeMs` (default 1 day)
+ * - not a registered git worktree (nor ancestor/descendant of one)
+ * - not referenced by any running process command line or open cwd
+ */
+export function selectStaleTmpFnetDirs(
+  entries = [],
+  {
+    nowMs = Date.now(),
+    maxAgeMs = DEFAULT_TMP_SWEEP_MAX_AGE_MS,
+    registeredWorktrees = new Set(),
+    activeProcessLines = [],
+    excludedNames = new Set(),
+  } = {}
+) {
+  const worktrees = [...registeredWorktrees];
+  const stale = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry.name !== 'string' || !entry.name.startsWith('fnet-')) continue;
+    if (excludedNames.has(entry.name)) continue;
+    if (!Number.isFinite(entry.mtimeMs) || nowMs - entry.mtimeMs <= maxAgeMs) continue;
+    const candidate = String(entry.fullPath || entry.name).replace(/[\\/]+$/, '');
+    const realCandidate = entry.realPath ? String(entry.realPath).replace(/[\\/]+$/, '') : candidate;
+    if (worktrees.some((wt) => isSameOrNestedPath(candidate, wt) || isSameOrNestedPath(realCandidate, wt))) {
+      continue;
+    }
+    if (
+      isPathReferencedByProcess(candidate, activeProcessLines) ||
+      (realCandidate !== candidate && isPathReferencedByProcess(realCandidate, activeProcessLines))
+    ) {
+      continue;
+    }
+    stale.push(entry);
+  }
+  return stale;
+}
+
+/**
+ * Returns true when a Cargo target cache directory exceeds `capBytes` (default 15 GiB).
+ */
+export function shouldClearCargoCache(bytes, capBytes = DEFAULT_CARGO_CACHE_CAP_BYTES) {
+  return Number.isFinite(bytes) && bytes > capBytes;
+}
+
 /**
  * Returns true when selected suites span both parallel lanes on macOS/Linux.
  */
