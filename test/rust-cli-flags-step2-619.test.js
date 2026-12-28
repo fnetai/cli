@@ -351,4 +351,67 @@ describe('Rust CLI flags step 2 (#619)', () => {
       }
     }
   }, 240_000);
+
+  test.if(HAS_CARGO)('fixes #2521 a-d: (value, is_item) rule, no hang on mutual list-of-lists, order-independent array unions', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        as: { type: ['array', 'string'], items: { type: 'string' } },
+        sa: { type: ['string', 'array'], items: { type: 'string' } },
+        ai: { type: ['array', 'integer'], items: { type: 'integer' } },
+        ia: { type: ['integer', 'array'], items: { type: 'integer' } },
+        an: { type: ['array', 'null'], items: { type: 'string' } },
+        na: { type: ['null', 'array'], items: { type: 'string' } },
+        so: { type: ['string', 'object'] },
+        os: { type: ['object', 'string'] },
+        x: { $ref: '#/$defs/A' },
+        ll: { type: 'array', items: { type: 'array', items: { type: 'integer' } } },
+        lb: { type: 'array', items: { type: 'boolean' } },
+      },
+      $defs: {
+        A: { type: 'array', items: { $ref: '#/$defs/B' } },
+        B: { type: 'array', items: { $ref: '#/$defs/A' } },
+      },
+    };
+    const { bin } = buildRustNode('u2521', schema);
+
+    // (a) Mutual list-of-lists cycle and plain list-of-lists terminate immediately (5s timeout)
+    const rx = spawnSync(bin, ['--x', '5'], { encoding: 'utf8', timeout: 5_000 });
+    expect(rx.error, 'mutual list-of-lists must not hang').toBeUndefined();
+    expect(rx.status).toBe(1);
+    expect(rx.stderr).toContain('must be array');
+
+    const rll = spawnSync(bin, ['--ll', '5'], { encoding: 'utf8', timeout: 5_000 });
+    expect(rll.error).toBeUndefined();
+    expect(rll.status).toBe(1);
+    expect(rll.stderr).toContain('must be array');
+    expect(JSON.parse(run(bin, ['--ll', '[[5]]']).stdout)).toEqual({ ll: [[5]] });
+    expect(JSON.parse(run(bin, ['--x', '[]']).stdout)).toEqual({ x: [] });
+
+    // (b) With string among types, ["a","b"] and {"a":1} stay text regardless of order
+    expect(JSON.parse(run(bin, ['--as', '["a","b"]']).stdout)).toEqual({ as: '["a","b"]' });
+    expect(JSON.parse(run(bin, ['--sa', '["a","b"]']).stdout)).toEqual({ sa: '["a","b"]' });
+    expect(JSON.parse(run(bin, ['--so', '{"a":1}']).stdout)).toEqual({ so: '{"a":1}' });
+    expect(JSON.parse(run(bin, ['--os', '{"a":1}']).stdout)).toEqual({ os: '{"a":1}' });
+
+    // (c) [array, null] and [null, array] parse null as null, single item wrapped as array
+    expect(JSON.parse(run(bin, ['--an', 'null']).stdout)).toEqual({ an: null });
+    expect(JSON.parse(run(bin, ['--na', 'null']).stdout)).toEqual({ na: null });
+    expect(JSON.parse(run(bin, ['--an', 'a']).stdout)).toEqual({ an: ['a'] });
+    expect(JSON.parse(run(bin, ['--na', 'a']).stdout)).toEqual({ na: ['a'] });
+    expect(JSON.parse(run(bin, ['--an', '["a"]']).stdout)).toEqual({ an: ['a'] });
+
+    // (d) Order-independent scalar unions: single fits as scalar, second promotes to array
+    expect(JSON.parse(run(bin, ['--as', 'a']).stdout)).toEqual({ as: 'a' });
+    expect(JSON.parse(run(bin, ['--sa', 'a']).stdout)).toEqual({ sa: 'a' });
+    expect(JSON.parse(run(bin, ['--as', 'a', '--as', 'b']).stdout)).toEqual({ as: ['a', 'b'] });
+    expect(JSON.parse(run(bin, ['--sa', 'a', '--sa', 'b']).stdout)).toEqual({ sa: ['a', 'b'] });
+    expect(JSON.parse(run(bin, ['--ai', '5']).stdout)).toEqual({ ai: 5 });
+    expect(JSON.parse(run(bin, ['--ia', '5']).stdout)).toEqual({ ia: 5 });
+    expect(JSON.parse(run(bin, ['--ai', '5', '--ai', '6']).stdout)).toEqual({ ai: [5, 6] });
+    expect(JSON.parse(run(bin, ['--ia', '5', '--ia', '6']).stdout)).toEqual({ ia: [5, 6] });
+
+    // Bare --lb and --no-lb remain list items
+    expect(JSON.parse(run(bin, ['--lb', '--no-lb']).stdout)).toEqual({ lb: [true, false] });
+  }, 240_000);
 });

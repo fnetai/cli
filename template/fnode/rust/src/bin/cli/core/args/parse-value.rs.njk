@@ -175,108 +175,104 @@ fn takes_next_token(prefix: &str, key: &str, node: Option<&SchemaNode>, next: &s
     Ok(!next.starts_with("--"))
 }
 
+fn is_bool_item_flag(node: Option<&SchemaNode>) -> bool {
+    node.is_some_and(|n| !n.types.contains(&"boolean") && is_bool_array_node(n))
+}
+
 fn is_refused_key(key: &str) -> bool {
     key.split('.').any(|seg| matches!(seg, "__proto__" | "constructor" | "prototype"))
 }
 
-fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<Value, String> {
+fn parse_own_types(raw: &str, node: &SchemaNode) -> Option<Value> {
     let types = node.types;
-    if types.is_empty() {
-        if node.nullable {
-            return if raw == "null" {
-                Ok(Value::Null)
-            } else {
-                Err(format!("Invalid null value for --{key}: {raw}"))
-            };
-        }
-        return Ok(parse_untyped(raw));
-    }
-    if types.len() == 1 && !node.nullable {
-        return match types[0] {
-            "string" => Ok(Value::String(raw.to_string())),
-            "boolean" => match raw {
-                "true" => Ok(Value::Bool(true)),
-                "false" => Ok(Value::Bool(false)),
-                _ => Err(format!("--{key} takes true or false, not \"{raw}\"")),
-            },
-            "integer" => parse_typed_integer(raw)
-                .ok_or_else(|| format!("Invalid integer value for --{key}: {raw}")),
-            "number" => parse_typed_number(raw)
-                .ok_or_else(|| format!("Invalid number value for --{key}: {raw}")),
-            "array" => {
-                if raw.starts_with('[') {
-                    serde_json::from_str::<Value>(raw)
-                        .map_err(|e| format!("Invalid JSON array for --{key}: {e}"))
-                } else if let Some(item_node) = node
-                    .items
-                    .and_then(|idx| SCHEMA_NODES.get(idx))
-                    .filter(|n| !std::ptr::eq(*n, node))
-                {
-                    parse_with_node(key, raw, item_node)
-                } else {
-                    Ok(parse_untyped(raw))
-                }
-            }
-            "object" => serde_json::from_str::<Value>(raw)
-                .map_err(|e| format!("Invalid JSON object for --{key}: {e}")),
-            _ => Ok(parse_untyped(raw)),
-        };
-    }
     if types.contains(&"string") {
         if types.contains(&"integer") {
             if let Some(v) = parse_typed_integer(raw) {
-                return Ok(v);
+                return Some(v);
             }
         } else if types.contains(&"number") {
             if let Some(v) = parse_typed_number(raw) {
-                return Ok(v);
+                return Some(v);
             }
         }
-        return Ok(Value::String(raw.to_string()));
+        return Some(Value::String(raw.to_string()));
     }
     if node.nullable && raw == "null" {
-        return Ok(Value::Null);
+        return Some(Value::Null);
     }
     if types.contains(&"boolean") {
         if raw == "true" {
-            return Ok(Value::Bool(true));
+            return Some(Value::Bool(true));
         }
         if raw == "false" {
-            return Ok(Value::Bool(false));
+            return Some(Value::Bool(false));
         }
     }
     if types.contains(&"integer") {
         if let Some(v) = parse_typed_integer(raw) {
-            return Ok(v);
+            return Some(v);
         }
     }
     if types.contains(&"number") {
         if let Some(v) = parse_typed_number(raw) {
-            return Ok(v);
+            return Some(v);
         }
     }
     if types.contains(&"object") && raw.starts_with('{') {
         if let Ok(v) = serde_json::from_str::<Value>(raw) {
             if v.is_object() {
-                return Ok(v);
+                return Some(v);
             }
         }
     }
-    if types.contains(&"array") && raw.starts_with('[') {
-        if let Ok(v) = serde_json::from_str::<Value>(raw) {
-            if v.is_array() {
-                return Ok(v);
-            }
-        }
+    None
+}
+
+/// Parse a flag value against a schema node, returning `(value, is_item)` where `is_item`
+/// means the value is a single item to wrap/append in an array.
+/// Non-recursive: item nodes are only tested for their own non-array types.
+fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<(Value, bool), String> {
+    let types = node.types;
+    if is_strict_bool_node(node) {
+        return match raw {
+            "true" => Ok((Value::Bool(true), false)),
+            "false" => Ok((Value::Bool(false), false)),
+            _ => Err(format!("--{key} takes true or false, not \"{raw}\"")),
+        };
+    }
+    if types.is_empty() && !node.nullable {
+        return Ok((parse_untyped(raw), false));
+    }
+    if let Some(v) = parse_own_types(raw, node) {
+        return Ok((v, false));
     }
     if types.contains(&"array") {
-        if let Some(item_node) = node
-            .items
-            .and_then(|idx| SCHEMA_NODES.get(idx))
-            .filter(|n| !std::ptr::eq(*n, node))
-        {
-            return parse_with_node(key, raw, item_node);
+        if raw.starts_with('[') {
+            return serde_json::from_str::<Value>(raw)
+                .map(|v| (v, false))
+                .map_err(|e| format!("Invalid JSON array for --{key}: {e}"));
         }
+        if let Some(item_node) = node.items.and_then(|idx| SCHEMA_NODES.get(idx)) {
+            if item_node.types.is_empty() && !item_node.nullable {
+                return Ok((parse_untyped(raw), true));
+            }
+            if let Some(v) = parse_own_types(raw, item_node) {
+                return Ok((v, true));
+            }
+            return Err(format!("Invalid value for --{key}: {raw}"));
+        }
+        return Ok((parse_untyped(raw), true));
+    }
+    if types.is_empty() && node.nullable {
+        return Err(format!("Invalid null value for --{key}: {raw}"));
+    }
+    if types.len() == 1 && !node.nullable {
+        return match types[0] {
+            "integer" => Err(format!("Invalid integer value for --{key}: {raw}")),
+            "number" => Err(format!("Invalid number value for --{key}: {raw}")),
+            "object" => Err(format!("Invalid JSON object for --{key}: {raw}")),
+            _ => Err(format!("Invalid value for --{key}: {raw}")),
+        };
     }
     Err(format!("Invalid value for --{key}: {raw}"))
 }
