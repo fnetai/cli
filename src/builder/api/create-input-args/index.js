@@ -90,6 +90,9 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
   fs.writeFileSync(filePath, templateRender, 'utf8');
 
   const decision = decide({ schema, runtime: 'bun' });
+  if (decision.mode === 'library' && decision.notice) {
+    console.warn(decision.notice);
+  }
   const schemaView = buildBunSchemaView({ schema, decision });
   const validateRender = await renderFromOverlay({
     dirs: context.templateDirs,

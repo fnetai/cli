@@ -1,0 +1,21 @@
+{# Static helper: oneOf combinator evaluator; included by ../index.js.njk when schemaView.own.helpers.oneOf #}
+const __oneOf = (d, p, E, fns, sp) => {
+  const errs = [];
+  let hit = null;
+  for (let i = 0; i < fns.length; i++) {
+    const e = [];
+    fns[i](d, p, e);
+    if (!e.length) {
+      if (hit !== null) {
+        hit = [hit, i];
+        break;
+      }
+      hit = i;
+    } else {
+      for (let j = 0; j < e.length; j++) errs.push(e[j]);
+    }
+  }
+  if (hit !== null && !Array.isArray(hit)) return;
+  for (let i = 0; i < errs.length; i++) E.push(errs[i]);
+  E.push({ instancePath: p, schemaPath: sp, keyword: "oneOf", params: { passingSchemas: hit }, message: "must match exactly one schema in oneOf" });
+};

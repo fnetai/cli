@@ -1,0 +1,11 @@
+{# Static helper: own keys not matched by properties or patternProperties; included by ../index.js.njk when schemaView.own.helpers.extraKeys #}
+const __extraKeys = (d, known, res) => {
+  const out = [];
+  for (const k in d) {
+    if (!Object.hasOwn(d, k)) continue;
+    if (known && known.has(k)) continue;
+    if (res && res.some((r) => r.test(k))) continue;
+    out.push(k);
+  }
+  return out;
+};

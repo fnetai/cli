@@ -1,0 +1,11 @@
+{# Static helper: key-order-insensitive deep JSON equality; included by ../index.js.njk when schemaView.own.helpers.equal #}
+const __eq = (a, b) => {
+  if (a === b) return true;
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => __eq(x, b[i]));
+    const k = Object.keys(a);
+    return k.length === Object.keys(b).length && k.every((x) => Object.hasOwn(b, x) && __eq(a[x], b[x]));
+  }
+  return a !== a && b !== b;
+};

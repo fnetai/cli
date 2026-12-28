@@ -1,0 +1,84 @@
+{# Renders one flat place validator function fn_N(d, p, E); imported by ./index.js.njk #}
+{%- from "./rules/fail.js.njk" import fail -%}
+{%- import "./rules/scalar.js.njk" as scalarRules -%}
+{%- import "./rules/number.js.njk" as numberRules -%}
+{%- import "./rules/string.js.njk" as stringRules -%}
+{%- import "./rules/array.js.njk" as arrayRules -%}
+{%- import "./rules/object.js.njk" as objectRules -%}
+{%- import "./rules/combinators.js.njk" as combinatorRules -%}
+
+{%- macro renderPlace(place) -%}
+function {{ place.fnName }}(d, p, E) {
+{%- for group in place.groups %}
+{%- if group.guardExpr %}
+  if ({{ group.guardExpr | safe }}) {
+{%- endif %}
+{%- for rule in group.rules %}
+{%- if rule.kind == 'falseSchema' %}
+{{- scalarRules.falseSchema(rule) -}}
+{%- elif rule.kind == 'type' %}
+{{- scalarRules.type(rule) -}}
+{%- elif rule.kind == 'ref' %}
+{{- combinatorRules.ref(rule) -}}
+{%- elif rule.kind == 'const' %}
+{{- scalarRules.constVal(rule) -}}
+{%- elif rule.kind == 'enum' %}
+{{- scalarRules.enumVal(rule) -}}
+{%- elif rule.kind == 'not' %}
+{{- combinatorRules.notRule(rule) -}}
+{%- elif rule.kind == 'anyOf' %}
+{{- combinatorRules.anyOf(rule) -}}
+{%- elif rule.kind == 'oneOf' %}
+{{- combinatorRules.oneOf(rule) -}}
+{%- elif rule.kind == 'allOf' %}
+{{- combinatorRules.allOf(rule) -}}
+{%- elif rule.kind == 'ifThenElse' %}
+{{- combinatorRules.ifThenElse(rule) -}}
+{%- elif rule.kind == 'numberBound' %}
+{{- numberRules.numberBound(rule) -}}
+{%- elif rule.kind == 'multipleOf' %}
+{{- numberRules.multipleOf(rule) -}}
+{%- elif rule.kind == 'stringLength' %}
+{{- stringRules.stringLength(rule) -}}
+{%- elif rule.kind == 'pattern' %}
+{{- stringRules.pattern(rule) -}}
+{%- elif rule.kind == 'format' %}
+{{- stringRules.format(rule) -}}
+{%- elif rule.kind == 'arrayLength' %}
+{{- arrayRules.arrayLength(rule) -}}
+{%- elif rule.kind == 'prefixItems' %}
+{{- arrayRules.prefixItems(rule) -}}
+{%- elif rule.kind == 'itemsMax' %}
+{{- arrayRules.itemsMax(rule) -}}
+{%- elif rule.kind == 'items' %}
+{{- arrayRules.items(rule) -}}
+{%- elif rule.kind == 'uniqueItems' %}
+{{- arrayRules.uniqueItems(rule) -}}
+{%- elif rule.kind == 'defaults' %}
+{{- objectRules.defaults(rule) -}}
+{%- elif rule.kind == 'propertyCount' %}
+{{- objectRules.propertyCount(rule) -}}
+{%- elif rule.kind == 'required' %}
+{{- objectRules.required(rule) -}}
+{%- elif rule.kind == 'additionalPropertiesFalse' %}
+{{- objectRules.additionalPropertiesFalse(rule) -}}
+{%- elif rule.kind == 'additionalPropertiesSchema' %}
+{{- objectRules.additionalPropertiesSchema(rule) -}}
+{%- elif rule.kind == 'properties' %}
+{{- objectRules.properties(rule) -}}
+{%- elif rule.kind == 'patternProperties' %}
+{{- objectRules.patternProperties(rule) -}}
+{%- elif rule.kind == 'dependentRequired' %}
+{{- objectRules.dependentRequired(rule) -}}
+{%- else -%}
+{{ rule.unhandledKind }}
+{%- endif %}
+{%- endfor %}
+{%- if group.guardExpr %}
+  }{% if group.elseErr %} else {
+    {{ fail(group.elseErr) }}
+  }{% endif %}
+{%- endif %}
+{%- endfor %}
+}
+{%- endmacro -%}

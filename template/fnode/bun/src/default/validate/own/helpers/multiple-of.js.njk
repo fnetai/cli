@@ -1,0 +1,29 @@
+{# Static helper: exact decimal multipleOf OR Ajv float division; included by ../index.js.njk when schemaView.own.helpers.multipleOf #}
+const __decParts = (x) => {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(String(x));
+  if (!m) return null;
+  const frac = m[3] || "";
+  let dg = (m[2] + frac).replace(/^0+/, "") || "0";
+  let ex = (m[4] ? Number(m[4]) : 0) - frac.length;
+  let z = 0;
+  while (z < dg.length - 1 && dg.charCodeAt(dg.length - 1 - z) === 48) z++;
+  if (z > 0) {
+    dg = dg.slice(0, -z);
+    ex += z;
+  }
+  return { dg, ex };
+};
+const __mulOf = (d, m) => {
+  if (m === 0) return false;
+  const r = d / m;
+  if (r === parseInt(r)) return true;
+  if (!Number.isFinite(d) || !Number.isFinite(m)) return false;
+  if (d === 0) return true;
+  const a = __decParts(d);
+  const b = __decParts(m);
+  if (!a || !b) return false;
+  const diff = a.ex - b.ex;
+  if (diff > 4000 || diff < -4000) return false;
+  if (diff >= 0) return (BigInt(a.dg) * (10n ** BigInt(diff))) % BigInt(b.dg) === 0n;
+  return BigInt(a.dg) % (BigInt(b.dg) * (10n ** BigInt(-diff))) === 0n;
+};

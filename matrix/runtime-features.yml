@@ -109,7 +109,7 @@ features:
     feature: "`input:` JSON Schema keyword validation (`required`, `minimum`, ...)"
     probe: input-schema-validation
     cells:
-      bun:    { level: run, note: "Ajv 2020-12 standalone + ajv-formats full (verified on mx-bun-core: required, minimum, $ref, email, date, uri; default ON across default/call/pipeline-JSON/http/webhook/websocket, opt out via features.runtime.validate_input: false)" }
+      bun:    { level: run, note: "Flownet's own standalone validator with built-in `ajv-formats` full parity (no `ajv-formats` dep; automatic Ajv 2020-12 fallback for uncovered/invalid schemas; default ON across default/call/pipeline-JSON/http/webhook/websocket, opt out via features.runtime.validate_input: false)" }
       rust:   { level: run, note: "jsonschema crate (draft 2020-12/7, $ref, ajv-formats parity) + defaults pass; default ON when input: is declared across default/call/pipeline-JSON/http/webhook/websocket (opt out via features.runtime.validate_input: false; requires rustc 1.88+)" }
 
   - id: output-schema
@@ -133,7 +133,7 @@ features:
     feature: "`--json '<object>'` CLI input flag"
     probe: json-input-flag
     cells:
-      bun:    { level: run, note: "Deep-merges fargs < --json '<object>' < CLI flags (Ajv-validated); skipped if no input/params or json is declared" }
+      bun:    { level: run, note: "Deep-merges fargs < --json '<object>' < CLI flags (schema-validated); skipped if no input/params or json is declared" }
       rust:   { level: run, note: "Deep-merges --json '<object>' with CLI flags (warns on stderr when non-object is dropped)" }
 
   - id: cli-help-version

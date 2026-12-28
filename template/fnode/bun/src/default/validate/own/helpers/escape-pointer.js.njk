@@ -1,0 +1,2 @@
+{# Static helper: RFC 6901 JSON pointer segment escaper; included by ../index.js.njk when schemaView.own.helpers.escapePointer #}
+const __esc = (k) => k.replace(/~/g, "~0").replace(/\//g, "~1");

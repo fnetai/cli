@@ -1,0 +1,6 @@
+{# Static helper: Unicode code-point string length; included by ../index.js.njk when schemaView.own.helpers.textLength #}
+const __len = (s) => {
+  let n = 0;
+  for (const _ of s) n++;
+  return n;
+};

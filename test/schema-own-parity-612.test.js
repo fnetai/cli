@@ -1,0 +1,472 @@
+/**
+ * Compound parity tests for fnetai/cli#612 (Bun own validator vs Ajv 2020-12).
+ */
+import { describe, test, expect } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Glob, YAML } from 'bun';
+import Ajv from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
+import { decide } from '../src/builder/schema/decide.js';
+import { buildBunSchemaView } from '../src/builder/runtimes/bun/schema-view.js';
+import { createPartialEnv, compilePartialFile, renderFromOverlay, renderTemplate } from '../src/builder/common/render-template.js';
+import createInputArgs from '../src/builder/api/create-input-args/index.js';
+
+const ROOT = path.resolve(import.meta.dir, '..');
+const BUN_TPL_DIR = path.join(ROOT, 'template', 'fnode', 'bun');
+
+function compileAjv(schema) {
+  const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: false, logger: false });
+  addFormats(ajv);
+  return ajv.compile(schema);
+}
+
+const _sharedEnv = createPartialEnv([BUN_TPL_DIR]);
+const _sharedValidateTpl = compilePartialFile(path.join(BUN_TPL_DIR, 'src/default/validate_input.js.njk'), _sharedEnv);
+
+async function compileOwn(schema) {
+  const decision = decide({ schema, runtime: 'bun' });
+  expect(decision.mode, `expected own mode for ${JSON.stringify(schema)}: ${decision.reasons.join('; ')}`).toBe('own');
+  const schemaView = buildBunSchemaView({ schema, decision });
+  const code = await renderTemplate(_sharedValidateTpl, { schemaView }, 'src/default/validate_input.js.njk');
+  const js = code
+    .replace(/^export const schema = /m, 'const schema = ')
+    .replace(/^export default function validate/m, 'return function validate');
+  return new Function(js)();
+}
+
+describe('schema own validator — compound Ajv parity (#612)', () => {
+  test('fallback prints user-facing Ajv notice for uncovered keywords and stays silent on invalid schemas', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-612-warn-'));
+    fs.mkdirSync(path.join(tmpDir, 'src', 'default'), { recursive: true });
+    const origWarn = console.warn;
+    const warns = [];
+    console.warn = (...args) => warns.push(args.join(' '));
+    try {
+      await createInputArgs({
+        atom: {
+          doc: {
+            features: { cli: { enabled: true } },
+            input: { type: 'array', contains: { const: 5 } },
+          },
+        },
+        setProgress: async () => {},
+        context: { kind: 'fnode', templateDirs: [BUN_TPL_DIR], projectDir: tmpDir },
+      });
+      expect(warns).toEqual([
+        `input: is checked with Ajv, because Flownet's own check does not cover "contains" yet.`,
+      ]);
+
+      warns.length = 0;
+      await expect(
+        createInputArgs({
+          atom: {
+            doc: {
+              features: { cli: { enabled: true } },
+              input: { minLength: 2.5 },
+            },
+          },
+          setProgress: async () => {},
+          context: { kind: 'fnode', templateDirs: [BUN_TPL_DIR], projectDir: tmpDir },
+        })
+      ).rejects.toThrow();
+      expect(warns).toEqual([]);
+    } finally {
+      console.warn = origWarn;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('oneOf over $ref targets that contain $ref fills defaults matching Ajv', async () => {
+    const schema = {
+      $defs: {
+        C: { type: 'object', properties: { y: { default: 5 } } },
+        N: {
+          type: 'object',
+          properties: {
+            kind: { const: 'a' },
+            port: { default: 80 },
+            c: { $ref: '#/$defs/C' },
+          },
+        },
+      },
+      oneOf: [{ $ref: '#/$defs/N' }, { type: 'null' }],
+    };
+    const ajv = compileAjv(schema);
+    const own = await compileOwn(schema);
+    const d1 = { kind: 'a', c: {} };
+    const d2 = { kind: 'a', c: {} };
+    expect(own(d2)).toBe(ajv(d1));
+    expect(d2).toEqual({ kind: 'a', c: { y: 5 }, port: 80 });
+    expect(d2).toEqual(d1);
+  });
+
+  test('anyOf and oneOf handle 1,000,000 item errors without stack overflow', async () => {
+    const huge = new Array(1_000_000).fill(1);
+    const anySchema = { anyOf: [{ type: 'array', items: { type: 'string' } }] };
+    const anyOwn = await compileOwn(anySchema);
+    expect(anyOwn(huge)).toBe(false);
+    expect(anyOwn.errors.length).toBe(1_000_001);
+
+    const oneSchema = { oneOf: [{ type: 'array', items: { type: 'string' } }] };
+    const oneOwn = await compileOwn(oneSchema);
+    expect(oneOwn(huge)).toBe(false);
+    expect(oneOwn.errors.length).toBe(1_000_001);
+  });
+
+  test('patternProperties checks pattern by pattern matching Ajv error order', async () => {
+    const schema = {
+      type: 'object',
+      patternProperties: {
+        '^a': { type: 'string' },
+        'b$': { type: 'number' },
+      },
+    };
+    const ajv = compileAjv(schema);
+    const own = await compileOwn(schema);
+    const val = { ab: true, ax: 1, xb: 's' };
+    expect(own(structuredClone(val))).toBe(ajv(structuredClone(val)));
+    expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+  });
+
+  test('filling $ref defaults in anyOf/oneOf match Ajv and active if/not fall back (zz-if matrix)', async () => {
+    const defs = {
+      L: { type: 'integer' },
+      A: { type: 'object', properties: { x: { $ref: '#/$defs/L' } } },
+      B: { type: 'object', properties: { x: { $ref: '#/$defs/L' }, port: { default: 80 } } },
+      P: { type: 'object', properties: { $ref: { type: 'string' }, port: { default: 80 } } },
+      Q: { type: 'object', properties: { k: { enum: [{ $ref: 'z' }] }, port: { default: 80 } } },
+    };
+    const B = { $ref: '#/$defs/B' };
+    const A = { $ref: '#/$defs/A' };
+    const cases = {
+      'anyOf A,B (A passes)': { anyOf: [A, B] },
+      'anyOf {},B': { anyOf: [{}, B] },
+      'anyOf true,B': { anyOf: [true, B] },
+      'anyOf plain,B': { anyOf: [{ type: 'object' }, B] },
+      'anyOf B,A': { anyOf: [B, A] },
+      'oneOf A,B': { oneOf: [A, B] },
+      'oneOf A,A,B': { oneOf: [A, A, B] },
+      'oneOf {},B': { oneOf: [{}, B] },
+      'oneOf {},{},B': { oneOf: [{}, {}, B] },
+      'if B only': { if: B },
+      'if B then {}': { if: B, then: {} },
+      'if B then true': { if: B, then: true },
+      'if B then {} else {}': { if: B, then: {}, else: {} },
+      'if B then real': { if: B, then: { type: 'object' } },
+      'if B else real': { if: B, else: { type: 'object' } },
+      'if B then {desc}': { if: B, then: { description: 'd' } },
+      'if true then B': { if: true, then: B },
+      'if {} then B': { if: {}, then: B },
+      'not B': { not: B },
+      'not not B': { not: { not: B } },
+      'not {}': { not: {} },
+      'closed+anyOf': { additionalProperties: true, anyOf: [A, B] },
+      'anyOf in anyOf': { anyOf: [{ type: 'object' }, { anyOf: [A, B] }] },
+      'props+items true': { type: ['object', 'array'], items: {}, additionalProperties: {}, anyOf: [A, B] },
+      'ref sibling + anyOf': { $ref: '#/$defs/A', anyOf: [{ type: 'object' }, B] },
+      'target with prop named $ref': { anyOf: [{ $ref: '#/$defs/P' }] },
+      'target with $ref in enum': { anyOf: [{ $ref: '#/$defs/Q' }] },
+    };
+    const expectedFallbacks = new Set(['if B then real', 'if B else real', 'not B', 'not not B']);
+    const fallbackLabel = 'a "$ref" with defaults inside "if" or "not"';
+    const values = [{}, { x: 1 }, { x: 'no' }, 5];
+
+    for (const [name, s0] of Object.entries(cases)) {
+      const schema = { ...s0, $defs: defs };
+      const decision = decide({ schema, runtime: 'bun' });
+      if (expectedFallbacks.has(name)) {
+        expect(decision.mode, `${name} should fall back`).toBe('library');
+        expect(decision.notice, `${name} notice`).toContain(fallbackLabel);
+        continue;
+      }
+      expect(decision.mode, `${name} should use own`).toBe('own');
+      const ajv = compileAjv(schema);
+      const own = await compileOwn(schema);
+      for (const v of values) {
+        const d1 = structuredClone(v);
+        const d2 = structuredClone(v);
+        expect(own(d2), `${name} verdict for ${JSON.stringify(v)}`).toBe(ajv(d1));
+        expect(JSON.stringify(d2), `${name} defaults for ${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
+        expect(JSON.stringify(own.errors), `${name} errors for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
+      }
+    }
+  });
+
+  test('root $ref with defaults inside active if/not falls back cleanly (zz-if2 matrix)', async () => {
+    const D = { c: { default: 'q' } };
+    const cases = {
+      'if a:# then{}': { properties: D, if: { properties: { a: { $ref: '#' } } }, then: {} },
+      'if a:#': { properties: D, if: { properties: { a: { $ref: '#' } } } },
+      'if a:# then real': { properties: D, if: { properties: { a: { $ref: '#' } } }, then: { type: 'object' } },
+      'if a:# else real': { properties: D, if: { properties: { a: { $ref: '#' } } }, else: { type: 'object' } },
+      'if a:# required': { properties: D, required: ['z'], if: { properties: { a: { $ref: '#' } } }, then: { type: 'object' } },
+      'if a:# type': { type: 'object', properties: D, if: { properties: { a: { $ref: '#' } } }, then: { type: 'object' } },
+      'if a:# typed if': { properties: D, if: { type: 'object', properties: { a: { $ref: '#' } } }, then: { minProperties: 1 } },
+      'if first fails': { properties: D, if: { minProperties: 5, properties: { a: { $ref: '#' } } }, then: { type: 'object' } },
+      'if required fails': { properties: D, if: { required: ['zz'], properties: { a: { $ref: '#' } } }, then: { type: 'object' } },
+      'if type fails': { properties: D, if: { maximum: 1, properties: { a: { $ref: '#' } } }, then: { type: 'object' } },
+      'not with a:#': { properties: D, not: { required: ['zz'], properties: { a: { $ref: '#' } } } },
+      'anyOf fails before': { properties: D, anyOf: [{ required: ['zz'], properties: { a: { $ref: '#' } } }, {}] },
+      'if two props': { properties: D, if: { properties: { b: { type: 'string' }, a: { $ref: '#' } } }, then: { type: 'object' } },
+      'not two props': { properties: D, not: { properties: { b: { type: 'string' }, a: { $ref: '#' } } } },
+      'if items': { properties: D, if: { items: { $ref: '#' } }, then: true, else: { type: ['object', 'array'] } },
+    };
+    const expectedOwn = new Set(['if a:# then{}', 'if a:#', 'anyOf fails before']);
+    const fallbackLabel = 'a "$ref" with defaults inside "if" or "not"';
+    const values = [{ a: {} }, { b: 5, a: {} }, [5, {}]];
+
+    for (const [name, schema] of Object.entries(cases)) {
+      const decision = decide({ schema, runtime: 'bun' });
+      if (!expectedOwn.has(name)) {
+        expect(decision.mode, `${name} should fall back`).toBe('library');
+        expect(decision.notice, `${name} notice`).toContain(fallbackLabel);
+        continue;
+      }
+      expect(decision.mode, `${name} should use own`).toBe('own');
+      const ajv = compileAjv(schema);
+      const own = await compileOwn(schema);
+      for (const v of values) {
+        const d1 = structuredClone(v);
+        const d2 = structuredClone(v);
+        expect(own(d2), `${name} verdict for ${JSON.stringify(v)}`).toBe(ajv(d1));
+        expect(JSON.stringify(d2), `${name} defaults for ${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
+        expect(JSON.stringify(own.errors), `${name} errors for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
+      }
+    }
+  });
+
+  test('defaults, combinators, and intentional Ajv departures', async () => {
+    // 1. Defaults filled in properties, allOf, then, else, items, prefixItems, additionalProperties, patternProperties
+    //    and NOT inside anyOf, oneOf, not, if.
+    const defSchema = {
+      type: 'object',
+      allOf: [{ type: 'object', properties: { al: { default: 1 } } }],
+      anyOf: [{ type: 'object', properties: { an: { default: 1 } } }],
+      oneOf: [{ type: 'object', properties: { on: { default: 1 } } }],
+      if: { properties: { k: { const: 1 } } },
+      then: { type: 'object', properties: { th: { default: 1 } } },
+      else: { type: 'object', properties: { el: { default: 1 } } },
+      properties: {
+        arr: { type: 'array', items: { type: 'object', properties: { c: { default: 3 } } } },
+        tup: { type: 'array', prefixItems: [{ type: 'object', properties: { t: { default: 9 } } }] },
+        map: { type: 'object', additionalProperties: { type: 'object', properties: { m: { default: 4 } } } },
+        pat: { type: 'object', patternProperties: { '^x': { type: 'object', properties: { p: { default: 5 } } } } },
+        nested: { type: 'object', default: { items: [] } },
+      },
+    };
+    const defOwn = await compileOwn(defSchema);
+    const defAjv = compileAjv(defSchema);
+    for (const v of [
+      {},
+      { k: 1 },
+      { k: 2, arr: [{}], tup: [{}], map: { z: {} }, pat: { x1: {} } },
+    ]) {
+      const d1 = structuredClone(v);
+      const d2 = structuredClone(v);
+      expect(defOwn(d2)).toBe(defAjv(d1));
+      expect(d2).toEqual(d1);
+    }
+
+    // Object defaults must be cloned per call so mutating one run never leaks into the next.
+    const r1 = {};
+    const r2 = {};
+    expect(defOwn(r1)).toBe(true);
+    r1.nested.items.push('mutated');
+    expect(defOwn(r2)).toBe(true);
+    expect(r2.nested.items).toEqual([]);
+
+    // 2. Own-property required check (Ajv falsely accepts prototype keys like "toString").
+    const reqOwn = await compileOwn({ type: 'object', required: ['toString'] });
+    expect(reqOwn({})).toBe(false);
+    expect(reqOwn({ toString: 'mine' })).toBe(true);
+
+    // 3. $ref inside `not` does not fill defaults in the input value.
+    const refNotOwn = await compileOwn({
+      $defs: { d: { type: 'object', properties: { x: { default: 1 } } } },
+      not: { $ref: '#/$defs/d' },
+    });
+    const refNotVal = {};
+    expect(refNotOwn(refNotVal)).toBe(false);
+    expect(refNotVal).toEqual({});
+
+    // 4. Schema where Ajv crashes (`anyOf` around `oneOf: [false]`).
+    const crashOwn = await compileOwn({ anyOf: [{ oneOf: [false] }] });
+    expect(crashOwn(123)).toBe(false);
+    expect(crashOwn.errors.length).toBeGreaterThan(0);
+  });
+
+  test('all fnet-reference/ schemas use own validator and match Ajv exactly', async () => {
+    const refRoot = path.join(ROOT, 'fnet-reference');
+    let checked = 0;
+    let seed = 7;
+    const R = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const pick = (a) => a[Math.floor(R() * a.length)];
+    const junk = () => pick(['x', '', 1, 0, -3, 1.5, true, false, null, [], ['a', 'a'], [1], {}, { a: 1 }]);
+    const fit = (s, d = 0) => {
+      if (!s || typeof s !== 'object' || R() < 0.15) return junk();
+      if (s.default !== undefined && R() < 0.3) return structuredClone(s.default);
+      if ('const' in s) return s.const;
+      if (s.enum) return pick(s.enum);
+      const t = pick([].concat(s.type ?? (s.properties ? 'object' : ['string', 'number'])));
+      if (t === 'string') return pick(['abc', 'https://a.b/c', 'a@b.co', '2024-01-01']);
+      if (t === 'integer' || t === 'number') return pick([0, 1, 5, 8080, 3.5]);
+      if (t === 'boolean') return R() < 0.5;
+      if (t === 'null') return null;
+      if (t === 'array') return Array.from({ length: Math.floor(R() * 3) }, () => fit(s.items, d + 1));
+      const o = {};
+      for (const [k, v] of Object.entries(s.properties || {})) {
+        if (R() < (s.required?.includes(k) ? 0.9 : 0.5)) o[k] = fit(v, d + 1);
+      }
+      if (R() < 0.15) o.zz = junk();
+      return o;
+    };
+
+    for await (const f of new Glob('**/{fnode,fnet,node,flow}.{yml,yaml}').scan({ cwd: refRoot, absolute: true })) {
+      if (/node_modules|\.workspace|\.git\//.test(f)) continue;
+      let doc = YAML.parse(fs.readFileSync(f, 'utf8'));
+      if (Array.isArray(doc)) doc = doc[0];
+      let input = doc?.input;
+      if (typeof input === 'string' && input.startsWith('g::file://')) {
+        input = YAML.parse(fs.readFileSync(path.resolve(path.dirname(f), input.slice(10)), 'utf8'));
+      }
+      if (!input || typeof input !== 'object') continue;
+      checked++;
+      const ajv = compileAjv(input);
+      const own = await compileOwn(input);
+      for (let j = 0; j < 100; j++) {
+        const v = fit(input);
+        const d1 = structuredClone(v);
+        const d2 = structuredClone(v);
+        expect(own(d2), `verdict in ${f} for ${JSON.stringify(v)}`).toBe(ajv(d1));
+        expect(JSON.stringify(own.errors), `errors in ${f} for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
+        expect(JSON.stringify(d2), `defaults in ${f} for ${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  test('5 seeds x 150 random nested schemas match Ajv (verdict, errors, defaults)', async () => {
+    const KEYS = ['a', 'b', 'c', 'x/y', 'z~ %'];
+    const TYPES = ['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'];
+
+    for (let seedInit = 1; seedInit <= 5; seedInit++) {
+      let seed = seedInit * 10007;
+      const R = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 2 ** 32;
+      };
+      const pick = (a) => a[Math.floor(R() * a.length)];
+      const ch = (p) => R() < p;
+      const val = (d) => {
+        const r = R();
+        if (r < 0.25) return pick(['', 'a', 'ab', 'abc', '👍', '2024-02-29', '2023-02-29', 'q@w.co', '1']);
+        if (r < 0.5) return pick([0, 1, 2, 3, -1, 1.5, 0.3, 5]);
+        if (r < 0.6) return ch(0.5);
+        if (r < 0.66) return null;
+        if (d <= 0) return 1;
+        if (r < 0.8) return Array.from({ length: Math.floor(R() * 4) }, () => val(d - 1));
+        const o = {};
+        for (const k of KEYS) if (ch(0.4)) o[k] = val(d - 1);
+        return o;
+      };
+      let hasDefs = false;
+      const pickRef = () => (ch(0.65) ? { $ref: pick(['#/$defs/p', '#/$defs/q', '#']) } : sch(1));
+      const sch = (d) => {
+        if (ch(0.04)) return ch(0.5);
+        const s = {};
+        if (d > 0 && hasDefs && ch(0.18)) {
+          s.$ref = pick(['#/$defs/p', '#/$defs/q', '#']);
+          if (ch(0.6)) return s;
+        }
+        if (ch(0.75)) s.type = ch(0.8) ? pick(TYPES) : [...new Set([pick(TYPES), pick(TYPES)])];
+        if (ch(0.08)) s.enum = [...new Map(Array.from({ length: 3 }, () => val(1)).map((v) => [JSON.stringify(v), v])).values()];
+        if (ch(0.05)) s.const = val(1);
+        if (ch(0.12)) s.maximum = pick([1, 2, 3]);
+        if (ch(0.12)) s.minimum = pick([0, 1, 2]);
+        if (ch(0.08)) s.multipleOf = pick([2, 0.5, 0.1]);
+        if (ch(0.12)) s.maxLength = pick([1, 2]);
+        if (ch(0.12)) s.minLength = pick([1, 2]);
+        if (ch(0.08)) s.pattern = pick(['^a', 'b$', '\\d']);
+        if (ch(0.1)) s.format = pick(['email', 'date', 'time', 'uri', 'ipv4', 'int32', 'uuid', 'byte', 'date-time']);
+        if (ch(0.1)) s.maxItems = 2;
+        if (ch(0.1)) s.minItems = 1;
+        if (ch(0.1)) s.uniqueItems = ch(0.9);
+        if (ch(0.1)) s.maxProperties = 2;
+        if (ch(0.1)) s.minProperties = 1;
+        if (ch(0.25)) s.required = KEYS.filter(() => ch(0.4));
+        if (ch(0.06)) s.dependentRequired = { a: ['b', 'c'].filter(() => ch(0.7)), b: ['x/y'] };
+        if (d > 0) {
+          if (ch(0.45)) {
+            s.properties = {};
+            for (const q of KEYS) if (ch(0.5)) {
+              let x = sch(d - 1);
+              if (typeof x === 'object' && ch(0.35)) x = { ...x, default: val(1) };
+              s.properties[q] = x;
+            }
+          }
+          if (ch(0.15)) s.additionalProperties = ch(0.5) ? false : sch(d - 1);
+          if (ch(0.08)) s.patternProperties = { '^[ab]': sch(d - 1), '[bc]$': sch(d - 1) };
+          if (ch(0.2)) s.items = ch(0.1) ? false : sch(d - 1);
+          if (ch(0.07)) s.prefixItems = Array.from({ length: 1 + Math.floor(R() * 2) }, () => sch(d - 1));
+          if (ch(0.12)) s.anyOf = hasDefs && ch(0.5) ? [pickRef(), pickRef(), ...(ch(0.5) ? [pickRef()] : [])] : Array.from({ length: 1 + Math.floor(R() * 3) }, () => sch(d - 1));
+          if (ch(0.12)) s.oneOf = hasDefs && ch(0.5) ? [pickRef(), pickRef(), ...(ch(0.5) ? [pickRef()] : [])] : Array.from({ length: 1 + Math.floor(R() * 3) }, () => sch(d - 1));
+          if (ch(0.08)) s.allOf = Array.from({ length: 1 + Math.floor(R() * 3) }, () => sch(d - 1));
+          if (ch(0.1)) s.not = hasDefs && ch(0.5) ? pickRef() : sch(d - 1);
+          if (ch(0.12)) {
+            s.if = hasDefs && ch(0.5) ? pickRef() : sch(d - 1);
+            if (ch(0.7)) s.then = sch(d - 1);
+            if (ch(0.5)) s.else = sch(d - 1);
+          }
+        }
+        return s;
+      };
+
+      for (let i = 0; i < 150; i++) {
+        hasDefs = ch(0.45);
+        const s0 = sch(2);
+        const s = hasDefs && typeof s0 === 'object'
+          ? {
+              ...s0,
+              $defs: {
+                leaf: { type: 'integer' },
+                p: { type: 'object', properties: { x: { $ref: '#/$defs/leaf' }, port: { default: 80 } } },
+                q: { type: 'object', properties: { x: { $ref: '#/$defs/leaf' }, p: { $ref: '#/$defs/p' }, b: { default: 'q' } } },
+              },
+            }
+          : s0;
+        const decision = decide({ schema: s, runtime: 'bun' });
+        if (decision.mode !== 'own') continue;
+        const ajv = compileAjv(s);
+        const own = await compileOwn(s);
+        for (let j = 0; j < 6; j++) {
+          const v = val(2);
+          const d1 = structuredClone(v);
+          const d2 = structuredClone(v);
+          let r1, r2;
+          try { r1 = ajv(d1); } catch { continue; }
+          r2 = own(d2);
+          // Known differences vs Ajv:
+          // - Exact-decimal multipleOf can accept a branch where Ajv's float division fails
+          //   (including inside anyOf/oneOf/not/if). Verify exact equality whenever the schema
+          //   does not contain `multipleOf`.
+          // - Unguarded self-recursive cycles on the same value (e.g. `not: { anyOf: [{ $ref: '#' }] }`)
+          //   are undefined in JSON Schema: ours overflows the stack, while Ajv also overflows on
+          //   the matching inputs (though it may stop early on an earlier failing rule inside `if`/`not`).
+          const hasMulOf = JSON.stringify(s).includes('"multipleOf"');
+          if (!hasMulOf) {
+            expect(r2, `seed=${seedInit} verdict schema=${JSON.stringify(s)} val=${JSON.stringify(v)}`).toBe(r1);
+            expect(JSON.stringify(own.errors), `seed=${seedInit} errors schema=${JSON.stringify(s)} val=${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
+          } else if (r1 === true && r2 === false) {
+            throw new Error(`seed=${seedInit} own refused what Ajv accepted with multipleOf: ${JSON.stringify(s)} val=${JSON.stringify(v)} ownErr=${JSON.stringify(own.errors)}`);
+          }
+          expect(JSON.stringify(d2), `seed=${seedInit} defaults schema=${JSON.stringify(s)} val=${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
+        }
+      }
+    }
+  }, 30_000);
+});

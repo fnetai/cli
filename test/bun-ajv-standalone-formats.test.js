@@ -80,7 +80,7 @@ input:
 
     expect(runCli(FNODE_CLI, dir, ['build', '--dev']).status).toBe(0);
     const validateJs = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'validate_input.js'), 'utf8');
-    expect(validateJs).toContain('ajv-formats/dist/formats.js');
+    expect(validateJs).not.toContain('ajv-formats/dist/formats.js');
     expect(validateJs).not.toContain('"_items"');
 
     const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
@@ -152,4 +152,24 @@ input:
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain('Validation Errors:');
   }, 120_000);
+
+  test('Ajv fallback path (uncovered keyword) still imports ajv-formats/dist/formats.js cleanly', () => {
+    const dir = makeTempDir('fnet-ajv-fallback-fmts-', {
+      'fnode.yml': `name: bun-fallback-fmts
+features:
+  s::runtime.type: bun
+  app: false
+input:
+  type: object
+  properties:
+    d: { type: string, format: date }
+    tags: { type: array, contains: { type: string } }
+`,
+      'src/index.js': 'export default async (args) => args;\n',
+    });
+
+    expect(runCli(FNODE_CLI, dir, ['build', '--mode', 'file']).status).toBe(0);
+    const validateJs = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'validate_input.js'), 'utf8');
+    expect(validateJs).toContain('ajv-formats/dist/formats.js');
+  }, 60_000);
 });

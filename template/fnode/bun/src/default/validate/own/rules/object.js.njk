@@ -1,0 +1,50 @@
+{# Object rule macros; imported by ../place.js.njk #}
+{%- from "./fail.js.njk" import fail -%}
+
+{%- macro defaults(rule) %}
+{%- for item in rule.items %}
+    if (!Object.hasOwn(d, {{ item.keyLit | safe }}) || d[{{ item.keyLit | safe }}] === undefined) {{ item.assignStmt | safe }}
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro propertyCount(rule) %}
+    if (Object.keys(d).length {{ rule.failOp | safe }} {{ rule.limitExpr | safe }}) {{ fail(rule) }}
+{%- endmacro -%}
+
+{%- macro required(rule) %}
+{%- for item in rule.items %}
+    if (!Object.hasOwn(d, {{ item.keyLit | safe }}) || d[{{ item.keyLit | safe }}] === undefined) {{ fail(item) }}
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro additionalPropertiesFalse(rule) %}
+    for (const __k of __extraKeys(d, {{ rule.knownExpr | safe }}, {{ rule.resExpr | safe }})) E.push({ instancePath: p, schemaPath: {{ rule.schemaPathLit | safe }}, keyword: {{ rule.keywordLit | safe }}, params: { additionalProperty: __k }, message: {{ rule.messageLit | safe }} });
+{%- endmacro -%}
+
+{%- macro additionalPropertiesSchema(rule) %}
+    for (const __k of __extraKeys(d, {{ rule.knownExpr | safe }}, {{ rule.resExpr | safe }})) {{ rule.fnName }}(d[__k], p + "/" + __esc(__k), E);
+{%- endmacro -%}
+
+{%- macro properties(rule) %}
+{%- for item in rule.items %}
+    if (Object.hasOwn(d, {{ item.keyLit | safe }}) && d[{{ item.keyLit | safe }}] !== undefined) {{ item.fnName }}(d[{{ item.keyLit | safe }}], p + {{ item.pointerSuffixLit | safe }}, E);
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro patternProperties(rule) %}
+{%- for item in rule.items %}
+    for (const __k in d) {
+      if (Object.hasOwn(d, __k) && __re[{{ item.regexIdx }}].test(__k)) {{ item.fnName }}(d[__k], p + "/" + __esc(__k), E);
+    }
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro dependentRequired(rule) %}
+{%- for item in rule.items %}
+    if (Object.hasOwn(d, {{ item.keyLit | safe }}) && d[{{ item.keyLit | safe }}] !== undefined) {
+{%- for dep in item.deps %}
+      if (!Object.hasOwn(d, {{ dep.missingKeyLit | safe }}) || d[{{ dep.missingKeyLit | safe }}] === undefined) {{ fail(dep) }}
+{%- endfor %}
+    }
+{%- endfor %}
+{%- endmacro -%}
