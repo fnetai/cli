@@ -163,7 +163,7 @@ fn takes_next_token(prefix: &str, key: &str, node: Option<&SchemaNode>, next: &s
             } else if next.starts_with('-') {
                 Ok(false)
             } else {
-                Err(format!("{prefix}{key} takes true or false, not \"{next}\""))
+                Err(format!("{prefix}{key} takes only true or false"))
             };
         }
         if n.types.contains(&"boolean") && !n.types.contains(&"string") && next.starts_with('-') {
@@ -237,7 +237,7 @@ fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<(Value, bo
         return match raw {
             "true" => Ok((Value::Bool(true), false)),
             "false" => Ok((Value::Bool(false), false)),
-            _ => Err(format!("--{key} takes true or false, not \"{raw}\"")),
+            _ => Err(format!("--{key} takes only true or false")),
         };
     }
     if types.is_empty() && !node.nullable {

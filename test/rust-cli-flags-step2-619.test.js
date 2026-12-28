@@ -128,10 +128,12 @@ describe('Rust CLI flags step 2 (#619)', () => {
     expect(JSON.parse(run(bin, ['--s', '-5']).stdout)).toEqual({ s: '-5' });
 
     // Strict booleans: only true/false as next word, -flag starts next flag, anything else refused
-    for (const bad of ['yes', 'no', '1', 'x']) {
+    for (const bad of ['yes', 'no', '1', 'x', 's3cr3t']) {
       const r = run(bin, ['--b', bad]);
       expect(r.status, `--b ${bad}`).toBe(1);
-      expect(r.stderr).toContain(`--b takes true or false, not "${bad}"`);
+      expect(r.stderr).toContain('--b takes only true or false');
+      expect(r.stderr).not.toContain(`not "${bad}"`);
+      expect(r.stderr).not.toContain('s3cr3t');
     }
     expect(run(bin, ['--b', '-h']).status).toBe(0);
     expect(run(bin, ['--b', '-h']).stdout).toContain('Usage:');
@@ -154,7 +156,8 @@ describe('Rust CLI flags step 2 (#619)', () => {
     expect(JSON.parse(run(bin, ['--lb', '[true,false]']).stdout)).toEqual({ lb: [true, false] });
     const lby = run(bin, ['--lb', 'yes']);
     expect(lby.status).toBe(1);
-    expect(lby.stderr).toContain('--lb takes true or false, not "yes"');
+    expect(lby.stderr).toContain('--lb takes only true or false');
+    expect(lby.stderr).not.toContain('yes');
 
     // Repeated scalar string stays refused (promoted to array)
     expect(run(bin, ['--s', 'a', '--s', 'b']).status).toBe(1);
@@ -298,10 +301,12 @@ describe('Rust CLI flags step 2 (#619)', () => {
     expect(JSON.parse(run(bin, ['--lin', '5']).stdout)).toEqual({ lin: [5] });
 
     // 6: --b=1 and --b=yes match space-separated error text
-    for (const bad of ['1', 'yes', '0', 'no']) {
+    for (const bad of ['1', 'yes', '0', 'no', 's3cr3t']) {
       const r = run(bin, [`--b=${bad}`]);
       expect(r.status, `--b=${bad}`).toBe(1);
-      expect(r.stderr).toContain(`--b takes true or false, not "${bad}"`);
+      expect(r.stderr).toContain('--b takes only true or false');
+      expect(r.stderr).not.toContain(`not "${bad}"`);
+      expect(r.stderr).not.toContain('s3cr3t');
     }
     expect(JSON.parse(run(bin, ['--b=true']).stdout)).toEqual({ b: true });
     expect(JSON.parse(run(bin, ['--b=false']).stdout)).toEqual({ b: false });
