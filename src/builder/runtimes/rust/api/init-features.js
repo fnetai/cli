@@ -6,16 +6,17 @@ import { normalizeCliServes, normalizeCliMaxBody } from '../../../common/cli-ser
 import { normalizeCliErrorFormat } from '../../../common/cli-error-format.js';
 import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
 import {
-  resolveLocalRef,
-  extractInputSchemaFields,
-  extractInputSchemaHelpLines as extractInputSchemaHelpPlainLines,
+  flagNodesForRust,
+  flagHelpLinesFromTable,
+  schemaDeclaresRootProp,
 } from '../../../common/input-schema.js';
+import { extractFlags } from '../../../schema/flags.js';
 import { readProjectResources } from '../../../api/project-resources/index.js';
 import { isInputValidationEnabled } from '../../../schema/decide.js';
 import { rustViewFlags } from './template-context.js';
 import { stripRustCommentsAndStrings, stripRustToTopLevel } from '../../../common/rust-strip.js';
 
-export { resolveLocalRef, stripRustCommentsAndStrings, stripRustToTopLevel };
+export { stripRustCommentsAndStrings, stripRustToTopLevel };
 
 /**
  * Convert an arbitrary project/package name (e.g. `@fnet/my-node`) into a valid Cargo crate name.
@@ -79,10 +80,6 @@ export function escapeRustComment(str) {
     .replace(/\n/g, '\\n')
     .replace(/\u2028/g, '\\u{2028}')
     .replace(/\u2029/g, '\\u{2029}');
-}
-
-function extractInputSchemaHelpLines(schema) {
-  return extractInputSchemaHelpPlainLines(schema).map(toRustStringLiteral);
 }
 
 /**
@@ -211,9 +208,19 @@ export default async function initFeaturesRust(apiContext) {
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
+  const inputFlags = extractFlags(atom.doc.input);
+  const schemaDeclaresJson = hasInputSchema && schemaDeclaresRootProp(inputFlags, 'json');
+  const disableJsonFlag = Boolean(apiContext.flowDisableJsonFlag || schemaDeclaresJson);
   const validateInput = isInputValidationEnabled(features) && hasInputSchema;
-  const inputSchemaFields = extractInputSchemaFields(atom.doc.input, { resolveRefs: validateInput });
-  const inputSchemaHelpLiterals = extractInputSchemaHelpLines(atom.doc.input);
+  const inputSchemaNodes = flagNodesForRust(inputFlags).map((node) => ({
+    typeLiterals: node.types.map(toRustStringLiteral),
+    nullable: node.nullable,
+    items: node.items,
+    props: node.props.map((p) => ({ nameLiteral: toRustStringLiteral(p.name), node: p.node })),
+  }));
+  const inputSchemaHasProps = Boolean(inputSchemaNodes[0]?.props.length > 0);
+  const inputSchemaHelpLiterals = flagHelpLinesFromTable(inputFlags).map(toRustStringLiteral);
+  const inputSchemaHelpJsonLiteral = hasInputSchema ? toRustStringLiteral(JSON.stringify(atom.doc.input)) : null;
 
   features.rust = {
     crateName,
@@ -225,9 +232,11 @@ export default async function initFeaturesRust(apiContext) {
     edition,
     profile,
     isAsync,
-    inputSchemaFields,
+    inputSchemaNodes,
+    ...(inputSchemaHasProps ? { inputSchemaHasProps: true } : {}),
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
-    ...(apiContext.flowDisableJsonFlag ? { disableJsonFlag: true } : {}),
+    ...(inputSchemaHelpJsonLiteral ? { inputSchemaHelpJsonLiteral } : {}),
+    ...(disableJsonFlag ? { disableJsonFlag: true } : {}),
     ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),
     ...(resolvedOutputSchema ? { outputSchemaLiteral: toRustStringLiteral(JSON.stringify(resolvedOutputSchema)) } : {}),
     ...(secretsEnabled ? { secretsEnabled: true, secretEntries } : {}),

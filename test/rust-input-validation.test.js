@@ -127,7 +127,7 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     expect(fnodeYml).toContain('s::runtime.validate_input: true');
   }, 60_000);
 
-  test('existing Rust project with validate_input: false omits jsonschema and does NOT resolve $ref in schema_type', () => {
+  test('existing Rust project with validate_input: false omits validator and still resolves $ref in schema_type', () => {
     const dir = makeTempDir('fnet-rust-no-val-', {
       'fnode.yml': `name: rust-legacy\nfeatures:\n  s::runtime.type: rust\n  s::runtime.validate_input: false\ninput:\n  type: object\n  $defs:\n    Tag: { type: string }\n    Node:\n      type: object\n      properties:\n        child: { $ref: "#/$defs/Node" }\n  required: [name]\n  properties:\n    name: { type: string }\n    tag: { $ref: "#/$defs/Tag" }\n    tree: { $ref: "#/$defs/Node" }\n`,
       'src/index.rs': ECHO_CORE_RS,
@@ -140,7 +140,10 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cargoToml).not.toContain('jsonschema');
     expect(cliRs).not.toContain('validate_input_value');
-    expect(cliRs).not.toContain('"tag" => Some("string")');
+    expect(cliRs).toContain('SchemaProp { name: "tag", node:');
+    expect(cliRs).toContain('SchemaProp { name: "tree", node:');
+    expect(cliRs).toContain('types: &["string"]');
+    expect(cliRs).toContain('types: &["object"]');
   }, 60_000);
 
   test('existing Rust project with validate_input: false keeps >16 levels of non-$ref nested schema_type entries', () => {
@@ -156,8 +159,10 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const r = runFnode(dir, ['build', '--mode', 'file']);
     expect(r.status).toBe(0);
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
-    const deepKey = Array.from({ length: 19 }, (_, idx) => `l${idx + 1}`).join('.');
-    expect(cliRs).toContain(`"${deepKey}" => Some("string")`);
+    for (let i = 1; i <= 19; i++) {
+      expect(cliRs).toContain(`SchemaProp { name: "l${i}", node:`);
+    }
+    expect(cliRs).toContain('types: &["string"]');
   }, 60_000);
 
   test.if(HAS_CARGO)('validates Ajv-parity formats, defaults (sibling + allOf, not $ref target), coercion type errors, cyclic $ref, and Ajv params/messages', () => {

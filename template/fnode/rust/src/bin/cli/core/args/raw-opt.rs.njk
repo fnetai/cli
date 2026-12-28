@@ -2,10 +2,9 @@
 
 fn extract_raw_opt(
     raw_map: &Map<String, Value>,
-    hyphen_key: &str,
-    underscore_key: &str,
+    opt: (&str, &str),
 ) -> Result<Option<String>, String> {
-    for key in [hyphen_key, underscore_key] {
+    for key in [opt.0, opt.1] {
         if let Some(val) = raw_map.get(key) {
             let resolved = match val {
                 Value::String(s) if !s.is_empty() => Some(s.clone()),

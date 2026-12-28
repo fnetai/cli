@@ -1,15 +1,173 @@
-{# Generated input schema property/item type lookup tables for CLI flag parsing; included by cli.rs.njk #}
+{# Generated input schema node graph for CLI flag parsing; included by cli.rs.njk #}
 
-fn schema_type(key: &str) -> Option<&'static str> {
-    match key {
-{% for field in rust.inputSchemaFields %}        {{ field.key | dump | safe }} => Some({{ field.type | dump | safe }}),
-{% endfor %}        _ => None,
-    }
+{%- if rust.inputSchemaHasProps %}
+struct SchemaProp {
+    name: &'static str,
+    node: usize,
 }
 
-fn schema_item_type(key: &str) -> Option<&'static str> {
-    match key {
-{% for field in rust.inputSchemaFields %}{% if field.itemType %}        {{ field.key | dump | safe }} => Some({{ field.itemType | dump | safe }}),
-{% endif %}{% endfor %}        _ => None,
+struct SchemaNode {
+    types: &'static [&'static str],
+    nullable: bool,
+    items: Option<usize>,
+    props: &'static [SchemaProp],
+}
+
+const SCHEMA_NODES: &[SchemaNode] = &[
+{% for node in rust.inputSchemaNodes %}    SchemaNode {
+        types: &[{{ node.typeLiterals | join(', ') | safe }}],
+        nullable: {% if node.nullable %}true{% else %}false{% endif %},
+        items: {% if node.items !== null %}Some({{ node.items }}){% else %}None{% endif %},
+        props: &[{% for prop in node.props %}{% if not loop.first %}, {% endif %}SchemaProp { name: {{ prop.nameLiteral | safe }}, node: {{ prop.node }} }{% endfor %}],
+    },
+{% endfor %}];
+
+fn kebab_to_camel(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut upper_next = false;
+    for ch in s.chars() {
+        if ch == '-' {
+            upper_next = true;
+        } else if upper_next {
+            for u in ch.to_uppercase() {
+                out.push(u);
+            }
+            upper_next = false;
+        } else {
+            out.push(ch);
+        }
     }
+    out
+}
+
+fn camel_to_kebab(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 4);
+    let mut prev_lower_or_digit = false;
+    for ch in s.chars() {
+        if ch.is_ascii_uppercase() {
+            if prev_lower_or_digit {
+                out.push('-');
+            }
+            out.push(ch.to_ascii_lowercase());
+            prev_lower_or_digit = false;
+        } else {
+            prev_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn match_prop_at(node: &'static SchemaNode, segment: &str, exact_only: bool) -> Option<&'static SchemaProp> {
+    if let Some(p) = node.props.iter().find(|p| p.name == segment) {
+        return Some(p);
+    }
+    if exact_only {
+        return None;
+    }
+    let alt = if segment.contains('-') {
+        if segment.starts_with('-') || segment.ends_with('-') || segment.contains("--") {
+            return None;
+        }
+        kebab_to_camel(segment)
+    } else {
+        let k = camel_to_kebab(segment);
+        if !k.contains('-') {
+            return None;
+        }
+        k
+    };
+    if alt == segment {
+        return None;
+    }
+    node.props.iter().find(|p| p.name == alt)
+}
+
+fn walk_schema<'a>(key: &'a str, allow_alt: bool) -> (Option<&'static SchemaNode>, Vec<&'a str>) {
+    let Some(mut node) = SCHEMA_NODES.first() else {
+        return (None, split_raw_key(key).collect());
+    };
+    let mut rest = key;
+    let mut parts: Vec<&'a str> = Vec::new();
+    let passes: &[bool] = if allow_alt { &[true, false] } else { &[true] };
+    loop {
+        // Exact match wins over alternate spelling at each node; longest name wins over shorter prefix.
+        let mut chosen: Option<(&'static SchemaProp, Option<&'a str>)> = None;
+        for &exact_only in passes {
+            if let Some(p) = match_prop_at(node, rest, exact_only) {
+                chosen = Some((p, None));
+                break;
+            }
+            let mut end = rest.len();
+            while let Some(dot) = rest[..end].rfind('.') {
+                let head = &rest[..dot];
+                if let Some(p) = match_prop_at(node, head, exact_only) {
+                    chosen = Some((p, Some(&rest[dot + 1..])));
+                    break;
+                }
+                end = dot;
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        let Some((prop, next_rest)) = chosen else {
+            parts.extend(split_raw_key(rest));
+            return (None, parts);
+        };
+        parts.push(prop.name);
+        let Some(next_node) = SCHEMA_NODES.get(prop.node) else {
+            if let Some(rem) = next_rest {
+                parts.extend(split_raw_key(rem));
+            }
+            return (None, parts);
+        };
+        match next_rest {
+            None => return (Some(next_node), parts),
+            Some(rem) => {
+                node = next_node;
+                rest = rem;
+            }
+        }
+    }
+}
+{%- else %}
+#[allow(dead_code)]
+struct SchemaNode {
+    types: &'static [&'static str],
+    nullable: bool,
+    items: Option<usize>,
+}
+
+const SCHEMA_NODES: &[SchemaNode] = &[];
+
+fn walk_schema<'a>(key: &'a str, _allow_alt: bool) -> (Option<&'static SchemaNode>, Vec<&'a str>) {
+    (None, split_raw_key(key).collect())
+}
+{%- endif %}
+
+fn split_raw_key<'a>(key: &'a str) -> impl Iterator<Item = &'a str> {
+    key.split('.').filter(|p| !p.is_empty())
+}
+
+fn resolve_flag<'a>(key: &'a str) -> (Option<&'static SchemaNode>, Vec<&'a str>) {
+    walk_schema(key, !is_program_own_opt(key))
+}
+
+/// Returns None when `rest` matches a positive schema property (exact or alternate spelling),
+/// otherwise Some((node, parts)) for `--no-<neg>` in order:
+/// 1) exact `no-x` (None)  2) exact `x` (Some)  3) alt `noX` (None)  4) alt `x` (Some) or fallback.
+fn resolve_negated<'a>(rest: &'a str) -> Option<(Option<&'static SchemaNode>, Vec<&'a str>)> {
+    let neg = rest.strip_prefix("no-")?;
+    if walk_schema(rest, false).0.is_some() {
+        return None;
+    }
+    let exact_neg = walk_schema(neg, false);
+    if exact_neg.0.is_some() {
+        return Some(exact_neg);
+    }
+    if !is_program_own_opt(rest) && walk_schema(rest, true).0.is_some() {
+        return None;
+    }
+    Some(resolve_flag(neg))
 }

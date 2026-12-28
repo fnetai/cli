@@ -1,87 +1,37 @@
-const MAX_SCHEMA_DEPTH = 16;
+import { extractFlags } from '../schema/flags.js';
+
+const HELP_MAX_LINES = 500;
 
 /**
- * Resolve a local JSON Pointer `#/...` within `rootSchema` (with cycle guard).
+ * Format a flag type list (`types`, `nullable`) for `--help` output.
  */
-export function resolveLocalRef(rootSchema, schema, seen = new Set()) {
-  if (!schema || typeof schema !== 'object' || typeof schema.$ref !== 'string') return schema;
-  const ref = schema.$ref;
-  if (!ref.startsWith('#/') || seen.has(ref)) return schema;
-  const nextSeen = new Set(seen);
-  nextSeen.add(ref);
-  let cur = rootSchema;
-  for (const rawSeg of ref.slice(2).split('/')) {
-    const seg = rawSeg.replace(/~1/g, '/').replace(/~0/g, '~');
-    if (cur && typeof cur === 'object' && Object.hasOwn(cur, seg)) {
-      cur = cur[seg];
-    } else {
-      return schema;
-    }
-  }
-  return resolveLocalRef(rootSchema, cur, nextSeen);
+function formatTypeLabel(types, nullable, isCycleRef = false) {
+  const parts = nullable ? [...types, 'null'] : [...types];
+  if (parts.length > 0) return parts.join('|');
+  return isCycleRef ? 'object' : 'any';
 }
 
 /**
- * Flatten JSON Schema `properties` into a lookup list of `(dottedKey, type, itemType)`
- * so generated CLIs parse flag values according to the project's `input:` schema.
- * Cyclic `$ref`s are stopped via `visitedRefs` + depth limit.
+ * Whether the root node of an `extractFlags(schema)` table declares property `name`.
  */
-export function extractInputSchemaFields(
-  schema,
-  { prefix = '', out = [], rootSchema = schema, resolveRefs = false, visitedRefs = new Set(), depth = 0 } = {}
-) {
-  if (!schema || typeof schema !== 'object' || (resolveRefs && depth > MAX_SCHEMA_DEPTH)) return out;
-  let activeVisited = visitedRefs;
-  let resolved = schema;
-  if (resolveRefs && typeof schema.$ref === 'string' && schema.$ref.startsWith('#/')) {
-    if (visitedRefs.has(schema.$ref)) return out;
-    activeVisited = new Set(visitedRefs);
-    activeVisited.add(schema.$ref);
-    resolved = resolveLocalRef(rootSchema, schema, visitedRefs);
-  }
-  if (!resolved || typeof resolved !== 'object') return out;
-  const props = resolved.properties;
-  if (!props || typeof props !== 'object') return out;
+export function schemaDeclaresRootProp(table, name) {
+  if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) return false;
+  const rootNode = table.nodes[table.root];
+  return Boolean(rootNode && rootNode.props.some((p) => p.name === name));
+}
 
-  for (const [key, rawProp] of Object.entries(props)) {
-    if (!rawProp || typeof rawProp !== 'object') continue;
-    let propVisited = activeVisited;
-    let prop = rawProp;
-    if (resolveRefs && typeof rawProp.$ref === 'string' && rawProp.$ref.startsWith('#/')) {
-      if (activeVisited.has(rawProp.$ref)) continue;
-      propVisited = new Set(activeVisited);
-      propVisited.add(rawProp.$ref);
-      prop = resolveLocalRef(rootSchema, rawProp, activeVisited);
-    }
-    if (!prop || typeof prop !== 'object') continue;
-    const fullKey = prefix ? `${prefix}.${key}` : key;
-    const rawType = Array.isArray(prop.type)
-      ? prop.type.find(t => t !== 'null') || prop.type[0]
-      : prop.type;
-
-    let itemType = null;
-    if (rawType === 'array' && prop.items && typeof prop.items === 'object') {
-      const resolvedItems = resolveRefs ? resolveLocalRef(rootSchema, prop.items, propVisited) : prop.items;
-      itemType = Array.isArray(resolvedItems?.type)
-        ? resolvedItems.type.find(t => t !== 'null') || resolvedItems.type[0]
-        : (resolvedItems?.type || null);
-    }
-
-    if (typeof rawType === 'string') {
-      out.push({ key: fullKey, type: rawType, itemType });
-    }
-    if (prop.properties && typeof prop.properties === 'object') {
-      extractInputSchemaFields(prop, {
-        prefix: fullKey,
-        out,
-        rootSchema,
-        resolveRefs,
-        visitedRefs: propVisited,
-        depth: depth + 1,
-      });
-    }
-  }
-  return out;
+/**
+ * Project an `extractFlags(schema)` node graph into the compact static array
+ * emitted into generated Rust CLI parsers (`SCHEMA_NODES`).
+ */
+export function flagNodesForRust(table) {
+  if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) return [];
+  return table.nodes.map((node) => ({
+    types: node.types,
+    nullable: node.nullable,
+    items: node.items,
+    props: node.props.map((p) => ({ name: p.name, node: p.node })),
+  }));
 }
 
 /**
@@ -95,92 +45,80 @@ export function sanitizeHelpText(str) {
 }
 
 /**
- * Build formatted `--help` plain text lines from `input:` JSON Schema properties
- * (flag name, type, required, description, default, enum).
- * Resolves local `#/...` `$ref` pointers with a visited-set + depth cycle guard so
- * recursive `$ref` schemas never overflow the stack.
+ * Project an `extractFlags(schema)` node graph into formatted `--help` lines.
+ * Stops recursing when a node is already open on the current path (prints `<object>`),
+ * and stops after 500 lines with one truncation line naming `--help=schema`.
  */
-export function extractInputSchemaHelpLines(
-  schema,
-  { prefix = '', entries = [], rootSchema = schema, visitedRefs = new Set(), depth = 0 } = {}
-) {
-  if (!schema || typeof schema !== 'object' || depth > MAX_SCHEMA_DEPTH) return [];
-  let activeVisited = visitedRefs;
-  let resolved = schema;
-  if (typeof schema.$ref === 'string' && schema.$ref.startsWith('#/')) {
-    if (visitedRefs.has(schema.$ref)) return [];
-    activeVisited = new Set(visitedRefs);
-    activeVisited.add(schema.$ref);
-    resolved = resolveLocalRef(rootSchema, schema, visitedRefs);
-  }
-  if (!resolved || typeof resolved !== 'object') return [];
-  const props = resolved.properties;
-  if (!props || typeof props !== 'object') return [];
+export function flagHelpLinesFromTable(table) {
+  if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) return [];
+  const entries = [];
+  let truncated = false;
 
-  const requiredSet = new Set(Array.isArray(resolved.required) ? resolved.required : []);
+  function walk(nodeIdx, prefix, openNodes) {
+    const node = table.nodes[nodeIdx];
+    if (!node) return;
+    const nextOpen = new Set(openNodes);
+    nextOpen.add(nodeIdx);
 
-  for (const [key, rawProp] of Object.entries(props)) {
-    if (!rawProp || typeof rawProp !== 'object') continue;
-    let propVisited = activeVisited;
-    let prop = rawProp;
-    let isCycleRef = false;
-    if (typeof rawProp.$ref === 'string' && rawProp.$ref.startsWith('#/')) {
-      if (activeVisited.has(rawProp.$ref)) {
-        isCycleRef = true;
-      } else {
-        propVisited = new Set(activeVisited);
-        propVisited.add(rawProp.$ref);
-        prop = resolveLocalRef(rootSchema, rawProp, activeVisited);
+    for (const prop of node.props) {
+      if (entries.length >= HELP_MAX_LINES) {
+        truncated = true;
+        return;
+      }
+      const target = table.nodes[prop.node];
+      if (!target) continue;
+      const isCycle = nextOpen.has(prop.node);
+      const fullKey = prefix ? `${prefix}.${prop.name}` : prop.name;
+
+      let typeLabel = isCycle
+        ? 'object'
+        : formatTypeLabel(target.types, target.nullable, false);
+      if (!isCycle && typeLabel === 'array' && target.items !== null) {
+        const itemNode = table.nodes[target.items];
+        if (itemNode) {
+          const itemParts = itemNode.nullable ? [...itemNode.types, 'null'] : itemNode.types;
+          if (itemParts.length > 0) typeLabel = `${itemParts.join('|')}[]`;
+        }
+      }
+
+      const reqTag = prop.required ? ' (required)' : '';
+      const left = `  --${fullKey} <${typeLabel}>${reqTag}`;
+
+      const details = [];
+      if (prop.description) {
+        const desc = sanitizeHelpText(prop.description);
+        if (desc) details.push(desc);
+      }
+      if (prop.default !== undefined) {
+        details.push(`[default: ${sanitizeHelpText(JSON.stringify(prop.default))}]`);
+      }
+      if (!isCycle && Array.isArray(target.choices) && target.choices.length > 0) {
+        details.push(`[enum: ${target.choices.map((v) => sanitizeHelpText(JSON.stringify(v))).join(', ')}]`);
+      }
+      entries.push({ left, right: details.join(' ') });
+
+      if (!isCycle && target.props.length > 0) {
+        walk(prop.node, fullKey, nextOpen);
+        if (truncated) return;
       }
     }
-    if (!prop || typeof prop !== 'object') continue;
-    const fullKey = prefix ? `${prefix}.${key}` : key;
-    const rawType = Array.isArray(prop.type)
-      ? prop.type.join('|')
-      : (prop.type || (isCycleRef ? 'object' : 'any'));
-
-    let typeLabel = rawType;
-    if (rawType === 'array' && prop.items && typeof prop.items === 'object') {
-      const resolvedItems = resolveLocalRef(rootSchema, prop.items, propVisited);
-      const it = Array.isArray(resolvedItems?.type)
-        ? resolvedItems.type.join('|')
-        : resolvedItems?.type;
-      if (it) typeLabel = `${it}[]`;
-    }
-
-    const reqTag = requiredSet.has(key) ? ' (required)' : '';
-    const left = `  --${fullKey} <${typeLabel}>${reqTag}`;
-
-    const details = [];
-    const descRaw = (typeof rawProp.description === 'string' && rawProp.description)
-      || (typeof prop.description === 'string' && prop.description)
-      || '';
-    const desc = sanitizeHelpText(descRaw);
-    if (desc) details.push(desc);
-    const defVal = rawProp.default !== undefined ? rawProp.default : prop.default;
-    if (defVal !== undefined) details.push(`[default: ${sanitizeHelpText(JSON.stringify(defVal))}]`);
-    const enumVals = Array.isArray(rawProp.enum) ? rawProp.enum : (Array.isArray(prop.enum) ? prop.enum : null);
-    if (enumVals && enumVals.length > 0) {
-      details.push(`[enum: ${enumVals.map(v => sanitizeHelpText(JSON.stringify(v))).join(', ')}]`);
-    }
-
-    entries.push({ left, right: details.join(' ') });
-
-    if (!isCycleRef && prop.properties && typeof prop.properties === 'object') {
-      extractInputSchemaHelpLines(prop, {
-        prefix: fullKey,
-        entries,
-        rootSchema,
-        visitedRefs: propVisited,
-        depth: depth + 1,
-      });
-    }
   }
 
-  if (prefix !== '') return [];
+  walk(table.root, '', new Set());
   if (entries.length === 0) return [];
-  const padWidth = Math.min(42, Math.max(...entries.map(e => e.left.length)) + 2);
-  return entries.map(({ left, right }) => (
+  const padWidth = Math.min(42, Math.max(...entries.map((e) => e.left.length)) + 2);
+  const lines = entries.map(({ left, right }) => (
     right ? `${left}${' '.repeat(Math.max(2, padWidth - left.length))}${right}` : left
   ));
+  if (truncated) {
+    lines.push(`  ... (more flags omitted after ${HELP_MAX_LINES} lines; pass --help=schema for the full schema)`);
+  }
+  return lines;
+}
+
+/**
+ * Build formatted `--help` plain text lines from `input:` JSON Schema properties.
+ */
+export function extractInputSchemaHelpLines(schema) {
+  return flagHelpLinesFromTable(extractFlags(schema));
 }

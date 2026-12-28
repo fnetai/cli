@@ -1,6 +1,6 @@
 {# MCP CLI option extractor (--mcp-transport); included by cli/core/args/index.rs.njk when rust.mcpEnabled #}
 
 fn extract_mcp_transport_opt(raw_map: &Map<String, Value>) -> Result<String, String> {
-    Ok(extract_raw_opt(raw_map, "mcp-transport", "mcp_transport")?
+    Ok(extract_raw_opt(raw_map, OPT_MCP_TRANSPORT)?
         .unwrap_or_else(|| String::from("stdio")))
 }

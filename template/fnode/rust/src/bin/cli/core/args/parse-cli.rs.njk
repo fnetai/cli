@@ -6,6 +6,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
     let{% if not rust.disableJsonFlag %} mut{% endif %} json_override: Option<Value> = None;
     let mut flag_map = Map::new();
     let mut raw_flag_map = Map::new();
+    let mut seen_scalar_keys = std::collections::HashSet::new();
     let mut has_untyped_coercion = false;
 
     let mut i = 0;
@@ -18,43 +19,34 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
             print_help();
             std::process::exit(0);
         }
+        if arg == "--help=schema" {
+            println!("{}", {% if rust.inputSchemaHelpJsonLiteral %}{{ rust.inputSchemaHelpJsonLiteral | safe }}{% else %}"{}"{% endif %});
+            std::process::exit(0);
+        }
         if arg == "-V" || arg == "--version" {
             println!("{NAME} {VERSION}");
             std::process::exit(0);
         }
-        if arg == "--cli-mode" {
+        if arg == "--cli-mode" || arg == "--cli_mode" {
             i += 1;
-            if i >= args.len() {
-                return Err("Missing value for --cli-mode".to_string());
+            if i >= args.len() || args[i].starts_with("--") {
+                return Err(format!("Missing value for {arg}"));
             }
             cli_mode = args[i].clone();
             i += 1;
             continue;
         }
-        if let Some(val) = arg.strip_prefix("--cli-mode=") {
+        if let Some(val) = arg
+            .strip_prefix("--cli-mode=")
+            .or_else(|| arg.strip_prefix("--cli_mode="))
+        {
             cli_mode = val.to_string();
             i += 1;
             continue;
         }
-{%- if rust.anyServerEnabled %}
-        if arg == "--cli_mode" {
-            i += 1;
-            if i >= args.len() {
-                return Err("Missing value for --cli_mode".to_string());
-            }
-            cli_mode = args[i].clone();
-            i += 1;
-            continue;
-        }
-        if let Some(val) = arg.strip_prefix("--cli_mode=") {
-            cli_mode = val.to_string();
-            i += 1;
-            continue;
-        }
-{%- endif %}
         if arg == "--stdout-format" {
             i += 1;
-            if i >= args.len() {
+            if i >= args.len() || args[i].starts_with("--") {
                 return Err("Missing value for --stdout-format".to_string());
             }
             stdout_format = args[i].clone();
@@ -108,55 +100,97 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         }
 {%- endif %}
 
-        if let Some(rest) = arg.strip_prefix("--") {
-            let (key, explicit_val) = if let Some((k, v)) = rest.split_once('=') {
-                (k, Some(v.to_string()))
-            } else if let Some(neg) = rest.strip_prefix("no-") {
-                let is_arr = schema_type(neg) == Some("array");
-                insert_nested(&mut flag_map, neg, Value::Bool(false), is_arr);
-                insert_nested(&mut raw_flag_map, neg, Value::Bool(false), is_arr);
+        let short_flag = arg
+            .strip_prefix('-')
+            .filter(|s| !s.starts_with('-') && s.chars().count() == 1 && resolve_flag(s).0.is_some());
+        if let Some(rest) = arg.strip_prefix("--").or(short_flag) {
+            let is_short = short_flag.is_some();
+            if rest.is_empty() || rest.starts_with('=') {
+                return Err("Empty flag name".to_string());
+            }
+
+            let (key, snode, parts, explicit_val) = if let Some((k, v)) = rest.split_once('=').filter(|_| !is_short) {
+                if k.is_empty() {
+                    return Err("Empty flag name".to_string());
+                }
+                if k.starts_with("no-") && resolve_negated(k).is_some() {
+                    return Err(format!("--{k} does not take a value"));
+                }
+                let (node, resolved_parts) = resolve_flag(k);
+                (k, node, resolved_parts, Some(v.to_string()))
+            } else if let Some((neg_node, neg_parts)) = if !is_short { resolve_negated(rest) } else { None } {
+                let neg = &rest[3..];
+                if neg.is_empty() {
+                    return Err("Empty flag name".to_string());
+                }
+                if is_refused_key(neg) {
+                    return Err(format!("Refused flag name: --{rest}"));
+                }
+                let is_item = is_bool_item_flag(neg_node);
+                let first_flag_for_path = seen_scalar_keys.insert(neg_parts.join("\0"));
+                record_flag(&mut flag_map, &mut raw_flag_map, &neg_parts, Value::Bool(false), Value::Bool(false), is_item, first_flag_for_path);
                 i += 1;
                 continue;
-            } else if i + 1 < args.len() && !args[i + 1].starts_with("--") {
-                let val = args[i + 1].clone();
-                i += 1;
-                (rest, Some(val))
             } else {
-                (rest, None)
+                let prefix = if is_short { "-" } else { "--" };
+                let (node, resolved_parts) = resolve_flag(rest);
+                let val = if i + 1 < args.len() && takes_next_token(prefix, rest, node, &args[i + 1])? {
+                    i += 1;
+                    Some(args[i].clone())
+                } else {
+                    None
+                };
+                (rest, node, resolved_parts, val)
             };
 
-            let stype = schema_type(key);
-            let is_arr = stype == Some("array");
+            if is_refused_key(key) {
+                return Err(format!("Refused flag name: --{key}"));
+            }
+
+            let canonical_key = parts.join("\0");
 
             match explicit_val {
                 Some(raw) => {
-                    let typed_val = match stype {
-{% if rust.validateInput %}                        Some(expected) => parse_with_type(key, &raw, expected).unwrap_or_else(|_| Value::String(raw.clone())),
-{% else %}                        Some(expected) => parse_with_type(key, &raw, expected)?,
+                    let (typed_val, is_item) = match snode {
+{% if rust.validateInput %}                        Some(node) => {
+                            let parsed = parse_with_node(key, &raw, node);
+                            if is_strict_bool_node(node) {
+                                parsed?
+                            } else {
+                                parsed.unwrap_or_else(|_| {
+                                    let wrap_item = node.types == ["array"]
+                                        && !raw.starts_with('[')
+                                        && !node
+                                            .items
+                                            .and_then(|idx| SCHEMA_NODES.get(idx))
+                                            .is_some_and(|item| item.types.contains(&"array"));
+                                    (Value::String(raw.clone()), wrap_item)
+                                })
+                            }
+                        }
+{% else %}                        Some(node) => parse_with_node(key, &raw, node)?,
 {% endif %}                        None => {
                             let coerced = parse_untyped(&raw);
                             if !coerced.is_string() {
                                 has_untyped_coercion = true;
                             }
-                            coerced
+                            (coerced, false)
                         }
                     };
-                    let raw_val = match stype {
+                    let raw_val = match snode {
                         Some(_) => typed_val.clone(),
                         None => Value::String(raw),
                     };
-                    insert_nested(&mut flag_map, key, typed_val, is_arr);
-                    insert_nested(&mut raw_flag_map, key, raw_val, is_arr);
+                    let first_flag_for_path = seen_scalar_keys.insert(canonical_key);
+                    record_flag(&mut flag_map, &mut raw_flag_map, &parts, typed_val, raw_val, is_item, first_flag_for_path);
                 }
                 None => {
-                    // A bare flag (--flag) is only boolean when not declared as another type.
-                    if let Some(expected) = stype {
-                        if expected != "boolean" {
-                            return Err(format!("Missing value for --{key}"));
-                        }
+                    if !allows_bare_flag(snode) {
+                        return Err(format!("Missing value for --{key}"));
                     }
-                    insert_nested(&mut flag_map, key, Value::Bool(true), is_arr);
-                    insert_nested(&mut raw_flag_map, key, Value::Bool(true), is_arr);
+                    let is_item = is_bool_item_flag(snode);
+                    let first_flag_for_path = seen_scalar_keys.insert(canonical_key);
+                    record_flag(&mut flag_map, &mut raw_flag_map, &parts, Value::Bool(true), Value::Bool(true), is_item, first_flag_for_path);
                 }
             }
             i += 1;
@@ -182,14 +216,14 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         String::from("stdio")
     };
     let cli_verbose = if cli_mode == "mcp" && mcp_transport == "http"{% if rust.a2aEnabled %} || cli_mode == "a2a"{% endif %} {
-        extract_bool_flag(&raw_flag_map, "cli-verbose", "cli_verbose")
+        extract_bool_flag(&raw_flag_map, OPT_CLI_VERBOSE)
     } else {
         false
     };
 {%- elif rust.a2aEnabled %}
 
     let cli_verbose = if cli_mode == "a2a" {
-        extract_bool_flag(&raw_flag_map, "cli-verbose", "cli_verbose")
+        extract_bool_flag(&raw_flag_map, OPT_CLI_VERBOSE)
     } else {
         false
     };

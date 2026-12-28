@@ -34,7 +34,7 @@ fn parse_cli_max_body_bytes(raw: &str) -> Result<usize, String> {
 }
 
 fn extract_cli_max_body_opt(raw_map: &Map<String, Value>) -> Result<Option<usize>, String> {
-    for key in ["cli-max-body", "cli_max_body"] {
+    for key in [OPT_CLI_MAX_BODY.0, OPT_CLI_MAX_BODY.1] {
         if let Some(val) = raw_map.get(key) {
             match val {
                 Value::String(s) if s.is_empty() => {
@@ -47,7 +47,7 @@ fn extract_cli_max_body_opt(raw_map: &Map<String, Value>) -> Result<Option<usize
             }
         }
     }
-    match extract_raw_opt(raw_map, "cli-max-body", "cli_max_body")? {
+    match extract_raw_opt(raw_map, OPT_CLI_MAX_BODY)? {
         Some(raw) => Ok(Some(parse_cli_max_body_bytes(&raw)?)),
         None => Ok(None),
     }

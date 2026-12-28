@@ -78,54 +78,212 @@ fn parse_untyped(raw: &str) -> Value {
 {%- endif %}
 }
 
-fn parse_with_type(key: &str, raw: &str, expected: &str) -> Result<Value, String> {
-    match expected {
-        "string" => Ok(Value::String(raw.to_string())),
-        "boolean" => match raw {
-            "true" | "1" => Ok(Value::Bool(true)),
-            "false" | "0" => Ok(Value::Bool(false)),
-            _ => Err(format!("Invalid boolean value for --{key}: {raw}")),
-        },
-        "integer" => {
-            if let Ok(i) = raw.parse::<i64>() {
-                Ok(Value::Number(i.into()))
-            } else if let Ok(u) = raw.parse::<u64>() {
-                Ok(Value::Number(u.into()))
-            } else {
-                Err(format!("Invalid integer value for --{key}: {raw}"))
+fn parse_typed_integer(raw: &str) -> Option<Value> {
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(i) = raw.parse::<i64>() {
+        return Some(Value::Number(i.into()));
+    }
+    if let Ok(u) = raw.parse::<u64>() {
+        return Some(Value::Number(u.into()));
+    }
+    let (neg, body) = if let Some(b) = raw.strip_prefix('-') {
+        (true, b)
+    } else if let Some(b) = raw.strip_prefix('+') {
+        (false, b)
+    } else {
+        (false, raw)
+    };
+    if let Some(hex) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+        if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if neg {
+                if let Ok(v) = i128::from_str_radix(hex, 16) {
+                    if let Ok(i) = i64::try_from(-v) {
+                        return Some(Value::Number(i.into()));
+                    }
+                }
+            } else if let Ok(i) = i64::from_str_radix(hex, 16) {
+                return Some(Value::Number(i.into()));
+            } else if let Ok(u) = u64::from_str_radix(hex, 16) {
+                return Some(Value::Number(u.into()));
             }
         }
-        "number" => {
-            if let Ok(i) = raw.parse::<i64>() {
-                Ok(Value::Number(i.into()))
-            } else if let Ok(u) = raw.parse::<u64>() {
-                Ok(Value::Number(u.into()))
-            } else if let Ok(f) = raw.parse::<f64>() {
-                serde_json::Number::from_f64(f)
-                    .map(Value::Number)
-                    .ok_or_else(|| format!("Invalid number value for --{key}: {raw}"))
-            } else {
-                Err(format!("Invalid number value for --{key}: {raw}"))
+        return None;
+    }
+    if let Ok(f) = raw.parse::<f64>() {
+        if f.is_finite() && f.fract() == 0.0 && f >= (i64::MIN as f64) && f < (u64::MAX as f64) {
+            if f >= 0.0 {
+                return Some(Value::Number((f as u64).into()));
             }
+            return Some(Value::Number((f as i64).into()));
         }
-        "array" => {
-            if raw.starts_with('[') {
-                serde_json::from_str::<Value>(raw)
-                    .map_err(|e| format!("Invalid JSON array for --{key}: {e}"))
-            } else if let Some(item_ty) = schema_item_type(key) {
-                parse_with_type(key, raw, item_ty)
-            } else {
-                Ok(parse_untyped(raw))
-            }
+    }
+    None
+}
+
+fn parse_typed_number(raw: &str) -> Option<Value> {
+    if let Some(v) = parse_typed_integer(raw) {
+        return Some(v);
+    }
+    if let Ok(f) = raw.parse::<f64>() {
+        if f.is_finite() {
+            return serde_json::Number::from_f64(f).map(Value::Number);
         }
-        "object" => serde_json::from_str::<Value>(raw)
-            .map_err(|e| format!("Invalid JSON object for --{key}: {e}")),
-        _ => Ok(parse_untyped(raw)),
+    }
+    None
+}
+
+fn is_strict_bool_node(node: &SchemaNode) -> bool {
+    node.types == ["boolean"] && !node.nullable
+}
+
+fn is_bool_array_node(node: &SchemaNode) -> bool {
+    node.types.contains(&"array")
+        && node
+            .items
+            .and_then(|idx| SCHEMA_NODES.get(idx))
+            .is_some_and(|item| item.types.contains(&"boolean"))
+}
+
+fn allows_bare_flag(node: Option<&SchemaNode>) -> bool {
+    match node {
+        None => true,
+        Some(n) => (n.types.is_empty() && !n.nullable) || n.types.contains(&"boolean") || is_bool_array_node(n),
     }
 }
 
-fn insert_nested(root: &mut Map<String, Value>, key: &str, value: Value, force_array: bool) {
-    let parts: Vec<&str> = key.split('.').filter(|p| !p.is_empty()).collect();
+fn takes_next_token(prefix: &str, key: &str, node: Option<&SchemaNode>, next: &str) -> Result<bool, String> {
+    if let Some(n) = node {
+        let bool_scalar = is_strict_bool_node(n);
+        let bool_arr = is_bool_array_node(n);
+        if bool_scalar || bool_arr {
+            return if next == "true" || next == "false" || (bool_arr && next.starts_with('[')) {
+                Ok(true)
+            } else if next.starts_with('-') {
+                Ok(false)
+            } else {
+                Err(format!("{prefix}{key} takes only true or false"))
+            };
+        }
+        if n.types.contains(&"boolean") && !n.types.contains(&"string") && next.starts_with('-') {
+            let is_allowed_num = (n.types.contains(&"integer") && parse_typed_integer(next).is_some())
+                || (n.types.contains(&"number") && parse_typed_number(next).is_some());
+            return Ok(is_allowed_num);
+        }
+    }
+    Ok(!next.starts_with("--"))
+}
+
+fn is_bool_item_flag(node: Option<&SchemaNode>) -> bool {
+    node.is_some_and(|n| !n.types.contains(&"boolean") && is_bool_array_node(n))
+}
+
+fn is_refused_key(key: &str) -> bool {
+    key.split('.').any(|seg| matches!(seg, "__proto__" | "constructor" | "prototype"))
+}
+
+fn parse_own_types(raw: &str, node: &SchemaNode) -> Option<Value> {
+    let types = node.types;
+    if types.contains(&"string") {
+        if types.contains(&"integer") {
+            if let Some(v) = parse_typed_integer(raw) {
+                return Some(v);
+            }
+        } else if types.contains(&"number") {
+            if let Some(v) = parse_typed_number(raw) {
+                return Some(v);
+            }
+        }
+        return Some(Value::String(raw.to_string()));
+    }
+    if node.nullable && raw == "null" {
+        return Some(Value::Null);
+    }
+    if types.contains(&"boolean") {
+        if raw == "true" {
+            return Some(Value::Bool(true));
+        }
+        if raw == "false" {
+            return Some(Value::Bool(false));
+        }
+    }
+    if types.contains(&"integer") {
+        if let Some(v) = parse_typed_integer(raw) {
+            return Some(v);
+        }
+    }
+    if types.contains(&"number") {
+        if let Some(v) = parse_typed_number(raw) {
+            return Some(v);
+        }
+    }
+    if types.contains(&"object") && raw.starts_with('{') {
+        if let Ok(v) = serde_json::from_str::<Value>(raw) {
+            if v.is_object() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+/// Parse a flag value against a schema node, returning `(value, is_item)` where `is_item`
+/// means the value is a single item to wrap/append in an array.
+/// Non-recursive: item nodes are only tested for their own non-array types.
+fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<(Value, bool), String> {
+    let types = node.types;
+    if is_strict_bool_node(node) {
+        return match raw {
+            "true" => Ok((Value::Bool(true), false)),
+            "false" => Ok((Value::Bool(false), false)),
+            _ => Err(format!("--{key} takes only true or false")),
+        };
+    }
+    if types.is_empty() && !node.nullable {
+        return Ok((parse_untyped(raw), false));
+    }
+    if let Some(v) = parse_own_types(raw, node) {
+        return Ok((v, false));
+    }
+    if types.contains(&"array") {
+        if raw.starts_with('[') {
+            return serde_json::from_str::<Value>(raw)
+                .map(|v| (v, false))
+                .map_err(|e| format!("Invalid JSON array for --{key}: {e}"));
+        }
+        if let Some(item_node) = node.items.and_then(|idx| SCHEMA_NODES.get(idx)) {
+            if item_node.types.is_empty() && !item_node.nullable {
+                return Ok((parse_untyped(raw), true));
+            }
+            if let Some(v) = parse_own_types(raw, item_node) {
+                return Ok((v, true));
+            }
+            return Err(format!("Invalid value for --{key}: {raw}"));
+        }
+        return Ok((parse_untyped(raw), true));
+    }
+    if types.is_empty() && node.nullable {
+        return Err(format!("Invalid null value for --{key}: {raw}"));
+    }
+    if types.len() == 1 && !node.nullable {
+        return match types[0] {
+            "integer" => Err(format!("Invalid integer value for --{key}: {raw}")),
+            "number" => Err(format!("Invalid number value for --{key}: {raw}")),
+            "object" => Err(format!("Invalid JSON object for --{key}: {raw}")),
+            _ => Err(format!("Invalid value for --{key}: {raw}")),
+        };
+    }
+    Err(format!("Invalid value for --{key}: {raw}"))
+}
+
+fn insert_nested_parts(
+    root: &mut Map<String, Value>,
+    parts: &[&str],
+    value: Value,
+    is_item: bool,
+    first_flag_for_path: bool,
+) {
     if parts.is_empty() {
         return;
     }
@@ -150,18 +308,46 @@ fn insert_nested(root: &mut Map<String, Value>, key: &str, value: Value, force_a
                 arr.push(value);
             }
         }
+        Some(Value::Object(existing_obj)) if value.is_object() => {
+            if let Value::Object(new_obj) = value {
+                deep_merge_object(existing_obj, new_obj);
+            }
+        }
+        Some(Value::Bool(_)) if value.is_boolean() => {
+            current.insert(leaf, value);
+        }
+        Some(_) if first_flag_for_path => {
+            if is_item && !value.is_array() {
+                current.insert(leaf, Value::Array(vec![value]));
+            } else {
+                current.insert(leaf, value);
+            }
+        }
         Some(existing) => {
             let prev = std::mem::replace(existing, Value::Null);
             *existing = Value::Array(vec![prev, value]);
         }
         None => {
-            if force_array && !value.is_array() {
+            if is_item && !value.is_array() {
                 current.insert(leaf, Value::Array(vec![value]));
             } else {
                 current.insert(leaf, value);
             }
         }
     }
+}
+
+fn record_flag(
+    flag_map: &mut Map<String, Value>,
+    raw_flag_map: &mut Map<String, Value>,
+    parts: &[&str],
+    typed_val: Value,
+    raw_val: Value,
+    is_item: bool,
+    first_flag_for_path: bool,
+) {
+    insert_nested_parts(flag_map, parts, typed_val, is_item, first_flag_for_path);
+    insert_nested_parts(raw_flag_map, parts, raw_val, is_item, first_flag_for_path);
 }
 
 fn deep_merge_object(target: &mut Map<String, Value>, source: Map<String, Value>) {

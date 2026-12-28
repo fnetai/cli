@@ -8,19 +8,37 @@
 {% if inputArgsView.cliFargs.enabled %}
 
   const get_fargs = (argv) => {
-    const fargsIndex = argv.indexOf('--fargs');
-    if (fargsIndex !== -1 && argv[fargsIndex + 1]) return argv[fargsIndex + 1];
+    let found;
+    for (let i = 0; i < argv.length; i++) {
+      const arg = argv[i];
+      if (arg === '--') break;
+      if (arg === '--fargs') {
+        if (argv[i + 1] && !argv[i + 1].startsWith('--')) {
+          found = argv[++i];
+        }
+      } else if (arg.startsWith('--fargs=')) {
+        const val = arg.slice(8);
+        if (val) found = val;
+      }
+    }
+    if (found !== undefined) return found;
     {% if inputArgsView.cliFargs.default %}
-    else return {{ inputArgsView.cliFargs.default | jsDoubleString | safe }};
+    return {{ inputArgsView.cliFargs.default | jsDoubleString | safe }};
     {% endif %}
   };
 
   const get_ftags = (argv) => {
     const ftags = [];
     for (let i = 0; i < argv.length; i++) {
-      if (argv[i] === '--ftag' && argv[i + 1]) {
-        ftags.push(argv[i + 1]);
-        i++;
+      const arg = argv[i];
+      if (arg === '--') break;
+      if (arg === '--ftag') {
+        if (argv[i + 1] && !argv[i + 1].startsWith('--')) {
+          ftags.push(argv[++i]);
+        }
+      } else if (arg.startsWith('--ftag=')) {
+        const val = arg.slice(7);
+        if (val) ftags.push(val);
       }
     }
     
@@ -61,11 +79,13 @@
       const isReservedCliFlag = (flag) =>
         flag === '--stdout-format' || flag === '--stdout_format' ||
         flag === '--cli-mode' || flag === '--cli_mode' ||
-        flag === '--cli-error-format' || flag === '--cli_error_format';
+        flag === '--cli-error-format' || flag === '--cli_error_format'{% if inputArgsView.cliFargs.enabled %} ||
+        flag === '--fargs' || flag === '--ftag'{% endif %};
       const isReservedCliFlagEq = (arg) =>
         arg.startsWith('--stdout-format=') || arg.startsWith('--stdout_format=') ||
         arg.startsWith('--cli-mode=') || arg.startsWith('--cli_mode=') ||
-        arg.startsWith('--cli-error-format=') || arg.startsWith('--cli_error_format=');
+        arg.startsWith('--cli-error-format=') || arg.startsWith('--cli_error_format='){% if inputArgsView.cliFargs.enabled %} ||
+        arg.startsWith('--fargs=') || arg.startsWith('--ftag='){% endif %};
       const isBooleanProp = (key) => {
         const prop = schema?.properties?.[key];
         if (!prop || typeof prop !== 'object') return false;

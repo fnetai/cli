@@ -57,7 +57,7 @@ describe('Rust --help generated from input: schema (fnetai/cli#253 Phase 2.2)', 
     expect(cliRs).not.toContain('println!("Input:")');
   }, 60_000);
 
-  test.if(HAS_CARGO)('prints names, types, descriptions with braces/control chars, defaults, enums, nested keys, cyclic $ref, and required without breaking flag-off $ref parsing', () => {
+  test.if(HAS_CARGO)('prints names, types, descriptions with braces/control chars, defaults, enums, nested keys, cyclic $ref, and required while resolving $ref in schema_type', () => {
     const dir = makeTempDir('fnet-rust-help-schema-', {
       'fnode.yml': `name: help-demo
 version: "0.4.0"
@@ -112,9 +112,12 @@ input:
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
 
-    // Flag-off project must NOT resolve $ref into schema_type (preserves backward-compatible parsing)
+    // Shared flags node graph resolves $ref into both help and SCHEMA_NODES even with validate_input: false
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
-    expect(cliRs).not.toContain('"email" => Some("string")');
+    expect(cliRs).toContain('SchemaProp { name: "email", node:');
+    expect(cliRs).toContain('SchemaProp { name: "tree", node:');
+    expect(cliRs).toContain('types: &["string"]');
+    expect(cliRs).toContain('types: &["object"]');
 
     const binPath = path.join(dir, '.workspace', 'rust', '.bin', `help-demo${EXE_EXT}`);
     const rh = spawnSync(binPath, ['--help'], { encoding: 'utf8' });

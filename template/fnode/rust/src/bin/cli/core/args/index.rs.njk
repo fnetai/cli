@@ -1,4 +1,5 @@
 {# CLI argument parsing orchestrator (core parsers and per-mode option extractors); included by cli.rs.njk #}
+{%- include "./own-opts.rs.njk" %}
 {%- include "./parse-value.rs.njk" %}
 {%- include "./options.rs.njk" %}
 {%- if rust.httpEnabled %}
