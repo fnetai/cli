@@ -1,0 +1,58 @@
+{# Combinator and $ref rule macros for Rust own schema validator; imported by ../place.rs.njk #}
+{%- from "./fail.rs.njk" import fail -%}
+
+{%- macro ref(rule, memo) %}
+    {{ rule.fnName }}(d, p, errs{% if memo %}, __m{% endif %});
+{%- endmacro -%}
+
+{%- macro notRule(rule, memo) %}
+{%- if rule.fnName %}
+    {
+        let mut __e = Vec::new();
+        {{ rule.fnName }}(d, p, &mut __e{% if memo %}, __m{% endif %});
+        if __e.is_empty() {
+            {{ fail(rule) }}
+        }
+    }
+{%- else %}
+    {{ fail(rule) }}
+{%- endif %}
+{%- endmacro -%}
+
+{%- macro anyOf(rule, memo) %}
+    {% if memo %}__memo_any_of(d, p, errs, __m, &[{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});{% else %}__any_of(d, p, errs, &[{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});{% endif %}
+{%- endmacro -%}
+
+{%- macro oneOf(rule, memo) %}
+    {% if memo %}__memo_one_of(d, p, errs, __m, &[{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});{% else %}__one_of(d, p, errs, &[{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});{% endif %}
+{%- endmacro -%}
+
+{%- macro allOf(rule, memo) %}
+{%- for fnName in rule.fns %}
+    {{ fnName }}(d, p, errs{% if memo %}, __m{% endif %});
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro ifThenElse(rule, memo) %}
+    {
+        let mut __if_e = Vec::new();
+        {{ rule.ifFnName }}(d, p, &mut __if_e{% if memo %}, __m{% endif %});
+        if __if_e.is_empty() {
+{%- if rule.thenFnName %}
+            let __n = errs.len();
+            {{ rule.thenFnName }}(d, p, errs{% if memo %}, __m{% endif %});
+            if errs.len() > __n {
+                {{ fail(rule.thenErr) }}
+            }
+{%- endif %}
+        } else {
+{%- if rule.elseFnName %}
+            let __n = errs.len();
+            {{ rule.elseFnName }}(d, p, errs{% if memo %}, __m{% endif %});
+            if errs.len() > __n {
+                {{ fail(rule.elseErr) }}
+            }
+{%- endif %}
+        }
+    }
+{%- endmacro -%}

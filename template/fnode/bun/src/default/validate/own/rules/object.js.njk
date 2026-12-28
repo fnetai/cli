@@ -1,9 +1,9 @@
 {# Object rule macros; imported by ../place.js.njk #}
 {%- from "./fail.js.njk" import fail -%}
 
-{%- macro defaults(rule) %}
+{%- macro defaults(rule, memo) %}
 {%- for item in rule.items %}
-    if (!Object.hasOwn(d, {{ item.keyLit | safe }}) || d[{{ item.keyLit | safe }}] === undefined) {{ item.assignStmt | safe }}
+    if (!Object.hasOwn(d, {{ item.keyLit | safe }}) || d[{{ item.keyLit | safe }}] === undefined) {% if memo %}{ {{ item.assignStmt | safe }} __m.gen++; }{% else %}{{ item.assignStmt | safe }}{% endif %}
 {%- endfor %}
 {%- endmacro -%}
 
@@ -21,20 +21,20 @@
     for (const __k of __extraKeys(d, {{ rule.knownExpr | safe }}, {{ rule.resExpr | safe }})) E.push({ instancePath: p, schemaPath: {{ rule.schemaPathLit | safe }}, keyword: {{ rule.keywordLit | safe }}, params: { additionalProperty: __k }, message: {{ rule.messageLit | safe }} });
 {%- endmacro -%}
 
-{%- macro additionalPropertiesSchema(rule) %}
-    for (const __k of __extraKeys(d, {{ rule.knownExpr | safe }}, {{ rule.resExpr | safe }})) {{ rule.fnName }}(d[__k], p + "/" + __esc(__k), E);
+{%- macro additionalPropertiesSchema(rule, memo) %}
+    for (const __k of __extraKeys(d, {{ rule.knownExpr | safe }}, {{ rule.resExpr | safe }})) {{ rule.fnName }}(d[__k], p + "/" + __esc(__k), E{% if memo %}, __m{% endif %});
 {%- endmacro -%}
 
-{%- macro properties(rule) %}
+{%- macro properties(rule, memo) %}
 {%- for item in rule.items %}
-    if (Object.hasOwn(d, {{ item.keyLit | safe }}) && d[{{ item.keyLit | safe }}] !== undefined) {{ item.fnName }}(d[{{ item.keyLit | safe }}], p + {{ item.pointerSuffixLit | safe }}, E);
+    if (Object.hasOwn(d, {{ item.keyLit | safe }}) && d[{{ item.keyLit | safe }}] !== undefined) {{ item.fnName }}(d[{{ item.keyLit | safe }}], p + {{ item.pointerSuffixLit | safe }}, E{% if memo %}, __m{% endif %});
 {%- endfor %}
 {%- endmacro -%}
 
-{%- macro patternProperties(rule) %}
+{%- macro patternProperties(rule, memo) %}
 {%- for item in rule.items %}
     for (const __k in d) {
-      if (Object.hasOwn(d, __k) && __re[{{ item.regexIdx }}].test(__k)) {{ item.fnName }}(d[__k], p + "/" + __esc(__k), E);
+      if (Object.hasOwn(d, __k) && __re[{{ item.regexIdx }}].test(__k)) {{ item.fnName }}(d[__k], p + "/" + __esc(__k), E{% if memo %}, __m{% endif %});
     }
 {%- endfor %}
 {%- endmacro -%}

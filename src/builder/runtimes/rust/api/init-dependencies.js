@@ -1,4 +1,5 @@
 import { rustViewFlags, resolveRustSchemaDecision } from './template-context.js';
+import { buildRustSchemaView } from '../schema-view.js';
 
 /**
  * Refuse unquoted non-integer YAML float versions (e.g. `itertools: 0.10` becomes float `0.1`,
@@ -87,7 +88,16 @@ export default async function initDependenciesRust(apiContext) {
 
   const rust = atom.doc.features.rust;
   const schemaDecision = resolveRustSchemaDecision(atom);
-  const views = rustViewFlags(rust, atom.doc.features?.mcp_project_resources, { schemaMode: schemaDecision.mode });
+  if (schemaDecision.mode === 'library' && schemaDecision.notice) {
+    console.warn(schemaDecision.notice);
+  }
+  const schemaNeedsRegex = schemaDecision.mode === 'own'
+    ? Boolean(buildRustSchemaView({ schema: atom?.doc?.input, decision: schemaDecision }).own?.needsRegex)
+    : false;
+  const views = rustViewFlags(rust, atom.doc.features?.mcp_project_resources, {
+    schemaMode: schemaDecision.mode,
+    schemaNeedsRegex,
+  });
   const depMap = new Map();
 
   // Base dependencies required by the Flownet Rust Layers

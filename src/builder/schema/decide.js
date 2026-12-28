@@ -21,14 +21,12 @@ function getAjvValidator() {
  * @returns {{ mode: 'own'|'library', reasons: string[], notice?: string|null }}
  */
 export function decide({ schema, runtime = 'bun' } = {}) {
-  if (runtime === 'rust') {
-    return { mode: 'library', reasons: ['rust runtime uses library validator'] };
-  }
-  const check = inspectSchema(schema, { runtime: 'bun' });
+  const check = inspectSchema(schema, { runtime });
+  const fallbackLib = runtime === 'rust' ? 'jsonschema' : 'Ajv';
   if (!check.ok) {
-    // Emit no fallback notice when the schema itself is invalid (Ajv will refuse it next).
+    // Emit no fallback notice when the schema itself is invalid (the library will refuse it next).
     const notice = !check.invalid && check.uncoveredLabels.length > 0
-      ? `input: is checked with Ajv, because Flownet's own check does not cover ${check.uncoveredLabels.join(', ')} yet.`
+      ? `input: is checked with ${fallbackLib}, because Flownet's own check does not cover ${check.uncoveredLabels.join(', ')} yet.`
       : null;
     return { mode: 'library', reasons: check.reasons, notice };
   }

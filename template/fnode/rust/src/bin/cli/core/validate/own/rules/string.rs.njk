@@ -1,0 +1,24 @@
+{# String and format rule macros for Rust own schema validator; imported by ../place.rs.njk #}
+{%- from "./fail.rs.njk" import fail -%}
+
+{%- macro stringLength(rule) %}
+    if let Some(__s) = d.as_str() {
+        if __s.chars().count() {{ rule.failOp | safe }} {{ rule.limitExpr | safe }} {
+            {{ fail(rule) }}
+        }
+    }
+{%- endmacro -%}
+
+{%- macro pattern(rule) %}
+    if let Some(__s) = d.as_str() {
+        if !__regex_at({{ rule.regexIdx }}).is_match(__s) {
+            {{ fail(rule) }}
+        }
+    }
+{%- endmacro -%}
+
+{%- macro format(rule) %}
+    if !({{ rule.testExpr | safe }}) {
+        {{ fail(rule) }}
+    }
+{%- endmacro -%}

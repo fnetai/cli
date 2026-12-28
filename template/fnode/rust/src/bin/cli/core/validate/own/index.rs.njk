@@ -1,0 +1,104 @@
+{# Flownet's own Rust input schema validator; included by cli/core/validate/index.rs.njk when schemaView.mode == 'own' #}
+{%- from "./place.rs.njk" import renderPlace -%}
+#[allow(dead_code, unused_variables)]
+mod __fnet_validate_own {
+    use std::borrow::Cow;
+    use serde_json::Value;
+
+{% include "./helpers/error.rs.njk" %}
+{%- if schemaView.own.helpers.equal %}
+{% include "./helpers/equal.rs.njk" %}
+{%- endif %}
+{%- if schemaView.own.helpers.duplicate %}
+{% include "./helpers/duplicate.rs.njk" %}
+{%- endif %}
+{%- if schemaView.own.helpers.memo %}
+{% include "./helpers/memo.rs.njk" %}
+{%- else %}
+{%- if schemaView.own.helpers.anyOf %}
+{% include "./helpers/any-of.rs.njk" %}
+{%- endif %}
+{%- if schemaView.own.helpers.oneOf %}
+{% include "./helpers/one-of.rs.njk" %}
+{%- endif %}
+{%- endif %}
+{%- if schemaView.own.helpers.escapePointer %}
+{% include "./helpers/escape-pointer.rs.njk" %}
+{%- endif %}
+{%- if schemaView.own.helpers.multipleOf %}
+{% include "./helpers/multiple-of.rs.njk" %}
+{%- endif %}
+{%- if schemaView.own.helpers.extraKeys %}
+{% include "./helpers/extra-keys.rs.njk" %}
+{%- endif %}
+{%- if schemaView.own.helpers.formatsCore %}
+{% include "./helpers/formats-core.rs.njk" %}
+{%- endif %}
+{%- if schemaView.own.helpers.formatsRegex %}
+{% include "./helpers/formats-regex.rs.njk" %}
+{%- endif %}
+{%- if schemaView.own.regexes.length > 0 %}
+    fn __regex_at(idx: usize) -> &'static regex::Regex {
+        static CACHE: std::sync::OnceLock<Vec<regex::Regex>> = std::sync::OnceLock::new();
+        let list = CACHE.get_or_init(|| {
+            let pats: &[&str] = &[
+{%- for patLit in schemaView.own.regexes %}
+                {{ patLit | safe }},
+{%- endfor %}
+            ];
+            pats.iter()
+                .map(|p| {
+                    regex::RegexBuilder::new(p)
+                        .size_limit(32 * 1024 * 1024)
+                        .build()
+                        .expect("valid translated regex")
+                })
+                .collect()
+        });
+        &list[idx]
+    }
+{%- endif %}
+{%- if schemaView.own.consts.length > 0 %}
+    fn __const_val(idx: usize) -> &'static Value {
+        static CACHE: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+        let list = CACHE.get_or_init(|| {
+            let raw: &[&str] = &[
+{%- for jsonLit in schemaView.own.consts %}
+                {{ jsonLit | safe }},
+{%- endfor %}
+            ];
+            raw.iter()
+                .map(|s| serde_json::from_str::<Value>(s).expect("valid schema constant"))
+                .collect()
+        });
+        &list[idx]
+    }
+{%- endif %}
+{%- for place in schemaView.own.places %}
+{{ renderPlace(place, schemaView.own.helpers.memo) }}
+{%- endfor %}
+
+    pub(super) fn validate_input_errors(input: &mut Value) -> Vec<ErrItem> {
+        let mut errs = Vec::new();
+{%- if schemaView.own.helpers.memo %}
+        let mut __m = __Memo::new();
+        {{ schemaView.own.rootFn }}(input, "", &mut errs, &mut __m);
+{%- else %}
+        {{ schemaView.own.rootFn }}(input, "", &mut errs);
+{%- endif %}
+        errs
+    }
+
+    pub(super) fn validate_input_value(input: &mut Value) -> Result<(), String> {
+        let errs = validate_input_errors(input);
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(format_own_errors(&errs))
+        }
+    }
+}
+
+fn validate_input_value(input: &mut Value) -> Result<(), String> {
+    __fnet_validate_own::validate_input_value(input)
+}

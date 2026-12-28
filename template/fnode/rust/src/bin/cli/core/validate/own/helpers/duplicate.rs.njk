@@ -1,0 +1,44 @@
+{# Static helper: find duplicate array items matching Ajv pair order; included by ../index.rs.njk when schemaView.own.helpers.duplicate #}
+#[derive(Hash, PartialEq, Eq)]
+enum __ScalarKey<'a> {
+    Null,
+    Bool(bool),
+    Num(u64),
+    Str(&'a str),
+}
+
+fn __dup(a: &[Value], scalar: Option<fn(&Value) -> bool>) -> Option<(usize, usize)> {
+    if let Some(pred) = scalar {
+        let mut seen: std::collections::HashMap<__ScalarKey<'_>, usize> =
+            std::collections::HashMap::with_capacity(a.len());
+        for i in (0..a.len()).rev() {
+            let item = &a[i];
+            if !pred(item) {
+                continue;
+            }
+            let key = match item {
+                Value::Null => __ScalarKey::Null,
+                Value::Bool(b) => __ScalarKey::Bool(*b),
+                Value::Number(n) => {
+                    let f = n.as_f64().unwrap_or(0.0);
+                    __ScalarKey::Num(if f == 0.0 { 0.0_f64.to_bits() } else { f.to_bits() })
+                }
+                Value::String(s) => __ScalarKey::Str(s.as_str()),
+                _ => continue,
+            };
+            if let Some(&prev) = seen.get(&key) {
+                return Some((i, prev));
+            }
+            seen.insert(key, i);
+        }
+        return None;
+    }
+    for i in (0..a.len()).rev() {
+        for j in (0..i).rev() {
+            if __eq(&a[i], &a[j]) {
+                return Some((i, j));
+            }
+        }
+    }
+    None
+}

@@ -5,6 +5,7 @@ import which from '../../../common/which.js';
 import { sha256 } from '../../../../utils/fbin/compile.js';
 import { runProcess as sharedRunProcess } from '../../../../utils/run-process.js';
 import { toCrateName } from './init-features.js';
+import { resolveRustSchemaDecision, rustViewFlags } from './template-context.js';
 import { cargoTargetDirOf, projectRootOf } from '../../../../utils/workspace.js';
 
 const runProcess = (cmd, args, { cwd, env, inherit = false, streamStderr = false, processManager } = {}) =>
@@ -261,6 +262,8 @@ export default async function runCargoBuild({ atom, context, setProgress }) {
 
   await setProgress({ message: `Building Rust crate (${rust.profile})...` });
 
+  const schemaDecision = resolveRustSchemaDecision(atom);
+  const flags = rustViewFlags(rust, atom.doc.features?.mcp_project_resources, { schemaMode: schemaDecision.mode });
   const staged = await buildRustBinary({
     workspaceDir: context.projectDir,
     binName: rust.binName,
@@ -270,7 +273,7 @@ export default async function runCargoBuild({ atom, context, setProgress }) {
     projectDir: context.project?.projectDir,
     entry: atom.coreFilePath,
     cliEnabled,
-    validateInput: rust.validateInput === true,
+    validateInput: flags.needsJsonschemaCrate,
     inherit: true
   });
 

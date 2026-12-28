@@ -1,46 +1,46 @@
 {# Combinator and $ref rule macros; imported by ../place.js.njk #}
 {%- from "./fail.js.njk" import fail -%}
 
-{%- macro ref(rule) %}
-  {{ rule.fnName }}(d, p, E);
+{%- macro ref(rule, memo) %}
+  {{ rule.fnName }}(d, p, E{% if memo %}, __m{% endif %});
 {%- endmacro -%}
 
-{%- macro notRule(rule) %}
+{%- macro notRule(rule, memo) %}
 {%- if rule.fnName %}
-  { const __e = []; {{ rule.fnName }}(d, p, __e); if (!__e.length) {{ fail(rule) }} }
+  { const __e = []; {{ rule.fnName }}(d, p, __e{% if memo %}, __m{% endif %}); if (!__e.length) {{ fail(rule) }} }
 {%- else %}
   {{ fail(rule) }}
 {%- endif %}
 {%- endmacro -%}
 
-{%- macro anyOf(rule) %}
-  __anyOf(d, p, E, [{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});
+{%- macro anyOf(rule, memo) %}
+  {% if memo %}__memoAnyOf(d, p, E, __m, [{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});{% else %}__anyOf(d, p, E, [{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});{% endif %}
 {%- endmacro -%}
 
-{%- macro oneOf(rule) %}
-  __oneOf(d, p, E, [{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});
+{%- macro oneOf(rule, memo) %}
+  {% if memo %}__memoOneOf(d, p, E, __m, [{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});{% else %}__oneOf(d, p, E, [{{ rule.fns | join(', ') }}], {{ rule.schemaPathLit | safe }});{% endif %}
 {%- endmacro -%}
 
-{%- macro allOf(rule) %}
+{%- macro allOf(rule, memo) %}
 {%- for fnName in rule.fns %}
-  {{ fnName }}(d, p, E);
+  {{ fnName }}(d, p, E{% if memo %}, __m{% endif %});
 {%- endfor %}
 {%- endmacro -%}
 
-{%- macro ifThenElse(rule) %}
+{%- macro ifThenElse(rule, memo) %}
   {
     const __ifE = [];
-    {{ rule.ifFnName }}(d, p, __ifE);
+    {{ rule.ifFnName }}(d, p, __ifE{% if memo %}, __m{% endif %});
     if (!__ifE.length) {
 {%- if rule.thenFnName %}
       const __n = E.length;
-      {{ rule.thenFnName }}(d, p, E);
+      {{ rule.thenFnName }}(d, p, E{% if memo %}, __m{% endif %});
       if (E.length > __n) {{ fail(rule.thenErr) }}
 {%- endif %}
     } else {
 {%- if rule.elseFnName %}
       const __n = E.length;
-      {{ rule.elseFnName }}(d, p, E);
+      {{ rule.elseFnName }}(d, p, E{% if memo %}, __m{% endif %});
       if (E.length > __n) {{ fail(rule.elseErr) }}
 {%- endif %}
     }

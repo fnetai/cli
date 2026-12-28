@@ -1,0 +1,66 @@
+{# Static helper: exact decimal digit-by-digit multipleOf OR Ajv float division; included by ../index.rs.njk when schemaView.own.helpers.multipleOf #}
+fn __pow10_mod(mut exp: u32, m: u128) -> u128 {
+    let mut res: u128 = 1 % m;
+    let mut base: u128 = 10 % m;
+    while exp > 0 {
+        if (exp & 1) == 1 {
+            res = (res * base) % m;
+        }
+        exp >>= 1;
+        if exp > 0 {
+            base = (base * base) % m;
+        }
+    }
+    res
+}
+
+fn __dec_sci_parts(x: f64) -> Option<(String, i32)> {
+    let s = format!("{x:e}");
+    let s = s.strip_prefix('-').unwrap_or(&s);
+    let (mant, exp_str) = s.split_once('e')?;
+    let mut exp: i32 = exp_str.parse().ok()?;
+    let (int_p, frac_p) = match mant.split_once('.') {
+        Some((a, b)) => (a, b),
+        None => (mant, ""),
+    };
+    exp -= frac_p.len() as i32;
+    let mut dg = String::with_capacity(int_p.len() + frac_p.len());
+    dg.push_str(int_p);
+    dg.push_str(frac_p);
+    let trimmed = dg.trim_start_matches('0');
+    if trimmed.is_empty() {
+        return Some(("0".to_string(), 0));
+    }
+    let mut out = trimmed.to_string();
+    while out.len() > 1 && out.ends_with('0') {
+        out.pop();
+        exp += 1;
+    }
+    Some((out, exp))
+}
+
+fn __mul_of(d: &Value, m: f64, m_digits: u64, m_exp: i32) -> bool {
+    let Some(df) = d.as_f64() else { return false };
+    if m == 0.0 || m_digits == 0 || !df.is_finite() || !m.is_finite() {
+        return false;
+    }
+    let q = df / m;
+    if q.is_finite() && q.fract() == 0.0 && q.abs() < 1e21 {
+        return true;
+    }
+    if df == 0.0 {
+        return true;
+    }
+    let Some((a_dg, a_exp)) = __dec_sci_parts(df) else { return false };
+    let diff = a_exp - m_exp;
+    if diff < 0 || diff > 4000 {
+        return false;
+    }
+    let mod_m = m_digits as u128;
+    let mut rem: u128 = 0;
+    for b in a_dg.bytes() {
+        rem = (rem * 10 + (b - b'0') as u128) % mod_m;
+    }
+    let factor = __pow10_mod(diff as u32, mod_m);
+    ((rem * factor) % mod_m) == 0
+}

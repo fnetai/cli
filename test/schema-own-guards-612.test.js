@@ -17,6 +17,7 @@ import { renderFromOverlay } from '../src/builder/common/render-template.js';
 const ROOT = path.resolve(import.meta.dir, '..');
 const BUN_TPL_DIR = path.join(ROOT, 'template', 'fnode', 'bun');
 const PLACE_TPL_PATH = path.join(BUN_TPL_DIR, 'src/default/validate/own/place.js.njk');
+const RUST_PLACE_TPL_PATH = path.join(ROOT, 'template/fnode/rust/src/bin/cli/core/validate/own/place.rs.njk');
 
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-612-own-'));
 let modSeq = 0;
@@ -136,12 +137,14 @@ describe('schema own validator — Section 8 guards (#612)', () => {
     ).rejects.toThrow(/Unknown key "unhandledKind"/);
   });
 
-  test('Guard 2: RULE_KINDS matches place.js.njk dispatch arms exactly', () => {
-    const src = fs.readFileSync(PLACE_TPL_PATH, 'utf8').replace(/\{#[\s\S]*?#\}/g, '');
-    const templateKinds = [...src.matchAll(/rule\.kind\s*==\s*'([^']+)'/g)].map((m) => m[1]);
-    expect(templateKinds.length).toBe(new Set(templateKinds).size);
-    expect(new Set(templateKinds)).toEqual(new Set(RULE_KINDS));
-    expect(src).toContain('rule.unhandledKind');
+  test('Guard 2: RULE_KINDS matches Bun place.js.njk and Rust place.rs.njk dispatch arms exactly', () => {
+    for (const tplPath of [PLACE_TPL_PATH, RUST_PLACE_TPL_PATH]) {
+      const src = fs.readFileSync(tplPath, 'utf8').replace(/\{#[\s\S]*?#\}/g, '');
+      const templateKinds = [...src.matchAll(/rule\.kind\s*==\s*'([^']+)'/g)].map((m) => m[1]);
+      expect(templateKinds.length, tplPath).toBe(new Set(templateKinds).size);
+      expect(new Set(templateKinds), tplPath).toEqual(new Set(RULE_KINDS));
+      expect(src, tplPath).toContain('rule.unhandledKind');
+    }
   });
 
   test('Guard 3: every rule in 100 random nested models appears in generated JS (no silent drop)', async () => {

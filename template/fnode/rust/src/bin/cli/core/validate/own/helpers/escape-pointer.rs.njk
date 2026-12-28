@@ -1,0 +1,4 @@
+{# Static helper: RFC 6901 JSON pointer segment escaper; included by ../index.rs.njk when schemaView.own.helpers.escapePointer #}
+fn __esc(k: &str) -> String {
+    k.replace('~', "~0").replace('/', "~1")
+}

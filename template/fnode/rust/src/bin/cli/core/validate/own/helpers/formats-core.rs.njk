@@ -1,0 +1,26 @@
+{# Static helper: non-regex JSON Schema format validators (zero regex crate dependency); included by ../index.rs.njk when needed #}
+fn __fmt_int32(n: &serde_json::Number) -> bool {
+    if let Some(i) = n.as_i64() {
+        (i32::MIN as i64..=i32::MAX as i64).contains(&i)
+    } else if let Some(u) = n.as_u64() {
+        u <= i32::MAX as u64
+    } else if let Some(f) = n.as_f64() {
+        f.is_finite() && f.fract() == 0.0 && f >= i32::MIN as f64 && f <= i32::MAX as f64
+    } else {
+        false
+    }
+}
+
+fn __fmt_int64(n: &serde_json::Number) -> bool {
+    if n.as_i64().is_some() || n.as_u64().is_some() {
+        true
+    } else if let Some(f) = n.as_f64() {
+        f.is_finite() && f.fract() == 0.0
+    } else {
+        false
+    }
+}
+
+fn __fmt_ipv6(s: &str) -> bool {
+    s.parse::<std::net::Ipv6Addr>().is_ok()
+}

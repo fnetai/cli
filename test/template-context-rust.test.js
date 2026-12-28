@@ -196,12 +196,25 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
       const atom = { doc: { ...(cfg.validateInput ? { input: { type: 'object' } } : {}), features: { rust: { ...cfg } } } };
       await initDependenciesRust({ atom, setProgress: async () => {} });
       const depLines = atom.rustDependencies.map((d) => d.tomlLine);
-      const flags = rustViewFlags(cfg);
+      const flags = buildRustTemplateContext(atom).rust;
       const hasJsonschema = depLines.some((l) => l.startsWith('jsonschema ='));
       const hasRegex = depLines.some((l) => l.startsWith('regex ='));
       expect(hasJsonschema).toBe(flags.needsJsonschemaCrate);
       expect(hasRegex).toBe(flags.needsRegexCrate);
+      if (cfg.validateInput && !cfg.mcpEnabled) {
+        expect(hasJsonschema).toBe(false);
+        expect(hasRegex).toBe(false);
+      }
     }
+    const fallbackAtom = {
+      doc: { input: { type: 'array', contains: { const: 1 } }, features: { rust: { validateInput: true, mcpEnabled: false } } },
+    };
+    await initDependenciesRust({ atom: fallbackAtom, setProgress: async () => {} });
+    const fbLines = fallbackAtom.rustDependencies.map((d) => d.tomlLine);
+    const fbFlags = buildRustTemplateContext(fallbackAtom).rust;
+    expect(fbLines.some((l) => l.startsWith('jsonschema ='))).toBe(fbFlags.needsJsonschemaCrate);
+    expect(fbFlags.needsJsonschemaCrate).toBe(true);
+    expect(fbLines.some((l) => l.startsWith('regex ='))).toBe(fbFlags.needsRegexCrate);
   });
 
   test('buildRustTemplateContext never mutates atom.doc.features.rust and forwards extra keys', () => {
@@ -229,6 +242,7 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
       mode: 'none',
       needsFormats: false,
       library: null,
+      own: null,
     });
 
     const validatedAtom = {
@@ -241,10 +255,26 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
       },
     };
     const validatedCtx = buildRustTemplateContext(validatedAtom);
-    expect(validatedCtx.schemaView).toEqual({
+    expect(validatedCtx.schemaView.mode).toBe('own');
+    expect(validatedCtx.schemaView.needsFormats).toBe(false);
+    expect(validatedCtx.schemaView.library).toBe(null);
+    expect(validatedCtx.schemaView.own).not.toBe(null);
+
+    const fallbackAtom = {
+      doc: {
+        name: 'demo',
+        input: { type: 'array', contains: { const: 1 } },
+        features: {
+          rust: { crateName: 'demo', validateInput: true, inputSchemaJson: '{"type":"array","contains":{"const":1}}' },
+        },
+      },
+    };
+    const fallbackCtx = buildRustTemplateContext(fallbackAtom);
+    expect(fallbackCtx.schemaView).toEqual({
       mode: 'library',
       needsFormats: true,
-      library: { inputSchemaJson: '{"type":"object"}' },
+      library: { inputSchemaJson: '{"type":"array","contains":{"const":1}}' },
+      own: null,
     });
   });
 

@@ -92,6 +92,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
   );
   const inputSchemaMode = base.validateInput ? (opts.schemaMode || 'library') : 'none';
   const inputUsesLibrary = inputSchemaMode === 'library';
+  const inputUsesOwn = inputSchemaMode === 'own';
   const needsSchemaValidator = Boolean(base.validateInput || mcpNeedsValidation);
   const needsJsonschemaCrate = Boolean(inputUsesLibrary || mcpNeedsValidation);
   const needsFormats = needsJsonschemaCrate;
@@ -99,7 +100,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
   const mcpHasResources = Boolean(mcpHasProjectResources || mcpHasFlowResources);
   const mcpEnableResourcesCap = Boolean(mcpHasResources || base.mcpSubscriptions);
   const mcpNeedsUriTemplate = Boolean(mcpHasResourceTemplates || mcpHasToolChanges);
-  const needsRegexCrate = Boolean(needsFormats || mcpNeedsUriTemplate);
+  const needsRegexCrate = Boolean(needsFormats || mcpNeedsUriTemplate || (inputUsesOwn && opts.schemaNeedsRegex));
   const needsCallFlow = Boolean(mcpHasFlowTools || mcpHasFlowResources || mcpHasFlowPrompts || mcpHasCompletions);
   const mcpNeedsFlowInvoke = Boolean(
     mcpHasCompletions ||
@@ -250,13 +251,20 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
 export function buildRustTemplateContext(atom, extra = {}) {
   const base = atom?.doc?.features?.rust || {};
   const decision = resolveRustSchemaDecision(atom);
-  const flags = rustViewFlags(base, atom?.doc?.features?.mcp_project_resources, { schemaMode: decision.mode });
-  const schemaView = buildRustSchemaView({
+  const preSchemaView = buildRustSchemaView({
     inputSchemaJson: base.inputSchemaJson ?? null,
+    schema: decision.mode === 'own' ? atom?.doc?.input : null,
     decision,
-    mcpNeedsValidation: flags.mcpNeedsValidation,
-    needsFormats: flags.needsFormats,
+    mcpNeedsValidation: false,
   });
+  const flags = rustViewFlags(base, atom?.doc?.features?.mcp_project_resources, {
+    schemaMode: decision.mode,
+    schemaNeedsRegex: Boolean(preSchemaView.own?.needsRegex),
+  });
+  const schemaView = {
+    ...preSchemaView,
+    needsFormats: flags.needsFormats,
+  };
   const ps = resolvePrintSteps(atom?.doc?.features?.print_steps);
   const cliErrorFormat = base.cliErrorFormat || 'text';
   return {

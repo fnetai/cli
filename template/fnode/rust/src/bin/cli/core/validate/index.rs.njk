@@ -1,6 +1,7 @@
 {# JSON Schema validation switch (library vs own) and shared format helpers; included by cli.rs.njk when rust.needsSchemaValidator #}
 {%- if schemaView.mode == 'library' %}
 {%- include "./library/defaults.rs.njk" %}
+{%- elif schemaView.mode == 'own' %}
 {%- elif schemaView.mode == 'none' %}
 {%- else %}
 {{ schemaView.unhandledMode }}
@@ -10,4 +11,6 @@
 {%- endif %}
 {%- if schemaView.mode == 'library' %}
 {%- include "./library/validator.rs.njk" %}
+{%- elif schemaView.mode == 'own' %}
+{%- include "./own/index.rs.njk" %}
 {%- endif %}

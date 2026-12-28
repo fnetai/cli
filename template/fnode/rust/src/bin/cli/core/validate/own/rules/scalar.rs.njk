@@ -1,0 +1,24 @@
+{# Scalar/universal rule macros for Rust own schema validator; imported by ../place.rs.njk #}
+{%- from "./fail.rs.njk" import fail -%}
+
+{%- macro falseSchema(rule) %}
+    {{ fail(rule) }}
+{%- endmacro -%}
+
+{%- macro typeRule(rule) %}
+    if !({{ rule.testExpr | safe }}) {
+        {{ fail(rule) }}
+    }
+{%- endmacro -%}
+
+{%- macro constVal(rule) %}
+    if !({{ rule.matchExpr | safe }}) {
+        {{ fail(rule) }}
+    }
+{%- endmacro -%}
+
+{%- macro enumVal(rule) %}
+    if !({{ rule.matchExpr | safe }}) {
+        {{ fail(rule) }}
+    }
+{%- endmacro -%}
