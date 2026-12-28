@@ -172,7 +172,24 @@ The generated binary supports:
 - Repeated keys (`--items latte --items tea` → `{"items":["latte","tea"]}`)
 - `--json '<json-object>'` (deep-merged with any additional flags; a lone non-object JSON value is still passed through for compatibility, while combining a non-object `--json` with CLI flags logs a stderr warning and uses the flags)
 - `--stdout-format json` (2-space indented JSON matching Bun byte-for-byte for both nodes and flows, including `null\n` for top-level `null`, since #322) or `pretty` (default: top-level `null` prints nothing, strings print raw, and other non-string values print as 2-space pretty JSON; without `--stdout-format json`, Bun's `util.inspect` formatting remains an intentional difference)
-- `-V` / `--version` and `-h` / `--help` (when `input:` is defined, `--help` prints a curated `Input:` section listing `--<flag>`, types, `(required)`, descriptions, defaults, enums, nested dotted keys, and resolved local `$ref` metadata; note this differs intentionally from Bun's `--help`, which prints the raw `input:` JSON Schema as YAML with unresolved `$ref`)
+- `-V` / `--version` and `-h` / `--help` (when `input:` is defined, `--help` prints a curated `Input:` section listing `--<flag>`, types, `(required)`, descriptions, defaults, enums, nested dotted keys, and resolved local `$ref` metadata; `--help=schema` prints the raw `input:` schema as JSON even when `validate_input: false`; note this differs intentionally from Bun's `--help`, which prints the raw `input:` JSON Schema as YAML with unresolved `$ref` until Step 3)
+
+### How a Rust program reads a flag
+
+- **Property lookup:** Generated from a layered node graph (`src/builder/schema/flags.js`) covering sibling keywords beside `$ref`, cycles, and arbitrary depth. At each segment, the exact property name wins; otherwise `two-words` ↔ `twoWords` is checked (acronyms such as `--http-port` do **not** match `HTTPPort`). Single-letter declared properties accept `-x`. Program-own options (`--cli-port`, `--cli-host`, `--webhook-secret`, …) are matched only as written and are never respelled, so a declared `webhookSecret` cannot shadow the server's HMAC secret. `--no-x` checks positive `no-x` exact, then `x` exact, then `noX`, then `x` alternate spelling. `-h`, `--help`, `--help=schema`, `-V`, and `--version` always win over schema properties. Empty flag names (`--=x`, `--no-`) and `__proto__`, `constructor`, or `prototype` in any segment are refused. `--` stops flag parsing.
+- **Values and type lists:** Missing values fail with `Missing value for --<flag>` (also for `--stdout-format` and `--cli-mode`; a token starting with `--` is not consumed as a value). Strict booleans accept only `true` or `false` (`--b=1`, `--b=yes`, and `--no-b=false` are refused; a following token starting with `-` starts the next flag). Numeric types accept `1e3`, `3.0`, `0x10`, `007`, and `+5` (`007` stays text when untyped). When `string` is in a type list, numeric values parse when a numeric type is also listed and everything else (`null`, `true`, `false`, `["a","b"]`, `{"a":1}`) stays text regardless of type order. Without `string`, types are tried in order: `null`, `boolean`, `integer`, `number`, JSON object/array. Array unions use a non-recursive `(value, is_item)` rule so nested/cyclic list-of-lists never hang, and invalid non-`[` array items (e.g. `--li x`) pass through as item values so validation reports `/li/0`.
+- **Repeats:** Decided purely from the two **values** (never schema type order): existing array → append; both objects → deep merge; both booleans → last wins; first flag overriding a leaf from a JSON object flag (`--o '{"i":9}' --o.i 3`) → replace (wrapping list items); otherwise → array of both so schema validation decides.
+
+#### Changed on purpose
+
+- Missing flag value (`--s`, `--i`, `--stdout-format`): before `""` or type error; after `Missing value for --<flag>` (`--s=` and `--s ""` stay `""`).
+- Booleans (`--b yes`, `--b=1`, `--no-b=false`): before accepted or set `no-b`; after refused (strict `true`/`false` only; `--no-b=` refused).
+- Unions containing `string` (`[array, string]`, `[object, string]`, `[boolean, string]`): before depended on type order; after `["a","b"]`, `{"a":1}`, and `true` stay text regardless of order.
+- Repeated flags (`--ba a --ba b`, `--bs a --bs b`, `--ba a --no-ba`, `--li 2 --li [1]`): before dropped first value or depended on type order; after decided by value (`["a","b"]`, refused, refused, `[2,1]`).
+- Scalar boolean repeats (`--b --no-b --b`): before refused; after last wins (`true`).
+- `--cli_mode` without server mode / `--cli-mode --name ab`: before leaked into input or consumed `--name`; after handled unconditionally and refuses `--`-prefixed mode values.
+- Node declaring `input.properties.json`: before `--json` could be hijacked; after treated as the node's own `json` property.
+- Bun `--fargs` / `--ftag` (and `=` forms): before stayed in validated args and broke `additionalProperties: false`; after stripped before validation and stop at `--`.
 
 ### Typing and JSON Schema validation from `input:` schema
 
