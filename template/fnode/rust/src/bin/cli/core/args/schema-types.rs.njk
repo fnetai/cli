@@ -1,15 +1,53 @@
-{# Generated input schema property/item type lookup tables for CLI flag parsing; included by cli.rs.njk #}
+{# Generated input schema node graph for CLI flag parsing; included by cli.rs.njk #}
+
+{%- if rust.inputSchemaHasProps %}
+struct SchemaProp {
+    name: &'static str,
+    node: usize,
+}
+
+struct SchemaNode {
+    primary_type: Option<&'static str>,
+    item_type: Option<&'static str>,
+    props: &'static [SchemaProp],
+}
+
+const SCHEMA_NODES: &[SchemaNode] = &[
+{% for node in rust.inputSchemaNodes %}    SchemaNode {
+        primary_type: {% if node.primaryTypeLiteral %}Some({{ node.primaryTypeLiteral | safe }}){% else %}None{% endif %},
+        item_type: {% if node.itemTypeLiteral %}Some({{ node.itemTypeLiteral | safe }}){% else %}None{% endif %},
+        props: &[{% for prop in node.props %}{% if not loop.first %}, {% endif %}SchemaProp { name: {{ prop.nameLiteral | safe }}, node: {{ prop.node }} }{% endfor %}],
+    },
+{% endfor %}];
+
+fn find_schema_node(key: &str) -> Option<&'static SchemaNode> {
+    let mut node = SCHEMA_NODES.first()?;
+    let mut rest = key;
+    loop {
+        if let Some(prop) = node.props.iter().find(|p| p.name == rest) {
+            return SCHEMA_NODES.get(prop.node);
+        }
+        let dot = rest.find('.')?;
+        let head = &rest[..dot];
+        let prop = node.props.iter().find(|p| p.name == head)?;
+        node = SCHEMA_NODES.get(prop.node)?;
+        rest = &rest[dot + 1..];
+    }
+}
 
 fn schema_type(key: &str) -> Option<&'static str> {
-    match key {
-{% for field in rust.inputSchemaFields %}        {{ field.key | dump | safe }} => Some({{ field.type | dump | safe }}),
-{% endfor %}        _ => None,
-    }
+    find_schema_node(key).and_then(|n| n.primary_type)
 }
 
 fn schema_item_type(key: &str) -> Option<&'static str> {
-    match key {
-{% for field in rust.inputSchemaFields %}{% if field.itemType %}        {{ field.key | dump | safe }} => Some({{ field.itemType | dump | safe }}),
-{% endif %}{% endfor %}        _ => None,
-    }
+    find_schema_node(key).and_then(|n| n.item_type)
 }
+{%- else %}
+fn schema_type(_key: &str) -> Option<&'static str> {
+    None
+}
+
+fn schema_item_type(_key: &str) -> Option<&'static str> {
+    None
+}
+{%- endif %}

@@ -136,6 +136,18 @@ function stepPointer(root, ref) {
   return { ok: true, value: cur };
 }
 
+/**
+ * Resolve one local JSON Pointer (`#`, `#/...`) or `$anchor` hop without skipping
+ * intermediate `$ref` targets that carry annotations such as `description`.
+ *
+ * @param {object|boolean} root
+ * @param {unknown} ref
+ * @returns {{ ok: true, value: object|boolean } | { ok: false, reason: string }}
+ */
+export function stepLocalRef(root, ref) {
+  return stepPointer(root, ref);
+}
+
 function isPureRef(schema) {
   if (!isPlainObject(schema) || typeof schema.$ref !== 'string') return false;
   for (const key of Object.keys(schema)) {

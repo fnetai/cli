@@ -140,8 +140,10 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cargoToml).not.toContain('jsonschema');
     expect(cliRs).not.toContain('validate_input_value');
-    expect(cliRs).toContain('"tag" => Some("string")');
-    expect(cliRs).toContain('"tree" => Some("object")');
+    expect(cliRs).toContain('SchemaProp { name: "tag", node:');
+    expect(cliRs).toContain('SchemaProp { name: "tree", node:');
+    expect(cliRs).toContain('primary_type: Some("string")');
+    expect(cliRs).toContain('primary_type: Some("object")');
   }, 60_000);
 
   test('existing Rust project with validate_input: false keeps >16 levels of non-$ref nested schema_type entries', () => {
@@ -157,8 +159,10 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     const r = runFnode(dir, ['build', '--mode', 'file']);
     expect(r.status).toBe(0);
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
-    const deepKey = Array.from({ length: 19 }, (_, idx) => `l${idx + 1}`).join('.');
-    expect(cliRs).toContain(`"${deepKey}" => Some("string")`);
+    for (let i = 1; i <= 19; i++) {
+      expect(cliRs).toContain(`SchemaProp { name: "l${i}", node:`);
+    }
+    expect(cliRs).toContain('primary_type: Some("string")');
   }, 60_000);
 
   test.if(HAS_CARGO)('validates Ajv-parity formats, defaults (sibling + allOf, not $ref target), coercion type errors, cyclic $ref, and Ajv params/messages', () => {

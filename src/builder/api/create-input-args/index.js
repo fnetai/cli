@@ -4,6 +4,8 @@ import { renderFromOverlay } from '../../common/render-template.js';
 import { buildInputArgsView } from '../../common/views/input-args.js';
 import { decide, isInputValidationEnabled } from '../../schema/decide.js';
 import { buildBunSchemaView } from '../../runtimes/bun/schema-view.js';
+import { extractFlags } from '../../schema/flags.js';
+import { schemaDeclaresRootProp } from '../../common/input-schema.js';
 
 function extractFlowParamsInfo(params) {
   const names = [];
@@ -62,7 +64,7 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
   // only when the project declares an `input:` schema or CLI entry-flow `params:`,
   // and never when `input.properties.json` or an entry-flow param named `json` exists.
   const hasInputSchema = Boolean(input && typeof input === 'object');
-  const schemaDeclaresJson = Boolean(input?.properties && Object.hasOwn(input.properties, 'json'));
+  const schemaDeclaresJson = hasInputSchema && schemaDeclaresRootProp(extractFlags(input), 'json');
   const flowParamsInfo = extractFlowParamsInfo(cliEntryFlowParams);
   const hasFlowParams = flowParamsInfo.names.length > 0;
   const flowParamDeclaresJson = flowParamsInfo.names.includes('json');

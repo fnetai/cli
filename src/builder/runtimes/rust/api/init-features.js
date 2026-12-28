@@ -7,8 +7,9 @@ import { normalizeCliErrorFormat } from '../../../common/cli-error-format.js';
 import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
 import {
   resolveLocalRef,
-  flagFieldsFromTable,
+  flagNodesForRust,
   flagHelpLinesFromTable,
+  schemaDeclaresRootProp,
 } from '../../../common/input-schema.js';
 import { extractFlags } from '../../../schema/flags.js';
 import { readProjectResources } from '../../../api/project-resources/index.js';
@@ -208,16 +209,16 @@ export default async function initFeaturesRust(apiContext) {
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
-  const schemaDeclaresJson = Boolean(
-    hasInputSchema &&
-    atom.doc.input.properties &&
-    typeof atom.doc.input.properties === 'object' &&
-    Object.hasOwn(atom.doc.input.properties, 'json')
-  );
+  const inputFlags = extractFlags(atom.doc.input);
+  const schemaDeclaresJson = hasInputSchema && schemaDeclaresRootProp(inputFlags, 'json');
   const disableJsonFlag = Boolean(apiContext.flowDisableJsonFlag || schemaDeclaresJson);
   const validateInput = isInputValidationEnabled(features) && hasInputSchema;
-  const inputFlags = extractFlags(atom.doc.input);
-  const inputSchemaFields = flagFieldsFromTable(inputFlags);
+  const inputSchemaNodes = flagNodesForRust(inputFlags).map((node) => ({
+    primaryTypeLiteral: node.primaryType ? toRustStringLiteral(node.primaryType) : null,
+    itemTypeLiteral: node.itemType ? toRustStringLiteral(node.itemType) : null,
+    props: node.props.map((p) => ({ nameLiteral: toRustStringLiteral(p.name), node: p.node })),
+  }));
+  const inputSchemaHasProps = Boolean(inputSchemaNodes[0]?.props.length > 0);
   const inputSchemaHelpLiterals = flagHelpLinesFromTable(inputFlags).map(toRustStringLiteral);
 
   features.rust = {
@@ -230,7 +231,8 @@ export default async function initFeaturesRust(apiContext) {
     edition,
     profile,
     isAsync,
-    inputSchemaFields,
+    inputSchemaNodes,
+    ...(inputSchemaHasProps ? { inputSchemaHasProps: true } : {}),
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
     ...(disableJsonFlag ? { disableJsonFlag: true } : {}),
     ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),

@@ -112,10 +112,12 @@ input:
 
     expect(runFnode(dir, ['build', '--dev']).status).toBe(0);
 
-    // Shared flags table resolves $ref into both help and schema_type even with validate_input: false
+    // Shared flags node graph resolves $ref into both help and SCHEMA_NODES even with validate_input: false
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
-    expect(cliRs).toContain('"email" => Some("string")');
-    expect(cliRs).toContain('"tree" => Some("object")');
+    expect(cliRs).toContain('SchemaProp { name: "email", node:');
+    expect(cliRs).toContain('SchemaProp { name: "tree", node:');
+    expect(cliRs).toContain('primary_type: Some("string")');
+    expect(cliRs).toContain('primary_type: Some("object")');
 
     const binPath = path.join(dir, '.workspace', 'rust', '.bin', `help-demo${EXE_EXT}`);
     const rh = spawnSync(binPath, ['--help'], { encoding: 'utf8' });

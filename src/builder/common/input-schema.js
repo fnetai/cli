@@ -1,5 +1,7 @@
 import { extractFlags } from '../schema/flags.js';
 
+const HELP_MAX_LINES = 500;
+
 /**
  * Resolve a local JSON Pointer `#/...` within `rootSchema` (with cycle guard).
  */
@@ -22,7 +24,7 @@ export function resolveLocalRef(rootSchema, schema, seen = new Set()) {
 }
 
 /**
- * Pick the primary non-null type for CLI flag parsing from a flag table entry's type list.
+ * Pick the primary non-null type for CLI flag parsing from a node's type list.
  */
 function primaryType(types, nullable) {
   if (types.length > 0) return types[0];
@@ -39,25 +41,71 @@ function formatTypeLabel(types, nullable, isCycleRef = false) {
 }
 
 /**
- * Project a flag table from `extractFlags(schema)` into the `(key, type, itemType)`
- * lookup list consumed by generated Rust CLI flag parsers.
+ * Whether the root node of an `extractFlags(schema)` table declares property `name`.
  */
-export function flagFieldsFromTable(flags) {
+export function schemaDeclaresRootProp(table, name) {
+  if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) return false;
+  const rootNode = table.nodes[table.root];
+  return Boolean(rootNode && rootNode.props.some((p) => p.name === name));
+}
+
+/**
+ * Project an `extractFlags(schema)` node graph into the compact static array
+ * emitted into generated Rust CLI parsers (`SCHEMA_NODES`).
+ */
+export function flagNodesForRust(table) {
+  if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) return [];
+  return table.nodes.map((node) => {
+    const type = primaryType(node.types, node.nullable);
+    const itemNode = type === 'array' && node.items !== null ? table.nodes[node.items] : null;
+    const itemType = itemNode ? primaryType(itemNode.types, itemNode.nullable) : null;
+    return {
+      primaryType: type,
+      itemType,
+      props: node.props.map((p) => ({ name: p.name, node: p.node })),
+    };
+  });
+}
+
+/**
+ * Flatten an `extractFlags(schema)` node graph into `(key, type, itemType)` pairs
+ * (cycle-safe, capped at `HELP_MAX_LINES` so shared DAGs never blow up).
+ */
+export function flagFieldsFromTable(table) {
+  if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) return [];
   const out = [];
-  for (const entry of flags) {
-    const type = primaryType(entry.types, entry.nullable);
-    if (typeof type !== 'string') continue;
-    const itemType = type === 'array'
-      ? primaryType(entry.itemTypes, entry.itemNullable)
-      : null;
-    out.push({ key: entry.path, type, itemType });
+
+  function walk(nodeIdx, prefix, openNodes) {
+    if (out.length >= HELP_MAX_LINES) return;
+    const node = table.nodes[nodeIdx];
+    if (!node) return;
+    const nextOpen = new Set(openNodes);
+    nextOpen.add(nodeIdx);
+
+    for (const prop of node.props) {
+      if (out.length >= HELP_MAX_LINES) return;
+      if (nextOpen.has(prop.node)) continue;
+      const target = table.nodes[prop.node];
+      if (!target) continue;
+      const fullKey = prefix ? `${prefix}.${prop.name}` : prop.name;
+      const type = primaryType(target.types, target.nullable);
+      if (typeof type === 'string') {
+        const itemNode = type === 'array' && target.items !== null ? table.nodes[target.items] : null;
+        const itemType = itemNode ? primaryType(itemNode.types, itemNode.nullable) : null;
+        out.push({ key: fullKey, type, itemType });
+      }
+      if (target.props.length > 0) {
+        walk(prop.node, fullKey, nextOpen);
+      }
+    }
   }
+
+  walk(table.root, '', new Set());
   return out;
 }
 
 /**
- * Flatten JSON Schema `properties` into a lookup list of `(dottedKey, type, itemType)`
- * so generated CLIs parse flag values according to the project's `input:` schema.
+ * Flatten JSON Schema `properties` into a lookup list of `(dottedKey, type, itemType)`.
  */
 export function extractInputSchemaFields(schema) {
   return flagFieldsFromTable(extractFlags(schema));
@@ -74,37 +122,75 @@ export function sanitizeHelpText(str) {
 }
 
 /**
- * Project a flag table from `extractFlags(schema)` into formatted `--help` lines.
+ * Project an `extractFlags(schema)` node graph into formatted `--help` lines.
+ * Stops recursing when a node is already open on the current path (prints `<object>`),
+ * and stops after 500 lines with one truncation line naming `--json`.
  */
-export function flagHelpLinesFromTable(flags) {
-  if (flags.length === 0) return [];
-  const entries = flags.map((entry) => {
-    let typeLabel = formatTypeLabel(entry.types, entry.nullable, entry.isCycleRef);
-    if (typeLabel === 'array') {
-      const itemParts = entry.itemNullable ? [...entry.itemTypes, 'null'] : entry.itemTypes;
-      if (itemParts.length > 0) typeLabel = `${itemParts.join('|')}[]`;
-    }
-    const reqTag = entry.required ? ' (required)' : '';
-    const left = `  --${entry.path} <${typeLabel}>${reqTag}`;
+export function flagHelpLinesFromTable(table) {
+  if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) return [];
+  const entries = [];
+  let truncated = false;
 
-    const details = [];
-    if (entry.description) {
-      const desc = sanitizeHelpText(entry.description);
-      if (desc) details.push(desc);
-    }
-    if (entry.default !== undefined) {
-      details.push(`[default: ${sanitizeHelpText(JSON.stringify(entry.default))}]`);
-    }
-    if (Array.isArray(entry.choices) && entry.choices.length > 0) {
-      details.push(`[enum: ${entry.choices.map((v) => sanitizeHelpText(JSON.stringify(v))).join(', ')}]`);
-    }
-    return { left, right: details.join(' ') };
-  });
+  function walk(nodeIdx, prefix, openNodes) {
+    const node = table.nodes[nodeIdx];
+    if (!node) return;
+    const nextOpen = new Set(openNodes);
+    nextOpen.add(nodeIdx);
 
+    for (const prop of node.props) {
+      if (entries.length >= HELP_MAX_LINES) {
+        truncated = true;
+        return;
+      }
+      const target = table.nodes[prop.node];
+      if (!target) continue;
+      const isCycle = nextOpen.has(prop.node);
+      const fullKey = prefix ? `${prefix}.${prop.name}` : prop.name;
+
+      let typeLabel = isCycle
+        ? 'object'
+        : formatTypeLabel(target.types, target.nullable, false);
+      if (!isCycle && typeLabel === 'array' && target.items !== null) {
+        const itemNode = table.nodes[target.items];
+        if (itemNode) {
+          const itemParts = itemNode.nullable ? [...itemNode.types, 'null'] : itemNode.types;
+          if (itemParts.length > 0) typeLabel = `${itemParts.join('|')}[]`;
+        }
+      }
+
+      const reqTag = prop.required ? ' (required)' : '';
+      const left = `  --${fullKey} <${typeLabel}>${reqTag}`;
+
+      const details = [];
+      if (prop.description) {
+        const desc = sanitizeHelpText(prop.description);
+        if (desc) details.push(desc);
+      }
+      if (prop.default !== undefined) {
+        details.push(`[default: ${sanitizeHelpText(JSON.stringify(prop.default))}]`);
+      }
+      if (!isCycle && Array.isArray(target.choices) && target.choices.length > 0) {
+        details.push(`[enum: ${target.choices.map((v) => sanitizeHelpText(JSON.stringify(v))).join(', ')}]`);
+      }
+      entries.push({ left, right: details.join(' ') });
+
+      if (!isCycle && target.props.length > 0) {
+        walk(prop.node, fullKey, nextOpen);
+        if (truncated) return;
+      }
+    }
+  }
+
+  walk(table.root, '', new Set());
+  if (entries.length === 0) return [];
   const padWidth = Math.min(42, Math.max(...entries.map((e) => e.left.length)) + 2);
-  return entries.map(({ left, right }) => (
+  const lines = entries.map(({ left, right }) => (
     right ? `${left}${' '.repeat(Math.max(2, padWidth - left.length))}${right}` : left
   ));
+  if (truncated) {
+    lines.push(`  ... (more flags omitted after ${HELP_MAX_LINES} lines; pass full input with --json)`);
+  }
+  return lines;
 }
 
 /**

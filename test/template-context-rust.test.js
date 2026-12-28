@@ -37,7 +37,13 @@ function makeSyntheticAtom(c) {
     edition: '2021',
     profile: 'release',
     isAsync: c.isAsync,
-    inputSchemaFields: c.validateInput ? [{ key: 'a', type: 'string' }] : [],
+    inputSchemaNodes: c.validateInput
+      ? [
+          { primaryTypeLiteral: '"object"', itemTypeLiteral: null, props: [{ nameLiteral: '"a"', node: 1 }] },
+          { primaryTypeLiteral: '"string"', itemTypeLiteral: null, props: [] },
+        ]
+      : [],
+    ...(c.validateInput ? { inputSchemaHasProps: true } : {}),
     rustDependencies: [{ tomlLine: 'serde = "1"' }],
   };
   if (c.validateInput) Object.assign(rust, { validateInput: true, inputSchemaJson: '{"type":"object"}' });

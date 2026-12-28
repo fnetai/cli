@@ -2,134 +2,228 @@ import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractFlags } from '../src/builder/schema/flags.js';
-import { flagFieldsFromTable, flagHelpLinesFromTable } from '../src/builder/common/input-schema.js';
+import {
+  flagNodesForRust,
+  flagFieldsFromTable,
+  flagHelpLinesFromTable,
+  schemaDeclaresRootProp,
+} from '../src/builder/common/input-schema.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 
-describe('src/builder/schema/flags.js (#619 step 1)', () => {
+function propMap(table, nodeIdx = table.root) {
+  return new Map((table.nodes[nodeIdx]?.props || []).map((p) => [p.name, p]));
+}
+
+describe('src/builder/schema/flags.js node graph (#619)', () => {
   test('stays pure JS with only ./refs.js import', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/builder/schema/flags.js'), 'utf8');
     const imports = [...src.matchAll(/^\s*import\s+[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1]);
     expect(imports).toEqual(['./refs.js']);
   });
 
-  test('returns empty array for non-object or propertyless schemas', () => {
-    expect(extractFlags(null)).toEqual([]);
-    expect(extractFlags(undefined)).toEqual([]);
-    expect(extractFlags(true)).toEqual([]);
-    expect(extractFlags({ type: 'string' })).toEqual([]);
+  test('returns empty graph for non-object schemas', () => {
+    expect(extractFlags(null)).toEqual({ root: 0, nodes: [] });
+    expect(extractFlags(undefined)).toEqual({ root: 0, nodes: [] });
+    expect(extractFlags(true)).toEqual({ root: 0, nodes: [] });
+    expect(schemaDeclaresRootProp(extractFlags(null), 'json')).toBe(false);
   });
 
-  test('extracts facts for types, nullable, arrays, required, default, choices, description, and refs (#, #/..., $anchor)', () => {
+  test('merges layered $ref + sibling properties, bounds, required, descriptions, and keeps defaults only on the property itself', () => {
     const schema = {
       type: 'object',
       $defs: {
-        Email: { type: 'string', description: 'Target email' },
-        Role: { type: 'string', enum: ['user', 'admin'], default: 'user' },
+        BaseObj: {
+          type: 'object',
+          required: ['p'],
+          properties: {
+            p: { type: 'integer' },
+          },
+        },
+        BoundedBase: {
+          $ref: '#/$defs/RawInt',
+          minimum: 1,
+          default: 7,
+          description: 'Middle desc',
+        },
+        RawInt: {
+          type: 'integer',
+          default: 9,
+          description: 'Inner desc',
+        },
+        ReqLayer: {
+          $ref: '#/$defs/BaseObj',
+          required: ['extra'],
+        },
+        RootBase: {
+          type: 'object',
+          properties: {
+            b: { type: 'integer' },
+            json: { type: 'boolean' },
+          },
+        },
+        DescHop: {
+          $ref: '#/$defs/RawInt',
+          description: 'Hop description',
+        },
+        Role: {
+          type: 'string',
+          enum: ['user', 'admin'],
+          default: 'target-only',
+        },
         Address: {
           $anchor: 'addr',
           type: 'object',
           required: ['city'],
-          properties: {
-            city: { type: 'string', description: 'City name' },
-          },
+          properties: { city: { type: 'string', description: 'City name' } },
         },
         Node: {
           type: 'object',
           properties: {
-            label: { type: 'string' },
-            child: { $ref: '#/$defs/Node' },
+            name: { type: 'string' },
+            next: { $ref: '#/$defs/Node' },
           },
         },
       },
-      required: ['email', 'mode'],
+      $ref: '#/$defs/RootBase',
       properties: {
-        email: { $ref: '#/$defs/Email', description: 'Sibling wins' },
-        role: { $ref: '#/$defs/Role', default: 'admin' },
-        mode: { type: ['string', 'integer'], enum: ['a', 1] },
+        z: { type: 'string' },
+        beside: { $ref: '#/$defs/BaseObj', properties: { q: { type: 'string' } } },
+        bound: { $ref: '#/$defs/BoundedBase', description: 'Outer desc' },
+        hop: { $ref: '#/$defs/DescHop' },
+        reqRef: { $ref: '#/$defs/ReqLayer' },
+        role: { $ref: '#/$defs/Role', default: 'sibling-wins' },
+        roleTargetOnly: { $ref: '#/$defs/Role' },
         optStr: { type: ['string', 'null'] },
         onlyNull: { type: 'null' },
         oaNull: { type: 'string', nullable: true },
-        tags: { type: 'array', items: { $ref: '#/$defs/Email' } },
         mixedArr: { type: 'array', items: { type: ['integer', 'null'] } },
         billing: { $ref: '#addr' },
         shipping: { $ref: '#addr' },
-        selfRef: { $ref: '#' },
         tree: { $ref: '#/$defs/Node' },
+        'dot.ted': { type: 'string' },
         ext: { $ref: 'https://example.com/missing.json' },
       },
     };
 
-    const flags = extractFlags(schema);
-    const byPath = new Map(flags.map((f) => [f.path, f]));
+    const table = extractFlags(schema);
+    expect(table.root).toBe(0);
+    expect(schemaDeclaresRootProp(table, 'json')).toBe(true);
+    expect(schemaDeclaresRootProp(table, 'b')).toBe(true);
+    expect(schemaDeclaresRootProp(table, 'z')).toBe(true);
 
-    expect(byPath.get('email')).toEqual({
-      path: 'email',
-      types: ['string'],
-      nullable: false,
-      itemTypes: [],
-      itemNullable: false,
-      required: true,
-      default: undefined,
-      choices: null,
-      description: 'Sibling wins',
-      isCycleRef: false,
-    });
-    expect(byPath.get('role')).toMatchObject({
-      types: ['string'],
-      default: 'admin',
-      choices: ['user', 'admin'],
-      required: false,
-      isCycleRef: false,
-    });
-    expect(byPath.get('mode')).toMatchObject({
-      types: ['string', 'integer'],
-      nullable: false,
-      required: true,
-      choices: ['a', 1],
-    });
-    expect(byPath.get('optStr')).toMatchObject({ types: ['string'], nullable: true });
-    expect(byPath.get('onlyNull')).toMatchObject({ types: [], nullable: true });
-    expect(byPath.get('oaNull')).toMatchObject({ types: ['string'], nullable: true });
-    expect(byPath.get('tags')).toMatchObject({ types: ['array'], itemTypes: ['string'], itemNullable: false });
-    expect(byPath.get('mixedArr')).toMatchObject({ types: ['array'], itemTypes: ['integer'], itemNullable: true });
+    const rootProps = propMap(table);
 
-    // Non-cyclic shared $anchor expands under both siblings
-    expect(byPath.get('billing.city')).toMatchObject({ types: ['string'], required: true, description: 'City name' });
-    expect(byPath.get('shipping.city')).toMatchObject({ types: ['string'], required: true, description: 'City name' });
+    // 1a: properties beside $ref keep both q and p (with p required from BaseObj)
+    const besideProps = propMap(table, rootProps.get('beside').node);
+    expect([...besideProps.keys()]).toEqual(['q', 'p']);
+    expect(besideProps.get('p').required).toBe(true);
+    expect(table.nodes[besideProps.get('p').node].types).toEqual(['integer']);
+    expect(table.nodes[besideProps.get('q').node].types).toEqual(['string']);
 
-    // Root self-ref and recursive $defs ref terminate cleanly with isCycleRef: true
-    expect(byPath.get('selfRef')).toMatchObject({ types: [], isCycleRef: true });
-    expect(byPath.has('selfRef.email')).toBe(false);
-    expect(byPath.get('tree')).toMatchObject({ types: ['object'], isCycleRef: false });
-    expect(byPath.get('tree.label')).toMatchObject({ types: ['string'], isCycleRef: false });
-    expect(byPath.get('tree.child')).toMatchObject({ types: [], isCycleRef: true });
-    expect(byPath.has('tree.child.label')).toBe(false);
+    // 1b: $ref through def with minimum/default still resolves type integer; default behind $ref is omitted
+    expect(table.nodes[rootProps.get('bound').node].types).toEqual(['integer']);
+    expect(rootProps.get('bound').description).toBe('Outer desc');
+    expect(rootProps.get('bound').default).toBeUndefined();
+
+    // Intermediate $ref def carrying only description is preserved via stepLocalRef
+    expect(table.nodes[rootProps.get('hop').node].types).toEqual(['integer']);
+    expect(rootProps.get('hop').description).toBe('Hop description');
+
+    // 1b: $ref through def with required keeps target properties
+    const reqRefProps = propMap(table, rootProps.get('reqRef').node);
+    expect(reqRefProps.get('p').required).toBe(true);
+    expect(table.nodes[reqRefProps.get('p').node].types).toEqual(['integer']);
+
+    // 5: default kept only when directly on property schema object
+    expect(rootProps.get('role').default).toBe('sibling-wins');
+    expect(rootProps.get('roleTargetOnly').default).toBeUndefined();
+
+    // Shared $anchor defs reuse the exact same node index
+    expect(rootProps.get('billing').node).toBe(rootProps.get('shipping').node);
+
+    // 2: cycle points back to the same node index
+    const treeIdx = rootProps.get('tree').node;
+    const treeProps = propMap(table, treeIdx);
+    expect(treeProps.get('next').node).toBe(treeIdx);
+    expect(table.nodes[treeProps.get('name').node].types).toEqual(['string']);
+
+    // Dotted property name stays intact as a single prop name
+    expect(rootProps.has('dot.ted')).toBe(true);
+
+    // Nullable and array item types
+    expect(table.nodes[rootProps.get('optStr').node]).toMatchObject({ types: ['string'], nullable: true });
+    expect(table.nodes[rootProps.get('onlyNull').node]).toMatchObject({ types: [], nullable: true });
+    expect(table.nodes[rootProps.get('oaNull').node]).toMatchObject({ types: ['string'], nullable: true });
+    const mixedArrNode = table.nodes[rootProps.get('mixedArr').node];
+    expect(mixedArrNode.types).toEqual(['array']);
+    expect(table.nodes[mixedArrNode.items]).toMatchObject({ types: ['integer'], nullable: true });
 
     // Unresolvable external $ref does not throw
-    expect(byPath.get('ext')).toMatchObject({ types: [], isCycleRef: false });
+    expect(table.nodes[rootProps.get('ext').node]).toMatchObject({ types: [], nullable: false });
 
-    // Two thin views match expected parse types and help labels
-    const fields = new Map(flagFieldsFromTable(flags).map((f) => [f.key, f]));
-    expect(fields.get('email')).toEqual({ key: 'email', type: 'string', itemType: null });
-    expect(fields.get('mode')).toEqual({ key: 'mode', type: 'string', itemType: null });
-    expect(fields.get('optStr')).toEqual({ key: 'optStr', type: 'string', itemType: null });
-    expect(fields.get('onlyNull')).toEqual({ key: 'onlyNull', type: 'null', itemType: null });
-    expect(fields.get('tags')).toEqual({ key: 'tags', type: 'array', itemType: 'string' });
-    expect(fields.get('mixedArr')).toEqual({ key: 'mixedArr', type: 'array', itemType: 'integer' });
-    expect(fields.has('tree.child')).toBe(false);
+    // Rust node projection preserves graph indices
+    const rustNodes = flagNodesForRust(table);
+    expect(rustNodes.length).toBe(table.nodes.length);
+    expect(rustNodes[treeIdx].props.find((p) => p.name === 'next').node).toBe(treeIdx);
 
-    const help = flagHelpLinesFromTable(flags).join('\n');
-    expect(help).toContain('--email <string> (required)');
-    expect(help).toContain('Sibling wins');
-    expect(help).toContain('--mode <string|integer> (required)');
+    // Help view matches expectations & omits target-only defaults
+    const help = flagHelpLinesFromTable(table).join('\n');
+    expect(help).toContain('--z <string>');
+    expect(help).toContain('--b <integer>');
+    expect(help).toContain('--beside.q <string>');
+    expect(help).toContain('--beside.p <integer> (required)');
+    expect(help).toContain('--bound <integer>');
+    expect(help).toContain('Outer desc');
+    expect(help).not.toContain('[default: 7]');
+    expect(help).not.toContain('[default: "target-only"]');
+    expect(help).toContain('[default: "sibling-wins"]');
+    expect(help).toContain('--hop <integer>');
+    expect(help).toContain('Hop description');
+    expect(help).toContain('--reqRef.p <integer> (required)');
+    expect(help).toContain('--tree.next <object>');
     expect(help).toContain('--optStr <string|null>');
     expect(help).toContain('--onlyNull <null>');
-    expect(help).toContain('--tags <string[]>');
     expect(help).toContain('--mixedArr <integer|null[]>');
-    expect(help).toContain('--tree.child <object>');
-    expect(help).toContain('--selfRef <object>');
     expect(help).toContain('--ext <any>');
+  });
+
+  test('stays linear on 20-level diamond ladder and 8-type mesh, and caps --help at 500 lines', () => {
+    const ladderDefs = {};
+    for (let i = 0; i < 20; i++) {
+      ladderDefs[`l${i}`] = {
+        type: 'object',
+        properties: {
+          a: { $ref: `#/$defs/l${i + 1}` },
+          b: { $ref: `#/$defs/l${i + 1}` },
+        },
+      };
+    }
+    ladderDefs.l20 = { type: 'string' };
+    const ladder = extractFlags({ type: 'object', properties: { root: { $ref: '#/$defs/l0' } }, $defs: ladderDefs });
+    expect(ladder.nodes.length).toBeLessThan(100);
+    expect(ladder.nodes.length).toBe(22);
+
+    const ladderHelp = flagHelpLinesFromTable(ladder);
+    expect(ladderHelp.length).toBe(501);
+    expect(ladderHelp[500]).toContain('--json');
+
+    const meshDefs = {};
+    for (let i = 0; i < 8; i++) {
+      const props = {};
+      for (let j = 0; j < 8; j++) props[`p${j}`] = { $ref: `#/$defs/t${j}` };
+      meshDefs[`t${i}`] = { type: 'object', properties: props };
+    }
+    const mesh = extractFlags({ type: 'object', properties: { a: { $ref: '#/$defs/t0' } }, $defs: meshDefs });
+    expect(mesh.nodes.length).toBeLessThan(100);
+    expect(mesh.nodes.length).toBe(9);
+
+    const meshHelp = flagHelpLinesFromTable(mesh);
+    expect(meshHelp.length).toBe(501);
+    expect(meshHelp[500]).toContain('--json');
+
+    // Flat compatibility helper also stays capped
+    expect(flagFieldsFromTable(mesh).length).toBe(500);
   });
 
   test('walks deeper than 16 levels without a depth cap (including through $ref)', () => {
@@ -137,10 +231,9 @@ describe('src/builder/schema/flags.js (#619 step 1)', () => {
     for (let i = 20; i >= 1; i--) {
       cur = { type: 'object', properties: { [`n${i}`]: cur } };
     }
-    const schema = { $defs: { Deep: cur }, $ref: '#/$defs/Deep' };
-    const flags = extractFlags(schema);
+    const table = extractFlags({ $defs: { Deep: cur }, $ref: '#/$defs/Deep' });
     const leafPath = Array.from({ length: 20 }, (_, i) => `n${i + 1}`).join('.');
-    const leaf = flags.find((f) => f.path === leafPath);
-    expect(leaf).toMatchObject({ types: ['string'], description: 'leaf', isCycleRef: false });
+    const fields = flagFieldsFromTable(table);
+    expect(fields.find((f) => f.key === leafPath)).toEqual({ key: leafPath, type: 'string', itemType: null });
   });
 });
