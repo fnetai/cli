@@ -4,7 +4,6 @@ import path from 'node:path';
 import { extractFlags } from '../src/builder/schema/flags.js';
 import {
   flagNodesForRust,
-  flagFieldsFromTable,
   flagHelpLinesFromTable,
   schemaDeclaresRootProp,
 } from '../src/builder/common/input-schema.js';
@@ -206,7 +205,7 @@ describe('src/builder/schema/flags.js node graph (#619)', () => {
 
     const ladderHelp = flagHelpLinesFromTable(ladder);
     expect(ladderHelp.length).toBe(501);
-    expect(ladderHelp[500]).toContain('--json');
+    expect(ladderHelp[500]).toContain('--help=schema');
 
     const meshDefs = {};
     for (let i = 0; i < 8; i++) {
@@ -220,10 +219,7 @@ describe('src/builder/schema/flags.js node graph (#619)', () => {
 
     const meshHelp = flagHelpLinesFromTable(mesh);
     expect(meshHelp.length).toBe(501);
-    expect(meshHelp[500]).toContain('--json');
-
-    // Flat compatibility helper also stays capped
-    expect(flagFieldsFromTable(mesh).length).toBe(500);
+    expect(meshHelp[500]).toContain('--help=schema');
   });
 
   test('walks deeper than 16 levels without a depth cap (including through $ref)', () => {
@@ -232,8 +228,13 @@ describe('src/builder/schema/flags.js node graph (#619)', () => {
       cur = { type: 'object', properties: { [`n${i}`]: cur } };
     }
     const table = extractFlags({ $defs: { Deep: cur }, $ref: '#/$defs/Deep' });
-    const leafPath = Array.from({ length: 20 }, (_, i) => `n${i + 1}`).join('.');
-    const fields = flagFieldsFromTable(table);
-    expect(fields.find((f) => f.key === leafPath)).toEqual({ key: leafPath, type: 'string', itemType: null });
+    const rustNodes = flagNodesForRust(table);
+    let idx = table.root;
+    for (let i = 1; i <= 20; i++) {
+      const prop = rustNodes[idx].props.find((p) => p.name === `n${i}`);
+      expect(prop, `missing n${i}`).toBeDefined();
+      idx = prop.node;
+    }
+    expect(rustNodes[idx].primaryType).toBe('string');
   });
 });

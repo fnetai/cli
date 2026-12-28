@@ -6,7 +6,6 @@ import { normalizeCliServes, normalizeCliMaxBody } from '../../../common/cli-ser
 import { normalizeCliErrorFormat } from '../../../common/cli-error-format.js';
 import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
 import {
-  resolveLocalRef,
   flagNodesForRust,
   flagHelpLinesFromTable,
   schemaDeclaresRootProp,
@@ -17,7 +16,7 @@ import { isInputValidationEnabled } from '../../../schema/decide.js';
 import { rustViewFlags } from './template-context.js';
 import { stripRustCommentsAndStrings, stripRustToTopLevel } from '../../../common/rust-strip.js';
 
-export { resolveLocalRef, stripRustCommentsAndStrings, stripRustToTopLevel };
+export { stripRustCommentsAndStrings, stripRustToTopLevel };
 
 /**
  * Convert an arbitrary project/package name (e.g. `@fnet/my-node`) into a valid Cargo crate name.
@@ -220,6 +219,7 @@ export default async function initFeaturesRust(apiContext) {
   }));
   const inputSchemaHasProps = Boolean(inputSchemaNodes[0]?.props.length > 0);
   const inputSchemaHelpLiterals = flagHelpLinesFromTable(inputFlags).map(toRustStringLiteral);
+  const inputSchemaHelpJsonLiteral = hasInputSchema ? toRustStringLiteral(JSON.stringify(atom.doc.input)) : null;
 
   features.rust = {
     crateName,
@@ -234,6 +234,7 @@ export default async function initFeaturesRust(apiContext) {
     inputSchemaNodes,
     ...(inputSchemaHasProps ? { inputSchemaHasProps: true } : {}),
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
+    ...(inputSchemaHelpJsonLiteral ? { inputSchemaHelpJsonLiteral } : {}),
     ...(disableJsonFlag ? { disableJsonFlag: true } : {}),
     ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),
     ...(resolvedOutputSchema ? { outputSchemaLiteral: toRustStringLiteral(JSON.stringify(resolvedOutputSchema)) } : {}),

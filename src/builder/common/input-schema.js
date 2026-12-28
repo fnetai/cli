@@ -3,27 +3,6 @@ import { extractFlags } from '../schema/flags.js';
 const HELP_MAX_LINES = 500;
 
 /**
- * Resolve a local JSON Pointer `#/...` within `rootSchema` (with cycle guard).
- */
-export function resolveLocalRef(rootSchema, schema, seen = new Set()) {
-  if (!schema || typeof schema !== 'object' || typeof schema.$ref !== 'string') return schema;
-  const ref = schema.$ref;
-  if (!ref.startsWith('#/') || seen.has(ref)) return schema;
-  const nextSeen = new Set(seen);
-  nextSeen.add(ref);
-  let cur = rootSchema;
-  for (const rawSeg of ref.slice(2).split('/')) {
-    const seg = rawSeg.replace(/~1/g, '/').replace(/~0/g, '~');
-    if (cur && typeof cur === 'object' && Object.hasOwn(cur, seg)) {
-      cur = cur[seg];
-    } else {
-      return schema;
-    }
-  }
-  return resolveLocalRef(rootSchema, cur, nextSeen);
-}
-
-/**
  * Pick the primary non-null type for CLI flag parsing from a node's type list.
  */
 function primaryType(types, nullable) {
@@ -68,50 +47,6 @@ export function flagNodesForRust(table) {
 }
 
 /**
- * Flatten an `extractFlags(schema)` node graph into `(key, type, itemType)` pairs
- * (cycle-safe, capped at `HELP_MAX_LINES` so shared DAGs never blow up).
- */
-export function flagFieldsFromTable(table) {
-  if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) return [];
-  const out = [];
-
-  function walk(nodeIdx, prefix, openNodes) {
-    if (out.length >= HELP_MAX_LINES) return;
-    const node = table.nodes[nodeIdx];
-    if (!node) return;
-    const nextOpen = new Set(openNodes);
-    nextOpen.add(nodeIdx);
-
-    for (const prop of node.props) {
-      if (out.length >= HELP_MAX_LINES) return;
-      if (nextOpen.has(prop.node)) continue;
-      const target = table.nodes[prop.node];
-      if (!target) continue;
-      const fullKey = prefix ? `${prefix}.${prop.name}` : prop.name;
-      const type = primaryType(target.types, target.nullable);
-      if (typeof type === 'string') {
-        const itemNode = type === 'array' && target.items !== null ? table.nodes[target.items] : null;
-        const itemType = itemNode ? primaryType(itemNode.types, itemNode.nullable) : null;
-        out.push({ key: fullKey, type, itemType });
-      }
-      if (target.props.length > 0) {
-        walk(prop.node, fullKey, nextOpen);
-      }
-    }
-  }
-
-  walk(table.root, '', new Set());
-  return out;
-}
-
-/**
- * Flatten JSON Schema `properties` into a lookup list of `(dottedKey, type, itemType)`.
- */
-export function extractInputSchemaFields(schema) {
-  return flagFieldsFromTable(extractFlags(schema));
-}
-
-/**
  * Strip ASCII/C1 control characters from human-readable help text and collapse whitespace.
  */
 export function sanitizeHelpText(str) {
@@ -124,7 +59,7 @@ export function sanitizeHelpText(str) {
 /**
  * Project an `extractFlags(schema)` node graph into formatted `--help` lines.
  * Stops recursing when a node is already open on the current path (prints `<object>`),
- * and stops after 500 lines with one truncation line naming `--json`.
+ * and stops after 500 lines with one truncation line naming `--help=schema`.
  */
 export function flagHelpLinesFromTable(table) {
   if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) return [];
@@ -188,7 +123,7 @@ export function flagHelpLinesFromTable(table) {
     right ? `${left}${' '.repeat(Math.max(2, padWidth - left.length))}${right}` : left
   ));
   if (truncated) {
-    lines.push(`  ... (more flags omitted after ${HELP_MAX_LINES} lines; pass full input with --json)`);
+    lines.push(`  ... (more flags omitted after ${HELP_MAX_LINES} lines; pass --help=schema for the full schema)`);
   }
   return lines;
 }

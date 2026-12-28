@@ -27,11 +27,19 @@ fn find_schema_node(key: &str) -> Option<&'static SchemaNode> {
         if let Some(prop) = node.props.iter().find(|p| p.name == rest) {
             return SCHEMA_NODES.get(prop.node);
         }
-        let dot = rest.find('.')?;
-        let head = &rest[..dot];
-        let prop = node.props.iter().find(|p| p.name == head)?;
-        node = SCHEMA_NODES.get(prop.node)?;
-        rest = &rest[dot + 1..];
+        let mut end = rest.len();
+        let mut matched = None;
+        while let Some(dot) = rest[..end].rfind('.') {
+            let head = &rest[..dot];
+            if let Some(prop) = node.props.iter().find(|p| p.name == head) {
+                matched = Some((prop.node, &rest[dot + 1..]));
+                break;
+            }
+            end = dot;
+        }
+        let (next_idx, next_rest) = matched?;
+        node = SCHEMA_NODES.get(next_idx)?;
+        rest = next_rest;
     }
 }
 

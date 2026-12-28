@@ -18,6 +18,10 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
             print_help();
             std::process::exit(0);
         }
+        if arg == "--help=schema" {
+            println!("{}", {% if rust.inputSchemaHelpJsonLiteral %}{{ rust.inputSchemaHelpJsonLiteral | safe }}{% else %}"{}"{% endif %});
+            std::process::exit(0);
+        }
         if arg == "-V" || arg == "--version" {
             println!("{NAME} {VERSION}");
             std::process::exit(0);
@@ -41,7 +45,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         }
         if arg == "--stdout-format" {
             i += 1;
-            if i >= args.len() {
+            if i >= args.len() || args[i].starts_with("--") {
                 return Err("Missing value for --stdout-format".to_string());
             }
             stdout_format = args[i].clone();
