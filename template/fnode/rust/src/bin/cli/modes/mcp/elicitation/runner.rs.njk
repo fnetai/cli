@@ -86,7 +86,7 @@ struct McpElicitTarget<'a> {
 {%- if rust.mcpFlowTools %}
     flow_name: &'static str,
 {%- endif %}
-    output_validator: Option<&'a jsonschema::Validator>,
+    output_validator: Option<fn(&Value) -> Vec<String>>,
 {%- if rust.mcpHasToolChanges %}
     changes: &'a [McpToolChangeSpec],
 {%- endif %}
@@ -193,10 +193,7 @@ async fn finish_mcp_tool_result(
                 }
                 let mut val = val;
                 js_json::normalize_value(&mut val);
-                let out_errors: Vec<String> = output_validator
-                    .iter_errors(&val)
-                    .map(|e| format_mcp_validation_error(&e))
-                    .collect();
+                let out_errors = output_validator(&val);
                 if !out_errors.is_empty() {
                     let res = rmcp::model::CallToolResult::error(vec![
                         rmcp::model::ContentBlock::text(format!(

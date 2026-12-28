@@ -10,7 +10,7 @@ const FNODE_CLI = path.join(ROOT, 'src', 'fnode-cli', 'index.js');
 const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
 const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
 
-// Share a single CARGO_TARGET_DIR across test builds so rmcp + jsonschema compile once.
+// Share a single CARGO_TARGET_DIR across test builds so rmcp compiles once.
 const CARGO_TARGET = resolveTestCargoTargetDir('fnet-rust-mcp-target-');
 const SHARED_TARGET_DIR = CARGO_TARGET.dir;
 
@@ -184,7 +184,7 @@ features:
     const cargo = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     const cli = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cargo).toContain('rmcp = { version = "=3.15.0"');
-    expect(cargo).toContain('jsonschema');
+    expect(cargo).not.toContain('jsonschema');
     expect(cli).toContain('MCP_PROJECT_RESOURCES');
     expect(cli).toContain('flownet://resauto-mcp/readme');
     expect(cli).toContain('flownet://resauto-mcp/input');

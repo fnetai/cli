@@ -1,6 +1,7 @@
 import { markStrictArray } from '../../common/render-template.js';
 import { buildSchemaModel } from '../../schema/model.js';
-import { parseRustMultipleOfDivisor } from '../../schema/read.js';
+import { normalizeToDraft2020_12 } from '../../schema/normalize.js';
+import { inspectSchema, parseRustMultipleOfDivisor } from '../../schema/read.js';
 import { translateJsRegexToRust } from './regex-translate.js';
 
 const TYPE_PREDICATE = Object.freeze({
@@ -558,16 +559,14 @@ export function lowerRustSchemaModel(model) {
 /**
  * Build the sealed `schemaView` for Rust `src/bin/cli/core/validate/index.rs.njk`.
  *
- * Fixed keys, zero `undefined`, pure data only.
+ * Fixed keys (`mode`, `own`), zero `undefined`, pure data only.
  *
- * @param {{ schema?: object|boolean|null, model?: object|null, decision?: { mode: string, reasons: string[] }, mcpNeedsValidation?: boolean, needsFormats?: boolean }} [params]
+ * @param {{ schema?: object|boolean|null, model?: object|null, decision?: { mode: string, reasons: string[] } }} [params]
  */
 export function buildRustSchemaView({
   schema = null,
   model = null,
   decision = { mode: 'none', reasons: [] },
-  mcpNeedsValidation = false,
-  needsFormats,
 } = {}) {
   const mode = decision.mode;
   const own = mode === 'own'
@@ -575,9 +574,60 @@ export function buildRustSchemaView({
     : null;
   return {
     mode,
-    needsFormats: needsFormats !== undefined
-      ? Boolean(needsFormats)
-      : Boolean(mcpNeedsValidation),
     own,
   };
+}
+
+/**
+ * Compile all MCP tool input/output schemas for Rust into sealed own-validator modules.
+ * Legacy dialects (`draft-06`, `draft-07`, `2019-09`) are normalized for validation only;
+ * the raw JSON strings served by `tools/list` stay verbatim.
+ */
+export function buildRustMcpSchemaViews(base = {}) {
+  const validators = [];
+  let needsRegex = false;
+  let needsRegress = false;
+  if (!base.mcpEnabled) {
+    return { validators: markStrictArray(validators), needsRegex, needsRegress };
+  }
+  const compileOne = (modName, jsonStr, label) => {
+    let raw;
+    try {
+      raw = JSON.parse(jsonStr);
+    } catch (err) {
+      throw new Error(`Invalid JSON for ${label}: ${err.message}`);
+    }
+    const norm = normalizeToDraft2020_12(raw);
+    if (!norm.ok) {
+      throw new Error(`${label} cannot be compiled, so its MCP server could not start: ${norm.reason}`);
+    }
+    const check = inspectSchema(norm.schema, { runtime: 'rust' });
+    if (!check.ok) {
+      const detail = check.faults.map((f) => `${f.path || '/'} (${f.keyword}): ${f.message}`).join('; ');
+      throw new Error(`${label} cannot be compiled, so its MCP server could not start: ${detail}`);
+    }
+    const own = lowerRustSchemaModel(buildSchemaModel(norm.schema, { useDefaults: false }));
+    if (own.needsRegex) needsRegex = true;
+    if (own.needsRegress) needsRegress = true;
+    validators.push({ modName, own });
+  };
+  if (Array.isArray(base.mcpFlowTools) && base.mcpFlowTools.length > 0) {
+    for (let i = 0; i < base.mcpFlowTools.length; i++) {
+      const t = base.mcpFlowTools[i];
+      if (t.inputSchemaJson) {
+        compileOne(`__fnet_mcp_flow_tool_${i}_in`, t.inputSchemaJson, `MCP tool ${t.nameLiteral || i} input schema`);
+      }
+      if (t.outputSchemaJson) {
+        compileOne(`__fnet_mcp_flow_tool_${i}_out`, t.outputSchemaJson, `MCP tool ${t.nameLiteral || i} output schema`);
+      }
+    }
+  } else {
+    if (base.mcpToolHasInputSchema && base.mcpToolInputSchemaJson) {
+      compileOne('__fnet_mcp_tool_input', base.mcpToolInputSchemaJson, 'MCP tool input schema');
+    }
+    if (base.mcpToolOutputSchemaJson) {
+      compileOne('__fnet_mcp_tool_output', base.mcpToolOutputSchemaJson, 'MCP tool output schema');
+    }
+  }
+  return { validators: markStrictArray(validators), needsRegex, needsRegress };
 }

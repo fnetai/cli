@@ -247,7 +247,7 @@ order:
     expect(rsLib).toContain('pub async fn call_flow_checked(');
     expect(rsCore).toContain('pub async fn call_flow(');
     expect(cargo).toContain('rmcp');
-    expect(cargo).toContain('jsonschema');
+    expect(cargo).not.toContain('jsonschema');
   }, 60_000);
 
   test('params: [json] / input.properties.json disables --json object hijack; flows without json param keep --json', () => {

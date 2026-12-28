@@ -2,7 +2,7 @@ import { formatByteSize } from '../../../common/cli-serves.js';
 import { resolvePrintSteps } from '../../../common/print-steps.js';
 import PROCESS_SPEC from '../../../common/process-spec.json' with { type: 'json' };
 import { decide } from '../../../schema/decide.js';
-import { buildRustSchemaView } from '../schema-view.js';
+import { buildRustMcpSchemaViews, buildRustSchemaView } from '../schema-view.js';
 
 /**
  * Pure derived template-view flags and render-context builder for the Rust runtime (#356 Step 2).
@@ -96,14 +96,12 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
   );
   const inputSchemaMode = base.validateInput ? (opts.schemaMode || 'own') : 'none';
   const inputUsesOwn = inputSchemaMode === 'own';
-  const needsSchemaValidator = Boolean(base.validateInput || mcpNeedsValidation);
-  const needsJsonschemaCrate = Boolean(mcpNeedsValidation);
-  const needsFormats = needsJsonschemaCrate;
+  const needsSchemaValidator = Boolean(inputUsesOwn);
   const mcpHasProjectResources = resources.length > 0;
   const mcpHasResources = Boolean(mcpHasProjectResources || mcpHasFlowResources);
   const mcpEnableResourcesCap = Boolean(mcpHasResources || base.mcpSubscriptions);
   const mcpNeedsUriTemplate = Boolean(mcpHasResourceTemplates || mcpHasToolChanges);
-  const needsRegexCrate = Boolean(needsFormats || mcpNeedsUriTemplate || (inputUsesOwn && opts.schemaNeedsRegex));
+  const needsRegexCrate = Boolean(mcpNeedsUriTemplate || opts.schemaNeedsRegex);
   const needsCallFlow = Boolean(mcpHasFlowTools || mcpHasFlowResources || mcpHasFlowPrompts || mcpHasCompletions);
   const mcpNeedsFlowInvoke = Boolean(
     mcpHasCompletions ||
@@ -153,7 +151,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
   const shellNeedsFile = Boolean(base.flowNeedsShell && base.flowNeedsShellFile);
   const shellNeedsHttp = Boolean(base.flowNeedsShell && base.flowNeedsShellHttp);
   const shellNeedsRegress = Boolean(base.flowNeedsShell && base.flowNeedsShellRegress);
-  const needsRegressCrate = Boolean(shellNeedsRegress || (inputUsesOwn && opts.schemaNeedsRegress));
+  const needsRegressCrate = Boolean(shellNeedsRegress || opts.schemaNeedsRegress);
   const shellNeedsPrompt = Boolean(base.flowNeedsShell && base.flowNeedsShellPrompt);
   const shellNeedsPause = Boolean(base.flowNeedsShell && base.flowNeedsShellPause);
   const flowNeedsPromptReplay = Boolean(flowNeedsPromptWidgets && (base.a2aEnabled || mcpNeedsElicitation));
@@ -189,8 +187,6 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
     mcpNeedsValidation,
     inputSchemaMode,
     needsSchemaValidator,
-    needsJsonschemaCrate,
-    needsFormats,
     needsRegexCrate,
     needsRegressCrate,
     mcpProjectResources: resources,
@@ -256,20 +252,16 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
 export function buildRustTemplateContext(atom, extra = {}) {
   const base = atom?.doc?.features?.rust || {};
   const decision = resolveRustSchemaDecision(atom);
-  const preSchemaView = buildRustSchemaView({
+  const schemaView = buildRustSchemaView({
     schema: decision.mode === 'own' ? atom?.doc?.input : null,
     decision,
-    mcpNeedsValidation: false,
   });
+  const mcpSchemaView = buildRustMcpSchemaViews(base);
   const flags = rustViewFlags(base, atom?.doc?.features?.mcp_project_resources, {
     schemaMode: decision.mode,
-    schemaNeedsRegex: Boolean(preSchemaView.own?.needsRegex),
-    schemaNeedsRegress: Boolean(preSchemaView.own?.needsRegress),
+    schemaNeedsRegex: Boolean(schemaView.own?.needsRegex || mcpSchemaView.needsRegex),
+    schemaNeedsRegress: Boolean(schemaView.own?.needsRegress || mcpSchemaView.needsRegress),
   });
-  const schemaView = {
-    ...preSchemaView,
-    needsFormats: flags.needsFormats,
-  };
   const ps = resolvePrintSteps(atom?.doc?.features?.print_steps);
   const cliErrorFormat = base.cliErrorFormat || 'text';
   return {
@@ -286,6 +278,7 @@ export function buildRustTemplateContext(atom, extra = {}) {
       processSpec: PROCESS_SPEC,
     },
     schemaView,
+    mcpSchemaView,
     ...extra,
   };
 }

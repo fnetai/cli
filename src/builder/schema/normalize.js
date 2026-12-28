@@ -1,4 +1,4 @@
-import { encodePointerSegment } from './refs.js';
+import { decodePointerSegment, encodePointerSegment } from './refs.js';
 
 /**
  * Normalize legacy JSON Schema dialects (`draft-06`, `draft-07`, `2019-09`) to `2020-12`
@@ -27,6 +27,20 @@ const DRAFT_06_URIS = new Set([
   'http://json-schema.org/draft-06/schema',
   'https://json-schema.org/draft-06/schema',
 ]);
+
+// Keywords unknown to older dialects that Ajv ignores when compiling that dialect.
+const DROPPED_IN_DRAFT_67 = new Set([
+  'prefixItems',
+  'dependentRequired',
+  'dependentSchemas',
+  'minContains',
+  'maxContains',
+  'unevaluatedProperties',
+  'unevaluatedItems',
+  '$anchor',
+]);
+
+const DROPPED_IN_2019_09 = new Set(['prefixItems']);
 
 const DATA_ONLY_KEYWORDS = new Set(['const', 'enum', 'default', 'examples']);
 
@@ -60,10 +74,26 @@ export function detectSchemaDialect(schema) {
 
 function rewritePointer(ref, rewrites) {
   if (typeof ref !== 'string' || !ref.startsWith('#/')) return ref;
-  const ptr = ref.slice(1);
-  for (const [oldPtr, newPtr] of rewrites) {
-    if (ptr === oldPtr || ptr.startsWith(`${oldPtr}/`)) {
-      return `#${newPtr}${ptr.slice(oldPtr.length)}`;
+  const rawSegs = ref.slice(2).split('/');
+  let decSegs;
+  try {
+    decSegs = rawSegs.map(decodePointerSegment);
+  } catch {
+    return ref;
+  }
+  for (const { oldSegs, newSegs } of rewrites) {
+    if (decSegs.length < oldSegs.length) continue;
+    let match = true;
+    for (let i = 0; i < oldSegs.length; i++) {
+      if (decSegs[i] !== oldSegs[i]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) {
+      const encodedPrefix = newSegs.map(encodePointerSegment);
+      const tail = rawSegs.slice(oldSegs.length);
+      return `#/${[...encodedPrefix, ...tail].join('/')}`;
     }
   }
   return ref;
@@ -71,11 +101,15 @@ function rewritePointer(ref, rewrites) {
 
 /**
  * Rewrite a `draft-06`, `draft-07`, or `2019-09` schema to `2020-12` equivalents.
+ * - Drops keywords unknown to the declared dialect (e.g. `prefixItems` in draft-07/2019-09,
+ *   `dependentRequired`/`dependentSchemas`/`minContains`/`maxContains`/`unevaluated*`/`$anchor`
+ *   in draft-06/07; `$defs` is kept since Ajv resolves `$ref` into it)
  * - Tuple `items: [...]` -> `prefixItems: [...]`
  * - `additionalItems` alongside tuple `items` -> `items`
  * - `additionalItems` without tuple `items` -> dropped (ignored in draft-07/2019-09)
  * - `draft-06`/`draft-07` `$id: '#x'` -> `$anchor: 'x'`
  * - Local `$ref` pointers traversing `/items/N` or `/additionalItems` follow the rewrite
+ *   (comparing decoded segments so percent-encoded pointers like `%20` work)
  * - Sibling keywords beside `$ref` are kept intact (matching Ajv 8 draft-07/2019-09 behavior)
  */
 export function normalizeToDraft2020_12(schema) {
@@ -95,9 +129,10 @@ export function normalizeToDraft2020_12(schema) {
   }
 
   const isDraft67 = dialect === 'draft-06' || dialect === 'draft-07';
-  const pointerRewrites = new Map();
+  const droppedKeys = isDraft67 ? DROPPED_IN_DRAFT_67 : DROPPED_IN_2019_09;
+  const pointerRewrites = [];
 
-  const cloneNode = (node, origPath, newPath, isRoot) => {
+  const cloneNode = (node, origSegs, newSegs, isRoot) => {
     if (typeof node === 'boolean' || !isPlainObject(node)) {
       return structuredClone(node);
     }
@@ -109,31 +144,31 @@ export function normalizeToDraft2020_12(schema) {
         out.$schema = 'https://json-schema.org/draft/2020-12/schema';
         continue;
       }
+      if (droppedKeys.has(key)) {
+        continue;
+      }
       if (isDraft67 && key === '$id' && typeof val === 'string' && val.startsWith('#') && val.length > 1) {
-        if (!Object.hasOwn(node, '$anchor')) {
-          out.$anchor = val.slice(1);
-        }
+        out.$anchor = val.slice(1);
         continue;
       }
       if (key === 'items') {
         if (hasTupleItems) {
-          const oldPtr = `${origPath}/items`;
-          const newPtr = `${newPath}/prefixItems`;
-          pointerRewrites.set(oldPtr, newPtr);
-          out.prefixItems = val.map((item, i) => cloneNode(item, `${oldPtr}/${i}`, `${newPtr}/${i}`, false));
+          const oldSegs = [...origSegs, 'items'];
+          const nextSegs = [...newSegs, 'prefixItems'];
+          pointerRewrites.push({ oldSegs, newSegs: nextSegs });
+          out.prefixItems = val.map((item, i) => cloneNode(item, [...oldSegs, String(i)], [...nextSegs, String(i)], false));
         } else {
-          out.items = cloneNode(val, `${origPath}/items`, `${newPath}/items`, false);
+          out.items = cloneNode(val, [...origSegs, 'items'], [...newSegs, 'items'], false);
         }
         continue;
       }
       if (key === 'additionalItems') {
         if (hasTupleItems) {
-          const oldPtr = `${origPath}/additionalItems`;
-          const newPtr = `${newPath}/items`;
-          pointerRewrites.set(oldPtr, newPtr);
-          out.items = cloneNode(val, oldPtr, newPtr, false);
+          const oldSegs = [...origSegs, 'additionalItems'];
+          const nextSegs = [...newSegs, 'items'];
+          pointerRewrites.push({ oldSegs, newSegs: nextSegs });
+          out.items = cloneNode(val, oldSegs, nextSegs, false);
         }
-        // Without array-form items, additionalItems has no effect in draft-06/07/2019-09.
         continue;
       }
       if (DATA_ONLY_KEYWORDS.has(key)) {
@@ -143,8 +178,7 @@ export function normalizeToDraft2020_12(schema) {
       if (SCHEMA_MAP_KEYWORDS.has(key) && isPlainObject(val)) {
         const subMap = {};
         for (const [mk, mv] of Object.entries(val)) {
-          const enc = encodePointerSegment(mk);
-          subMap[mk] = cloneNode(mv, `${origPath}/${key}/${enc}`, `${newPath}/${key}/${enc}`, false);
+          subMap[mk] = cloneNode(mv, [...origSegs, key, mk], [...newSegs, key, mk], false);
         }
         out[key] = subMap;
         continue;
@@ -152,20 +186,19 @@ export function normalizeToDraft2020_12(schema) {
       if (key === 'dependencies' && isPlainObject(val)) {
         const subMap = {};
         for (const [mk, mv] of Object.entries(val)) {
-          const enc = encodePointerSegment(mk);
           subMap[mk] = Array.isArray(mv)
             ? structuredClone(mv)
-            : cloneNode(mv, `${origPath}/dependencies/${enc}`, `${newPath}/dependencies/${enc}`, false);
+            : cloneNode(mv, [...origSegs, 'dependencies', mk], [...newSegs, 'dependencies', mk], false);
         }
         out.dependencies = subMap;
         continue;
       }
       if (SCHEMA_SINGLE_KEYWORDS.has(key)) {
-        out[key] = cloneNode(val, `${origPath}/${key}`, `${newPath}/${key}`, false);
+        out[key] = cloneNode(val, [...origSegs, key], [...newSegs, key], false);
         continue;
       }
       if (SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(val)) {
-        out[key] = val.map((item, i) => cloneNode(item, `${origPath}/${key}/${i}`, `${newPath}/${key}/${i}`, false));
+        out[key] = val.map((item, i) => cloneNode(item, [...origSegs, key, String(i)], [...newSegs, key, String(i)], false));
         continue;
       }
       out[key] = structuredClone(val);
@@ -173,10 +206,10 @@ export function normalizeToDraft2020_12(schema) {
     return out;
   };
 
-  const normalized = cloneNode(schema, '', '', true);
+  const normalized = cloneNode(schema, [], [], true);
 
-  if (pointerRewrites.size > 0) {
-    const sorted = [...pointerRewrites.entries()].sort(([a], [b]) => b.length - a.length);
+  if (pointerRewrites.length > 0) {
+    const sorted = pointerRewrites.sort((a, b) => b.oldSegs.length - a.oldSegs.length);
     const fixRefs = (node) => {
       if (!isPlainObject(node)) return;
       if (Object.hasOwn(node, '$ref') && typeof node.$ref === 'string') {

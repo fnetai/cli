@@ -72,8 +72,6 @@ async function renderRustOwnModule(schema) {
   const schemaView = buildRustSchemaView({
     schema,
     decision,
-    mcpNeedsValidation: false,
-    needsFormats: false,
   });
   return renderPartialFile(
     RUST_VALIDATE_INDEX,

@@ -147,16 +147,12 @@ describe('schemaView contract (#612 commit 1)', () => {
   });
 
   test('Rust schemaView has fixed keys, no undefined values, seals strictly, and matches validate templates bidirectionally', () => {
-    const noneView = buildRustSchemaView({ decision: { mode: 'none', reasons: [] }, mcpNeedsValidation: false });
-    expect(noneView).toEqual({ mode: 'none', needsFormats: false, own: null });
+    const noneView = buildRustSchemaView({ decision: { mode: 'none', reasons: [] } });
+    expect(noneView).toEqual({ mode: 'none', own: null });
 
-    const mcpOnlyView = buildRustSchemaView({ decision: { mode: 'none', reasons: [] }, mcpNeedsValidation: true });
-    expect(mcpOnlyView).toEqual({ mode: 'none', needsFormats: true, own: null });
-
-    const ownView = buildRustSchemaView({ schema: { type: 'object', required: ['a'] }, decision: { mode: 'own', reasons: [] }, mcpNeedsValidation: false });
+    const ownView = buildRustSchemaView({ schema: { type: 'object', required: ['a'] }, decision: { mode: 'own', reasons: [] } });
     expect(ownView.mode).toBe('own');
-    expect(ownView.needsFormats).toBe(false);
-    expect(Object.keys(ownView)).toEqual(['mode', 'needsFormats', 'own']);
+    expect(Object.keys(ownView)).toEqual(['mode', 'own']);
     for (const v of Object.values(ownView)) expect(v).not.toBeUndefined();
 
     const sealed = sealStrictViews({ schemaView: ownView }, 'cli/core/validate/index.rs.njk');
@@ -164,13 +160,10 @@ describe('schemaView contract (#612 commit 1)', () => {
 
     const rustFiles = [
       path.join(RUST_VALIDATE_DIR, 'index.rs.njk'),
-      path.join(RUST_VALIDATE_DIR, 'formats.rs.njk'),
       path.join(RUST_VALIDATE_DIR, 'own/index.rs.njk'),
     ];
     expect(collectTemplateKeys(rustFiles, 'schemaView', { exclude: ['unhandledMode'] })).toEqual(new Set(Object.keys(ownView)));
-    expect(collectNestedTemplateKeys(rustFiles, 'schemaView\\.own')).toEqual(
-      new Set(Object.keys(ownView.own).filter((k) => k !== 'needsRegex' && k !== 'needsRegress'))
-    );
+    expect(collectNestedTemplateKeys(rustFiles, 'schemaView\\.own')).toEqual(new Set());
     expect(fs.readFileSync(rustFiles[0], 'utf8')).toContain('schemaView.unhandledMode');
   });
 
@@ -190,7 +183,7 @@ describe('schemaView contract (#612 commit 1)', () => {
         renderPartialFile(
           path.join(RUST_VALIDATE_DIR, 'index.rs.njk'),
           rustEnv,
-          { schemaView: { mode: badMode, needsFormats: false, own: null } },
+          { schemaView: { mode: badMode, own: null } },
           'src/bin/cli/core/validate/index.rs.njk'
         )
       ).rejects.toThrow(/Unknown key "unhandledMode"/);

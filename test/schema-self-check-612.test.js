@@ -13,6 +13,7 @@ import { decide } from '../src/builder/schema/decide.js';
 import { normalizeToDraft2020_12 } from '../src/builder/schema/normalize.js';
 import { buildSchemaModel } from '../src/builder/schema/model.js';
 import { buildBunSchemaView } from '../src/builder/runtimes/bun/schema-view.js';
+import { buildRustMcpSchemaViews } from '../src/builder/runtimes/rust/schema-view.js';
 import { createPartialEnv, compilePartialFile, renderTemplate } from '../src/builder/common/render-template.js';
 import path from 'node:path';
 import { checkToolSchemas } from '../src/builder/common/tool-schemas.js';
@@ -338,6 +339,12 @@ describe('schema self-check (#612)', () => {
       ['draft-07 $id #a anchor', a7, { $schema: 'http://json-schema.org/draft-07/schema#', definitions: { x: { $id: '#a', type: 'string' } }, $ref: '#a' }, ['ok', 5]],
       ['draft-07 $ref /items/0 and /additionalItems', a7, { $schema: 'http://json-schema.org/draft-07/schema#', items: [{ type: 'string' }], additionalItems: { type: 'integer' }, properties: { x: { $ref: '#/items/0' }, y: { $ref: '#/additionalItems' } } }, [{ x: 'a', y: 1 }, { x: 1, y: 1 }, { x: 'a', y: 'no' }]],
       ['draft-07 additionalItems without array items', a7, { $schema: 'http://json-schema.org/draft-07/schema#', items: { type: 'string' }, additionalItems: false }, [['a', 'b'], ['a', 1]]],
+      ['draft-07 ignores unknown 2020-12 prefixItems', a7, { $schema: 'http://json-schema.org/draft-07/schema#', prefixItems: [true], items: false }, [[1], []]],
+      ['draft-07 ignores unknown dependentRequired', a7, { $schema: 'http://json-schema.org/draft-07/schema#', dependentRequired: { a: ['b'] } }, [{ a: 1 }]],
+      ['draft-07 ignores unknown unevaluatedProperties', a7, { $schema: 'http://json-schema.org/draft-07/schema#', unevaluatedProperties: false }, [{ extra: 1 }]],
+      ['draft-07 ignores unknown $anchor and still maps $id #a', a7, { $schema: 'http://json-schema.org/draft-07/schema#', definitions: { x: { $anchor: 'ignored', $id: '#a', type: 'string' } }, $ref: '#a' }, ['ok', 5]],
+      ['2019-09 ignores unknown prefixItems', a19, { $schema: 'https://json-schema.org/draft/2019-09/schema', prefixItems: [true], items: false }, [[1], []]],
+      ['draft-07 percent-encoded pointer #/definitions/a%20b/items/0', a7, { $schema: 'http://json-schema.org/draft-07/schema#', definitions: { 'a b': { items: [{ type: 'string' }] } }, properties: { x: { $ref: '#/definitions/a%20b/items/0' } } }, [{ x: 'ok' }, { x: 1 }]],
       ['draft-07 $ref with valid sibling type enforced', a7, { $schema: 'http://json-schema.org/draft-07/schema#', $defs: { x: { type: 'string' } }, $ref: '#/$defs/x', type: 'integer' }, ['ok', 5]],
     ];
 
@@ -361,5 +368,65 @@ describe('schema self-check (#612)', () => {
     const normBad = normalizeToDraft2020_12(badSibling);
     expect(normBad.ok).toBe(true);
     expect(inspectSchema(normBad.schema).invalid).toBe(true);
+  });
+
+  test('buildSchemaModel({ useDefaults: false }) disables defaults including recursive $ref targets', async () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        port: { type: 'integer', default: 80 },
+        child: { $ref: '#' },
+      },
+      required: ['port'],
+    };
+
+    const withDefaults = buildSchemaModel(schema);
+    const withoutDefaults = buildSchemaModel(schema, { useDefaults: false });
+
+    const countDefaults = (model) => model.places.reduce(
+      (n, place) => n + place.groups.reduce(
+        (m, group) => m + group.rules.filter((r) => r.kind === 'defaults').length,
+        0
+      ),
+      0
+    );
+
+    expect(countDefaults(withDefaults)).toBeGreaterThan(0);
+    expect(countDefaults(withoutDefaults)).toBe(0);
+
+    // Rust MCP schema view must also disable defaults so {} is rejected even when default: 80 exists.
+    const rustMcp = buildRustMcpSchemaViews({
+      mcpEnabled: true,
+      mcpToolHasInputSchema: true,
+      mcpToolInputSchemaJson: JSON.stringify(schema),
+    });
+    expect(rustMcp.validators).toHaveLength(1);
+    const rustHasDefaults = rustMcp.validators[0].own.places.some(
+      (place) => place.groups.some((group) => group.rules.some((r) => r.kind === 'defaults'))
+    );
+    expect(rustHasDefaults).toBe(false);
+
+    // Bun own validator runtime check: default (useDefaults: true) accepts {} and fills port: 80,
+    // whereas useDefaults: false rejects {}.
+    const bunTplDir = path.resolve(import.meta.dir, '../template/fnode/bun');
+    const env = createPartialEnv([bunTplDir]);
+    const tpl = compilePartialFile(path.join(bunTplDir, 'src/default/validate_input.js.njk'), env);
+    const compileModel = async (m) => {
+      const sv = buildBunSchemaView({ schema, decision: { mode: 'own', reasons: [] }, model: m });
+      const code = await renderTemplate(tpl, { schemaView: sv }, 'src/default/validate_input.js.njk');
+      const js = code.replace(/^export const schema = /m, 'const schema = ').replace(/^export default function validate/m, 'return function validate');
+      return new Function(js)();
+    };
+
+    const ownDefault = await compileModel(withDefaults);
+    const d1 = {};
+    expect(ownDefault(d1)).toBe(true);
+    expect(d1.port).toBe(80);
+
+    const ownNoDef = await compileModel(withoutDefaults);
+    const d2 = {};
+    expect(ownNoDef(d2)).toBe(false);
+    expect(d2.port).toBeUndefined();
+    expect(ownNoDef.errors[0].keyword).toBe('required');
   });
 });

@@ -1,12 +1,7 @@
-{# JSON Schema validation switch (own vs none) and shared format helpers; included by cli.rs.njk when rust.needsSchemaValidator #}
+{# JSON Schema validation switch (own); included by cli.rs.njk when rust.needsSchemaValidator #}
+{%- from "./own/index.rs.njk" import renderOwnModule -%}
 {%- if schemaView.mode == 'own' %}
-{%- elif schemaView.mode == 'none' %}
+{{ renderOwnModule("__fnet_validate_own", schemaView.own, true) }}
 {%- else %}
 {{ schemaView.unhandledMode }}
-{%- endif %}
-{%- if schemaView.needsFormats %}
-{%- include "./formats.rs.njk" %}
-{%- endif %}
-{%- if schemaView.mode == 'own' %}
-{%- include "./own/index.rs.njk" %}
 {%- endif %}

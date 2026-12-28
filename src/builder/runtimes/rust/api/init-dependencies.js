@@ -1,5 +1,5 @@
 import { rustViewFlags, resolveRustSchemaDecision } from './template-context.js';
-import { buildRustSchemaView } from '../schema-view.js';
+import { buildRustMcpSchemaViews, buildRustSchemaView } from '../schema-view.js';
 
 /**
  * Refuse unquoted non-integer YAML float versions (e.g. `itertools: 0.10` becomes float `0.1`,
@@ -91,8 +91,9 @@ export default async function initDependenciesRust(apiContext) {
   const schemaView = schemaDecision.mode === 'own'
     ? buildRustSchemaView({ schema: atom?.doc?.input, decision: schemaDecision })
     : null;
-  const schemaNeedsRegex = Boolean(schemaView?.own?.needsRegex);
-  const schemaNeedsRegress = Boolean(schemaView?.own?.needsRegress);
+  const mcpSchemaView = buildRustMcpSchemaViews(rust);
+  const schemaNeedsRegex = Boolean(schemaView?.own?.needsRegex || mcpSchemaView.needsRegex);
+  const schemaNeedsRegress = Boolean(schemaView?.own?.needsRegress || mcpSchemaView.needsRegress);
   const views = rustViewFlags(rust, atom.doc.features?.mcp_project_resources, {
     schemaMode: schemaDecision.mode,
     schemaNeedsRegex,
@@ -202,9 +203,6 @@ export default async function initDependenciesRust(apiContext) {
     depMap.set('http-body-util', '0.1');
   }
 
-  if (views.needsJsonschemaCrate) {
-    depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
-  }
   if (views.needsRegexCrate) {
     depMap.set('regex', '1');
   }

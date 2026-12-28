@@ -194,7 +194,7 @@ Measured cost on macOS arm64 cold `--release` (small node with `input:`, fresh `
 
 #### Uncovered keywords and invalid schemas
 
-Flownet no longer falls back to the `jsonschema` crate for `input:` validation (MCP tool schema validation still uses it temporarily). If a reachable schema uses an uncovered keyword (e.g. `unevaluated*`, `$dynamicRef`, `$recursiveRef`, external `$ref`, subschema `$id`), a `multipleOf` divisor exceeding `u64::MAX`, or an unguarded same-value recursive `$ref` cycle, the build fails with an error naming the JSON Pointer path, the keyword, and `features.runtime.validate_input: false`. Invalid schemas fail the build naming every fault and its JSON Pointer path. Unused `$defs`/`definitions` entries skip uncovered-keyword, pattern, and `$ref` resolution checks while still enforcing meta-schema shape rules.
+Flownet no longer uses the `jsonschema` crate on Rust (for either `input:` validation or MCP tool schema validation). If a reachable schema uses an uncovered keyword (e.g. `unevaluated*`, `$dynamicRef`, `$recursiveRef`, external `$ref`, subschema `$id`), a `multipleOf` divisor exceeding `u64::MAX`, or an unguarded same-value recursive `$ref` cycle, the build fails with an error naming the JSON Pointer path, the keyword, and `features.runtime.validate_input: false`. Invalid schemas fail the build naming every fault and its JSON Pointer path. Unused `$defs`/`definitions` entries skip uncovered-keyword, pattern, and `$ref` resolution checks while still enforcing meta-schema shape rules.
 
 #### How to turn input validation off
 

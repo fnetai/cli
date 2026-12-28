@@ -54,7 +54,8 @@ const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArr
  *
  * @param {object|boolean} rootSchema
  */
-export function buildSchemaModel(rootSchema) {
+export function buildSchemaModel(rootSchema, options = {}) {
+  const useDefaults = options?.useDefaults !== false;
   const helpers = {
     isObject: false,
     textLength: false,
@@ -95,7 +96,7 @@ export function buildSchemaModel(rootSchema) {
     // Inside `if` or `not`, never fill defaults even for recursive/filling `$ref` targets:
     // these keywords only ask a question and must not mutate input (intentional departure vs Ajv).
     // Outside `if`/`not`, keep Ajv's rule where a `$ref` target containing `$ref` or `#` fills defaults.
-    const noDefaults = queryDepth > 0;
+    const noDefaults = !useDefaults || queryDepth > 0;
     const effectiveAllowDefaults = noDefaults ? false : (isRecursive ? true : allowDefaults);
     const cacheKey = isRecursive
       ? `rec|${canonicalRef}|${noDefaults ? 'q' : 'f'}`
@@ -235,7 +236,7 @@ export function buildSchemaModel(rootSchema) {
     return groups;
   }
 
-  const rootPlaceId = compilePlace(rootSchema, '#', true);
+  const rootPlaceId = compilePlace(rootSchema, '#', useDefaults);
   helpers.memo = markMemoPlaces(places);
 
   return {

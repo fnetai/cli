@@ -281,7 +281,7 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     expect(badInt64.stderr).toContain('format: int64');
   }, 180_000);
 
-  test('uncovered keyword (unevaluatedProperties) falls back to jsonschema crate and prints notice', () => {
+  test('uncovered keyword (unevaluatedProperties) fails build naming keyword and opt-out', () => {
     const dir = makeTempDir('fnet-rust-val-fallback-', {
       'fnode.yml': `name: rust-val-fb
 features:
@@ -293,10 +293,10 @@ input:
       'src/index.rs': ECHO_CORE_RS,
     });
     const res = runFnode(dir, ['build', '--mode', 'file']);
-    expect(res.status).toBe(0);
+    expect(res.status).not.toBe(0);
     const combined = `${res.stdout}\n${res.stderr}`;
-    expect(combined).toContain(`input: is checked with jsonschema, because Flownet's own check does not cover "unevaluatedProperties" yet.`);
-    const cargoToml = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
-    expect(cargoToml).toContain('jsonschema');
+    expect(combined).toContain('unevaluatedProperties');
+    expect(combined).toContain('features.runtime.validate_input: false');
+    expect(combined).not.toContain('jsonschema');
   }, 60_000);
 });

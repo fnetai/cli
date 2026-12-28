@@ -20,14 +20,165 @@ fn mcp_parse_elicit_response(raw: &Value) -> Option<(String, Map<String, Value>)
     Some((action, content))
 }
 
+fn mcp_elicit_format_ok(fmt: &str, s: &str) -> bool {
+    match fmt {
+        "email" => {
+            if let Some((local, domain)) = s.split_once('@') {
+                !local.is_empty()
+                    && !domain.is_empty()
+                    && !domain.contains('@')
+                    && domain.contains('.')
+                    && !s.chars().any(char::is_whitespace)
+            } else {
+                false
+            }
+        }
+        "uri" => {
+            if let Some((scheme, rest)) = s.split_once(':') {
+                !scheme.is_empty()
+                    && scheme.as_bytes()[0].is_ascii_alphabetic()
+                    && scheme
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.')
+                    && !rest.is_empty()
+                    && !s.chars().any(char::is_whitespace)
+            } else {
+                false
+            }
+        }
+        "date" => {
+            let b = s.as_bytes();
+            b.len() == 10
+                && b[4] == b'-'
+                && b[7] == b'-'
+                && b.iter()
+                    .enumerate()
+                    .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+                && matches!(s[5..7].parse::<u32>(), Ok(1..=12))
+                && matches!(s[8..10].parse::<u32>(), Ok(1..=31))
+        }
+        "date-time" => {
+            let sep = s.find('T').or_else(|| s.find('t')).or_else(|| s.find(' '));
+            if let Some(idx) = sep {
+                let (d, t) = (&s[..idx], &s[idx + 1..]);
+                mcp_elicit_format_ok("date", d) && t.len() >= 8 && t.contains(':')
+            } else {
+                false
+            }
+        }
+        _ => true,
+    }
+}
+
+fn mcp_elicit_const_matches(schema: &Value, val: &Value) -> bool {
+    if let Some(c) = schema.get("const") {
+        if c == val {
+            return true;
+        }
+    }
+    for comb in ["oneOf", "anyOf"] {
+        if let Some(arr) = schema.get(comb).and_then(Value::as_array) {
+            if arr.iter().any(|sub| sub.get("const") == Some(val)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn mcp_validate_elicit_field(field: &Value, val: &Value, path: &str, errs: &mut Vec<String>) {
+    if let Some(ty) = field.get("type").and_then(Value::as_str) {
+        let ok = match ty {
+            "string" => val.is_string(),
+            "boolean" => val.is_boolean(),
+            "number" => val.is_number(),
+            "integer" => val
+                .as_f64()
+                .is_some_and(|n| n.is_finite() && n.fract() == 0.0),
+            "array" => val.is_array(),
+            _ => true,
+        };
+        if !ok {
+            errs.push(format!("{path} must be {ty}"));
+            return;
+        }
+    }
+    if let Some(enum_arr) = field.get("enum").and_then(Value::as_array) {
+        if !enum_arr.iter().any(|e| e == val) {
+            errs.push(format!("{path} must be equal to one of the allowed values"));
+        }
+    } else if (field.get("oneOf").is_some() || field.get("anyOf").is_some())
+        && !mcp_elicit_const_matches(field, val)
+    {
+        errs.push(format!("{path} must match allowed option"));
+    }
+    if let Some(s) = val.as_str() {
+        let len = s.chars().count();
+        if let Some(min_l) = field.get("minLength").and_then(Value::as_u64) {
+            if (len as u64) < min_l {
+                errs.push(format!("{path} must NOT have fewer than {min_l} characters"));
+            }
+        }
+        if let Some(max_l) = field.get("maxLength").and_then(Value::as_u64) {
+            if (len as u64) > max_l {
+                errs.push(format!("{path} must NOT have more than {max_l} characters"));
+            }
+        }
+        if let Some(fmt) = field.get("format").and_then(Value::as_str) {
+            if !mcp_elicit_format_ok(fmt, s) {
+                errs.push(format!("{path} must match format \"{fmt}\""));
+            }
+        }
+    }
+    if let Some(n) = val.as_f64() {
+        if let Some(min_v) = field.get("minimum").and_then(Value::as_f64) {
+            if n < min_v {
+                errs.push(format!("{path} must be >= {min_v}"));
+            }
+        }
+        if let Some(max_v) = field.get("maximum").and_then(Value::as_f64) {
+            if n > max_v {
+                errs.push(format!("{path} must be <= {max_v}"));
+            }
+        }
+    }
+    if let Some(arr) = val.as_array() {
+        if let Some(min_i) = field.get("minItems").and_then(Value::as_u64) {
+            if (arr.len() as u64) < min_i {
+                errs.push(format!("{path} must NOT have fewer than {min_i} items"));
+            }
+        }
+        if let Some(max_i) = field.get("maxItems").and_then(Value::as_u64) {
+            if (arr.len() as u64) > max_i {
+                errs.push(format!("{path} must NOT have more than {max_i} items"));
+            }
+        }
+        if let Some(item_schema) = field.get("items") {
+            for (i, item) in arr.iter().enumerate() {
+                mcp_validate_elicit_field(item_schema, item, &format!("{path}/{i}"), errs);
+            }
+        }
+    }
+}
+
 fn mcp_validate_elicit_answer(schema: &Value, content: &Map<String, Value>) -> Option<String> {
-    let schema_json = serde_json::to_string(schema).ok()?;
-    let validator = compile_mcp_schema_validator(&schema_json, "elicitation schema").ok()?;
-    let instance = Value::Object(content.clone());
-    let errors: Vec<String> = validator
-        .iter_errors(&instance)
-        .map(|e| format_mcp_validation_error(&e))
-        .collect();
+    let mut errors = Vec::new();
+    if let Some(req_arr) = schema.get("required").and_then(Value::as_array) {
+        for rv in req_arr {
+            if let Some(k) = rv.as_str() {
+                if !content.contains_key(k) {
+                    errors.push(format!("data must have required property '{k}'"));
+                }
+            }
+        }
+    }
+    if let Some(props) = schema.get("properties").and_then(Value::as_object) {
+        for (k, field) in props {
+            if let Some(v) = content.get(k) {
+                mcp_validate_elicit_field(field, v, &format!("data/{k}"), &mut errors);
+            }
+        }
+    }
     if errors.is_empty() {
         None
     } else {

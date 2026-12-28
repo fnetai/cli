@@ -2,12 +2,6 @@
 
 struct FlownetMcpServer {
     tool: rmcp::model::Tool,
-{%- if rust.mcpToolHasInputSchema %}
-    input_validator: jsonschema::Validator,
-{%- endif %}
-{%- if rust.mcpToolOutputSchemaJson %}
-    output_validator: jsonschema::Validator,
-{%- endif %}
 {%- if rust.mcpSubscriptions %}
     subscriptions: std::sync::Arc<McpSubscriptionHub>,
 {%- endif %}
@@ -50,24 +44,8 @@ impl FlownetMcpServer {
                 .map_err(|e| format!("The input or output schema of the project's tool cannot be compiled: Invalid tool annotations: {e}"))?;
         tool = tool.with_annotations(annotations);
 {%- endif %}
-{%- if rust.mcpToolHasInputSchema %}
-        let input_validator =
-            compile_mcp_schema_validator(MCP_TOOL_INPUT_SCHEMA_JSON, "input schema")
-                .map_err(|e| format!("The input or output schema of the project's tool cannot be compiled: {e}"))?;
-{%- endif %}
-{%- if rust.mcpToolOutputSchemaJson %}
-        let output_validator =
-            compile_mcp_schema_validator(MCP_TOOL_OUTPUT_SCHEMA_JSON, "output schema")
-                .map_err(|e| format!("The input or output schema of the project's tool cannot be compiled: {e}"))?;
-{%- endif %}
         Ok(Self {
             tool,
-{%- if rust.mcpToolHasInputSchema %}
-            input_validator,
-{%- endif %}
-{%- if rust.mcpToolOutputSchemaJson %}
-            output_validator,
-{%- endif %}
 {%- if rust.mcpSubscriptions %}
             subscriptions: std::sync::Arc::new(McpSubscriptionHub::new()),
 {%- endif %}
@@ -116,11 +94,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
 {%- endif %}
 
 {%- if rust.mcpToolHasInputSchema %}
-            let errors: Vec<String> = self
-                .input_validator
-                .iter_errors(&input)
-                .map(|e| format_mcp_validation_error(&e))
-                .collect();
+            let errors = __fnet_mcp_tool_input::validate_mcp_errors(&input);
             if !errors.is_empty() {
                 let res = rmcp::model::CallToolResult::error(vec![
                     rmcp::model::ContentBlock::text(format!(
@@ -135,7 +109,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
 {%- if rust.mcpNeedsElicitation %}
             let target = McpElicitTarget {
                 name: MCP_TOOL_NAME,
-                output_validator: {% if rust.mcpToolOutputSchemaJson %}Some(&self.output_validator){% else %}None{% endif %},
+                output_validator: {% if rust.mcpToolOutputSchemaJson %}Some(__fnet_mcp_tool_output::validate_mcp_errors){% else %}None{% endif %},
             };
             return run_mcp_eliciting_tool(
                 self,
@@ -252,11 +226,7 @@ impl rmcp::ServerHandler for FlownetMcpServer {
                     }
                     let mut val = val;
                     js_json::normalize_value(&mut val);
-                    let out_errors: Vec<String> = self
-                        .output_validator
-                        .iter_errors(&val)
-                        .map(|e| format_mcp_validation_error(&e))
-                        .collect();
+                    let out_errors = __fnet_mcp_tool_output::validate_mcp_errors(&val);
                     if !out_errors.is_empty() {
                         let res = rmcp::model::CallToolResult::error(vec![
                             rmcp::model::ContentBlock::text(format!(
