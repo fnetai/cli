@@ -208,6 +208,13 @@ export default async function initFeaturesRust(apiContext) {
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
+  const schemaDeclaresJson = Boolean(
+    hasInputSchema &&
+    atom.doc.input.properties &&
+    typeof atom.doc.input.properties === 'object' &&
+    Object.hasOwn(atom.doc.input.properties, 'json')
+  );
+  const disableJsonFlag = Boolean(apiContext.flowDisableJsonFlag || schemaDeclaresJson);
   const validateInput = isInputValidationEnabled(features) && hasInputSchema;
   const inputFlags = extractFlags(atom.doc.input);
   const inputSchemaFields = flagFieldsFromTable(inputFlags);
@@ -225,7 +232,7 @@ export default async function initFeaturesRust(apiContext) {
     isAsync,
     inputSchemaFields,
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),
-    ...(apiContext.flowDisableJsonFlag ? { disableJsonFlag: true } : {}),
+    ...(disableJsonFlag ? { disableJsonFlag: true } : {}),
     ...(validateInput ? { validateInput: true, inputSchemaJson: JSON.stringify(atom.doc.input) } : {}),
     ...(resolvedOutputSchema ? { outputSchemaLiteral: toRustStringLiteral(JSON.stringify(resolvedOutputSchema)) } : {}),
     ...(secretsEnabled ? { secretsEnabled: true, secretEntries } : {}),
