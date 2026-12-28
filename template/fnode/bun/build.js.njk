@@ -38,7 +38,10 @@ async function ensureDir(dir) {
 {% include "./build/dts-types.js.njk" %}
 {% endif %}
 
-{% if buildView.cjsLibrary %}
+{% if buildView.projectFormat !== 'esm' or buildView.cjsLibrary %}
+{% include "./build/cjs-default-export.js.njk" %}
+
+{% endif %}{% if buildView.cjsLibrary %}
 {% include "./build/cjs-import-meta.js.njk" %}
 
 {% endif %}{% include "./build/main.js.njk" %}
