@@ -34,7 +34,7 @@ function buildMcpNode() {
     `export default async function ({ mode = 'ok', delay_ms = 0 } = {}) {
   if (delay_ms > 0) await new Promise((r) => setTimeout(r, delay_ms));
   if (mode === 'err') throw new Error('boom-tool');
-  if (mode === 'rss') return { ok: true, rss: process.memoryUsage().rss };
+  if (mode === 'rss') { Bun.gc(true); return { ok: true, rss: process.memoryUsage().rss }; }
   return { ok: true, mode };
 }
 `,
@@ -280,8 +280,8 @@ describe('Bun MCP server (#570)', () => {
     expect(msgs.some((m) => m.id === 23 && m.error?.code === -32600 && m.error?.message === 'Request too large')).toBe(true);
     expect(msgs.some((m) => m.id === 24 && m.error?.code === -32600 && m.error?.message === 'Request too large')).toBe(true);
     expect(res.err.match(/MCP stdio message exceeded 16 MiB limit; discarding/g)?.length).toBe(4);
-    // 4 x 17 MiB = 68 MiB discarded; RSS growth must stay well below that.
-    expect(rssAfter - rssBefore).toBeLessThan(40 * 1024 * 1024);
+    // 4 x 17 MiB = 68 MiB discarded; after explicit GC, RSS growth must stay below a single 17 MiB line.
+    expect(rssAfter - rssBefore).toBeLessThan(12 * 1024 * 1024);
   }, 60_000);
 
   test('stdio exact 16 MiB lines (\\n and \\r\\n) succeed, 16 MiB + 1 fails with -32600, cancelled calls & subscriptions/listen exit fast on EOF', async () => {
