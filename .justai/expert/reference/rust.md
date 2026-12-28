@@ -193,7 +193,7 @@ Measured cost on macOS arm64 cold `--release` (small node with `input:`, fresh `
 
 #### When `jsonschema` is still used
 
-Uncovered keywords (e.g. `contains`, `propertyNames`, `dependentSchemas`, `unevaluated*`), `format: "regex"`, patterns rejected by the translator (lookaround, backreferences, `\b`/`\B`, `\p{}`, empty classes, large repetitions), `multipleOf` divisors exceeding `u64::MAX`, and unguarded same-value recursive `$ref` cycles automatically fall back to the `jsonschema` crate (requiring Rust `1.88+`) with one build line:
+Uncovered keywords (e.g. `unevaluated*`, `$dynamicRef`, `$recursiveRef`), `format: "regex"`, patterns rejected by the translator (lookaround, backreferences, `\b`/`\B`, `\p{}`, empty classes, large repetitions), `multipleOf` divisors exceeding `u64::MAX`, and unguarded same-value recursive `$ref` cycles automatically fall back to the `jsonschema` crate (requiring Rust `1.88+`) with one build line:
 
 `input: is checked with jsonschema, because Flownet's own check does not cover <items> yet.`
 

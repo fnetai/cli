@@ -929,7 +929,7 @@ When a Bun project declares an `input:` JSON Schema 2020-12 schema, Flownet gene
 
 ### What Flownet's own check covers
 
-- `type` (single or list), `enum`, `const`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minLength`, `maxLength`, `pattern`, `format` (all `ajv-formats` `"full"` formats are built in; unknown formats are ignored), `items`, `prefixItems`, `minItems`, `maxItems`, `uniqueItems`, `properties`, `required`, `additionalProperties`, `patternProperties`, `minProperties`, `maxProperties`, `dependentRequired`, `allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`, local JSON Pointer `$ref` (including recursive schemas), boolean schemas (`input: true` and `input: false`, both exporting `schema`), and `default`.
+- `type` (single or list), `nullable`, `enum`, `const`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minLength`, `maxLength`, `pattern`, `format` (all `ajv-formats` `"full"` formats are built in; unknown formats are ignored), `items`, `prefixItems`, `contains`, `minContains`, `maxContains`, `minItems`, `maxItems`, `uniqueItems`, `properties`, `required`, `additionalProperties`, `patternProperties`, `propertyNames`, `minProperties`, `maxProperties`, `dependentRequired`, `dependentSchemas`, `dependencies`, `allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`, local JSON Pointer `$ref` and `$anchor` (including recursive schemas), boolean schemas (`input: true` and `input: false`, both exporting `schema`), and `default`.
 
 ### How it differs from Ajv
 
@@ -942,7 +942,7 @@ When a Bun project declares an `input:` JSON Schema 2020-12 schema, Flownet gene
 
 ### When Ajv is still used
 
-If the schema uses a valid keyword Flownet's own check does not cover yet (`contains`, `minContains`, `maxContains`, `propertyNames`, `dependentSchemas`, `dependencies`, `unevaluatedItems`, `unevaluatedProperties`, `$dynamicRef`, `$dynamicAnchor`, `$anchor`, `$recursiveRef`, `$recursiveAnchor`, `$async`, `nullable`, `discriminator`, `formatMinimum`, `formatMaximum`, `formatExclusiveMinimum`, `formatExclusiveMaximum`, subschema `$id`, or external/non-pointer `$ref`), Flownet automatically falls back to **Ajv 2020-12** (`useDefaults: true`, `allErrors: true`) + `ajv-formats` `"full"` mode and prints one build line:
+If the schema uses a valid keyword Flownet's own check does not cover yet (`unevaluatedItems`, `unevaluatedProperties`, `$dynamicRef`, `$dynamicAnchor`, `$recursiveRef`, `$recursiveAnchor`, `$async`, `discriminator`, `formatMinimum`, `formatMaximum`, `formatExclusiveMinimum`, `formatExclusiveMaximum`, subschema `$id`, or external/non-pointer `$ref`), Flownet automatically falls back to **Ajv 2020-12** (`useDefaults: true`, `allErrors: true`) + `ajv-formats` `"full"` mode and prints one build line:
 
 `input: is checked with Ajv, because Flownet's own check does not cover <items> yet.`
 

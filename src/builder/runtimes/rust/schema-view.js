@@ -177,7 +177,7 @@ function lowerFormatExpr(fmt) {
 
 /**
  * Lower a language-neutral schema model into the sealed Rust `schemaView.own` payload.
- * Covers all 28 `RULE_KINDS`; unknown rule kinds forward as `{ kind }` so `place.rs.njk`
+ * Covers all 31 `RULE_KINDS`; unknown rule kinds forward as `{ kind }` so `place.rs.njk`
  * fails closed via `rule.unhandledKind`.
  *
  * @param {object} model
