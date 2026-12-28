@@ -9,6 +9,7 @@ import { Glob, YAML } from 'bun';
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { decide } from '../src/builder/schema/decide.js';
+import { hasUnguardedSameValueCycle } from '../src/builder/schema/read.js';
 import { buildBunSchemaView } from '../src/builder/runtimes/bun/schema-view.js';
 import { createPartialEnv, compilePartialFile, renderFromOverlay, renderTemplate } from '../src/builder/common/render-template.js';
 import createInputArgs from '../src/builder/api/create-input-args/index.js';
@@ -242,7 +243,7 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
     expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
   });
 
-  test('filling $ref defaults in anyOf/oneOf match Ajv and active if/not fall back (zz-if matrix)', async () => {
+  test('filling $ref defaults in anyOf/oneOf match Ajv; if/not never fill defaults (intentional difference vs Ajv)', async () => {
     const defs = {
       L: { type: 'integer' },
       A: { type: 'object', properties: { x: { $ref: '#/$defs/L' } } },
@@ -281,18 +282,12 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
       'target with prop named $ref': { anyOf: [{ $ref: '#/$defs/P' }] },
       'target with $ref in enum': { anyOf: [{ $ref: '#/$defs/Q' }] },
     };
-    const expectedFallbacks = new Set(['if B then real', 'if B else real', 'not B', 'not not B']);
-    const fallbackLabel = 'a "$ref" with defaults inside "if" or "not"';
+    const noDefaultIfNot = new Set(['if B then real', 'if B else real', 'not B', 'not not B']);
     const values = [{}, { x: 1 }, { x: 'no' }, 5];
 
     for (const [name, s0] of Object.entries(cases)) {
       const schema = { ...s0, $defs: defs };
       const decision = decide({ schema, runtime: 'bun' });
-      if (expectedFallbacks.has(name)) {
-        expect(decision.mode, `${name} should fall back`).toBe('library');
-        expect(decision.notice, `${name} notice`).toContain(fallbackLabel);
-        continue;
-      }
       expect(decision.mode, `${name} should use own`).toBe('own');
       const ajv = compileAjv(schema);
       const own = await compileOwn(schema);
@@ -300,13 +295,18 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         const d1 = structuredClone(v);
         const d2 = structuredClone(v);
         expect(own(d2), `${name} verdict for ${JSON.stringify(v)}`).toBe(ajv(d1));
-        expect(JSON.stringify(d2), `${name} defaults for ${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
+        if (noDefaultIfNot.has(name)) {
+          // Intentional difference vs Ajv: `if` and `not` only ask a question, so $ref defaults inside them stay unfilled.
+          expect(JSON.stringify(d2), `${name} must not fill defaults for ${JSON.stringify(v)}`).toBe(JSON.stringify(v));
+        } else {
+          expect(JSON.stringify(d2), `${name} defaults for ${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
+        }
         expect(JSON.stringify(own.errors), `${name} errors for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
       }
     }
   });
 
-  test('root $ref with defaults inside active if/not falls back cleanly (zz-if2 matrix)', async () => {
+  test('root $ref with defaults inside active if/not uses own without mutating nested value (zz-if2 matrix)', async () => {
     const D = { c: { default: 'q' } };
     const cases = {
       'if a:# then{}': { properties: D, if: { properties: { a: { $ref: '#' } } }, then: {} },
@@ -325,17 +325,11 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
       'not two props': { properties: D, not: { properties: { b: { type: 'string' }, a: { $ref: '#' } } } },
       'if items': { properties: D, if: { items: { $ref: '#' } }, then: true, else: { type: ['object', 'array'] } },
     };
-    const expectedOwn = new Set(['if a:# then{}', 'if a:#', 'anyOf fails before']);
-    const fallbackLabel = 'a "$ref" with defaults inside "if" or "not"';
+    const ajvMatchesDefaults = new Set(['if a:# then{}', 'if a:#', 'anyOf fails before']);
     const values = [{ a: {} }, { b: 5, a: {} }, [5, {}]];
 
     for (const [name, schema] of Object.entries(cases)) {
       const decision = decide({ schema, runtime: 'bun' });
-      if (!expectedOwn.has(name)) {
-        expect(decision.mode, `${name} should fall back`).toBe('library');
-        expect(decision.notice, `${name} notice`).toContain(fallbackLabel);
-        continue;
-      }
       expect(decision.mode, `${name} should use own`).toBe('own');
       const ajv = compileAjv(schema);
       const own = await compileOwn(schema);
@@ -343,7 +337,13 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         const d1 = structuredClone(v);
         const d2 = structuredClone(v);
         expect(own(d2), `${name} verdict for ${JSON.stringify(v)}`).toBe(ajv(d1));
-        expect(JSON.stringify(d2), `${name} defaults for ${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
+        if (ajvMatchesDefaults.has(name)) {
+          expect(JSON.stringify(d2), `${name} defaults for ${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
+        } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+          // Intentional difference vs Ajv: root property default fills `c`, while `a` checked inside `if`/`not` is never mutated.
+          expect(d2.c, `${name} root default`).toBe('q');
+          expect(Object.hasOwn(d2.a, 'c'), `${name} nested value inside if/not stays unfilled`).toBe(false);
+        }
         expect(JSON.stringify(own.errors), `${name} errors for ${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
       }
     }
@@ -553,6 +553,8 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
           : s0;
         const decision = decide({ schema: s, runtime: 'bun' });
         if (decision.mode !== 'own') continue;
+        // Unguarded same-value `$ref` cycles are undefined in JSON Schema (may overflow stack on both Ajv and own).
+        if (hasUnguardedSameValueCycle(s)) continue;
         const ajv = compileAjv(s);
         const own = await compileOwn(s);
         for (let j = 0; j < 6; j++) {
@@ -569,14 +571,29 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
           // - Unguarded self-recursive cycles on the same value (e.g. `not: { anyOf: [{ $ref: '#' }] }`)
           //   are undefined in JSON Schema: ours overflows the stack, while Ajv also overflows on
           //   the matching inputs (though it may stop early on an earlier failing rule inside `if`/`not`).
-          const hasMulOf = JSON.stringify(s).includes('"multipleOf"');
-          if (!hasMulOf) {
-            expect(r2, `seed=${seedInit} verdict schema=${JSON.stringify(s)} val=${JSON.stringify(v)}`).toBe(r1);
-            expect(JSON.stringify(own.errors), `seed=${seedInit} errors schema=${JSON.stringify(s)} val=${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
-          } else if (r1 === true && r2 === false) {
-            throw new Error(`seed=${seedInit} own refused what Ajv accepted with multipleOf: ${JSON.stringify(s)} val=${JSON.stringify(v)} ownErr=${JSON.stringify(own.errors)}`);
+          const sJson = JSON.stringify(s);
+          const hasMulOf = sJson.includes('"multipleOf"');
+          const hasQueryRef = (n, q = false) => {
+            if (!n || typeof n !== 'object') return false;
+            if (Array.isArray(n)) return n.some((x) => hasQueryRef(x, q));
+            if (q && Object.hasOwn(n, '$ref')) return true;
+            for (const [k, x] of Object.entries(n)) {
+              if (hasQueryRef(x, q || k === 'if' || k === 'not')) return true;
+            }
+            return false;
+          };
+          // Intentional difference vs Ajv: `$ref` inside `if` or `not` never fills defaults,
+          // which can also change downstream `required`/`maxProperties`/`additionalProperties` errors.
+          const queryRef = hasQueryRef(s);
+          if (!hasMulOf && !queryRef) {
+            expect(r2, `seed=${seedInit} verdict schema=${sJson} val=${JSON.stringify(v)}`).toBe(r1);
+            expect(JSON.stringify(own.errors), `seed=${seedInit} errors schema=${sJson} val=${JSON.stringify(v)}`).toBe(JSON.stringify(ajv.errors));
+          } else if (!queryRef && r1 === true && r2 === false) {
+            throw new Error(`seed=${seedInit} own refused what Ajv accepted with multipleOf: ${sJson} val=${JSON.stringify(v)} ownErr=${JSON.stringify(own.errors)}`);
           }
-          expect(JSON.stringify(d2), `seed=${seedInit} defaults schema=${JSON.stringify(s)} val=${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
+          if (!queryRef) {
+            expect(JSON.stringify(d2), `seed=${seedInit} defaults schema=${sJson} val=${JSON.stringify(v)}`).toBe(JSON.stringify(d1));
+          }
         }
       }
     }

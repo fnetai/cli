@@ -1,4 +1,4 @@
-import { resolveLocalRef, isFillingRefTarget } from './refs.js';
+import { resolveLocalRef } from './refs.js';
 import { translateJsRegexToRust } from '../runtimes/rust/regex-translate.js';
 
 const U64_MAX = 18446744073709551615n;
@@ -162,88 +162,6 @@ export function isAlwaysValid(schema) {
   return true;
 }
 
-function hasActiveIf(node) {
-  return (
-    (Object.hasOwn(node, 'then') && !isAlwaysValid(node.then)) ||
-    (Object.hasOwn(node, 'else') && !isAlwaysValid(node.else))
-  );
-}
-
-function hasDefaultInReach(root, startNode) {
-  const visitedFill = new WeakSet();
-  const visitedNoFill = new WeakSet();
-
-  const search = (node, canFill) => {
-    if (!isPlainObject(node)) return false;
-    const seen = canFill ? visitedFill : visitedNoFill;
-    if (seen.has(node)) return false;
-    seen.add(node);
-
-    if (canFill && Object.hasOwn(node, 'properties') && isPlainObject(node.properties)) {
-      for (const sub of Object.values(node.properties)) {
-        if (isPlainObject(sub) && Object.hasOwn(sub, 'default') && sub.default !== undefined) {
-          return true;
-        }
-      }
-    }
-
-    if (Object.hasOwn(node, '$ref')) {
-      const res = resolveLocalRef(root, node.$ref);
-      if (res.ok) {
-        const nextCanFill = isFillingRefTarget(root, res.target) ? true : canFill;
-        if (search(res.target, nextCanFill)) return true;
-      }
-    }
-
-    for (const mapKey of ['properties', 'patternProperties']) {
-      if (Object.hasOwn(node, mapKey) && isPlainObject(node[mapKey])) {
-        for (const sub of Object.values(node[mapKey])) {
-          if (search(sub, canFill)) return true;
-        }
-      }
-    }
-
-    if (Object.hasOwn(node, 'additionalProperties') && search(node.additionalProperties, canFill)) {
-      return true;
-    }
-    if (Object.hasOwn(node, 'items') && !Array.isArray(node.items) && search(node.items, canFill)) {
-      return true;
-    }
-    if (Object.hasOwn(node, 'prefixItems') && Array.isArray(node.prefixItems)) {
-      for (const sub of node.prefixItems) {
-        if (search(sub, canFill)) return true;
-      }
-    }
-    if (Object.hasOwn(node, 'allOf') && Array.isArray(node.allOf)) {
-      for (const sub of node.allOf) {
-        if (search(sub, canFill)) return true;
-      }
-    }
-    for (const clauseKey of ['then', 'else']) {
-      if (Object.hasOwn(node, clauseKey) && search(node[clauseKey], canFill)) {
-        return true;
-      }
-    }
-    for (const noFillArrKey of ['anyOf', 'oneOf']) {
-      if (Object.hasOwn(node, noFillArrKey) && Array.isArray(node[noFillArrKey])) {
-        for (const sub of node[noFillArrKey]) {
-          if (search(sub, false)) return true;
-        }
-      }
-    }
-    if (Object.hasOwn(node, 'not') && search(node.not, false)) {
-      return true;
-    }
-    if (Object.hasOwn(node, 'if') && hasActiveIf(node) && search(node.if, false)) {
-      return true;
-    }
-
-    return false;
-  };
-
-  return search(startNode, true);
-}
-
 /**
  * Detect regex features unsupported by Rust's `regex` crate (lookaround and backreferences),
  * skipping escaped literals and `[...]` character classes.
@@ -348,16 +266,14 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
     return { ok: false, reasons, uncoveredLabels, invalid };
   }
 
-  const visitedNormal = new WeakSet();
-  const visitedIfNot = new WeakSet();
+  const visited = new WeakSet();
 
-  const walk = (node, isRoot, inIfOrNot = false) => {
+  const walk = (node, isRoot) => {
     if (typeof node === 'boolean') return;
     if (!isPlainObject(node)) {
       addReason('subschema must be an object or boolean', { invalid: true });
       return;
     }
-    const visited = inIfOrNot ? visitedIfNot : visitedNormal;
     if (visited.has(node)) return;
     visited.add(node);
 
@@ -426,13 +342,8 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
         const isExternal = res.reason.startsWith('external or unsupported');
         addReason(res.reason, isExternal ? { label: `external $ref "${node.$ref}"` } : { invalid: true });
       } else {
-        if (inIfOrNot && isFillingRefTarget(root, res.target) && hasDefaultInReach(root, res.target)) {
-          addReason('filling $ref with defaults inside if or not', {
-            label: 'a "$ref" with defaults inside "if" or "not"',
-          });
-        }
         // Always inspect the resolved target (even outside $defs/properties, e.g. #/components/X).
-        walk(res.target, false, inIfOrNot);
+        walk(res.target, false);
       }
     }
 
@@ -445,12 +356,11 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
           }
           continue;
         }
-        const childInIfOrNot = mapKey === '$defs' || mapKey === 'definitions' ? false : inIfOrNot;
         for (const [k, sub] of Object.entries(map)) {
           if (mapKey === 'patternProperties') {
             validatePattern(k, `patternProperties["${k}"]`, runtime, addReason);
           }
-          walk(sub, false, childInIfOrNot);
+          walk(sub, false);
         }
       }
     }
@@ -477,7 +387,7 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
       if (Array.isArray(node.items)) {
         addReason('array-form items (draft-07 tuple syntax) is not supported', { invalid: true });
       } else {
-        walk(node.items, false, inIfOrNot);
+        walk(node.items, false);
       }
     }
 
@@ -486,28 +396,28 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
         if (!Array.isArray(node[arrKey])) {
           addReason(`${arrKey} must be an array`, { invalid: true });
         } else {
-          for (const sub of node[arrKey]) walk(sub, false, inIfOrNot);
+          for (const sub of node[arrKey]) walk(sub, false);
         }
       }
     }
 
     if (Object.hasOwn(node, 'additionalProperties')) {
-      walk(node.additionalProperties, false, inIfOrNot);
+      walk(node.additionalProperties, false);
     }
     if (Object.hasOwn(node, 'not')) {
-      walk(node.not, false, true);
+      walk(node.not, false);
     }
     if (Object.hasOwn(node, 'if')) {
-      walk(node.if, false, inIfOrNot || hasActiveIf(node));
+      walk(node.if, false);
     }
     for (const clauseKey of ['then', 'else']) {
       if (Object.hasOwn(node, clauseKey)) {
-        walk(node[clauseKey], false, inIfOrNot);
+        walk(node[clauseKey], false);
       }
     }
   };
 
-  walk(root, true, false);
+  walk(root, true);
   if (runtime === 'rust' && hasUnguardedSameValueCycle(root)) {
     addReason('unguarded recursive $ref cycle on Rust', {
       label: 'unguarded recursive "$ref" on Rust',

@@ -17,7 +17,7 @@ export function buildCombinatorRules(schema, schemaPath, allowDefaults, ctx) {
         message: 'must NOT be valid',
       });
     } else {
-      const placeId = ctx.compilePlace(schema.not, `${schemaPath}/not`, false);
+      const placeId = ctx.compileQueryPlace(schema.not, `${schemaPath}/not`);
       rules.push({
         kind: 'not',
         keyword: 'not',
@@ -79,7 +79,7 @@ export function buildCombinatorRules(schema, schemaPath, allowDefaults, ctx) {
     const hasThen = Object.hasOwn(schema, 'then') && !ctx.isAlwaysValid(schema.then);
     const hasElse = Object.hasOwn(schema, 'else') && !ctx.isAlwaysValid(schema.else);
     if (hasThen || hasElse) {
-      const ifPlaceId = ctx.compilePlace(schema.if, `${schemaPath}/if`, false);
+      const ifPlaceId = ctx.compileQueryPlace(schema.if, `${schemaPath}/if`);
       const thenPlaceId = hasThen
         ? ctx.compilePlace(schema.then, `${schemaPath}/then`, allowDefaults)
         : null;

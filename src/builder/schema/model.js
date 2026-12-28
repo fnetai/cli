@@ -72,12 +72,14 @@ export function buildSchemaModel(rootSchema) {
 
   const places = [];
   const refCache = new Map();
+  let queryDepth = 0;
 
   const ctx = {
     helpers,
     state,
     isAlwaysValid,
     compilePlace,
+    compileQueryPlace,
   };
 
   function compileRef(writtenRef, allowDefaults) {
@@ -87,12 +89,14 @@ export function buildSchemaModel(rootSchema) {
     }
     const { target, canonicalRef } = resolved;
     const isRecursive = isFillingRefTarget(rootSchema, target);
-    // Match Ajv: when a $ref target contains a $ref or is "#", Ajv compiles a shared function
-    // that always fills defaults even when called from inside anyOf/oneOf/not/if.
-    const effectiveAllowDefaults = isRecursive ? true : allowDefaults;
+    // Inside `if` or `not`, never fill defaults even for recursive/filling `$ref` targets:
+    // these keywords only ask a question and must not mutate input (intentional departure vs Ajv).
+    // Outside `if`/`not`, keep Ajv's rule where a `$ref` target containing `$ref` or `#` fills defaults.
+    const noDefaults = queryDepth > 0;
+    const effectiveAllowDefaults = noDefaults ? false : (isRecursive ? true : allowDefaults);
     const cacheKey = isRecursive
-      ? `rec|${canonicalRef}`
-      : `nonrec|${writtenRef}|${allowDefaults ? 1 : 0}`;
+      ? `rec|${canonicalRef}|${noDefaults ? 'q' : 'f'}`
+      : `nonrec|${writtenRef}|${effectiveAllowDefaults ? 1 : 0}`;
     if (refCache.has(cacheKey)) {
       return refCache.get(cacheKey);
     }
@@ -111,6 +115,15 @@ export function buildSchemaModel(rootSchema) {
     places.push(place);
     place.groups = compileGroups(subSchema, schemaPath, allowDefaults);
     return id;
+  }
+
+  function compileQueryPlace(subSchema, schemaPath) {
+    queryDepth++;
+    try {
+      return compilePlace(subSchema, schemaPath, false);
+    } finally {
+      queryDepth--;
+    }
   }
 
   function compileGroups(node, schemaPath, allowDefaults) {
