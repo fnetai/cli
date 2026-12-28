@@ -35,6 +35,26 @@ export function flagNodesForRust(table) {
 }
 
 /**
+ * Project an `extractFlags(schema)` node graph into the compact data object
+ * consumed by the generated Bun CLI reader (includes per-node `closed`).
+ */
+export function flagNodesForBun(table) {
+  if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) {
+    return { root: 0, nodes: [] };
+  }
+  return {
+    root: table.root,
+    nodes: table.nodes.map((node) => ({
+      types: node.types,
+      nullable: node.nullable,
+      items: node.items,
+      closed: Boolean(node.closed),
+      props: node.props.map((p) => ({ name: p.name, node: p.node })),
+    })),
+  };
+}
+
+/**
  * Strip ASCII/C1 control characters from human-readable help text and collapse whitespace.
  */
 export function sanitizeHelpText(str) {

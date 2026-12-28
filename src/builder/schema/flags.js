@@ -6,6 +6,7 @@ function hasNodeFacts(layer) {
   return (
     layer.type !== undefined ||
     layer.nullable === true ||
+    layer.additionalProperties === false ||
     Array.isArray(layer.enum) ||
     isPlainObject(layer.properties) ||
     isPlainObject(layer.items) ||
@@ -57,6 +58,7 @@ function readDescriptionFromLayers(layers) {
  * `stepLocalRef` (`#`, `#/...`, `$anchor`) until a cycle or non-ref is reached:
  * - `types`, `choices`, and `description` come from the first layer that defines them.
  * - `nullable` is true if the type layer includes `'null'` or any layer sets `nullable: true`.
+ * - `closed` is true if any layer sets `additionalProperties: false`.
  * - `properties` and `required` are the union across all layers (first layer wins per property).
  * - `default` on a property entry is taken ONLY from that property's own schema object
  *   (matching validator default-filling rules; defaults behind `$ref` are never filled).
@@ -72,6 +74,7 @@ function readDescriptionFromLayers(layers) {
  *     types: string[],
  *     nullable: boolean,
  *     choices: unknown[] | null,
+ *     closed: boolean,
  *     items: number | null,
  *     props: Array<{
  *       name: string,
@@ -124,7 +127,8 @@ export function extractFlags(rootSchema) {
     const id = nodes.length;
     const { types, nullable } = readTypesFromLayers(layers);
     const choices = readChoicesFromLayers(layers);
-    const node = { types, nullable, choices, items: null, props: [] };
+    const closed = layers.some((layer) => layer.additionalProperties === false);
+    const node = { types, nullable, choices, closed, items: null, props: [] };
     nodes.push(node);
     nodeByKey.set(key, id);
 
