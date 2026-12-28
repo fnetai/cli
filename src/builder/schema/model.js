@@ -159,17 +159,20 @@ export function buildSchemaModel(rootSchema) {
       object: hasObjectRules(schema),
     };
 
-    // Match Ajv: a single type in {number, string, array, object} with rules for that exact type
-    // (or ANY `format` keyword when the type is `number` or `string`) places its type error as
+    const effectiveTypes = isNullable && !rawTypes.includes('null')
+      ? [...rawTypes, 'null']
+      : rawTypes;
+
+    // Match Ajv: a single effective type in {number, string, array, object} with rules for that exact
+    // type (or ANY `format` keyword when the type is `number` or `string`) places its type error as
     // the `else` branch of that type's guard (NOT before const/enum/refs).
-    // `integer` stays at top level before the `number` group.
+    // `integer` and `nullable: true` (effective types `[type, "null"]`) stay at top level.
     const hasFormat = Object.hasOwn(schema, 'format');
     const inGroup = (g) => hasGroup[g] || ((g === 'string' || g === 'number') && hasFormat);
-    const singleGroupType = types.length === 1 && Object.hasOwn(hasGroup, types[0]) && inGroup(types[0])
-      ? types[0]
+    const singleGroupType = effectiveTypes.length === 1 && Object.hasOwn(hasGroup, effectiveTypes[0]) && inGroup(effectiveTypes[0])
+      ? effectiveTypes[0]
       : null;
     const typeErr = types.length > 0 ? typeRule(types, typeParam, schemaPath, isNullable) : null;
-    const elseSkipNull = Boolean(singleGroupType && isNullable);
 
     if (types.includes('object') || hasGroup.object) {
       helpers.isObject = true;
@@ -197,14 +200,13 @@ export function buildSchemaModel(rootSchema) {
     for (const r of combinators) topRules.push(r);
 
     if (topRules.length > 0) {
-      groups.push({ guardType: null, elseTypeError: null, elseSkipNull: false, rules: topRules });
+      groups.push({ guardType: null, elseTypeError: null, rules: topRules });
     }
 
     if (hasGroup.number || singleGroupType === 'number') {
       groups.push({
         guardType: 'number',
         elseTypeError: singleGroupType === 'number' ? typeErr : null,
-        elseSkipNull: singleGroupType === 'number' ? elseSkipNull : false,
         rules: hasGroup.number ? buildNumberRules(schema, schemaPath, helpers, state) : [],
       });
     }
@@ -212,7 +214,6 @@ export function buildSchemaModel(rootSchema) {
       groups.push({
         guardType: 'string',
         elseTypeError: singleGroupType === 'string' ? typeErr : null,
-        elseSkipNull: singleGroupType === 'string' ? elseSkipNull : false,
         rules: hasGroup.string ? buildStringRules(schema, schemaPath, helpers, state) : [],
       });
     }
@@ -220,7 +221,6 @@ export function buildSchemaModel(rootSchema) {
       groups.push({
         guardType: 'array',
         elseTypeError: singleGroupType === 'array' ? typeErr : null,
-        elseSkipNull: singleGroupType === 'array' ? elseSkipNull : false,
         rules: buildArrayRules(schema, schemaPath, allowDefaults, ctx),
       });
     }
@@ -228,7 +228,6 @@ export function buildSchemaModel(rootSchema) {
       groups.push({
         guardType: 'object',
         elseTypeError: singleGroupType === 'object' ? typeErr : null,
-        elseSkipNull: singleGroupType === 'object' ? elseSkipNull : false,
         rules: buildObjectRules(schema, schemaPath, allowDefaults, ctx),
       });
     }
@@ -291,7 +290,7 @@ function placeEdges(place) {
           break;
         case 'items':
         case 'contains':
-          child.push({ label: 'anyItem', placeId: rule.placeId });
+          if (rule.placeId !== null) child.push({ label: 'anyItem', placeId: rule.placeId });
           break;
         default:
           break;
@@ -469,9 +468,11 @@ function markMemoPlaces(places) {
             break;
           }
           case 'contains': {
-            const reach = new Map();
-            collectUnderLabel(rule.placeId, 'anyItem', reach);
-            if (reach.size > 0) ways.push({ tag: 'contains', reach });
+            if (rule.placeId !== null) {
+              const reach = new Map();
+              collectUnderLabel(rule.placeId, 'anyItem', reach);
+              if (reach.size > 0) ways.push({ tag: 'contains', reach });
+            }
             break;
           }
           default:

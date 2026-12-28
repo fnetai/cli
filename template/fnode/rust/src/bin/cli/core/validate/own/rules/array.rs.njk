@@ -30,6 +30,9 @@
 {%- endmacro -%}
 
 {%- macro contains(rule, memo) %}
+{%- if rule.impossible %}
+    {{ fail(rule) }}
+{%- else %}
     {
         let mut __h: usize = 0;
         let mut __ce: Vec<ErrItem> = Vec::new();
@@ -39,6 +42,7 @@
             {{ rule.fnName }}(&mut arr[__i], &__p, &mut __e{% if memo %}, __m{% endif %});
             if __e.is_empty() {
                 __h += 1;
+                {% if rule.maxContains !== null %}if __h > {{ rule.maxContains }} { break; }{% else %}if __h >= {{ rule.minContains }} { break; }{% endif %}
             } else if __ce.len() < 1000 {
                 let __t = 1000 - __ce.len();
                 __ce.extend(__e.into_iter().take(__t));
@@ -49,6 +53,7 @@
             {{ fail(rule) }}
         }
     }
+{%- endif %}
 {%- endmacro -%}
 
 {%- macro uniqueItems(rule) %}

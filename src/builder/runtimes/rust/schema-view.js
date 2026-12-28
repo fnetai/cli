@@ -363,7 +363,8 @@ export function lowerRustSchemaModel(model) {
       case 'contains':
         return {
           kind: 'contains',
-          fnName: fnNameFor(rule.placeId),
+          fnName: rule.placeId !== null ? fnNameFor(rule.placeId) : null,
+          impossible: Boolean(rule.impossible),
           minContains: rule.minContains,
           maxContains: rule.maxContains,
           ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
@@ -496,7 +497,6 @@ export function lowerRustSchemaModel(model) {
                 group.elseTypeError.message
               )
             : null,
-          elseSkipNull: Boolean(group.elseSkipNull),
           rules: markStrictArray(group.rules.map(lowerRule)),
         }))
       ),

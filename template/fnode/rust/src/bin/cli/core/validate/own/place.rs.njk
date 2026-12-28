@@ -84,7 +84,7 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<ErrItem>{% if memo 
 {%- endif %}
 {%- endfor %}
 {%- if group.guardExpr %}
-    }{% if group.elseErr %} else{% if group.elseSkipNull %} if !d.is_null(){% endif %} {
+    }{% if group.elseErr %} else {
         {{ fail(group.elseErr) }}
     }{% endif %}
 {%- endif %}

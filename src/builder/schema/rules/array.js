@@ -78,11 +78,13 @@ export function buildArrayRules(schema, schemaPath, allowDefaults, ctx) {
     const minContains = Object.hasOwn(schema, 'minContains') ? schema.minContains : 1;
     const maxContains = Object.hasOwn(schema, 'maxContains') ? schema.maxContains : null;
     if (minContains > 0 || maxContains !== null) {
-      const placeId = ctx.compileQueryPlace(schema.contains, `${schemaPath}/contains`);
+      const impossible = maxContains !== null && minContains > maxContains;
+      const placeId = impossible ? null : ctx.compileQueryPlace(schema.contains, `${schemaPath}/contains`);
       rules.push({
         kind: 'contains',
         keyword: 'contains',
         placeId,
+        impossible,
         minContains,
         maxContains,
         schemaPath: `${schemaPath}/contains`,

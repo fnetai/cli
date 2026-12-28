@@ -228,6 +228,12 @@ function buildDeterministicTable() {
   add('nullable-enum', { type: 'string', enum: ['a', 'b'], nullable: true }, [null, 'a', 'c', 1]);
   add('nullable-multi', { type: ['string', 'integer'], nullable: true, minLength: 2, format: 'email' }, [null, 'a', 'a@b.co', 5, true]);
   add('nullable-obj', { type: 'object', required: ['x'], nullable: true }, [null, {}, { x: 1 }, 5]);
+  add('nullable-obj-prefix-order', { type: 'object', nullable: true, prefixItems: [{ type: 'object' }] }, [[5], null, [{}], 5]);
+  add('nullable-str-allof-order', { type: 'string', nullable: true, allOf: [{ minLength: 3 }] }, [null, 'ab', 'abc', 5]);
+  add('contains-early-exit-max', { type: 'array', contains: { type: 'number' }, minContains: 1, maxContains: 1 }, [[1, 'a', 2, 'b'], ['a', 1, 'b', 2, 'c']]);
+  add('contains-early-exit-min0-max1', { type: 'array', contains: { type: 'number' }, minContains: 0, maxContains: 1 }, [['a', 1, 'b', 2, 'c'], []]);
+  add('contains-impossible', { type: 'array', contains: { type: 'number' }, minContains: 3, maxContains: 1 }, [[], ['a', 'b'], [1, 2, 3]]);
+  add('contains-early-exit-min1', { type: 'array', contains: { type: 'number' }, minContains: 1 }, [[1, 'a', 'b']]);
   add('nullable-false', { type: 'string', nullable: false }, [null, 'a']);
   add('anchor-basic', { $defs: { x: { $anchor: 'x', type: 'string' } }, $ref: '#x' }, [1, 'ok']);
   add('anchor-chained', { $defs: { a: { $anchor: 'a1', $ref: '#b1' }, b: { $anchor: 'b1', type: 'integer' } }, $ref: '#a1' }, ['no', 3]);

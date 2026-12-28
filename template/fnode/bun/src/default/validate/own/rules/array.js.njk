@@ -20,14 +20,19 @@
 {%- endmacro -%}
 
 {%- macro contains(rule, memo) %}
+{%- if rule.impossible %}
+    {{ fail(rule) }}
+{%- else %}
     {
       let __h = 0;
       const __ce = [];
       for (let __i = 0; __i < d.length; __i++) {
         const __e = [];
         {{ rule.fnName }}(d[__i], p + "/" + __i, __e{% if memo %}, __m{% endif %});
-        if (!__e.length) __h++;
-        else if (__ce.length < 1000) {
+        if (!__e.length) {
+          __h++;
+          {% if rule.maxContains !== null %}if (__h > {{ rule.maxContains }}) break;{% else %}if (__h >= {{ rule.minContains }}) break;{% endif %}
+        } else if (__ce.length < 1000) {
           const __t = Math.min(__e.length, 1000 - __ce.length);
           for (let __j = 0; __j < __t; __j++) __ce.push(__e[__j]);
         }
@@ -37,6 +42,7 @@
         {{ fail(rule) }}
       }
     }
+{%- endif %}
 {%- endmacro -%}
 
 {%- macro uniqueItems(rule) %}
