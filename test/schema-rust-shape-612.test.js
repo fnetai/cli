@@ -3,6 +3,7 @@
  * Runs zero cargo/rustc commands so it stays in the fast Bun-only lane.
  */
 import { describe, test, expect } from 'bun:test';
+import fs from 'node:fs';
 import path from 'node:path';
 import { createPartialEnv, renderPartialFile } from '../src/builder/common/render-template.js';
 import { decide } from '../src/builder/schema/decide.js';
@@ -253,5 +254,11 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
       const res = translateJsRegexToRust(pat);
       expect(res.ok, `expected rejection for ${JSON.stringify(pat)}, got ${JSON.stringify(res)}`).toBe(false);
     }
+  });
+
+  test('fallback formats.rs.njk uses ASCII [0-9] instead of Unicode \\d', () => {
+    const src = fs.readFileSync(path.join(RUST_TPL_DIR, 'src/bin/cli/core/validate/formats.rs.njk'), 'utf8');
+    expect(src).not.toContain('\\d');
+    expect(src).toContain('([0-9]{4})-([0-9]{2})-([0-9]{2})');
   });
 });
