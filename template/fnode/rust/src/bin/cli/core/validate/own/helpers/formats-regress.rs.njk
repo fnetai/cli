@@ -1,0 +1,10 @@
+{# Static helper: format "regex" validator backed by regress; included by ../index.rs.njk when needed #}
+fn __fmt_regex(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    for i in 2..bytes.len() {
+        if bytes[i] == b'Z' && bytes[i - 1] == b'\\' && bytes[i - 2] != b'\\' {
+            return false;
+        }
+    }
+    regress::Regex::with_flags(s, "").is_ok()
+}

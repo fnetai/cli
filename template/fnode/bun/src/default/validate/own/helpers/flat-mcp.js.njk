@@ -1,0 +1,231 @@
+{# Static helper: closed-list Ajv-parity flat-form MCP elicitation validator (requires formats-basic.js.njk; zero Nunjucks tags) #}
+const __mcpFlatEsc = (s) => String(s).replace(/~/g, "~0").replace(/\//g, "~1");
+const __mcpFlatIsObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const __mcpFlatLen = (s) => {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+    }
+    n++;
+  }
+  return n;
+};
+const __mcpFlatEq = (a, b) => {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!__mcpFlatEq(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    const k = ka[i];
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !__mcpFlatEq(a[k], b[k])) return false;
+  }
+  return true;
+};
+const __mcpFlatRootKeys = new Set([
+  "type", "properties", "required", "additionalProperties", "$schema", "title", "description",
+]);
+const __mcpFlatFieldKeys = new Set([
+  "type", "title", "description", "default", "enumNames", "minLength", "maxLength",
+  "format", "enum", "oneOf", "minimum", "maximum", "items",
+]);
+const __mcpFlatOneOfKeys = new Set(["const", "title", "description"]);
+const __mcpFlatTypes = new Set(["string", "number", "integer", "boolean", "array"]);
+const __mcpFlatFormatOk = (fmt, s) => {
+  if (fmt === "email") return __fmtEmail(s);
+  if (fmt === "uri") return __fmtUri(s);
+  if (fmt === "date") return __fmtDate(s);
+  if (fmt === "date-time") return __fmtDateTimeStrict(s);
+  return false;
+};
+const __mcpFlatFormats = new Set(["email", "uri", "date", "date-time"]);
+const __mcpFlatCheckFieldSchema = (field) => {
+  if (!__mcpFlatIsObj(field)) return 'Unsupported elicitation schema keyword "field"';
+  for (const k of Object.keys(field)) {
+    if (!__mcpFlatFieldKeys.has(k)) return `Unsupported elicitation schema keyword "${k}"`;
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "type")) {
+    if (typeof field.type !== "string" || !__mcpFlatTypes.has(field.type)) {
+      return 'Unsupported elicitation schema keyword "type"';
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "format")) {
+    if (typeof field.format !== "string" || !__mcpFlatFormats.has(field.format)) {
+      return 'Unsupported elicitation schema keyword "format"';
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "enum") && !Array.isArray(field.enum)) {
+    return 'Unsupported elicitation schema keyword "enum"';
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "oneOf")) {
+    if (!Array.isArray(field.oneOf)) return 'Unsupported elicitation schema keyword "oneOf"';
+    for (const sub of field.oneOf) {
+      if (!__mcpFlatIsObj(sub) || !Object.prototype.hasOwnProperty.call(sub, "const")) {
+        return 'Unsupported elicitation schema keyword "oneOf"';
+      }
+      for (const sk of Object.keys(sub)) {
+        if (!__mcpFlatOneOfKeys.has(sk)) return `Unsupported elicitation schema keyword "${sk}"`;
+      }
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "minLength")) {
+    if (typeof field.minLength !== "number" || !Number.isInteger(field.minLength) || field.minLength < 0) {
+      return 'Unsupported elicitation schema keyword "minLength"';
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "maxLength")) {
+    if (typeof field.maxLength !== "number" || !Number.isInteger(field.maxLength) || field.maxLength < 0) {
+      return 'Unsupported elicitation schema keyword "maxLength"';
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "minimum")) {
+    if (typeof field.minimum !== "number" || !Number.isFinite(field.minimum)) {
+      return 'Unsupported elicitation schema keyword "minimum"';
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "maximum")) {
+    if (typeof field.maximum !== "number" || !Number.isFinite(field.maximum)) {
+      return 'Unsupported elicitation schema keyword "maximum"';
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "items")) {
+    const err = __mcpFlatCheckFieldSchema(field.items);
+    if (err) return err;
+  }
+  return null;
+};
+const __mcpFlatCheckRootSchema = (schema) => {
+  if (!__mcpFlatIsObj(schema)) return 'Unsupported elicitation schema keyword "root"';
+  for (const k of Object.keys(schema)) {
+    if (!__mcpFlatRootKeys.has(k)) return `Unsupported elicitation schema keyword "${k}"`;
+  }
+  if (Object.prototype.hasOwnProperty.call(schema, "type") && schema.type !== "object") {
+    return 'Unsupported elicitation schema keyword "type"';
+  }
+  if (Object.prototype.hasOwnProperty.call(schema, "additionalProperties") && schema.additionalProperties !== false) {
+    return 'Unsupported elicitation schema keyword "additionalProperties"';
+  }
+  if (Object.prototype.hasOwnProperty.call(schema, "required")) {
+    if (!Array.isArray(schema.required) || !schema.required.every((k) => typeof k === "string")) {
+      return 'Unsupported elicitation schema keyword "required"';
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(schema, "properties")) {
+    if (!__mcpFlatIsObj(schema.properties)) return 'Unsupported elicitation schema keyword "properties"';
+    for (const field of Object.values(schema.properties)) {
+      const err = __mcpFlatCheckFieldSchema(field);
+      if (err) return err;
+    }
+  }
+  return null;
+};
+const __mcpFlatTypeOk = (ty, val) => {
+  if (ty === "string") return typeof val === "string";
+  if (ty === "boolean") return typeof val === "boolean";
+  if (ty === "number") return typeof val === "number" && Number.isFinite(val);
+  if (ty === "integer") return typeof val === "number" && Number.isFinite(val) && !(val % 1);
+  if (ty === "array") return Array.isArray(val);
+  return false;
+};
+const __mcpFlatNumStr = (n) => (n === 0 ? "0" : String(n));
+const __mcpFlatCheckField = (field, val, path, errs) => {
+  if (Object.prototype.hasOwnProperty.call(field, "type") && !__mcpFlatTypeOk(field.type, val)) {
+    errs.push(`${path} must be ${field.type}`);
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "enum")) {
+    if (!field.enum.some((e) => __mcpFlatEq(e, val))) {
+      errs.push(`${path} must be equal to one of the allowed values`);
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "oneOf")) {
+    let matches = 0;
+    const branchErrs = [];
+    for (const sub of field.oneOf) {
+      if (__mcpFlatEq(sub.const, val)) {
+        matches++;
+        if (matches === 2) break;
+      } else {
+        branchErrs.push(`${path} must be equal to constant`);
+      }
+    }
+    if (matches === 0) {
+      for (const be of branchErrs) errs.push(be);
+      errs.push(`${path} must match exactly one schema in oneOf`);
+    } else if (matches > 1) {
+      errs.push(`${path} must match exactly one schema in oneOf`);
+    }
+  }
+  if (typeof val === "string") {
+    const len = __mcpFlatLen(val);
+    if (Object.prototype.hasOwnProperty.call(field, "maxLength") && len > field.maxLength) {
+      errs.push(`${path} must NOT have more than ${field.maxLength} characters`);
+    }
+    if (Object.prototype.hasOwnProperty.call(field, "minLength") && len < field.minLength) {
+      errs.push(`${path} must NOT have fewer than ${field.minLength} characters`);
+    }
+    if (Object.prototype.hasOwnProperty.call(field, "format") && !__mcpFlatFormatOk(field.format, val)) {
+      errs.push(`${path} must match format "${field.format}"`);
+    }
+  }
+  if (typeof val === "number") {
+    if (Object.prototype.hasOwnProperty.call(field, "maximum") && val > field.maximum) {
+      errs.push(`${path} must be <= ${__mcpFlatNumStr(field.maximum)}`);
+    }
+    if (Object.prototype.hasOwnProperty.call(field, "minimum") && val < field.minimum) {
+      errs.push(`${path} must be >= ${__mcpFlatNumStr(field.minimum)}`);
+    }
+  }
+  if (Array.isArray(val) && Object.prototype.hasOwnProperty.call(field, "items")) {
+    for (let i = 0; i < val.length; i++) {
+      __mcpFlatCheckField(field.items, val[i], `${path}/${i}`, errs);
+    }
+  }
+};
+export function mcpValidateFlatSchema(schema, data) {
+  const schemaErr = __mcpFlatCheckRootSchema(schema);
+  if (schemaErr) return schemaErr;
+  if (!__mcpFlatIsObj(data)) return "data must be object";
+  const errs = [];
+  if (Array.isArray(schema.required)) {
+    for (const k of schema.required) {
+      if (!Object.prototype.hasOwnProperty.call(data, k)) {
+        errs.push(`data must have required property '${k}'`);
+      }
+    }
+  }
+  const props = __mcpFlatIsObj(schema.properties) ? schema.properties : null;
+  if (schema.additionalProperties === false) {
+    for (const k of Object.keys(data)) {
+      if (!props || !Object.prototype.hasOwnProperty.call(props, k)) {
+        errs.push("data must NOT have additional properties");
+      }
+    }
+  }
+  if (props) {
+    for (const [k, field] of Object.entries(props)) {
+      if (Object.prototype.hasOwnProperty.call(data, k)) {
+        __mcpFlatCheckField(field, data[k], `data/${__mcpFlatEsc(k)}`, errs);
+      }
+    }
+  }
+  return errs.length > 0 ? errs.join(", ") : null;
+}
+export const mcpFlatValidator = {
+  getValidator(schema) {
+    return (data) => {
+      const errorMessage = mcpValidateFlatSchema(schema, data);
+      return errorMessage ? { valid: false, errorMessage } : { valid: true, data };
+    };
+  },
+};

@@ -2,10 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { renderFromOverlay } from '../../common/render-template.js';
 import { buildInputArgsView } from '../../common/views/input-args.js';
-import { decide } from '../../schema/decide.js';
-import { buildBunSchemaView, rewriteAjvRuntimeRequires } from '../../runtimes/bun/schema-view.js';
-
-export { rewriteAjvRuntimeRequires };
+import { decide, isInputValidationEnabled } from '../../schema/decide.js';
+import { buildBunSchemaView } from '../../runtimes/bun/schema-view.js';
 
 function extractFlowParamsInfo(params) {
   const names = [];
@@ -89,9 +87,20 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
   const filePath = path.resolve(projectDir, `src/default/input.args.js`);
   fs.writeFileSync(filePath, templateRender, 'utf8');
 
-  const decision = decide({ schema, runtime: 'bun' });
-  if (decision.mode === 'library' && decision.notice) {
-    console.warn(decision.notice);
+  const validateEnabled = isInputValidationEnabled(atom?.doc?.features);
+  let decision;
+  const mcpChecksInput = Boolean(
+    atom?.doc?.features?.cli?.mcp?.enabled === true &&
+    atom?.doc?.features?.cli?.mcp?.sdk === 2 &&
+    !(Array.isArray(atom?.doc?.features?.mcp_tools) && atom.doc.features.mcp_tools.length > 0)
+  );
+  if (!validateEnabled) {
+    decision = { mode: 'none', reasons: [] };
+  } else {
+    decision = decide({ schema, runtime: 'bun', mcpChecksInput });
+    if (decision.mode !== 'own') {
+      throw new Error(decision.errorMessage || decision.reasons.join('; '));
+    }
   }
   const schemaView = buildBunSchemaView({ schema, decision });
   const validateRender = await renderFromOverlay({

@@ -1,6 +1,7 @@
 import { markStrictArray } from '../../common/render-template.js';
 import { buildSchemaModel } from '../../schema/model.js';
-import { parseRustMultipleOfDivisor } from '../../schema/read.js';
+import { normalizeToDraft2020_12 } from '../../schema/normalize.js';
+import { inspectSchema, parseRustMultipleOfDivisor } from '../../schema/read.js';
 import { translateJsRegexToRust } from './regex-translate.js';
 
 const TYPE_PREDICATE = Object.freeze({
@@ -17,13 +18,13 @@ const GUARD_EXPRS = Object.freeze({
   number: 'd.is_number()',
   string: 'd.is_string()',
   array: 'let Some(arr) = d.as_array_mut()',
-  object: 'let Some(obj) = d.as_object_mut()',
+  object: 'd.is_object()',
 });
 
 const RUST_STRING_FORMATS = new Set([
   'date', 'time', 'date-time', 'iso-time', 'iso-date-time', 'duration',
   'uri', 'uri-reference', 'uri-template', 'url', 'email', 'hostname',
-  'ipv4', 'ipv6', 'uuid', 'json-pointer', 'json-pointer-uri-fragment',
+  'ipv4', 'ipv6', 'regex', 'uuid', 'json-pointer', 'json-pointer-uri-fragment',
   'relative-json-pointer', 'byte',
 ]);
 
@@ -42,6 +43,7 @@ const RUST_FORMAT_FN = Object.freeze({
   hostname: '__fmt_hostname',
   ipv4: '__fmt_ipv4',
   ipv6: '__fmt_ipv6',
+  regex: '__fmt_regex',
   uuid: '__fmt_uuid',
   'json-pointer': '__fmt_json_pointer',
   'json-pointer-uri-fragment': '__fmt_json_pointer_uri_fragment',
@@ -57,6 +59,8 @@ const REGEX_FORMAT_NAMES = new Set([
   'ipv4', 'uuid', 'json-pointer', 'json-pointer-uri-fragment',
   'relative-json-pointer', 'byte',
 ]);
+
+const REGRESS_FORMAT_NAMES = new Set(['regex']);
 
 const CORE_FORMAT_NAMES = new Set(['int32', 'int64', 'ipv6']);
 
@@ -177,7 +181,7 @@ function lowerFormatExpr(fmt) {
 
 /**
  * Lower a language-neutral schema model into the sealed Rust `schemaView.own` payload.
- * Covers all 28 `RULE_KINDS`; unknown rule kinds forward as `{ kind }` so `place.rs.njk`
+ * Covers all 31 `RULE_KINDS`; unknown rule kinds forward as `{ kind }` so `place.rs.njk`
  * fails closed via `rule.unhandledKind`.
  *
  * @param {object} model
@@ -185,16 +189,22 @@ function lowerFormatExpr(fmt) {
 export function lowerRustSchemaModel(model) {
   const regexes = [];
   const regexIdxByKey = new Map();
-  const addRegex = (jsPattern) => {
-    if (regexIdxByKey.has(jsPattern)) return regexIdxByKey.get(jsPattern);
+  const regressRegexes = [];
+  const regressIdxByKey = new Map();
+  const addPattern = (jsPattern) => {
     const tr = translateJsRegexToRust(jsPattern);
-    if (!tr.ok) {
-      throw new Error(`Cannot lower pattern "${jsPattern}" for Rust own validator: ${tr.reason}`);
+    if (tr.ok) {
+      if (regexIdxByKey.has(jsPattern)) return { useRegress: false, idx: regexIdxByKey.get(jsPattern) };
+      const idx = regexes.length;
+      regexIdxByKey.set(jsPattern, idx);
+      regexes.push(rustStringLit(tr.pattern));
+      return { useRegress: false, idx };
     }
-    const idx = regexes.length;
-    regexIdxByKey.set(jsPattern, idx);
-    regexes.push(rustStringLit(tr.pattern));
-    return idx;
+    if (regressIdxByKey.has(jsPattern)) return { useRegress: true, idx: regressIdxByKey.get(jsPattern) };
+    const idx = regressRegexes.length;
+    regressIdxByKey.set(jsPattern, idx);
+    regressRegexes.push(rustStringLit(jsPattern));
+    return { useRegress: true, idx };
   };
 
   const consts = [];
@@ -223,7 +233,12 @@ export function lowerRustSchemaModel(model) {
       ? `&[${knownKeys.map(rustStringLit).join(', ')}]`
       : '&[]';
     const patMatchExpr = patternKeys.length > 0
-      ? `|__k| ${patternKeys.map((pat) => `__regex_at(${addRegex(pat)}).is_match(__k)`).join(' || ')}`
+      ? `|__k| ${patternKeys.map((pat) => {
+          const p = addPattern(pat);
+          return p.useRegress
+            ? `__regress_at(${p.idx}).find(__k).is_some()`
+            : `__regex_at(${p.idx}).is_match(__k)`;
+        }).join(' || ')}`
       : '|_| false';
     return { knownExpr, patMatchExpr };
   };
@@ -238,7 +253,7 @@ export function lowerRustSchemaModel(model) {
       case 'type':
         return {
           kind: 'type',
-          testExpr: lowerTypeExpr(rule.types),
+          testExpr: lowerTypeExpr(rule.testTypes ?? rule.types),
           ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
         };
       case 'ref':
@@ -321,12 +336,15 @@ export function lowerRustSchemaModel(model) {
           limitExpr: rustUsizeLit(rule.limit),
           ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
         };
-      case 'pattern':
+      case 'pattern': {
+        const p = addPattern(rule.pattern);
         return {
           kind: 'pattern',
-          regexIdx: addRegex(rule.pattern),
+          regexIdx: p.idx,
+          useRegress: p.useRegress,
           ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
         };
+      }
       case 'format':
         return {
           kind: 'format',
@@ -359,6 +377,15 @@ export function lowerRustSchemaModel(model) {
           kind: 'items',
           startIndex: rule.startIndex,
           fnName: fnNameFor(rule.placeId),
+        };
+      case 'contains':
+        return {
+          kind: 'contains',
+          fnName: rule.placeId !== null ? fnNameFor(rule.placeId) : null,
+          impossible: Boolean(rule.impossible),
+          minContains: rule.minContains,
+          maxContains: rule.maxContains,
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
         };
       case 'uniqueItems':
         return {
@@ -402,6 +429,14 @@ export function lowerRustSchemaModel(model) {
             ...makeErrFields(item.schemaPath, rule.keyword, item.params, item.message),
           }))),
         };
+      case 'propertyNames':
+        return {
+          kind: 'propertyNames',
+          fnName: fnNameFor(rule.placeId),
+          schemaPathLit: rustStringLit(rule.schemaPath),
+          keywordLit: rustStringLit(rule.keyword),
+          messageLit: rustStringLit(rule.message),
+        };
       case 'additionalPropertiesFalse': {
         const { knownExpr, patMatchExpr } = lowerExtraMatchers(rule.knownKeys, rule.patternKeys);
         return {
@@ -434,10 +469,14 @@ export function lowerRustSchemaModel(model) {
       case 'patternProperties':
         return {
           kind: 'patternProperties',
-          items: markStrictArray(rule.items.map((item) => ({
-            regexIdx: addRegex(item.pattern),
-            fnName: fnNameFor(item.placeId),
-          }))),
+          items: markStrictArray(rule.items.map((item) => {
+            const p = addPattern(item.pattern);
+            return {
+              regexIdx: p.idx,
+              useRegress: p.useRegress,
+              fnName: fnNameFor(item.placeId),
+            };
+          })),
         };
       case 'dependentRequired':
         return {
@@ -448,6 +487,14 @@ export function lowerRustSchemaModel(model) {
               missingKeyLit: rustStringLit(dep.missingProperty),
               ...makeErrFields(dep.schemaPath, rule.keyword, dep.params, dep.message),
             }))),
+          }))),
+        };
+      case 'dependentSchemas':
+        return {
+          kind: 'dependentSchemas',
+          items: markStrictArray(rule.items.map((item) => ({
+            keyLit: rustStringLit(item.key),
+            fnName: fnNameFor(item.placeId),
           }))),
         };
       default:
@@ -481,7 +528,9 @@ export function lowerRustSchemaModel(model) {
   const formats = Array.isArray(model.formats) ? model.formats : [];
   const formatsCore = formats.some((f) => CORE_FORMAT_NAMES.has(f));
   const formatsRegex = formats.some((f) => REGEX_FORMAT_NAMES.has(f));
+  const formatsRegress = formats.some((f) => REGRESS_FORMAT_NAMES.has(f));
   const needsRegex = Boolean(regexes.length > 0 || formatsRegex);
+  const needsRegress = Boolean(regressRegexes.length > 0 || formatsRegress);
 
   return {
     rootFn: fnNameFor(model.rootPlaceId),
@@ -495,10 +544,13 @@ export function lowerRustSchemaModel(model) {
       extraKeys: Boolean(model.helpers.extraKeys),
       formatsCore,
       formatsRegex,
+      formatsRegress,
       memo: Boolean(model.helpers.memo),
     },
     needsRegex,
+    needsRegress,
     regexes: markStrictArray(regexes),
+    regressRegexes: markStrictArray(regressRegexes),
     consts: markStrictArray(consts),
     places,
   };
@@ -507,17 +559,14 @@ export function lowerRustSchemaModel(model) {
 /**
  * Build the sealed `schemaView` for Rust `src/bin/cli/core/validate/index.rs.njk`.
  *
- * Fixed keys, zero `undefined`, pure data only.
+ * Fixed keys (`mode`, `own`), zero `undefined`, pure data only.
  *
- * @param {{ inputSchemaJson?: string|null, schema?: object|boolean|null, model?: object|null, decision?: { mode: string, reasons: string[] }, mcpNeedsValidation?: boolean, needsFormats?: boolean }} [params]
+ * @param {{ schema?: object|boolean|null, model?: object|null, decision?: { mode: string, reasons: string[] } }} [params]
  */
 export function buildRustSchemaView({
-  inputSchemaJson = null,
   schema = null,
   model = null,
   decision = { mode: 'none', reasons: [] },
-  mcpNeedsValidation = false,
-  needsFormats,
 } = {}) {
   const mode = decision.mode;
   const own = mode === 'own'
@@ -525,10 +574,66 @@ export function buildRustSchemaView({
     : null;
   return {
     mode,
-    needsFormats: needsFormats !== undefined
-      ? Boolean(needsFormats)
-      : Boolean(mode === 'library' || mcpNeedsValidation),
-    library: mode === 'library' ? { inputSchemaJson } : null,
     own,
   };
+}
+
+/**
+ * Compile all MCP tool input/output schemas for Rust into sealed own-validator modules.
+ * Legacy dialects (`draft-06`, `draft-07`, `2019-09`) are normalized for validation only;
+ * the raw JSON strings served by `tools/list` stay verbatim.
+ */
+export function buildRustMcpSchemaViews(base = {}) {
+  const validators = [];
+  let needsRegex = false;
+  let needsRegress = false;
+  if (!base.mcpEnabled) {
+    return { validators: markStrictArray(validators), needsRegex, needsRegress };
+  }
+  const compileOne = (modName, jsonStr, label) => {
+    let raw;
+    try {
+      raw = JSON.parse(jsonStr);
+    } catch (err) {
+      throw new Error(`Invalid JSON for ${label}: ${err.message}`);
+    }
+    const norm = normalizeToDraft2020_12(raw);
+    if (!norm.ok) {
+      throw new Error(`${label} cannot be compiled, so its MCP server could not start: ${norm.reason}`);
+    }
+    const check = inspectSchema(norm.schema, { runtime: 'rust' });
+    if (!check.ok) {
+      const detail = check.faults.map((f) => `${f.path || '/'} (${f.keyword}): ${f.message}`).join('; ');
+      const hasUncovered = check.faults.some((f) => !f.invalid);
+      const hint = hasUncovered
+        ? (modName === '__fnet_mcp_tool_input'
+            ? ' An MCP server always checks its arguments, so features.runtime.validate_input: false does not help while features.cli.mcp.enabled is true. Write the schema without this keyword.'
+            : ' Write the schema without this keyword.')
+        : '';
+      throw new Error(`${label} cannot be compiled, so its MCP server could not start: ${detail}${hint}`);
+    }
+    const own = lowerRustSchemaModel(buildSchemaModel(norm.schema, { useDefaults: false }));
+    if (own.needsRegex) needsRegex = true;
+    if (own.needsRegress) needsRegress = true;
+    validators.push({ modName, own });
+  };
+  if (Array.isArray(base.mcpFlowTools) && base.mcpFlowTools.length > 0) {
+    for (let i = 0; i < base.mcpFlowTools.length; i++) {
+      const t = base.mcpFlowTools[i];
+      if (t.inputSchemaJson) {
+        compileOne(`__fnet_mcp_flow_tool_${i}_in`, t.inputSchemaJson, `MCP tool ${t.nameLiteral || i} input schema`);
+      }
+      if (t.outputSchemaJson) {
+        compileOne(`__fnet_mcp_flow_tool_${i}_out`, t.outputSchemaJson, `MCP tool ${t.nameLiteral || i} output schema`);
+      }
+    }
+  } else {
+    if (base.mcpToolHasInputSchema && base.mcpToolInputSchemaJson) {
+      compileOne('__fnet_mcp_tool_input', base.mcpToolInputSchemaJson, 'MCP tool input schema');
+    }
+    if (base.mcpToolOutputSchemaJson) {
+      compileOne('__fnet_mcp_tool_output', base.mcpToolOutputSchemaJson, 'MCP tool output schema');
+    }
+  }
+  return { validators: markStrictArray(validators), needsRegex, needsRegress };
 }

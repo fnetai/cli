@@ -1,5 +1,5 @@
 import { rustViewFlags, resolveRustSchemaDecision } from './template-context.js';
-import { buildRustSchemaView } from '../schema-view.js';
+import { buildRustMcpSchemaViews, buildRustSchemaView } from '../schema-view.js';
 
 /**
  * Refuse unquoted non-integer YAML float versions (e.g. `itertools: 0.10` becomes float `0.1`,
@@ -88,15 +88,16 @@ export default async function initDependenciesRust(apiContext) {
 
   const rust = atom.doc.features.rust;
   const schemaDecision = resolveRustSchemaDecision(atom);
-  if (schemaDecision.mode === 'library' && schemaDecision.notice) {
-    console.warn(schemaDecision.notice);
-  }
-  const schemaNeedsRegex = schemaDecision.mode === 'own'
-    ? Boolean(buildRustSchemaView({ schema: atom?.doc?.input, decision: schemaDecision }).own?.needsRegex)
-    : false;
+  const schemaView = schemaDecision.mode === 'own'
+    ? buildRustSchemaView({ schema: atom?.doc?.input, decision: schemaDecision })
+    : null;
+  const mcpSchemaView = buildRustMcpSchemaViews(rust);
+  const schemaNeedsRegex = Boolean(schemaView?.own?.needsRegex || mcpSchemaView.needsRegex);
+  const schemaNeedsRegress = Boolean(schemaView?.own?.needsRegress || mcpSchemaView.needsRegress);
   const views = rustViewFlags(rust, atom.doc.features?.mcp_project_resources, {
     schemaMode: schemaDecision.mode,
     schemaNeedsRegex,
+    schemaNeedsRegress,
   });
   const depMap = new Map();
 
@@ -124,9 +125,6 @@ export default async function initDependenciesRust(apiContext) {
         sha2Crate,
         sha2Crate === 'sha2' ? '0.11' : { package: 'sha2', version: '0.11' }
       );
-    }
-    if (views.shellNeedsRegress) {
-      depMap.set('regress', '0.12');
     }
     if (views.shellNeedsMd5) {
       depMap.set('md-5', '0.11');
@@ -205,11 +203,11 @@ export default async function initDependenciesRust(apiContext) {
     depMap.set('http-body-util', '0.1');
   }
 
-  if (views.needsJsonschemaCrate) {
-    depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
-  }
   if (views.needsRegexCrate) {
     depMap.set('regex', '1');
+  }
+  if (views.needsRegressCrate) {
+    depMap.set('regress', '0.12');
   }
 
   if (views.mcpHasFlowResources || views.flowNeedsReceiveAsk) {

@@ -99,6 +99,26 @@ function findRustBuildIndicators(src, relPath) {
   return [...hits].sort();
 }
 
+function findCargoOfflineCalls(src, relPath) {
+  const hits = [];
+  const ast = parse(src, { sourceType: 'module', plugins: ['jsx', 'typescript'] });
+
+  walkAst(ast, [], (node) => {
+    if (node.type !== 'CallExpression') return;
+    const args = node.arguments || [];
+    if (isStringLiteralValue(args[0]) !== 'cargo' || args[1]?.type !== 'ArrayExpression') return;
+    const elems = args[1].elements || [];
+    for (const el of elems) {
+      if (isStringLiteralValue(el) === '--offline') {
+        hits.push(`${relPath}:${node.loc?.start?.line ?? 0}`);
+        break;
+      }
+    }
+  });
+
+  return hits;
+}
+
 function walkAst(node, parents, visit) {
   if (!node || typeof node !== 'object') return;
   visit(node, parents);
@@ -547,5 +567,29 @@ describe('Test hygiene guard (no new fixed sleeps, no order-dependent shared sta
       spawnSync(bun, [cli, 'build', '--mode', 'file']);
     `;
     expect(findRustBuildIndicators(goodModeFile, 'test/planted-codegen.test.js')).toEqual([]);
+  });
+
+  test('no test in test/**/*.test.js calls cargo with --offline', () => {
+    const violations = [];
+    for (const file of testFiles) {
+      const rel = `test/${file}`;
+      const src = fs.readFileSync(path.join(TEST_DIR, file), 'utf8');
+      violations.push(...findCargoOfflineCalls(src, rel));
+    }
+    expect(violations).toEqual([]);
+  });
+
+  test('findCargoOfflineCalls catches cargo --offline and ignores online cargo calls', () => {
+    const bad = `
+      import { spawnSync } from 'node:child_process';
+      spawnSync('cargo', ['build', '--offline', '--quiet']);
+    `;
+    expect(findCargoOfflineCalls(bad, 'test/planted-offline.test.js')).toEqual(['test/planted-offline.test.js:3']);
+
+    const good = `
+      import { spawnSync } from 'node:child_process';
+      spawnSync('cargo', ['build', '--quiet']);
+    `;
+    expect(findCargoOfflineCalls(good, 'test/planted-online.test.js')).toEqual([]);
   });
 });

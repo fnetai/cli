@@ -17,6 +17,18 @@
 {%- endfor %}
 {%- endmacro -%}
 
+{%- macro propertyNames(rule, memo) %}
+    for (const __k in d) {
+      if (!Object.hasOwn(d, __k)) continue;
+      const __pe = [];
+      {{ rule.fnName }}(__k, p, __pe{% if memo %}, __m{% endif %});
+      if (__pe.length) {
+        for (let __j = 0; __j < __pe.length; __j++) E.push({ ...__pe[__j], propertyName: __k });
+        E.push({ instancePath: p, schemaPath: {{ rule.schemaPathLit | safe }}, keyword: {{ rule.keywordLit | safe }}, params: { propertyName: __k }, message: {{ rule.messageLit | safe }} });
+      }
+    }
+{%- endmacro -%}
+
 {%- macro additionalPropertiesFalse(rule) %}
     for (const __k of __extraKeys(d, {{ rule.knownExpr | safe }}, {{ rule.resExpr | safe }})) E.push({ instancePath: p, schemaPath: {{ rule.schemaPathLit | safe }}, keyword: {{ rule.keywordLit | safe }}, params: { additionalProperty: __k }, message: {{ rule.messageLit | safe }} });
 {%- endmacro -%}
@@ -46,5 +58,11 @@
       if (!Object.hasOwn(d, {{ dep.missingKeyLit | safe }}) || d[{{ dep.missingKeyLit | safe }}] === undefined) {{ fail(dep) }}
 {%- endfor %}
     }
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro dependentSchemas(rule, memo) %}
+{%- for item in rule.items %}
+    if (Object.hasOwn(d, {{ item.keyLit | safe }}) && d[{{ item.keyLit | safe }}] !== undefined) {{ item.fnName }}(d, p, E{% if memo %}, __m{% endif %});
 {%- endfor %}
 {%- endmacro -%}

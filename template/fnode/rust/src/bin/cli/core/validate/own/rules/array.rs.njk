@@ -29,6 +29,33 @@
     }
 {%- endmacro -%}
 
+{%- macro contains(rule, memo) %}
+{%- if rule.impossible %}
+    {{ fail(rule) }}
+{%- else %}
+    {
+        let mut __h: usize = 0;
+        let mut __ce: Vec<ErrItem> = Vec::new();
+        for __i in 0..arr.len() {
+            let mut __e: Vec<ErrItem> = Vec::new();
+            let __p = format!("{p}/{__i}");
+            {{ rule.fnName }}(&mut arr[__i], &__p, &mut __e{% if memo %}, __m{% endif %});
+            if __e.is_empty() {
+                __h += 1;
+                {% if rule.maxContains !== null %}if __h > {{ rule.maxContains }} { break; }{% else %}if __h >= {{ rule.minContains }} { break; }{% endif %}
+            } else if __ce.len() < 1000 {
+                let __t = 1000 - __ce.len();
+                __ce.extend(__e.into_iter().take(__t));
+            }
+        }
+        if {% if rule.minContains > 0 %}__h < {{ rule.minContains }}{% if rule.maxContains !== null %} || {% endif %}{% endif %}{% if rule.maxContains !== null %}__h > {{ rule.maxContains }}{% endif %} {
+            errs.extend(__ce);
+            {{ fail(rule) }}
+        }
+    }
+{%- endif %}
+{%- endmacro -%}
+
 {%- macro uniqueItems(rule) %}
     if let Some((__i, __j)) = __dup(arr, {{ rule.scalarPredExpr | safe }}) {
         errs.push(std::rc::Rc::new(OwnErr {

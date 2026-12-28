@@ -1,13 +1,8 @@
-import Ajv from 'ajv/dist/2020.js';
-import { _ } from 'ajv/dist/compile/codegen/index.js';
-import standaloneCode from 'ajv/dist/standalone/index.js';
-import addFormats from 'ajv-formats';
 import { jsDoubleString } from '../../common/js-escape.js';
 import { markStrictArray } from '../../common/render-template.js';
 import { buildSchemaModel } from '../../schema/model.js';
-
-const AJV_RUNTIME_REQUIRE_RE =
-  /^const\s+([A-Za-z_$][\w$]*)\s*=\s*require\("ajv\/dist\/runtime\/([A-Za-z0-9_]+)(?:\.js)?"\)\.([A-Za-z_$][\w$]*)\s*;$/gm;
+import { normalizeToDraft2020_12 } from '../../schema/normalize.js';
+import { inspectSchema } from '../../schema/read.js';
 
 const TYPE_PREDICATE = Object.freeze({
   string: (v) => `typeof ${v} === "string"`,
@@ -31,28 +26,6 @@ function jsonSafe(value) {
 function jsonExpr(value) {
   const json = jsonSafe(value);
   return json.includes('"__proto__"') ? `JSON.parse(${jsDoubleString(json)})` : json;
-}
-
-/**
- * Rewrite Ajv standaloneCode's CommonJS `require("ajv/dist/runtime/*")` calls into static
- * ESM imports so Bun's compiler bundles every helper into single-file executables (#610).
- * Returns input unchanged byte-for-byte when no runtime require is present.
- */
-export function rewriteAjvRuntimeRequires(code) {
-  const modules = new Set();
-  const rewritten = code.replace(AJV_RUNTIME_REQUIRE_RE, (_match, ident, modName, prop) => {
-    modules.add(modName);
-    const ns = `__ajvRt_${modName}`;
-    if (prop === 'default') {
-      return `const ${ident} = typeof ${ns}.default === 'function' ? ${ns}.default : (${ns}.default?.default ?? ${ns});`;
-    }
-    return `const ${ident} = ${ns}.${prop} ?? ${ns}.default?.${prop};`;
-  });
-  if (modules.size === 0) return code;
-  const importsHeader = [...modules]
-    .map((modName) => `import * as __ajvRt_${modName} from 'ajv/dist/runtime/${modName}.js';`)
-    .join('\n') + '\n';
-  return importsHeader + rewritten;
 }
 
 function makeErrFields(schemaPath, keyword, params, message) {
@@ -133,7 +106,7 @@ export function lowerBunSchemaModel(model) {
       case 'type':
         return {
           kind: 'type',
-          testExpr: lowerTypeExpr(rule.types),
+          testExpr: lowerTypeExpr(rule.testTypes ?? rule.types),
           ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
         };
       case 'ref':
@@ -248,6 +221,15 @@ export function lowerBunSchemaModel(model) {
           startIndex: rule.startIndex,
           fnName: fnNameFor(rule.placeId),
         };
+      case 'contains':
+        return {
+          kind: 'contains',
+          fnName: rule.placeId !== null ? fnNameFor(rule.placeId) : null,
+          impossible: Boolean(rule.impossible),
+          minContains: rule.minContains,
+          maxContains: rule.maxContains,
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+        };
       case 'uniqueItems':
         return {
           kind: 'uniqueItems',
@@ -285,6 +267,14 @@ export function lowerBunSchemaModel(model) {
             keyLit: jsDoubleString(item.key),
             ...makeErrFields(item.schemaPath, rule.keyword, item.params, item.message),
           }))),
+        };
+      case 'propertyNames':
+        return {
+          kind: 'propertyNames',
+          fnName: fnNameFor(rule.placeId),
+          schemaPathLit: jsDoubleString(rule.schemaPath),
+          keywordLit: jsDoubleString(rule.keyword),
+          messageLit: jsDoubleString(rule.message),
         };
       case 'additionalPropertiesFalse': {
         const { knownExpr, resExpr } = lowerExtraMatchers(rule.knownKeys, rule.patternKeys);
@@ -334,6 +324,14 @@ export function lowerBunSchemaModel(model) {
             }))),
           }))),
         };
+      case 'dependentSchemas':
+        return {
+          kind: 'dependentSchemas',
+          items: markStrictArray(rule.items.map((item) => ({
+            keyLit: jsDoubleString(item.key),
+            fnName: fnNameFor(item.placeId),
+          }))),
+        };
       default:
         // Forward unknown rule kinds directly so the template's fail-closed `{% else %}` arm
         // catches and throws on `rule.unhandledKind` (Section 8 Guard 1).
@@ -367,11 +365,12 @@ export function lowerBunSchemaModel(model) {
       textLength: Boolean(model.helpers.textLength),
       equal: Boolean(model.helpers.equal),
       duplicate: Boolean(model.helpers.duplicate),
-      anyOf: Boolean(model.helpers.anyOf),
-      oneOf: Boolean(model.helpers.oneOf),
+      anyOf: Boolean(model.helpers.anyOf && !model.helpers.memo),
+      oneOf: Boolean(model.helpers.oneOf && !model.helpers.memo),
       escapePointer: Boolean(model.helpers.escapePointer),
       multipleOf: Boolean(model.helpers.multipleOf),
       extraKeys: Boolean(model.helpers.extraKeys),
+      formatsBasic: Boolean(model.helpers.formats),
       formats: Boolean(model.helpers.formats),
       memo: Boolean(model.helpers.memo),
     },
@@ -384,48 +383,117 @@ export function lowerBunSchemaModel(model) {
 /**
  * Build the sealed `schemaView` for Bun `src/default/validate_input.js.njk`.
  *
- * Fixed keys (`mode`, `library`, `own`), zero `undefined`, never mutates `schema`.
+ * Fixed keys (`mode`, `own`, `schemaExpr`), zero `undefined`, never mutates `schema`.
  *
  * @param {{ schema: object|boolean, decision: { mode: string, reasons?: string[] }, model?: object }} params
  */
 export function buildBunSchemaView({ schema, decision, model }) {
-  if (decision.mode === 'library') {
-    const ajv = new Ajv({
-      allErrors: true,
-      useDefaults: true,
-      formats: {},
-      strict: false,
-      code: {
-        esm: true,
-        lines: true,
-        optimize: false,
-        source: true,
-        formats: _`__ajvFormats`,
-      },
-    });
-    addFormats(ajv);
-    const validate = ajv.compile(schema);
-    const code = rewriteAjvRuntimeRequires(standaloneCode(ajv, validate));
-    return {
-      mode: 'library',
-      library: {
-        needsFormats: code.includes('__ajvFormats'),
-        code,
-      },
-      own: null,
-    };
-  }
   if (decision.mode === 'own') {
     const m = model ?? buildSchemaModel(schema);
     return {
       mode: 'own',
-      library: null,
       own: lowerBunSchemaModel(m),
+      schemaExpr: null,
+    };
+  }
+  if (decision.mode === 'none') {
+    return {
+      mode: 'none',
+      own: null,
+      schemaExpr: jsonExpr(schema),
     };
   }
   return {
     mode: decision.mode,
-    library: null,
     own: null,
+    schemaExpr: null,
+  };
+}
+
+/**
+ * Compile all MCP SDK v2 tool input/output schemas and prompt argument schemas for Bun
+ * into a sealed `mcpSchemaView` payload with unioned helpers.
+ *
+ * Legacy dialects (`draft-06`, `draft-07`, `2019-09`) are normalized for validation only;
+ * raw original schemas are preserved verbatim for `tools/list` and `prompts/list`.
+ * Defaults are never filled during MCP validation (`useDefaults: false`).
+ *
+ * @param {{ atom?: object, mcpView?: object, kind?: string }} [params]
+ */
+export function buildBunMcpSchemaView({ atom = {}, mcpView = {}, kind = 'node' } = {}) {
+  const helpers = {
+    isObject: false,
+    textLength: false,
+    equal: false,
+    duplicate: false,
+    anyOf: false,
+    oneOf: false,
+    escapePointer: false,
+    multipleOf: false,
+    extraKeys: false,
+    formatsBasic: true,
+    formats: false,
+    memo: false,
+  };
+  const validators = [];
+
+  const compileOne = (key, rawSchema, label) => {
+    const norm = normalizeToDraft2020_12(rawSchema);
+    if (!norm.ok) {
+      throw new Error(`${label} cannot be compiled: ${norm.reason}`);
+    }
+    const check = inspectSchema(norm.schema, { runtime: 'bun' });
+    if (!check.ok) {
+      const detail = check.faults.map((f) => `${f.path || '/'} (${f.keyword}): ${f.message}`).join('; ');
+      const hasUncovered = check.faults.some((f) => !f.invalid);
+      const hint = hasUncovered
+        ? (key === 'project_in'
+            ? ' An MCP server always checks its arguments, so features.runtime.validate_input: false does not help while features.cli.mcp.enabled is true. Write the schema without this keyword.'
+            : ' Write the schema without this keyword.')
+        : '';
+      throw new Error(`${label} cannot be compiled: ${detail}${hint}`);
+    }
+    const own = lowerBunSchemaModel(buildSchemaModel(norm.schema, { useDefaults: false }));
+    for (const h of Object.keys(helpers)) {
+      if (own.helpers[h]) helpers[h] = true;
+    }
+    validators.push({
+      keyLit: JSON.stringify(key),
+      rawSchemaExpr: jsonExpr(rawSchema),
+      own,
+    });
+  };
+
+  if (mcpView.hasFlowTools) {
+    for (let i = 0; i < mcpView.tools.length; i++) {
+      const def = mcpView.tools[i]?.definition || {};
+      const name = def.name || i;
+      if (def.inputSchema !== undefined) {
+        compileOne(`tool_${i}_in`, def.inputSchema, `input schema of the tool ${name}`);
+      }
+      if (def.outputSchema) {
+        compileOne(`tool_${i}_out`, def.outputSchema, `output schema of the tool ${name}`);
+      }
+    }
+  } else {
+    const rawInput = atom?.doc?.input ?? { type: 'object', properties: {}, required: [] };
+    compileOne('project_in', rawInput, kind === 'flow' ? 'input schema of the project (input:)' : "input schema of the project's tool");
+    if (mcpView.projectTool?.hasOutput && mcpView.projectTool?.output) {
+      compileOne('project_out', mcpView.projectTool.output, kind === 'flow' ? "output schema of the project's tool (cli.mcp.tool.output)" : "output schema of the project's tool");
+    }
+  }
+
+  if (mcpView.hasPrompts) {
+    for (let i = 0; i < mcpView.prompts.length; i++) {
+      const prompt = mcpView.prompts[i];
+      if (prompt?.arguments) {
+        compileOne(`prompt_${i}_args`, prompt.arguments, `arguments of the prompt ${prompt.name || i}`);
+      }
+    }
+  }
+
+  return {
+    helpers,
+    validators: markStrictArray(validators),
   };
 }

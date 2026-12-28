@@ -87,7 +87,7 @@ features:
 - **No build-time warning is printed.** If a trimmed binary calls an API that was left out, it
   fails with `ERR_FEATURE_REMOVED` and prints:
   `This program was compiled with trim. Turn it off with features.cli.trim: false (or fbin compile --no-trim).`
-- `eval` and `new Function` stay, so the Ajv fallback validator keeps working.
+- `eval` and `new Function` stay available under `--trim` for templates and dynamic JavaScript code.
 - Under `--trim`, Bun does not autoload `bunfig.toml` unless `--autoload-bunfig` is passed.
 - The `.fbin.json` beside the binary records `trim`. Details: `reference/fbin.md`, `--trim`.
 

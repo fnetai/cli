@@ -21,8 +21,6 @@ async function renderRustOwn(schema, modelOverride) {
     schema,
     model: modelOverride,
     decision: { mode: 'own', reasons: [] },
-    mcpNeedsValidation: false,
-    needsFormats: false,
   });
   const env = createPartialEnv(RUST_TPL_DIR);
   return renderPartialFile(
@@ -43,7 +41,7 @@ describe('Rust own validator shape (#612)', () => {
     expect(code).toContain('use serde_json::Value;');
     expect(code).not.toContain('use super::*;');
     expect(code).toContain('fn validate_input_value(input: &mut Value) -> Result<(), String>');
-    expect(code).toContain('if let Some(obj) = d.as_object_mut()');
+    expect(code).toContain('if d.is_object()');
     expect(code).toContain('if !obj.contains_key("name")');
     expect(code).toContain('if !obj.contains_key("count")');
     // singleGroupType places the object type error in the else branch.
@@ -118,9 +116,21 @@ describe('Rust own validator shape (#612)', () => {
     expect(noRegexView.own.helpers.formatsRegex).toBe(false);
   });
 
-  test('Rust-specific fallbacks: format regex, oversized multipleOf divisor, unguarded $ref cycles, rx.mjs cases', () => {
-    expect(decide({ schema: { format: 'regex' }, runtime: 'rust' }).mode).toBe('library');
-    expect(decide({ schema: { format: 'regex' }, runtime: 'rust' }).notice).toContain('format "regex" on Rust');
+  test('Rust regex routing (regress for lookaround, backrefs, and format regex), oversized multipleOf divisor, unguarded $ref cycles, rx.mjs cases', () => {
+    const fmtRegexDecision = decide({ schema: { format: 'regex' }, runtime: 'rust' });
+    expect(fmtRegexDecision.mode).toBe('own');
+    const fmtRegexView = buildRustSchemaView({ schema: { format: 'regex' }, decision: fmtRegexDecision });
+    expect(fmtRegexView.own.needsRegress).toBe(true);
+    expect(fmtRegexView.own.needsRegex).toBe(false);
+    expect(fmtRegexView.own.helpers.formatsRegress).toBe(true);
+
+    for (const pat of ['(?=.*\\d)[a-z\\d]+', '(a)\\1', '(?<g>a)\\k<g>', '(?<!\\d)(?<g>a|b)?\\1\\k<g>']) {
+      const d = decide({ schema: { pattern: pat }, runtime: 'rust' });
+      expect(d.mode, pat).toBe('own');
+      const v = buildRustSchemaView({ schema: { pattern: pat }, decision: d });
+      expect(v.own.needsRegress, pat).toBe(true);
+      expect(v.own.regressRegexes.length, pat).toBe(1);
+    }
 
     expect(parseRustMultipleOfDivisor(0.1)).toEqual({ digits: '1', exp: -1 });
     expect(parseRustMultipleOfDivisor(2)).toEqual({ digits: '2', exp: 0 });
@@ -131,8 +141,10 @@ describe('Rust own validator shape (#612)', () => {
     expect(hasUnguardedSameValueCycle({ allOf: [{ $ref: '#' }] })).toBe(true);
     expect(hasUnguardedSameValueCycle({ properties: { child: { $ref: '#' } } })).toBe(false);
     expect(hasUnguardedSameValueCycle({ items: { $ref: '#' } })).toBe(false);
-    expect(decide({ schema: { not: { anyOf: [{ $ref: '#' }] } }, runtime: 'rust' }).mode).toBe('library');
-    expect(decide({ schema: { not: { anyOf: [{ $ref: '#' }] } }, runtime: 'rust' }).notice).toContain('unguarded recursive "$ref" on Rust');
+    const cycDecision = decide({ schema: { not: { anyOf: [{ $ref: '#' }] } }, runtime: 'rust' });
+    expect(cycDecision.mode).toBe('error');
+    expect(cycDecision.errorMessage).toContain('unguarded recursive $ref cycle on Rust');
+    expect(cycDecision.errorMessage).toContain('features.runtime.validate_input: false');
 
     // rx.mjs regressions
     expect(translateJsRegexToRust('^[]$').ok).toBe(false);
@@ -154,8 +166,6 @@ describe('Rust own validator shape (#612)', () => {
     model.places[0].groups[0].rules.push({ kind: 'bogusKind' });
     const schemaView = {
       mode: 'own',
-      needsFormats: false,
-      library: null,
       own: lowerRustSchemaModel(model),
     };
     const env = createPartialEnv(RUST_TPL_DIR);
@@ -195,6 +205,14 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
       ok: true,
       pattern: '[^0-9][^0-9A-Za-z_]',
     });
+    expect(translateJsRegexToRust('\\bfoo\\b')).toEqual({
+      ok: true,
+      pattern: '(?-u:\\b)foo(?-u:\\b)',
+    });
+    expect(translateJsRegexToRust('\\Bfoo')).toEqual({
+      ok: true,
+      pattern: '(?-u:\\B)foo',
+    });
     expect(translateJsRegexToRust('^.$')).toEqual({
       ok: true,
       pattern: '^[^\\n\\r\\u{2028}\\u{2029}]$',
@@ -223,7 +241,7 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
     });
   });
 
-  test('rejects lookaround, backrefs, \\b/\\B, \\p{}, unknown escapes, and large repetitions', () => {
+  test('rejects lookaround, backrefs, quantified \\b/\\B, \\p{}, unknown escapes, and large repetitions', () => {
     const rejected = [
       '(?=a)b',
       '(?!a)b',
@@ -232,8 +250,8 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
       '(?<name>a)',
       '(a)\\1',
       '\\k<x>',
-      '\\bfoo\\b',
-      '\\Bfoo',
+      'a\\b{2}',
+      'a\\B{1,2}',
       '\\p{Letter}',
       '\\P{Number}',
       '\\q',
@@ -256,22 +274,14 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
     }
   });
 
-  test('fallback formats.rs.njk uses ASCII [0-9] instead of Unicode \\d', () => {
-    const src = fs.readFileSync(path.join(RUST_TPL_DIR, 'src/bin/cli/core/validate/formats.rs.njk'), 'utf8');
-    expect(src).not.toContain('\\d');
-    expect(src).toContain('([0-9]{4})-([0-9]{2})-([0-9]{2})');
-  });
-
   test('format regexes avoid Unicode (?i) except url (which matches Ajv /u)', () => {
-    for (const rel of [
-      'src/bin/cli/core/validate/formats.rs.njk',
-      'src/bin/cli/core/validate/own/helpers/formats-regex.rs.njk',
-    ]) {
-      const src = fs.readFileSync(path.join(RUST_TPL_DIR, rel), 'utf8');
-      const matches = src.match(/\(\?i\)/g) || [];
-      expect(matches.length, rel).toBe(1);
-      expect(src, rel).toContain('r"(?i)^(?:https?|ftp)://');
-    }
+    const src = fs.readFileSync(
+      path.join(RUST_TPL_DIR, 'src/bin/cli/core/validate/own/helpers/formats-regex.rs.njk'),
+      'utf8'
+    );
+    const matches = src.match(/\(\?i\)/g) || [];
+    expect(matches.length).toBe(1);
+    expect(src).toContain('r"(?i)^(?:https?|ftp)://');
   });
 
   test('memo helper is emitted only for cyclic multi-branch $ref targets', async () => {

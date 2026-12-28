@@ -1,0 +1,69 @@
+{# Shared macros for Flownet's own Bun JSON Schema validator; imported by validate/own/index.js.njk and cli/mcp_validators.js.njk #}
+{%- from "./place.js.njk" import renderPlace -%}
+{%- macro renderOwnHelpers(helpers) -%}
+{%- if helpers.isObject -%}
+{%- include "./helpers/is-object.js.njk" %}
+{% endif -%}
+{%- if helpers.textLength -%}
+{%- include "./helpers/text-length.js.njk" %}
+{% endif -%}
+{%- if helpers.equal -%}
+{%- include "./helpers/equal.js.njk" %}
+{% endif -%}
+{%- if helpers.duplicate -%}
+{%- include "./helpers/duplicate.js.njk" %}
+{% endif -%}
+{%- if helpers.memo -%}
+{%- include "./helpers/memo.js.njk" %}
+{% endif -%}
+{%- if helpers.anyOf -%}
+{%- include "./helpers/any-of.js.njk" %}
+{% endif -%}
+{%- if helpers.oneOf -%}
+{%- include "./helpers/one-of.js.njk" %}
+{% endif -%}
+{%- if helpers.escapePointer -%}
+{%- include "./helpers/escape-pointer.js.njk" %}
+{% endif -%}
+{%- if helpers.multipleOf -%}
+{%- include "./helpers/multiple-of.js.njk" %}
+{% endif -%}
+{%- if helpers.extraKeys -%}
+{%- include "./helpers/extra-keys.js.njk" %}
+{% endif -%}
+{%- if helpers.formatsBasic -%}
+{%- include "./helpers/formats-basic.js.njk" %}
+{% endif -%}
+{%- if helpers.formats -%}
+{%- include "./helpers/formats.js.njk" %}
+{% endif -%}
+{%- endmacro -%}
+{%- macro renderOwnTables(own) -%}
+{%- if own.regexes.length > 0 -%}
+const __re = [
+{%- for re in own.regexes %}
+  new RegExp({{ re.patternLit | safe }}, {{ re.flagsLit | safe }}),
+{%- endfor %}
+];
+{% endif -%}
+{%- if own.consts.length > 0 -%}
+const __c = [
+{%- for item in own.consts %}
+  {{ item.jsonExpr | safe }},
+{%- endfor %}
+];
+{% endif -%}
+{%- endmacro -%}
+{%- macro renderOwnPlaces(own) -%}
+{%- for place in own.places %}
+{{ renderPlace(place, own.helpers.memo) }}
+{%- endfor -%}
+{%- endmacro -%}
+{%- macro renderOwnCall(own) -%}
+{%- if own.helpers.memo %}
+  const __m = { gen: 0, maps: new Map() };
+  {{ own.rootFn }}(data, "", E, __m);
+{%- else %}
+  {{ own.rootFn }}(data, "", E);
+{%- endif -%}
+{%- endmacro -%}

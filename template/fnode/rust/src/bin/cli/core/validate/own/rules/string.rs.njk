@@ -11,7 +11,7 @@
 
 {%- macro pattern(rule) %}
     if let Some(__s) = d.as_str() {
-        if !__regex_at({{ rule.regexIdx }}).is_match(__s) {
+        if !{% if rule.useRegress %}__regress_at({{ rule.regexIdx }}).find(__s).is_some(){% else %}__regex_at({{ rule.regexIdx }}).is_match(__s){% endif %} {
             {{ fail(rule) }}
         }
     }

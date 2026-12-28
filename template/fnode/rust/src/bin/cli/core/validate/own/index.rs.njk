@@ -1,48 +1,53 @@
-{# Flownet's own Rust input schema validator; included by cli/core/validate/index.rs.njk when schemaView.mode == 'own' #}
+{# Flownet's own Rust JSON Schema validator module macro; imported by cli/core/validate/index.rs.njk and cli/modes/mcp/index.rs.njk #}
 {%- from "./place.rs.njk" import renderPlace -%}
+{%- macro renderOwnModule(modName, own, emitInputFn) -%}
 #[allow(dead_code, unused_variables)]
-mod __fnet_validate_own {
+mod {{ modName }} {
     use std::borrow::Cow;
     use serde_json::Value;
 
 {% include "./helpers/error.rs.njk" %}
-{%- if schemaView.own.helpers.equal %}
+{%- if own.helpers.equal %}
 {% include "./helpers/equal.rs.njk" %}
 {%- endif %}
-{%- if schemaView.own.helpers.duplicate %}
+{%- if own.helpers.duplicate %}
 {% include "./helpers/duplicate.rs.njk" %}
 {%- endif %}
-{%- if schemaView.own.helpers.memo %}
+{%- if own.helpers.memo %}
 {% include "./helpers/memo.rs.njk" %}
 {%- else %}
-{%- if schemaView.own.helpers.anyOf %}
+{%- if own.helpers.anyOf %}
 {% include "./helpers/any-of.rs.njk" %}
 {%- endif %}
-{%- if schemaView.own.helpers.oneOf %}
+{%- if own.helpers.oneOf %}
 {% include "./helpers/one-of.rs.njk" %}
 {%- endif %}
 {%- endif %}
-{%- if schemaView.own.helpers.escapePointer %}
+{%- if own.helpers.escapePointer %}
 {% include "./helpers/escape-pointer.rs.njk" %}
 {%- endif %}
-{%- if schemaView.own.helpers.multipleOf %}
+{%- if own.helpers.multipleOf %}
 {% include "./helpers/multiple-of.rs.njk" %}
 {%- endif %}
-{%- if schemaView.own.helpers.extraKeys %}
+{%- if own.helpers.extraKeys %}
 {% include "./helpers/extra-keys.rs.njk" %}
 {%- endif %}
-{%- if schemaView.own.helpers.formatsCore %}
+{%- if own.helpers.formatsCore %}
 {% include "./helpers/formats-core.rs.njk" %}
 {%- endif %}
-{%- if schemaView.own.helpers.formatsRegex %}
+{%- if own.helpers.formatsRegex %}
+{% include "./helpers/formats-basic.rs.njk" %}
 {% include "./helpers/formats-regex.rs.njk" %}
 {%- endif %}
-{%- if schemaView.own.regexes.length > 0 %}
+{%- if own.helpers.formatsRegress %}
+{% include "./helpers/formats-regress.rs.njk" %}
+{%- endif %}
+{%- if own.regexes.length > 0 %}
     fn __regex_at(idx: usize) -> &'static regex::Regex {
         static CACHE: std::sync::OnceLock<Vec<regex::Regex>> = std::sync::OnceLock::new();
         let list = CACHE.get_or_init(|| {
             let pats: &[&str] = &[
-{%- for patLit in schemaView.own.regexes %}
+{%- for patLit in own.regexes %}
                 {{ patLit | safe }},
 {%- endfor %}
             ];
@@ -58,12 +63,28 @@ mod __fnet_validate_own {
         &list[idx]
     }
 {%- endif %}
-{%- if schemaView.own.consts.length > 0 %}
+{%- if own.regressRegexes.length > 0 %}
+    fn __regress_at(idx: usize) -> &'static regress::Regex {
+        static CACHE: std::sync::OnceLock<Vec<regress::Regex>> = std::sync::OnceLock::new();
+        let list = CACHE.get_or_init(|| {
+            let pats: &[&str] = &[
+{%- for patLit in own.regressRegexes %}
+                {{ patLit | safe }},
+{%- endfor %}
+            ];
+            pats.iter()
+                .map(|p| regress::Regex::with_flags(p, "u").expect("valid JS regex"))
+                .collect()
+        });
+        &list[idx]
+    }
+{%- endif %}
+{%- if own.consts.length > 0 %}
     fn __const_val(idx: usize) -> &'static Value {
         static CACHE: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
         let list = CACHE.get_or_init(|| {
             let raw: &[&str] = &[
-{%- for jsonLit in schemaView.own.consts %}
+{%- for jsonLit in own.consts %}
                 {{ jsonLit | safe }},
 {%- endfor %}
             ];
@@ -74,20 +95,21 @@ mod __fnet_validate_own {
         &list[idx]
     }
 {%- endif %}
-{%- for place in schemaView.own.places %}
-{{ renderPlace(place, schemaView.own.helpers.memo) }}
+{%- for place in own.places %}
+{{ renderPlace(place, own.helpers.memo) }}
 {%- endfor %}
 
     pub(super) fn validate_input_errors(input: &mut Value) -> Vec<ErrItem> {
         let mut errs = Vec::new();
-{%- if schemaView.own.helpers.memo %}
+{%- if own.helpers.memo %}
         let mut __m = __Memo::new();
-        {{ schemaView.own.rootFn }}(input, "", &mut errs, &mut __m);
+        {{ own.rootFn }}(input, "", &mut errs, &mut __m);
 {%- else %}
-        {{ schemaView.own.rootFn }}(input, "", &mut errs);
+        {{ own.rootFn }}(input, "", &mut errs);
 {%- endif %}
         errs
     }
+{%- if emitInputFn %}
 
     pub(super) fn validate_input_value(input: &mut Value) -> Result<(), String> {
         let errs = validate_input_errors(input);
@@ -97,8 +119,21 @@ mod __fnet_validate_own {
             Err(format_own_errors(&errs))
         }
     }
+{%- else %}
+
+    pub(super) fn validate_mcp_errors(input: &Value) -> Vec<String> {
+        let mut tmp = input.clone();
+        validate_input_errors(&mut tmp)
+            .into_iter()
+            .map(|e| format!("data{} {}", e.instance_path, e.message))
+            .collect()
+    }
+{%- endif %}
 }
+{%- if emitInputFn %}
 
 fn validate_input_value(input: &mut Value) -> Result<(), String> {
-    __fnet_validate_own::validate_input_value(input)
+    {{ modName }}::validate_input_value(input)
 }
+{%- endif %}
+{%- endmacro -%}

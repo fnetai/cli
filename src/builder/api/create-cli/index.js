@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
-import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
+import { createPartialEnv, renderFromOverlay, renderPartialFile } from '../../common/render-template.js';
 import { buildCliView } from '../../common/views/cli.js';
 import { buildMcpView } from '../../common/views/mcp.js';
+import { buildBunMcpSchemaView } from '../../runtimes/bun/schema-view.js';
 
 export default async function createCli({ atom, setProgress, context, packageDependencies }) {
 
@@ -11,10 +12,13 @@ export default async function createCli({ atom, setProgress, context, packageDep
 
     await setProgress({ message: "Creating cli." });
 
+    const cliView = buildCliView(atom, { kind: context.kind, runtime: 'bun' });
+    const mcpView = buildMcpView(atom, { kind: context.kind });
+
     const templateContext = {
         atom: atom,
-        cliView: buildCliView(atom, { kind: context.kind, runtime: 'bun' }),
-        mcpView: buildMcpView(atom, { kind: context.kind }),
+        cliView,
+        mcpView,
         packageDependencies: packageDependencies
     };
 
@@ -37,6 +41,17 @@ export default async function createCli({ atom, setProgress, context, packageDep
     for (const [file, from] of entries) {
         const text = await renderPartialFile(from, env, templateContext, `src/cli/${file}`);
         fs.writeFileSync(path.resolve(outDir, file.replace(/\.njk$/, "")), text, "utf8");
+    }
+
+    if (cliView.mcpSdk2) {
+        const mcpSchemaView = buildBunMcpSchemaView({ atom, mcpView, kind: context.kind });
+        const mcpValidatorsText = await renderFromOverlay({
+            dirs: context.templateDirs,
+            file: 'src/cli/mcp_validators.js.njk',
+            context: { mcpSchemaView },
+            name: 'src/cli/mcp_validators.js.njk',
+        });
+        fs.writeFileSync(path.resolve(outDir, 'mcp_validators.js'), mcpValidatorsText, 'utf8');
     }
 
     if (atom.doc.features?.cli?.pipeline?.enabled === true) {

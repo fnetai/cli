@@ -1,65 +1,8 @@
 {# Flownet's own Bun input schema validator; included by src/default/validate_input.js.njk when schemaView.mode == 'own' #}
-{%- from "./place.js.njk" import renderPlace -%}
-{%- if schemaView.own.helpers.isObject -%}
-{%- include "./helpers/is-object.js.njk" %}
-{% endif -%}
-{%- if schemaView.own.helpers.textLength -%}
-{%- include "./helpers/text-length.js.njk" %}
-{% endif -%}
-{%- if schemaView.own.helpers.equal -%}
-{%- include "./helpers/equal.js.njk" %}
-{% endif -%}
-{%- if schemaView.own.helpers.duplicate -%}
-{%- include "./helpers/duplicate.js.njk" %}
-{% endif -%}
-{%- if schemaView.own.helpers.memo -%}
-{%- include "./helpers/memo.js.njk" %}
-{% else -%}
-{%- if schemaView.own.helpers.anyOf -%}
-{%- include "./helpers/any-of.js.njk" %}
-{% endif -%}
-{%- if schemaView.own.helpers.oneOf -%}
-{%- include "./helpers/one-of.js.njk" %}
-{% endif -%}
-{%- endif -%}
-{%- if schemaView.own.helpers.escapePointer -%}
-{%- include "./helpers/escape-pointer.js.njk" %}
-{% endif -%}
-{%- if schemaView.own.helpers.multipleOf -%}
-{%- include "./helpers/multiple-of.js.njk" %}
-{% endif -%}
-{%- if schemaView.own.helpers.extraKeys -%}
-{%- include "./helpers/extra-keys.js.njk" %}
-{% endif -%}
-{%- if schemaView.own.helpers.formats -%}
-{%- include "./helpers/formats.js.njk" %}
-{% endif -%}
-{%- if schemaView.own.regexes.length > 0 -%}
-const __re = [
-{%- for re in schemaView.own.regexes %}
-  new RegExp({{ re.patternLit | safe }}, {{ re.flagsLit | safe }}),
-{%- endfor %}
-];
-{% endif -%}
-{%- if schemaView.own.consts.length > 0 -%}
-const __c = [
-{%- for item in schemaView.own.consts %}
-  {{ item.jsonExpr | safe }},
-{%- endfor %}
-];
-{% endif -%}
-export const schema = {{ schemaView.own.schemaExpr | safe }};
-{%- for place in schemaView.own.places %}
-{{ renderPlace(place, schemaView.own.helpers.memo) }}
-{%- endfor %}
+{%- from "./macros.js.njk" import renderOwnHelpers, renderOwnTables, renderOwnPlaces, renderOwnCall -%}
+{{ renderOwnHelpers(schemaView.own.helpers) }}{{ renderOwnTables(schemaView.own) }}export const schema = {{ schemaView.own.schemaExpr | safe }};{{ renderOwnPlaces(schemaView.own) }}
 export default function validate(data) {
-  const E = [];
-{%- if schemaView.own.helpers.memo %}
-  const __m = { gen: 0, maps: new Map() };
-  {{ schemaView.own.rootFn }}(data, "", E, __m);
-{%- else %}
-  {{ schemaView.own.rootFn }}(data, "", E);
-{%- endif %}
+  const E = [];{{ renderOwnCall(schemaView.own) }}
   validate.errors = E.length ? E : null;
   return E.length === 0;
 }

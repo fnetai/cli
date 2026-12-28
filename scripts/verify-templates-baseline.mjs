@@ -2566,7 +2566,7 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     ].join('\n'),
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/index.js'] });
 
-  // Coverage fixtures for Flownet's own Bun schema validator + Ajv fallback (#612)
+  // Coverage fixtures for Flownet's own Bun schema validator (#612)
   addSynth('bn-cov-612-own-full', 'fnode', {
     'fnode.yml': [
       `name: bn-cov-612-own-full`,
@@ -2591,11 +2591,18 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
       `    - { if: { type: object }, then: { required: [a] }, else: false }`,
       `  properties:`,
       `    a: { $ref: "#/$defs/tag", default: "ok" }`,
-      `    b: { type: array, minItems: 1, maxItems: 5, uniqueItems: true, prefixItems: [{ type: string }], items: false }`,
-      `    c: { type: object, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } } }`,
+      `    b: { type: array, minItems: 1, maxItems: 5, uniqueItems: true, prefixItems: [{ type: string }], items: false, contains: { type: string } }`,
+      `    bm: { type: array, contains: { type: number }, minContains: 0, maxContains: 2 }`,
+      `    bmi: { type: array, contains: { type: number }, minContains: 3, maxContains: 1 }`,
+      `    c: { type: object, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } }, propertyNames: { minLength: 1 } }`,
       `    d: { type: array, items: { type: string } }`,
       `    e: { if: { type: object }, then: { required: [a] } }`,
       `    f: { if: { type: object }, else: { required: [a] } }`,
+      `    n: { type: string, nullable: true, minLength: 1 }`,
+      `    rx: { type: string, format: regex }`,
+      `    la: { type: string, pattern: "(?=.*\\\\d)[a-z\\\\d]+" }`,
+      `  dependentSchemas: { a: { required: [b] } }`,
+      `  dependencies: { a: [c], d: { required: [a] } }`,
       `  additionalProperties: false`,
       '',
     ].join('\n'),
@@ -2616,39 +2623,23 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'src/index.js': NODE_INDEX_JS,
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
 
-  addSynth('bn-cov-612-lib-nofmt', 'fnode', {
+  addSynth('bn-cov-612-no-validate', 'fnode', {
     'fnode.yml': [
-      `name: bn-cov-612-lib-nofmt`,
+      `name: bn-cov-612-no-validate`,
       `features:`,
       `  s::runtime.type: bun`,
-      `  app: false`,
-      `  cli: true`,
-      `input:`,
-      `  type: array`,
-      `  contains: { type: string }`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
-
-  addSynth('bn-cov-612-lib-fmt', 'fnode', {
-    'fnode.yml': [
-      `name: bn-cov-612-lib-fmt`,
-      `features:`,
-      `  s::runtime.type: bun`,
+      `  s::runtime.validate_input: false`,
       `  app: false`,
       `  cli: true`,
       `input:`,
       `  type: object`,
-      `  properties:`,
-      `    d: { type: string, format: date }`,
-      `    tags: { type: array, contains: { type: string } }`,
+      `  unevaluatedProperties: false`,
       '',
     ].join('\n'),
     'src/index.js': NODE_INDEX_JS,
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
 
-  // Coverage fixtures for Flownet's own Rust schema validator + jsonschema fallback (#612)
+  // Coverage fixtures for Flownet's own Rust schema validator (#612)
   addSynth('rn-cov-612-own-full', 'fnode', {
     'fnode.yml': [
       `name: rn-cov-612-own-full`,
@@ -2657,19 +2648,28 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
       `input:`,
       `  type: object`,
       `  $defs:`,
-      `    tag: { type: string, minLength: 1, maxLength: 8, pattern: "^[a-z]+$", format: email }`,
+      `    tag: { $anchor: "tagA", type: string, minLength: 1, maxLength: 8, pattern: "^[a-z]+$", format: email }`,
       `  required: [a]`,
       `  minProperties: 1`,
       `  maxProperties: 10`,
       `  dependentRequired: { a: [b] }`,
+      `  dependentSchemas: { a: { required: [b] } }`,
+      `  dependencies: { a: [c], d: { required: [a] } }`,
+      `  propertyNames: { minLength: 1 }`,
       `  properties:`,
-      `    a: { $ref: "#/$defs/tag", default: "a@b.co" }`,
+      `    a: { $ref: "#tagA", default: "a@b.co" }`,
       `    b: { type: integer, minimum: 0, maximum: 9, exclusiveMinimum: -1, exclusiveMaximum: 10, multipleOf: 0.5, format: int32 }`,
       `    c: { type: "null", const: null }`,
       `    d: { enum: [x, { k: 1 }] }`,
-      `    arr: { type: array, minItems: 0, maxItems: 5, prefixItems: [{ type: string }], items: { type: number }, uniqueItems: true }`,
+      `    n: { type: string, nullable: true, minLength: 1 }`,
+      `    rx: { type: string, format: regex }`,
+      `    la: { type: string, pattern: "(?=.*\\\\d)[a-z\\\\d]+" }`,
+      `    arr: { type: array, minItems: 0, maxItems: 5, prefixItems: [{ type: string }], items: { type: number }, contains: { type: number }, uniqueItems: true }`,
+      `    arrm: { type: array, contains: { type: number }, minContains: 0, maxContains: 2 }`,
+      `    arrm2: { type: array, contains: { type: number }, minContains: 2, maxContains: 3 }`,
+      `    arrmi: { type: array, contains: { type: number }, minContains: 3, maxContains: 1 }`,
       `    tup: { type: array, prefixItems: [{ type: boolean }], items: false }`,
-      `    m: { type: object, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } } }`,
+      `    m: { type: object, additionalProperties: { type: string }, patternProperties: { "^x": { type: number }, "(?=.*y)[a-z]+": { type: string } } }`,
       `  allOf:`,
       `    - { type: object, not: false }`,
       `    - { not: {} }`,
@@ -2708,8 +2708,8 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
       `        op: { const: not }`,
       `        arg: { $ref: "#/$defs/e" }`,
       `        tag: { default: x }`,
-      `        arr: { type: array, prefixItems: [{ type: string }], items: { type: number } }`,
-      `        m: { type: object, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } } }`,
+      `        arr: { type: array, prefixItems: [{ type: string }], items: { type: number }, contains: { type: number } }`,
+      `        m: { type: object, propertyNames: { minLength: 1 }, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } }, dependentSchemas: { a: { type: object } } }`,
       `      allOf: [{ type: object }]`,
       `      anyOf: [{ type: object }, { not: { type: string } }]`,
       `      if: { type: object }`,
@@ -2737,8 +2737,8 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
       `        op: { const: not }`,
       `        arg: { $ref: "#/$defs/e" }`,
       `        tag: { default: x }`,
-      `        arr: { type: array, prefixItems: [{ type: string }], items: { type: number } }`,
-      `        m: { type: object, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } } }`,
+      `        arr: { type: array, prefixItems: [{ type: string }], items: { type: number }, contains: { type: number } }`,
+      `        m: { type: object, propertyNames: { minLength: 1 }, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } }, dependentSchemas: { a: { type: object } } }`,
       `      allOf: [{ type: object }]`,
       `      anyOf: [{ type: object }, { not: { type: string } }]`,
       `      if: { type: object }`,
@@ -2752,19 +2752,6 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     ].join('\n'),
     'src/index.js': 'export default async function () { return true; }\n',
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
-
-  addSynth('rn-cov-612-lib', 'fnode', {
-    'fnode.yml': [
-      `name: rn-cov-612-lib`,
-      `features:`,
-      `  s::runtime.type: rust`,
-      `input:`,
-      `  type: array`,
-      `  contains: { type: string }`,
-      '',
-    ].join('\n'),
-    'src/index.rs': NODE_INDEX_RS,
-  }, { expectedRuntime: 'rust', expectedExit: 0, mustExist: ['src/bin/cli.rs'] });
 
   // --- 4. Optional real fnetai/* repos in ~/Desktop/flownet/ ---
   const realProjects = [

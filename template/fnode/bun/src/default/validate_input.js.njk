@@ -1,8 +1,9 @@
-{# Input schema validator switch (library vs own); rendered by src/builder/api/create-input-args/index.js #}
-{%- if schemaView.mode == 'library' -%}
-{%- include "./validate/library.js.njk" -%}
-{%- elif schemaView.mode == 'own' -%}
+{# Input schema validator switch (Flownet own validator vs none); rendered by src/builder/api/create-input-args/index.js #}
+{%- if schemaView.mode == 'own' -%}
 {%- include "./validate/own/index.js.njk" -%}
+{%- elif schemaView.mode == 'none' -%}
+export const schema = {{ schemaView.schemaExpr | safe }};
+export default function validate() { validate.errors = null; return true; }
 {%- else -%}
 {{ schemaView.unhandledMode }}
 {%- endif -%}

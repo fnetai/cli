@@ -5,12 +5,12 @@ const mcpPrompts = [
 {% for prompt in mcpView.prompts %}
   { name: {{ prompt.name | dump | safe }}, title: {{ (prompt.title or null) | dump | safe }}, description: {{ (prompt.description or null) | dump | safe }}, arguments: {{ (prompt.arguments or null) | dump | safe }}, kinds: {{ prompt.kinds | dump | safe }}, Engine: {{ prompt.module }}, extended: {{ 'true' if (prompt.entry and cliView.cliExtend) else 'false' }} },
 {% endfor %}
-].map((prompt) => ({
+].map((prompt, idx) => ({
   ...prompt,
   config: Object.fromEntries(Object.entries({
     title: prompt.title ?? undefined,
     description: prompt.description ?? undefined,
-    argsSchema: prompt.arguments ? compileSchema(prompt.arguments, `arguments of the prompt ${prompt.name}`) : undefined
+    argsSchema: prompt.arguments ? mcpToolSchemas[`prompt_${idx}_args`] : undefined
   }).filter(([, value]) => value !== undefined))
 }));
 

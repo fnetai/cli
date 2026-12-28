@@ -306,6 +306,15 @@ with `Error: ` before it, as before, for every error. The tool of a node (`fnode
 same with what its function throws. Both SDKs. Since 1.38.0 (fnetai/cli#147). Reference:
 `mcp/16.yml`, played with `frun mcp-16`.
 
+## How are the arguments of a tool checked?
+
+By Flownet's own check, written into the program at build time from the input schema, on Bun (SDK v2) and on Rust. It adds no Ajv and no `jsonschema` crate; Rust adds `regex` or `regress` only when a pattern or a format needs it. `output` and the answers of a person to a question are checked in the same way.
+
+- The arguments are checked, not completed: a `default` in the JSON Schema is advertised to the client and is not filled in by the validator (so a `required` field with a schema `default` is still refused when omitted; for a flow tool, the flow's own `params:` defaults still apply when the flow runs).
+- `features.runtime.validate_input: false` does not switch this off. An MCP server always checks its arguments.
+- A tool's schema may name draft-06, draft-07, 2019-09 or 2020-12 in `$schema`. `tools/list` gives it to the client as it was written.
+- A keyword that Flownet does not support stops the build and is named with its place (the list: `reference/bun.md`, "Which JSON Schema keywords does `input:` support?").
+
 ## Questions: a tool that asks
 
 A `prompt:` step asks the terminal when the flow runs in one, and the client when the flow

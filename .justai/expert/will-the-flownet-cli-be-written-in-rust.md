@@ -87,7 +87,7 @@ To make the Bun binaries smaller in the meantime, use `bun --trim` on each binar
 | `fservice` | first | small and close to the operating system: launchd, systemd and Windows services |
 | `fbin` | next | binary install, PATH and pid lock: kernel-level work. `fbin compile` keeps calling `bun` from the PATH. |
 | `frun` | after `fbin` | its own code is small, but it needs Rust versions of `@fnet/yaml` and `@fnet/shell-flow` that behave exactly like them |
-| `fnet`, `fnode` | much later | they are the compilers, built on Nunjucks templates, Ajv and npm, and the projects they make are Bun or Rust projects. Moving them is a large job. It will be decided when the time comes. |
+| `fnet`, `fnode` | much later | they are the compilers, built on Nunjucks templates, Flownet's schema compiler and npm, and the projects they make are Bun or Rust projects. Moving them is a large job. It will be decided when the time comes. |
 
 The plan is fnetai/cli#479.
 

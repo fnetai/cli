@@ -153,23 +153,52 @@ input:
     expect(bad.stderr).toContain('Validation Errors:');
   }, 120_000);
 
-  test('Ajv fallback path (uncovered keyword) still imports ajv-formats/dist/formats.js cleanly', () => {
-    const dir = makeTempDir('fnet-ajv-fallback-fmts-', {
-      'fnode.yml': `name: bun-fallback-fmts
+  test('uncovered keyword fails the build naming keyword, path, and validate_input: false', () => {
+    const dir = makeTempDir('fnet-ajv-uncovered-', {
+      'fnode.yml': `name: bun-uncovered
 features:
   s::runtime.type: bun
   app: false
 input:
   type: object
+  unevaluatedProperties: false
   properties:
     d: { type: string, format: date }
-    tags: { type: array, contains: { type: string } }
 `,
       'src/index.js': 'export default async (args) => args;\n',
     });
 
-    expect(runCli(FNODE_CLI, dir, ['build', '--mode', 'file']).status).toBe(0);
-    const validateJs = fs.readFileSync(path.join(dir, '.workspace', 'bun', 'src', 'default', 'validate_input.js'), 'utf8');
-    expect(validateJs).toContain('ajv-formats/dist/formats.js');
+    const res = runCli(FNODE_CLI, dir, ['build', '--mode', 'file']);
+    expect(res.status).not.toBe(0);
+    expect(`${res.stdout}\n${res.stderr}`).toContain('unevaluatedProperties');
+    expect(`${res.stdout}\n${res.stderr}`).toContain('features.runtime.validate_input: false');
   }, 60_000);
+
+  test('uncovered keyword with features.runtime.validate_input: false builds, runs, and keeps --help on Bun', () => {
+    const dir = makeTempDir('fnet-bun-novalidate-', {
+      'fnode.yml': `name: bun-no-validate
+features:
+  s::runtime.type: bun
+  s::runtime.validate_input: false
+  app: false
+input:
+  type: object
+  unevaluatedProperties: false
+  properties:
+    name: { type: string }
+`,
+      'src/index.js': 'export default async (args) => args;\n',
+    });
+
+    const buildRes = runCli(FNODE_CLI, dir, ['build', '--dev']);
+    expect(buildRes.status, `${buildRes.stdout}\n${buildRes.stderr}`).toBe(0);
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+    const runRes = spawnSync(process.execPath, [cliEntry, '--name', 'Ada', '--extra', 'ok', '--stdout-format', 'json'], { encoding: 'utf8' });
+    expect(runRes.status, `${runRes.stdout}\n${runRes.stderr}`).toBe(0);
+    expect(JSON.parse(runRes.stdout)).toMatchObject({ name: 'Ada' });
+
+    const helpRes = spawnSync(process.execPath, [cliEntry, '--help'], { encoding: 'utf8' });
+    expect(helpRes.status).toBe(0);
+    expect(`${helpRes.stdout}\n${helpRes.stderr}`).toContain('unevaluatedProperties');
+  }, 120_000);
 });

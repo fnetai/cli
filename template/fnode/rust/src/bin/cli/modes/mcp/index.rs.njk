@@ -21,9 +21,10 @@ const MCP_TOOL_OUTPUT_SCHEMA_JSON: &str = {{ rust.mcpToolOutputSchemaJson | dump
 const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ rust.mcpToolAnnotationsJson | dump | safe }};
 {%- endif %}
 {%- endif %}
-{%- if rust.mcpNeedsValidation %}
-{%- include "./schema.rs.njk" %}
-{%- endif %}
+{%- from "../../core/validate/own/index.rs.njk" import renderOwnModule -%}
+{%- for v in mcpSchemaView.validators %}
+{{ renderOwnModule(v.modName, v.own, false) }}
+{%- endfor %}
 {%- include "./errors.rs.njk" %}
 {%- include "./state-key.rs.njk" %}
 {%- if rust.mcpHasProjectResources %}
@@ -49,6 +50,8 @@ const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ rust.mcpToolAnnotationsJson | dump | 
 {%- endif %}
 {%- if rust.mcpNeedsElicitation %}
 {%- include "./elicitation/state.rs.njk" %}
+{%- include "../../core/validate/own/helpers/equal.rs.njk" %}
+{%- include "../../core/validate/own/helpers/formats-basic.rs.njk" %}
 {%- include "./elicitation/schema.rs.njk" %}
 {%- if rust.mcpNeedsReceiveAsk %}
 {%- include "./elicitation/until.rs.njk" %}

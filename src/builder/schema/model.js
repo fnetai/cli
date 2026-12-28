@@ -30,15 +30,18 @@ export const RULE_KINDS = Object.freeze([
   'prefixItems',
   'itemsMax',
   'items',
+  'contains',
   'uniqueItems',
   'defaults',
   'propertyCount',
   'required',
+  'propertyNames',
   'additionalPropertiesFalse',
   'additionalPropertiesSchema',
   'properties',
   'patternProperties',
   'dependentRequired',
+  'dependentSchemas',
 ]);
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -51,7 +54,8 @@ const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArr
  *
  * @param {object|boolean} rootSchema
  */
-export function buildSchemaModel(rootSchema) {
+export function buildSchemaModel(rootSchema, options = {}) {
+  const useDefaults = options?.useDefaults !== false;
   const helpers = {
     isObject: false,
     textLength: false,
@@ -72,12 +76,14 @@ export function buildSchemaModel(rootSchema) {
 
   const places = [];
   const refCache = new Map();
+  let queryDepth = 0;
 
   const ctx = {
     helpers,
     state,
     isAlwaysValid,
     compilePlace,
+    compileQueryPlace,
   };
 
   function compileRef(writtenRef, allowDefaults) {
@@ -87,12 +93,14 @@ export function buildSchemaModel(rootSchema) {
     }
     const { target, canonicalRef } = resolved;
     const isRecursive = isFillingRefTarget(rootSchema, target);
-    // Match Ajv: when a $ref target contains a $ref or is "#", Ajv compiles a shared function
-    // that always fills defaults even when called from inside anyOf/oneOf/not/if.
-    const effectiveAllowDefaults = isRecursive ? true : allowDefaults;
+    // Inside `if` or `not`, never fill defaults even for recursive/filling `$ref` targets:
+    // these keywords only ask a question and must not mutate input (intentional departure vs Ajv).
+    // Outside `if`/`not`, keep Ajv's rule where a `$ref` target containing `$ref` or `#` fills defaults.
+    const noDefaults = !useDefaults || queryDepth > 0;
+    const effectiveAllowDefaults = noDefaults ? false : (isRecursive ? true : allowDefaults);
     const cacheKey = isRecursive
-      ? `rec|${canonicalRef}`
-      : `nonrec|${writtenRef}|${allowDefaults ? 1 : 0}`;
+      ? `rec|${canonicalRef}|${noDefaults ? 'q' : 'f'}`
+      : `nonrec|${writtenRef}|${effectiveAllowDefaults ? 1 : 0}`;
     if (refCache.has(cacheKey)) {
       return refCache.get(cacheKey);
     }
@@ -100,7 +108,7 @@ export function buildSchemaModel(rootSchema) {
     const place = { id, groups: [] };
     places.push(place);
     refCache.set(cacheKey, id);
-    const basePath = isRecursive ? '#' : writtenRef;
+    const basePath = isRecursive ? '#' : canonicalRef;
     place.groups = compileGroups(target, basePath, effectiveAllowDefaults);
     return id;
   }
@@ -111,6 +119,15 @@ export function buildSchemaModel(rootSchema) {
     places.push(place);
     place.groups = compileGroups(subSchema, schemaPath, allowDefaults);
     return id;
+  }
+
+  function compileQueryPlace(subSchema, schemaPath) {
+    queryDepth++;
+    try {
+      return compilePlace(subSchema, schemaPath, false);
+    } finally {
+      queryDepth--;
+    }
   }
 
   function compileGroups(node, schemaPath, allowDefaults) {
@@ -127,9 +144,14 @@ export function buildSchemaModel(rootSchema) {
     }
 
     const groups = [];
-    const types = Object.hasOwn(schema, 'type')
+    const isNullable = schema.nullable === true;
+    const rawTypes = Object.hasOwn(schema, 'type')
       ? (Array.isArray(schema.type) ? schema.type : [schema.type])
       : [];
+    const types = isNullable && Array.isArray(schema.type) && !rawTypes.includes('null')
+      ? [...rawTypes, 'null']
+      : rawTypes;
+    const typeParam = isNullable && Array.isArray(schema.type) ? types : schema.type;
 
     const hasGroup = {
       number: hasNumberRules(schema),
@@ -138,16 +160,20 @@ export function buildSchemaModel(rootSchema) {
       object: hasObjectRules(schema),
     };
 
-    // Match Ajv: a single type in {number, string, array, object} with rules for that exact type
-    // (or ANY `format` keyword when the type is `number` or `string`) places its type error as
+    const effectiveTypes = isNullable && !rawTypes.includes('null')
+      ? [...rawTypes, 'null']
+      : rawTypes;
+
+    // Match Ajv: a single effective type in {number, string, array, object} with rules for that exact
+    // type (or ANY `format` keyword when the type is `number` or `string`) places its type error as
     // the `else` branch of that type's guard (NOT before const/enum/refs).
-    // `integer` stays at top level before the `number` group.
+    // `integer` and `nullable: true` (effective types `[type, "null"]`) stay at top level.
     const hasFormat = Object.hasOwn(schema, 'format');
     const inGroup = (g) => hasGroup[g] || ((g === 'string' || g === 'number') && hasFormat);
-    const singleGroupType = types.length === 1 && Object.hasOwn(hasGroup, types[0]) && inGroup(types[0])
-      ? types[0]
+    const singleGroupType = effectiveTypes.length === 1 && Object.hasOwn(hasGroup, effectiveTypes[0]) && inGroup(effectiveTypes[0])
+      ? effectiveTypes[0]
       : null;
-    const typeErr = types.length > 0 ? typeRule(types, schema.type, schemaPath) : null;
+    const typeErr = types.length > 0 ? typeRule(types, typeParam, schemaPath, isNullable) : null;
 
     if (types.includes('object') || hasGroup.object) {
       helpers.isObject = true;
@@ -210,7 +236,7 @@ export function buildSchemaModel(rootSchema) {
     return groups;
   }
 
-  const rootPlaceId = compilePlace(rootSchema, '#', true);
+  const rootPlaceId = compilePlace(rootSchema, '#', useDefaults);
   helpers.memo = markMemoPlaces(places);
 
   return {
@@ -245,11 +271,17 @@ function placeEdges(place) {
           if (rule.thenPlaceId !== null) same.push(rule.thenPlaceId);
           if (rule.elsePlaceId !== null) same.push(rule.elsePlaceId);
           break;
+        case 'dependentSchemas':
+          for (const it of rule.items) same.push(it.placeId);
+          break;
         case 'properties':
           for (const it of rule.items) child.push({ label: `prop:${it.key}`, placeId: it.placeId });
           break;
         case 'patternProperties':
           for (const it of rule.items) child.push({ label: 'anyProp', placeId: it.placeId });
+          break;
+        case 'propertyNames':
+          child.push({ label: 'propName', placeId: rule.placeId });
           break;
         case 'additionalPropertiesSchema':
           child.push({ label: 'anyProp', placeId: rule.placeId });
@@ -258,7 +290,8 @@ function placeEdges(place) {
           for (const it of rule.items) child.push({ label: `idx:${it.index}`, placeId: it.placeId });
           break;
         case 'items':
-          child.push({ label: 'anyItem', placeId: rule.placeId });
+        case 'contains':
+          if (rule.placeId !== null) child.push({ label: 'anyItem', placeId: rule.placeId });
           break;
         default:
           break;
@@ -391,6 +424,11 @@ function markMemoPlaces(places) {
             if (rule.thenPlaceId !== null) ways.push({ tag: 'same', reach: collectBranchReach(rule.thenPlaceId) });
             if (rule.elsePlaceId !== null) ways.push({ tag: 'same', reach: collectBranchReach(rule.elsePlaceId) });
             break;
+          case 'dependentSchemas':
+            for (const it of rule.items) {
+              ways.push({ tag: 'same', reach: collectBranchReach(it.placeId) });
+            }
+            break;
           case 'properties':
             for (const it of rule.items) {
               const reach = new Map();
@@ -405,6 +443,12 @@ function markMemoPlaces(places) {
               if (reach.size > 0) ways.push({ tag: 'propOrPat', reach });
             }
             break;
+          case 'propertyNames': {
+            const reach = new Map();
+            collectUnderLabel(rule.placeId, 'propName', reach);
+            if (reach.size > 0) ways.push({ tag: 'propName', reach });
+            break;
+          }
           case 'additionalPropertiesSchema': {
             const reach = new Map();
             collectUnderLabel(rule.placeId, 'anyProp', reach);
@@ -422,6 +466,14 @@ function markMemoPlaces(places) {
             const reach = new Map();
             collectUnderLabel(rule.placeId, 'anyItem', reach);
             if (reach.size > 0) ways.push({ tag: 'items', reach });
+            break;
+          }
+          case 'contains': {
+            if (rule.placeId !== null) {
+              const reach = new Map();
+              collectUnderLabel(rule.placeId, 'anyItem', reach);
+              if (reach.size > 0) ways.push({ tag: 'contains', reach });
+            }
             break;
           }
           default:

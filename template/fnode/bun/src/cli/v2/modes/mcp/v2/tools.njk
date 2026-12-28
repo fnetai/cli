@@ -11,19 +11,13 @@
 const mcpToolName = {{ mcpView.projectTool.name | dump | safe }};
 // With an output schema (cli.mcp.tool.output) the result is also structured content.
 const mcpToolStructured = {{ 'true' if mcpView.projectTool.hasOutput else 'false' }};
-let mcpToolConfig;
-try {
-  mcpToolConfig = {
-    {% if mcpView.projectTool.title %}title: {{ mcpView.projectTool.title | dump | safe }},
-    {% endif %}description: {{ mcpView.projectTool.description | dump | safe }},
-    inputSchema: fromJsonSchema(inputSchema){% if mcpView.projectTool.hasOutput %},
-    outputSchema: fromJsonSchema({{ mcpView.projectTool.output | dump | safe }}){% endif %}{% if mcpView.projectTool.annotations %},
-    annotations: {{ mcpView.projectTool.annotations | dump | safe }}{% endif %}
-  };
-} catch (error) {
-  console.error(`The input or output schema of the project's tool cannot be compiled: ${error?.message ?? error}`);
-  process.exit(1);
-}
+const mcpToolConfig = {
+  {% if mcpView.projectTool.title %}title: {{ mcpView.projectTool.title | dump | safe }},
+  {% endif %}description: {{ mcpView.projectTool.description | dump | safe }},
+  inputSchema: mcpToolSchemas.project_in{% if mcpView.projectTool.hasOutput %},
+  outputSchema: mcpToolSchemas.project_out{% endif %}{% if mcpView.projectTool.annotations %},
+  annotations: {{ mcpView.projectTool.annotations | dump | safe }}{% endif %}
+};
 
 {% if mcpView.hasProjectResources %}
 {% include "./tools/project-resources.njk" %}
