@@ -121,7 +121,7 @@ function buildRustFlatHarness() {
       `}\n`,
     'utf8'
   );
-  const res = spawnSync('cargo', ['build', '--offline', '--quiet'], {
+  const res = spawnSync('cargo', ['build', '--quiet'], {
     cwd: dir,
     env: { ...process.env, CARGO_TARGET_DIR: target.dir },
     encoding: 'utf8',
@@ -261,7 +261,7 @@ describe('MCP flat elicitation validator Ajv parity (#612)', () => {
     const rb = spawnSync(FNET, ['build', '--mode', 'file'], { cwd: rustDir, encoding: 'utf8', timeout: 60_000 });
     expect(rb.status, `${rb.stdout}\n${rb.stderr}`).toBe(0);
     const rustWs = path.join(rustDir, '.workspace/rust');
-    const rcb = spawnSync('cargo', ['build', '--offline', '--quiet', '--bin', 'elicit-front'], {
+    const rcb = spawnSync('cargo', ['build', '--quiet', '--bin', 'elicit-front'], {
       cwd: rustWs,
       env: { ...process.env, CARGO_TARGET_DIR: cargoTarget.dir },
       encoding: 'utf8',
