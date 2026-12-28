@@ -176,6 +176,55 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
       $ref: '#/$defs/e',
     };
     expect(buildBunSchemaView({ schema: disjoint, decision: decide({ schema: disjoint, runtime: 'bun' }) }).own.helpers.memo).toBe(false);
+
+    // Same-place disjoint properties ({ left: $ref e, right: $ref e }) also stay unmarked.
+    const sameDisjoint = {
+      $defs: {
+        e: {
+          type: 'object',
+          properties: { left: { $ref: '#/$defs/e' }, right: { $ref: '#/$defs/e' } },
+        },
+      },
+      $ref: '#/$defs/e',
+    };
+    expect(buildBunSchemaView({ schema: sameDisjoint, decision: decide({ schema: sameDisjoint, runtime: 'bun' }) }).own.helpers.memo).toBe(false);
+
+    // Full zz-deep shape table: 100 deep, good and bad, fast and bounded errors.
+    const eRef = { $ref: '#/$defs/e' };
+    const P = (x) => ({ properties: { arg: x } });
+    const deepShapes = [
+      ['oneOf-two', { oneOf: [{ required: ['op'], ...P(eRef) }, { required: ['zz'], ...P(eRef) }] }, 'arg'],
+      ['props+anyOf1', { ...P(eRef), anyOf: [P(eRef)] }, 'arg'],
+      ['props+not', { ...P(eRef), not: { required: ['no'], ...P(eRef) } }, 'arg'],
+      ['props+allOf1', { ...P(eRef), allOf: [P(eRef)] }, 'arg'],
+      ['props+refBase', { ...P(eRef), $ref: '#/$defs/b' }, 'arg'],
+      ['anyOf1+oneOf1', { anyOf: [P(eRef)], oneOf: [P(eRef)] }, 'arg'],
+      ['if+props', { ...P(eRef), if: P(eRef), then: { type: 'object' } }, 'arg'],
+      ['not+not-allOf', { allOf: [{ not: { required: ['no'], ...P(eRef) } }, { not: { required: ['no'], ...P(eRef) } }] }, 'arg'],
+      ['allOf-two', { allOf: [P(eRef), P(eRef)] }, 'arg'],
+      ['props+patProps', { ...P(eRef), patternProperties: { '^a': eRef } }, 'arg'],
+      ['extends', { type: 'object', allOf: [{ $ref: '#/$defs/b' }], properties: { kids: { type: 'array', items: eRef } } }, 'kids'],
+    ];
+    for (const [name, d, how] of deepShapes) {
+      const s = {
+        $ref: '#/$defs/e',
+        $defs: {
+          e: { type: 'object', ...d },
+          b: how === 'kids'
+            ? { type: 'object', properties: { kids: { type: 'array', items: { $ref: '#/$defs/b' } } } }
+            : P(eRef),
+        },
+      };
+      const own = await compileOwn(s);
+      for (const bad of [false, true]) {
+        let v = bad ? 5 : { op: 1 };
+        for (let i = 0; i < 100; i++) v = how === 'kids' ? { kids: [v] } : { op: 1, arg: v };
+        const t0 = performance.now();
+        own(v);
+        expect(performance.now() - t0, `${name} bad=${bad}`).toBeLessThan(1000);
+        expect(own.errors?.length ?? 0, `${name} bad=${bad} errs`).toBeLessThanOrEqual(1_001);
+      }
+    }
   });
 
   test('patternProperties checks pattern by pattern matching Ajv error order', async () => {

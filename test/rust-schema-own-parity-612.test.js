@@ -378,7 +378,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "unbounded_depth"] }
 regex = "1"
 `
       );
@@ -451,6 +452,66 @@ regex = "1"
         memoCalls.push(`    check_memo(${rustStringLit(`memo-${mode}-bad`)}, ${rustStringLit(badJson)}, false, ${mode !== 'none'}, ${modIdx}::run, &mut failures);`);
       }
 
+      // Full zz-deep shape table: 100 deep, good and bad, comparing verdict and exact error count vs Bun.
+      const eRef = { $ref: '#/$defs/e' };
+      const P = (x) => ({ properties: { arg: x } });
+      const deepShapes = [
+        ['oneOf_two', { oneOf: [{ required: ['op'], ...P(eRef) }, { required: ['zz'], ...P(eRef) }] }, 'arg'],
+        ['props_anyOf1', { ...P(eRef), anyOf: [P(eRef)] }, 'arg'],
+        ['props_not', { ...P(eRef), not: { required: ['no'], ...P(eRef) } }, 'arg'],
+        ['props_allOf1', { ...P(eRef), allOf: [P(eRef)] }, 'arg'],
+        ['props_refBase', { ...P(eRef), $ref: '#/$defs/b' }, 'arg'],
+        ['anyOf1_oneOf1', { anyOf: [P(eRef)], oneOf: [P(eRef)] }, 'arg'],
+        ['if_props', { ...P(eRef), if: P(eRef), then: { type: 'object' } }, 'arg'],
+        ['not_not_allOf', { allOf: [{ not: { required: ['no'], ...P(eRef) } }, { not: { required: ['no'], ...P(eRef) } }] }, 'arg'],
+        ['allOf_two', { allOf: [P(eRef), P(eRef)] }, 'arg'],
+        ['props_patProps', { ...P(eRef), patternProperties: { '^a': eRef } }, 'arg'],
+        ['extends', { type: 'object', allOf: [{ $ref: '#/$defs/b' }], properties: { kids: { type: 'array', items: eRef } } }, 'kids'],
+      ];
+      for (const [name, d, how] of deepShapes) {
+        const s = {
+          $ref: '#/$defs/e',
+          $defs: {
+            e: { type: 'object', ...d },
+            b: how === 'kids'
+              ? { type: 'object', properties: { kids: { type: 'array', items: { $ref: '#/$defs/b' } } } }
+              : P(eRef),
+          },
+        };
+        const bunFn = await compileBunOwn(s);
+        const rustMod = await renderRustOwnModule(s);
+        const modName = `deep_${name.toLowerCase()}`;
+        modLines.push(`mod ${modName} {\n    use serde_json::Value;\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
+        for (const bad of [false, true]) {
+          let v = bad ? 5 : { op: 1 };
+          for (let i = 0; i < 100; i++) v = how === 'kids' ? { kids: [v] } : { op: 1, arg: v };
+          const ok = bunFn(structuredClone(v));
+          const errCount = ok ? 0 : bunFn.errors.length;
+          memoCalls.push(`    check_deep(${rustStringLit(`${name}-${bad ? 'bad' : 'ok'}`)}, ${rustStringLit(JSON.stringify(v))}, ${ok}, ${errCount}, ${modName}::run, &mut failures);`);
+        }
+      }
+
+      // then/else on an already-full (1,000) memoized error list agrees between Bun and Rust.
+      const ifFullSchema = {
+        $defs: {
+          e: { allOf: [P(eRef), P(eRef)] },
+        },
+        allOf: [
+          { $ref: '#/$defs/e' },
+          { if: { type: 'object' }, then: { $ref: '#/$defs/e' } },
+        ],
+      };
+      {
+        const bunFn = await compileBunOwn(ifFullSchema);
+        const rustMod = await renderRustOwnModule(ifFullSchema);
+        modLines.push(`mod deep_if_full {\n    use serde_json::Value;\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
+        let v = 5;
+        for (let i = 0; i < 20; i++) v = { arg: v };
+        const ok = bunFn(structuredClone(v));
+        const errCount = ok ? 0 : bunFn.errors.length;
+        memoCalls.push(`    check_deep("if-full-list", ${rustStringLit(JSON.stringify(v))}, ${ok}, ${errCount}, deep_if_full::run, &mut failures);`);
+      }
+
       // 1,000 branch-error cap check (1,500 wrong items -> 1,001 errors).
       const capSchema = { anyOf: [{ type: 'array', items: { type: 'string' } }] };
       const capMod = await renderRustOwnModule(capSchema);
@@ -489,7 +550,9 @@ fn check_case(
     run: fn(&mut Value) -> Result<(), String>,
     failures: &mut Vec<String>,
 ) {
-    let mut val: Value = serde_json::from_str(input_json).unwrap();
+    let mut de = serde_json::Deserializer::from_str(input_json);
+    de.disable_recursion_limit();
+    let mut val: Value = serde::Deserialize::deserialize(&mut de).unwrap();
     let res = run(&mut val);
     let actual_ok = res.is_ok();
     if actual_ok != expected_ok {
@@ -539,7 +602,9 @@ fn check_memo(
     run: fn(&mut Value) -> Result<(), String>,
     failures: &mut Vec<String>,
 ) {
-    let mut val: Value = serde_json::from_str(input_json).unwrap();
+    let mut de = serde_json::Deserializer::from_str(input_json);
+    de.disable_recursion_limit();
+    let mut val: Value = serde::Deserialize::deserialize(&mut de).unwrap();
     let t0 = std::time::Instant::now();
     let res = run(&mut val);
     let elapsed_ms = t0.elapsed().as_millis();
@@ -560,6 +625,39 @@ fn check_memo(
     }
 }
 
+fn check_deep(
+    name: &str,
+    input_json: &str,
+    expected_ok: bool,
+    expected_count: usize,
+    run: fn(&mut Value) -> Result<(), String>,
+    failures: &mut Vec<String>,
+) {
+    let mut de = serde_json::Deserializer::from_str(input_json);
+    de.disable_recursion_limit();
+    let mut val: Value = serde::Deserialize::deserialize(&mut de).unwrap();
+    let t0 = std::time::Instant::now();
+    let res = run(&mut val);
+    let elapsed_ms = t0.elapsed().as_millis();
+    if elapsed_ms >= 1000 {
+        failures.push(format!("DEEP_SLOW {name}: {elapsed_ms}ms >= 1000ms"));
+    }
+    if res.is_ok() != expected_ok {
+        failures.push(format!("DEEP_VERDICT {name}: expected {expected_ok}, got {}", res.is_ok()));
+        return;
+    }
+    let count = match &res {
+        Ok(_) => 0,
+        Err(e) => e.matches("\n- instancePath: ").count(),
+    };
+    if count != expected_count {
+        failures.push(format!("DEEP_COUNT {name}: expected {expected_count}, got {count}"));
+    }
+    if count > 1001 {
+        failures.push(format!("DEEP_CAP {name}: {count} > 1001"));
+    }
+}
+
 fn check_err_cap(
     name: &str,
     input_json: &str,
@@ -567,7 +665,9 @@ fn check_err_cap(
     run: fn(&mut Value) -> Result<(), String>,
     failures: &mut Vec<String>,
 ) {
-    let mut val: Value = serde_json::from_str(input_json).unwrap();
+    let mut de = serde_json::Deserializer::from_str(input_json);
+    de.disable_recursion_limit();
+    let mut val: Value = serde::Deserialize::deserialize(&mut de).unwrap();
     let err = run(&mut val).expect_err("expected validation failure");
     let count = err.matches("\n- instancePath: ").count();
     if count != expected_count {

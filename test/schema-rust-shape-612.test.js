@@ -309,5 +309,23 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
     };
     const disjointCode = await renderRustOwn(disjointSchema);
     expect(disjointCode).not.toContain('struct __Memo');
+
+    // Disjoint same-place pairs stay unmarked; cross-rule same-value/child overlaps get marked.
+    const unmarked = [
+      { $defs: { e: { type: 'object', properties: { left: { $ref: '#/$defs/e' }, right: { $ref: '#/$defs/e' } } } }, $ref: '#/$defs/e' },
+      { $defs: { e: { type: 'object', properties: { arg: { $ref: '#/$defs/e' } }, additionalProperties: { $ref: '#/$defs/e' } } }, $ref: '#/$defs/e' },
+      { $defs: { e: { type: 'array', prefixItems: [{ $ref: '#/$defs/e' }], items: { $ref: '#/$defs/e' } } }, $ref: '#/$defs/e' },
+    ];
+    for (const s of unmarked) {
+      expect(await renderRustOwn(s), JSON.stringify(s)).not.toContain('struct __Memo');
+    }
+    const marked = [
+      { $defs: { e: { type: 'object', properties: { arg: { $ref: '#/$defs/e' } }, anyOf: [{ properties: { arg: { $ref: '#/$defs/e' } } }] } }, $ref: '#/$defs/e' },
+      { $defs: { e: { type: 'object', properties: { arg: { $ref: '#/$defs/e' } }, not: { properties: { arg: { $ref: '#/$defs/e' } } } } }, $ref: '#/$defs/e' },
+      { $defs: { e: { type: 'object', properties: { arg: { $ref: '#/$defs/e' } }, if: { properties: { arg: { $ref: '#/$defs/e' } } }, then: { type: 'object' } } }, $ref: '#/$defs/e' },
+    ];
+    for (const s of marked) {
+      expect(await renderRustOwn(s), JSON.stringify(s)).toContain('struct __Memo');
+    }
   });
 });

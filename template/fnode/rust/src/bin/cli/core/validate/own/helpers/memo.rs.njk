@@ -21,7 +21,8 @@ impl __Memo {
 
     fn bump(&mut self) {
         self.gen += 1;
-        self.map.clear();
+        // Replace rather than clear() so capacity shrinks back after a large input.
+        self.map = std::collections::HashMap::new();
     }
 }
 
@@ -39,7 +40,10 @@ fn __memo_run(
     }
     let key = (place_id, (d as *const Value) as usize);
     if let Some(cached) = m.map.get(&key) {
-        errs.extend(cached.iter().cloned());
+        if errs.len() < 1000 {
+            let take = 1000 - errs.len();
+            errs.extend(cached.iter().take(take).cloned());
+        }
         return;
     }
     let start_gen = m.gen;
@@ -48,7 +52,10 @@ fn __memo_run(
     if m.gen == start_gen {
         m.map.insert(key, local.clone());
     }
-    errs.extend(local);
+    if errs.len() < 1000 {
+        let take = 1000 - errs.len();
+        errs.extend(local.into_iter().take(take));
+    }
 }
 
 fn __memo_any_of(

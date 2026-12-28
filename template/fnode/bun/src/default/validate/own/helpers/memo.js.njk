@@ -11,7 +11,10 @@ const __memoRun = (m, id, d, p, E, fn) => {
   }
   const hit = pm.get(d);
   if (hit && hit.gen === m.gen && hit.p === p) {
-    for (let i = 0; i < hit.errs.length; i++) E.push(hit.errs[i]);
+    if (E.length < 1000) {
+      const take = Math.min(hit.errs.length, 1000 - E.length);
+      for (let i = 0; i < take; i++) E.push(hit.errs[i]);
+    }
     return;
   }
   const startGen = m.gen;
@@ -20,7 +23,10 @@ const __memoRun = (m, id, d, p, E, fn) => {
   if (m.gen === startGen) {
     pm.set(d, { gen: startGen, p, errs: local });
   }
-  for (let i = 0; i < local.length; i++) E.push(local[i]);
+  if (E.length < 1000) {
+    const take = Math.min(local.length, 1000 - E.length);
+    for (let i = 0; i < take; i++) E.push(local[i]);
+  }
 };
 
 const __memoAnyOf = (d, p, E, m, fns, sp) => {

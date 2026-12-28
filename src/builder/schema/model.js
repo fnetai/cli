@@ -361,13 +361,80 @@ function markMemoPlaces(places) {
   };
 
   const memoSet = new Set();
-  const checkBranches = (reaches) => {
-    if (reaches.length < 2) return;
-    for (let i = 0; i < reaches.length; i++) {
-      for (let j = i + 1; j < reaches.length; j++) {
-        for (const [target, labelsA] of reaches[i]) {
+  const isDisjointPair = (tagA, tagB) =>
+    (tagA === 'addlProp' && tagB === 'propOrPat') ||
+    (tagB === 'addlProp' && tagA === 'propOrPat') ||
+    (tagA === 'items' && tagB === 'prefixItem') ||
+    (tagB === 'items' && tagA === 'prefixItem');
+
+  for (const place of places) {
+    // Collect every way out of this place into one list over all groups and rules.
+    const ways = [];
+    for (const group of place.groups) {
+      for (const rule of group.rules) {
+        switch (rule.kind) {
+          case 'ref':
+            ways.push({ tag: 'same', reach: collectBranchReach(rule.placeId) });
+            break;
+          case 'not':
+            if (rule.placeId !== null) ways.push({ tag: 'same', reach: collectBranchReach(rule.placeId) });
+            break;
+          case 'allOf':
+          case 'anyOf':
+          case 'oneOf':
+            for (const id of rule.branchPlaceIds) {
+              ways.push({ tag: 'same', reach: collectBranchReach(id) });
+            }
+            break;
+          case 'ifThenElse':
+            ways.push({ tag: 'same', reach: collectBranchReach(rule.ifPlaceId) });
+            if (rule.thenPlaceId !== null) ways.push({ tag: 'same', reach: collectBranchReach(rule.thenPlaceId) });
+            if (rule.elsePlaceId !== null) ways.push({ tag: 'same', reach: collectBranchReach(rule.elsePlaceId) });
+            break;
+          case 'properties':
+            for (const it of rule.items) {
+              const reach = new Map();
+              collectUnderLabel(it.placeId, `prop:${it.key}`, reach);
+              if (reach.size > 0) ways.push({ tag: 'propOrPat', reach });
+            }
+            break;
+          case 'patternProperties':
+            for (const it of rule.items) {
+              const reach = new Map();
+              collectUnderLabel(it.placeId, 'anyProp', reach);
+              if (reach.size > 0) ways.push({ tag: 'propOrPat', reach });
+            }
+            break;
+          case 'additionalPropertiesSchema': {
+            const reach = new Map();
+            collectUnderLabel(rule.placeId, 'anyProp', reach);
+            if (reach.size > 0) ways.push({ tag: 'addlProp', reach });
+            break;
+          }
+          case 'prefixItems':
+            for (const it of rule.items) {
+              const reach = new Map();
+              collectUnderLabel(it.placeId, `idx:${it.index}`, reach);
+              if (reach.size > 0) ways.push({ tag: 'prefixItem', reach });
+            }
+            break;
+          case 'items': {
+            const reach = new Map();
+            collectUnderLabel(rule.placeId, 'anyItem', reach);
+            if (reach.size > 0) ways.push({ tag: 'items', reach });
+            break;
+          }
+          default:
+            break;
+        }
+      }
+    }
+    for (let i = 0; i < ways.length; i++) {
+      for (let j = i + 1; j < ways.length; j++) {
+        if (isDisjointPair(ways[i].tag, ways[j].tag)) continue;
+        for (const [target, labelsA] of ways[i].reach) {
           if (memoSet.has(target)) continue;
-          const labelsB = reaches[j].get(target);
+          const labelsB = ways[j].reach.get(target);
           if (!labelsB) continue;
           outer: for (const la of labelsA) {
             for (const lb of labelsB) {
@@ -379,36 +446,6 @@ function markMemoPlaces(places) {
           }
         }
       }
-    }
-  };
-
-  for (const place of places) {
-    for (const group of place.groups) {
-      const objChildBranches = [];
-      for (const rule of group.rules) {
-        if (rule.kind === 'anyOf' || rule.kind === 'oneOf' || rule.kind === 'allOf') {
-          if (rule.branchPlaceIds.length >= 2) {
-            checkBranches(rule.branchPlaceIds.map(collectBranchReach));
-          }
-        } else if (rule.kind === 'ifThenElse') {
-          const ifReach = collectBranchReach(rule.ifPlaceId);
-          if (rule.thenPlaceId !== null) checkBranches([ifReach, collectBranchReach(rule.thenPlaceId)]);
-          if (rule.elsePlaceId !== null) checkBranches([ifReach, collectBranchReach(rule.elsePlaceId)]);
-        } else if (rule.kind === 'properties') {
-          for (const it of rule.items) {
-            const m = new Map();
-            collectUnderLabel(it.placeId, `prop:${it.key}`, m);
-            if (m.size > 0) objChildBranches.push(m);
-          }
-        } else if (rule.kind === 'patternProperties') {
-          for (const it of rule.items) {
-            const m = new Map();
-            collectUnderLabel(it.placeId, 'anyProp', m);
-            if (m.size > 0) objChildBranches.push(m);
-          }
-        }
-      }
-      if (objChildBranches.length >= 2) checkBranches(objChildBranches);
     }
   }
 
