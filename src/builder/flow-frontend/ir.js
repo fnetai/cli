@@ -266,6 +266,113 @@ function serializeStepNode(node) {
   });
 }
 
+const hasOwn = (obj, key) => obj !== null && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key);
+
+function needField(obj, key, node, label = key) {
+  if (!hasOwn(obj, key) || obj[key] === undefined || obj[key] === null) {
+    throw new Error(`Step ${node.indexKey} (${node.type}) has no ${label}`);
+  }
+  return obj[key];
+}
+
+/**
+ * Shared required-field validation matching Bun's `block-views.js` `need()` checks.
+ * Runs after block defaults are filled in and before any runtime backend is chosen,
+ * so Bun and Rust refuse missing fields identically (fnetai/cli#599).
+ */
+export function validateRequiredStepFields(node) {
+  if (!node || node.virtual || node.type === 'workflow' || node.type === 'subworkflow') return;
+  const t = node.context?.transform || {};
+  const ctx = node.context || {};
+  const childs = (node.childs || []).filter((c) => !c.virtual);
+
+  switch (node.type) {
+    case 'http': {
+      const h = needField(t, 'http', node);
+      needField(h, 'url', node, 'http.url');
+      needField(h, 'method', node, 'http.method');
+      needField(h, 'headers', node, 'http.headers');
+      needField(h, 'timeout', node, 'http.timeout');
+      break;
+    }
+
+    case 'pipeline': {
+      if (!ctx.pipelineDynamicError) {
+        needField(ctx, 'binaryName', node);
+        needField(ctx, 'pipelineFormat', node);
+      }
+      break;
+    }
+
+    case 'for': {
+      const f = needField(t, 'for', node);
+      needField(f, 'as', node, 'for.as');
+      needField(f, 'in', node, 'for.in');
+      break;
+    }
+
+    case 'parallel': {
+      needField(t, 'strategy', node);
+      break;
+    }
+
+    case 'retry': {
+      const r = needField(t, 'retry', node);
+      if (!childs[0]) {
+        throw new Error(`Step ${node.indexKey} (retry) has no child`);
+      }
+      needField(r, 'attempts', node, 'retry.attempts');
+      needField(r, 'delay', node, 'retry.delay');
+      needField(r, 'backoff', node, 'retry.backoff');
+      if (hasOwn(r, 'maxDelay') && Boolean(r.maxDelay)) {
+        needField(r, 'maxDelay', node, 'retry.maxDelay');
+      }
+      break;
+    }
+
+    case 'schedule': {
+      const s = needField(t, 'schedule', node);
+      if (!childs[0]) {
+        throw new Error(`Step ${node.indexKey} (schedule) has no child`);
+      }
+      needField(s, 'cron', node, 'schedule.cron');
+      needField(s, 'enabled', node, 'schedule.enabled');
+      break;
+    }
+
+    case 'raise': {
+      needField(t, 'raise', node);
+      break;
+    }
+
+    case 'tryexcept': {
+      needField(ctx, 'try', node, 'try child');
+      needField(ctx, 'except', node, 'except child');
+      break;
+    }
+
+    case 'call': {
+      const hasLibExp = Boolean(t.libExp);
+      const hasFrom = Boolean(t.from);
+      const hasImport = Boolean(t.import);
+      const hasNew = hasOwn(t, 'new') && t.new !== undefined;
+      const protocol = ctx.lib?.atom?.protocol;
+      if (
+        protocol !== 'use:' &&
+        protocol !== 'bin:' &&
+        !ctx.isBinCall &&
+        !hasFrom &&
+        hasImport &&
+        !hasLibExp &&
+        !hasNew
+      ) {
+        needField(t, 'call', node, 'call export name');
+      }
+      break;
+    }
+  }
+}
+
 export function buildFlowProgramIR({ root, atom, runtime }) {
   const flows = (root.childs || []).map((f) => f.indexKey);
   const nodes = {};
@@ -275,6 +382,7 @@ export function buildFlowProgramIR({ root, atom, runtime }) {
     if (node.type === 'workflow' || node.type === 'subworkflow') {
       nodes[key] = serializeFlowNode(node);
     } else {
+      validateRequiredStepFields(node);
       nodes[key] = serializeStepNode(node);
     }
   }
