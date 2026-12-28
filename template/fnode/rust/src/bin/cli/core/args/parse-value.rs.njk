@@ -53,21 +53,30 @@ fn parse_yargs_number(raw: &str) -> Option<Value> {
     }
     if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
         if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            if let Ok(u) = u64::from_str_radix(hex, 16) {
+            let trimmed = hex.trim_start_matches('0');
+            if trimmed.is_empty() {
+                return Some(Value::Number(0.into()));
+            }
+            if let Ok(u) = u64::from_str_radix(trimmed, 16) {
                 return Some(Value::Number(u.into()));
             }
-            let mut acc = 0.0_f64;
-            for b in hex.bytes() {
-                let d = match b {
-                    b'0'..=b'9' => (b - b'0') as f64,
-                    b'a'..=b'f' => (b - b'a' + 10) as f64,
-                    b'A'..=b'F' => (b - b'A' + 10) as f64,
-                    _ => return None,
-                };
-                acc = acc * 16.0 + d;
-            }
-            if acc.is_finite() {
-                return serde_json::Number::from_f64(acc).map(Value::Number);
+            if let Ok(u) = u128::from_str_radix(trimmed, 16) {
+                let f = u as f64;
+                if f.is_finite() {
+                    return serde_json::Number::from_f64(f).map(Value::Number);
+                }
+            } else {
+                // Keep first 32 significant hex digits with sticky bit so IEEE-754 rounding matches JS.
+                let mut hi = u128::from_str_radix(&trimmed[..32], 16).ok()?;
+                if trimmed[32..].bytes().any(|b| b != b'0') {
+                    hi |= 1;
+                }
+                let shift_bits = (trimmed.len() - 32).checked_mul(4)?;
+                let shift_i32 = i32::try_from(shift_bits).ok()?;
+                let f = (hi as f64) * 2.0_f64.powi(shift_i32);
+                if f.is_finite() {
+                    return serde_json::Number::from_f64(f).map(Value::Number);
+                }
             }
         }
         return None;
