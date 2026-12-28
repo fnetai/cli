@@ -273,7 +273,7 @@ export default async function runCargoBuild({ atom, context, setProgress }) {
     projectDir: context.project?.projectDir,
     entry: atom.coreFilePath,
     cliEnabled,
-    validateInput: flags.needsJsonschemaCrate,
+    validateInput: false, // own Rust validator needs no rustc 1.88 MSRV gate
     inherit: true
   });
 
