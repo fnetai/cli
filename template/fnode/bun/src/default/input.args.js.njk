@@ -1,214 +1,149 @@
-{# ES module syntax in either format: the file is bundled with the program, and in CommonJS a
-   require of @fnet/args is read as its default export, so argsParser was lost (fnetai/cli#106). #}
-  import fnetArgs,{argsParser} from '@fnet/args';
-  import validate,{schema as inputSchema} from {{ inputArgsView.validateImportPath | jsDoubleString | safe }};
+{# Shared flag reader wrapper (zero @fnet/args / yargs-parser / Ajv dependency). #}
+import { readCliArgs, InputError } from './args-reader.js';
+import validate from {{ inputArgsView.validateImportPath | jsDoubleString }};
 
+const BUILT_PACKAGE = {{ inputArgsView.builtPackage | dump | safe }};
+const HELP_TEXT = {{ inputArgsView.helpText | dump | safe }};
+const SCHEMA_JSON = {{ inputArgsView.schemaJson | dump | safe }};
+const READER_DATA = {
+  graph: {{ inputArgsView.flagGraphLiteral | safe }},
+  ownOpts: {{ inputArgsView.ownOptNames | dump | safe }},
+  enableJsonFlag: {% if inputArgsView.enableJsonFlag %}true{% else %}false{% endif %},
+  fargsEnabled: {% if inputArgsView.cliFargs.enabled %}true{% else %}false{% endif %},
+  validateInput: {% if inputArgsView.validateInput %}true{% else %}false{% endif %},
+};
 
+const colorsEnabled = (stream) => {
+  const env = process.env || {};
+  if (env.FORCE_COLOR !== undefined) {
+    const v = String(env.FORCE_COLOR).trim().toLowerCase();
+    return v !== '0' && v !== 'false';
+  }
+  if (env.NO_COLOR !== undefined && env.NO_COLOR !== '') return false;
+  if (env.NODE_DISABLE_COLORS !== undefined && env.NODE_DISABLE_COLORS !== '') return false;
+  if (!stream || !stream.isTTY) return false;
+  if (env.TERM === 'dumb') return false;
+  if (typeof stream.hasColors === 'function') return stream.hasColors();
+  return true;
+};
+
+const printValidationErrors = (errors) => {
+  const useColors = colorsEnabled(process.stderr);
+  const kCol = useColors ? '\x1b[33m' : '';
+  const vCol = useColors ? '\x1b[36m' : '';
+  const rst = useColors ? '\x1b[0m' : '';
+  const toYaml = (obj, indent = 0) => {
+    const pad = '  '.repeat(indent);
+    if (Array.isArray(obj)) {
+      return obj.map((item) => `${pad}- ${toYaml(item, indent + 1).trimStart()}`).join('\n');
+    }
+    if (obj !== null && typeof obj === 'object') {
+      return Object.keys(obj)
+        .filter((k) => typeof obj[k] !== 'function')
+        .map((k) => {
+          const val = obj[k];
+          if (val !== null && typeof val === 'object') {
+            return `${pad}${kCol}${k}:${rst}\n${toYaml(val, indent + 1)}`;
+          }
+          return `${pad}${kCol}${k}:${rst} ${vCol}${val}${rst}`;
+        })
+        .join('\n');
+    }
+    if (typeof obj !== 'function') return `${pad}${vCol}${obj}${rst}`;
+    return '';
+  };
+  console.error('Validation Errors:');
+  console.error(toYaml(errors));
+};
+
+const readPackageMeta = async () => {
+  const { default: url } = await import('node:url');
+  const { default: path } = await import('node:path');
+  const { default: fs } = await import('node:fs');
+  let currentDir = path.dirname(url.fileURLToPath(import.meta.url));
+  let pkgPath = path.join(currentDir, 'package.json');
+  while (currentDir !== path.parse(currentDir).root && !fs.existsSync(pkgPath)) {
+    currentDir = path.dirname(currentDir);
+    pkgPath = path.join(currentDir, 'package.json');
+  }
+  if (!fs.existsSync(pkgPath)) return BUILT_PACKAGE;
+  return JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+};
+
+const handleMetaFlags = async (res) => {
+  if (res.help === 'text') {
+    console.log(HELP_TEXT);
+    process.exit(0);
+  }
+  if (res.help === 'schema') {
+    console.log(SCHEMA_JSON);
+    process.exit(0);
+  }
+  if (res.version) {
+    const pkg = await readPackageMeta();
+    console.log(pkg.version);
+    process.exit(0);
+  }
+};
 
 {% if inputArgsView.cliFargs.enabled %}
-
-  const get_fargs = (argv) => {
-    let found;
-    for (let i = 0; i < argv.length; i++) {
-      const arg = argv[i];
-      if (arg === '--') break;
-      if (arg === '--fargs') {
-        if (argv[i + 1] && !argv[i + 1].startsWith('--')) {
-          found = argv[++i];
-        }
-      } else if (arg.startsWith('--fargs=')) {
-        const val = arg.slice(8);
-        if (val) found = val;
-      }
-    }
-    if (found !== undefined) return found;
-    {% if inputArgsView.cliFargs.default %}
-    return {{ inputArgsView.cliFargs.default | jsDoubleString | safe }};
-    {% endif %}
-  };
-
-  const get_ftags = (argv) => {
-    const ftags = [];
-    for (let i = 0; i < argv.length; i++) {
-      const arg = argv[i];
-      if (arg === '--') break;
-      if (arg === '--ftag') {
-        if (argv[i + 1] && !argv[i + 1].startsWith('--')) {
-          ftags.push(argv[++i]);
-        }
-      } else if (arg.startsWith('--ftag=')) {
-        const val = arg.slice(7);
-        if (val) ftags.push(val);
-      }
-    }
-    
-    {% if inputArgsView.cliFargs.tags %}
-      return ftags.length > 0 ? ftags : {{ inputArgsView.cliFargs.tags | dump | safe }};
-    {% else %}
-      return ftags.length > 0 ? ftags : undefined;
-    {% endif %}
-  };
-
+const loadFargsInitial = async (own) => {
+  const rawFargs = Array.isArray(own.fargs) ? own.fargs[own.fargs.length - 1] : own.fargs;
+  const fargsName = (typeof rawFargs === 'string' && rawFargs) ? rawFargs : {% if inputArgsView.cliFargs.default %}{{ inputArgsView.cliFargs.default | jsDoubleString }}{% else %}undefined{% endif %};
+  if (!fargsName) return undefined;
+  const rawFtags = own.ftag === undefined ? [] : (Array.isArray(own.ftag) ? own.ftag : [own.ftag]);
+  const ftags = rawFtags.filter((t) => typeof t === 'string' && t.length > 0);
+  const resolvedTags = ftags.length > 0 ? ftags : {% if inputArgsView.cliFargs.tags %}{{ inputArgsView.cliFargs.tags | dump | safe }}{% else %}undefined{% endif %};
+  const { default: fnetConfig } = await import('@fnet/config');
+  const config = await fnetConfig({ name: fargsName, tags: resolvedTags });
+  return config?.data;
+};
 {% endif %}
 
-{# ES module syntax in either format: the file is bundled with the program, and in CommonJS a
-   require of @fnet/args is read as its default export, so argsParser was lost (fnetai/cli#106). #}
-
-  export default async ({ skipValidate = false, throwOnJsonError = false } = {}) => {
-
-    let schema = inputSchema;
-    let initial;
-
-    const rawArgv = process.argv.slice(2);
-    let fnetArgv = rawArgv;
-
-    {% if inputArgsView.cliFargs.enabled %}    
-    const fargs = get_fargs(process.argv.slice(2));
-    const ftags = get_ftags(process.argv.slice(2));
-
-    if (fargs) {
-      const { default: fnetConfig } = await import("@fnet/config");
-      const config = await fnetConfig({ name: fargs, tags: ftags });
-      if (config?.data) {
-        initial=config.data;
-      }
-    }
+export default async ({ skipValidate = false, throwOnError = false, throwOnJsonError = false } = {}) => {
+  const rawArgv = process.argv.slice(2);
+  let res;
+  try {
+    {% if inputArgsView.cliFargs.enabled %}
+    const pre = readCliArgs(rawArgv, { ...READER_DATA, strictInput: false });
+    await handleMetaFlags(pre);
+    const initial = await loadFargsInitial(pre.own);
+    res = readCliArgs(rawArgv, { ...READER_DATA, initial, strictInput: true });
+    {% else %}
+    res = readCliArgs(rawArgv, { ...READER_DATA, strictInput: true });
+    await handleMetaFlags(res);
     {% endif %}
-
-    {
-      const isReservedCliFlag = (flag) =>
-        flag === '--stdout-format' || flag === '--stdout_format' ||
-        flag === '--cli-mode' || flag === '--cli_mode' ||
-        flag === '--cli-error-format' || flag === '--cli_error_format'{% if inputArgsView.cliFargs.enabled %} ||
-        flag === '--fargs' || flag === '--ftag'{% endif %};
-      const isReservedCliFlagEq = (arg) =>
-        arg.startsWith('--stdout-format=') || arg.startsWith('--stdout_format=') ||
-        arg.startsWith('--cli-mode=') || arg.startsWith('--cli_mode=') ||
-        arg.startsWith('--cli-error-format=') || arg.startsWith('--cli_error_format='){% if inputArgsView.cliFargs.enabled %} ||
-        arg.startsWith('--fargs=') || arg.startsWith('--ftag='){% endif %};
-      const isBooleanProp = (key) => {
-        const prop = schema?.properties?.[key];
-        if (!prop || typeof prop !== 'object') return false;
-        const t = prop.type;
-        return t === 'boolean' || (Array.isArray(t) && t.length > 0 && t.every((x) => x === 'boolean' || x === 'null') && t.includes('boolean'));
-      };
-      const nonBooleanFlowParams = new Set({{ (flowNonBooleanParams or []) | dump | safe }});
-      const expectsValue = (key) => (
-        (schema?.properties && Object.hasOwn(schema.properties, key) && !isBooleanProp(key)) ||
-        nonBooleanFlowParams.has(key)
-      );
-      {% if enableJsonFlag %}
-      const isPlainObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-      const mergeDeep = (base, override) => {
-        const out = isPlainObj(base) ? { ...base } : {};
-        for (const [k, v] of Object.entries(override)) {
-          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-          out[k] = isPlainObj(out[k]) && isPlainObj(v) ? mergeDeep(out[k], v) : v;
-        }
-        return out;
-      };
-      const parseJsonInput = (raw) => {
-        let parsed;
-        try {
-          parsed = JSON.parse(raw);
-        } catch (err) {
-          return { error: `Error: Invalid JSON for --json: ${err.message}` };
-        }
-        if (!isPlainObj(parsed)) {
-          return { error: 'Error: Invalid JSON for --json: expected a JSON object' };
-        }
-        return { value: parsed };
-      };
-      let jsonOverride;
-      let jsonError;
-      let wantsHelpOrVersion = false;
-      {% endif %}
-      const filtered = [];
-      for (let i = 0; i < rawArgv.length; i++) {
-        const arg = rawArgv[i];
-        if (arg === '--') {
-          filtered.push(...rawArgv.slice(i));
-          break;
-        }
-        if (isReservedCliFlag(arg)) {
-          if (i + 1 < rawArgv.length && !rawArgv[i + 1].startsWith('--')) i += 1;
-          continue;
-        }
-        if (isReservedCliFlagEq(arg)) {
-          continue;
-        }
-        {% if enableJsonFlag %}
-        if (arg === '--help' || arg === '--version' || arg.startsWith('--help=') || arg.startsWith('--version=')) {
-          wantsHelpOrVersion = true;
-          filtered.push(arg);
-          continue;
-        }
-        if (arg === '--json') {
-          if (i + 1 >= rawArgv.length) {
-            jsonError = jsonError || 'Error: Missing value for --json';
-            continue;
-          }
-          const res = parseJsonInput(rawArgv[++i]);
-          if (res.error) jsonError = jsonError || res.error;
-          else jsonOverride = res.value;
-          continue;
-        }
-        if (arg.startsWith('--json=')) {
-          const res = parseJsonInput(arg.slice(7));
-          if (res.error) jsonError = jsonError || res.error;
-          else jsonOverride = res.value;
-          continue;
-        }
-        {% endif %}
-        filtered.push(arg);
-        // Preserve flag-like values (e.g. `--name --json` or `--name --stdout-format`) when the preceding flag expects a non-boolean value.
-        if (arg.startsWith('--') && !arg.includes('=') && !arg.startsWith('--no-')) {
-          const propName = arg.slice(2);
-          if (expectsValue(propName) && i + 1 < rawArgv.length) {
-            filtered.push(rawArgv[++i]);
-          }
-        }
-      }
-      {% if enableJsonFlag %}
-      if (jsonError && !wantsHelpOrVersion) {
-        if (throwOnJsonError) {
-          const err = new Error(jsonError.replace(/^Error:\s*/, ''));
-          err.name = 'InputError';
-          throw err;
-        }
-        console.error(jsonError);
-        process.exit(1);
-      }
-      {% endif %}
-      fnetArgv = filtered;
-      {% if enableJsonFlag %}
-      if (jsonOverride) {
-        initial = initial ? mergeDeep(initial, jsonOverride) : jsonOverride;
-      }
-      {% endif %}
+  } catch (err) {
+    if (err instanceof InputError && (throwOnError || throwOnJsonError)) throw err;
+    if (err instanceof InputError) {
+      console.error(`Error: ${err.message}`);
+      process.exit(1);
     }
+    throw err;
+  }
 
-    // The name and version the build gives the package (as package.json.njk writes them). A
-    // program compiled into one executable has no package.json beside its file, and says these
-    // (fnetai/cli#191; it said Unknown).
-    const builtPackage = {{ { name: (atom.doc['npm::name'] or atom.doc['name'] or atom['id']), version: (atom.doc['npm::version'] or '0.1.0') } | dump | safe }};
+  for (const pos of res.ignored) {
+    console.error(`Ignored argument ${pos}: it belongs to no flag. A value with spaces needs quotes.`);
+  }
 
-    const packageCallback = async () => {
-      const { default: url } = await import("node:url");
-      const { default: path } = await import("node:path");
-      const { default: fs } = await import("node:fs");
-      let currentDir = path.dirname(url.fileURLToPath(import.meta.url));
-      let firstPackageJson = path.join(currentDir, "package.json");
-      while (currentDir !== path.parse(currentDir).root && !fs.existsSync(firstPackageJson)) {
-        currentDir = path.dirname(currentDir);
-        firstPackageJson = path.join(currentDir, "package.json");
-      }
-      if (!fs.existsSync(firstPackageJson)) return builtPackage;
-      else return await JSON.parse(fs.readFileSync(firstPackageJson, "utf8"));
-    };
+  {% if inputArgsView.validateInput %}
+  if (!skipValidate && !validate(res.input)) {
+    printValidationErrors(validate.errors);
+    process.exit(1);
+  }
+  {% endif %}
+  return res.input;
+};
 
-    return await fnetArgs({schema,argv:fnetArgv,initial,validate:{% if inputArgsView.validateInput %}skipValidate ? () => true : validate{% else %}() => true{% endif %},packageCallback});
-  };
+export const parseCliEntry = async (rawArgv = process.argv.slice(2)) => {
+  const res = readCliArgs(rawArgv, { ...READER_DATA, strictInput: false });
+  await handleMetaFlags(res);
+  return { _: res.positionals, ...res.input, ...res.own };
+};
 
-  export { argsParser };
+export const argsParser = (rawArgv = process.argv.slice(2)) => {
+  const res = readCliArgs(rawArgv, { ...READER_DATA, strictInput: false });
+  return { _: res.positionals, ...res.input, ...res.own };
+};
 
+export { InputError };

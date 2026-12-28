@@ -4,7 +4,16 @@
    Parses command-line arguments and extracts CLI mode
    ============================================================================ #}
 
-const parseArgs = () => {
-  return argsParser(process.argv.slice(2));
+const parseArgs = async () => {
+  try {
+    return await parseCliEntry(process.argv.slice(2));
+  } catch (err) {
+    if (err instanceof InputError) {
+      if (cliErrorFormat === 'json') writeCliErrorJson(err);
+      else console.error(`Error: ${err.message}`);
+      process.exit(1);
+    }
+    throw err;
+  }
 };
 

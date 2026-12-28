@@ -199,6 +199,11 @@ input:
 
     const helpRes = spawnSync(process.execPath, [cliEntry, '--help'], { encoding: 'utf8' });
     expect(helpRes.status).toBe(0);
-    expect(`${helpRes.stdout}\n${helpRes.stderr}`).toContain('unevaluatedProperties');
+    expect(helpRes.stdout).toContain('Input:');
+    expect(helpRes.stdout).toContain('--name <string>');
+
+    const helpSchemaRes = spawnSync(process.execPath, [cliEntry, '--help=schema'], { encoding: 'utf8' });
+    expect(helpSchemaRes.status).toBe(0);
+    expect(helpSchemaRes.stdout).toContain('unevaluatedProperties');
   }, 120_000);
 });

@@ -8,7 +8,7 @@
 if (cliMode === 'default') {
   // Default mode code
   const _defaultInput = cliErrorFormat === 'json'
-    ? await argv({ skipValidate: true, throwOnJsonError: true })
+    ? await argv({ skipValidate: true, throwOnError: true, throwOnJsonError: true })
     : await argv();
 {% if cliView.validateInput %}
   if (cliErrorFormat === 'json' && typeof validateInput === 'function' && !validateInput(_defaultInput)) {

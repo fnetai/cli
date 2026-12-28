@@ -850,7 +850,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       'fnode/bun/engine': new Set(['atom', 'projectFormat']),
       'fnode/bun/gitignore': new Set([]),
       'fnode/bun/host': new Set(['atom', 'hostView']),
-      'fnode/bun/input-args': new Set(['atom', 'enableJsonFlag', 'flowNonBooleanParams', 'inputArgsView']),
+      'fnode/bun/input-args': new Set(['inputArgsView']),
       'fnode/bun/validate': new Set(['schemaView']),
       'fnode/bun/package': new Set(['atom', 'packageDependencies', 'packageDevDependencies', 'packagePeerDependencies', 'packageView']),
       'fnode/bun/tsconfig': new Set(['atom']),

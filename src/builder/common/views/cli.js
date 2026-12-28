@@ -1,7 +1,7 @@
 /**
  * Closed, pure, non-mutating CLI view shared by Bun and Rust CLI/play templates.
  */
-import { assertValidCliServes, formatByteSize } from '../cli-serves.js';
+import { assertValidCliServes } from '../cli-serves.js';
 import { normalizeCliErrorFormat } from '../cli-error-format.js';
 import { buildProjectView } from './project.js';
 
@@ -55,12 +55,8 @@ export function buildCliView(atom, opts = {}) {
     mcpSdk2,
     mcpBasePath: rawMcpPath || 'mcp',
     anyServerEnabled,
-    port: cli.port ?? null,
-    host: cli.host ?? null,
     maxBody: cli.max_body ?? null,
-    maxBodyHelp: typeof cli.max_body === 'number' ? formatByteSize(cli.max_body) : null,
     errorFormat,
-    errorFormatHelp: errorFormat === 'json' ? 'json (default) or text' : 'text (default) or json',
     serves,
     cliExtend: cli.extend === true,
     receiveAsk,

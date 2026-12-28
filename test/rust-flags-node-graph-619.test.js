@@ -85,12 +85,11 @@ describe('Layered node-graph flag parsing & help on Bun and Rust (#619)', () => 
       expect(rp.status, `${rt} --a.p: ${rp.stderr}`).toBe(0);
       expect(JSON.parse(rp.stdout)).toEqual({ a: { p: 5 } });
     }
-    const rqRust = runBin(beside.rust, ['--a.q', '5']);
-    expect(rqRust.status, rqRust.stderr).toBe(0);
-    expect(JSON.parse(rqRust.stdout)).toEqual({ a: { q: '5' } });
-    const rqBun = runBin(beside.bun, ['--a.q', '5']);
-    expect(rqBun.status).toBe(1);
-    expect(rqBun.stderr).toContain('must be string');
+    for (const rt of ['bun', 'rust']) {
+      const rq = runBin(beside[rt], ['--a.q', '5']);
+      expect(rq.status, `${rt} --a.q: ${rq.stderr}`).toBe(0);
+      expect(JSON.parse(rq.stdout)).toEqual({ a: { q: '5' } });
+    }
 
     // 1b + 5: $ref through def with minimum and default behind $ref
     const bound = buildPair('bound', {
@@ -115,18 +114,17 @@ describe('Layered node-graph flag parsing & help on Bun and Rust (#619)', () => 
     expect(boundHelp.stdout).toMatch(/--a <integer>\s+A/);
     expect(boundHelp.stdout).not.toContain('[default: 7]');
 
-    // 1c: root $ref beside properties (Bun still uses @fnet/args parserOptions until step 3, so --z 5 is Rust-only for now)
+    // 1c: root $ref beside properties (both Bun and Rust share extractFlags node graph)
     const rootRefProps = buildPair('rootprops', {
       $ref: '#/$defs/r',
       properties: { z: { type: 'string' } },
       $defs: { r: { type: 'object', properties: { b: { type: 'integer' } } } },
     });
-    const rRootRust = runBin(rootRefProps.rust, ['--b', '1', '--z', '5']);
-    expect(rRootRust.status, rRootRust.stderr).toBe(0);
-    expect(JSON.parse(rRootRust.stdout)).toEqual({ b: 1, z: '5' });
-    const rRootBun = runBin(rootRefProps.bun, ['--b', '1', '--z', '5']);
-    expect(rRootBun.status).toBe(1);
-    expect(rRootBun.stderr).toContain('must be string');
+    for (const rt of ['bun', 'rust']) {
+      const rRoot = runBin(rootRefProps[rt], ['--b', '1', '--z', '5']);
+      expect(rRoot.status, `${rt} --b --z: ${rRoot.stderr}`).toBe(0);
+      expect(JSON.parse(rRoot.stdout)).toEqual({ b: 1, z: '5' });
+    }
     const rootRefHelp = runBin(rootRefProps.rust, ['--help']);
     expect(rootRefHelp.stdout).toContain('--z <string>');
     expect(rootRefHelp.stdout).toContain('--b <integer>');
