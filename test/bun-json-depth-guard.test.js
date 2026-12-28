@@ -18,16 +18,9 @@ function makeDeepArr(depth) {
   return '['.repeat(depth) + '1' + ']'.repeat(depth);
 }
 
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address();
-      srv.close(() => resolve(addr.port));
-    });
-  });
-}
+import { reserveFreePort } from './helpers/server-port.js';
+
+const getFreePort = reserveFreePort;
 
 async function startServer(entry, args, pattern) {
   const child = spawn(process.execPath, [entry, ...args], {

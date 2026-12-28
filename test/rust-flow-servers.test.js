@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 import { writeProgram } from './helpers/program.js';
+import { startCliServer, stopServer } from './helpers/server-port.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNET_CLI = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
@@ -25,48 +26,7 @@ function sha256File(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
-async function waitForPort(port, proc, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (proc && proc.exitCode !== null) {
-      throw new Error(`Server process exited early with code ${proc.exitCode}`);
-    }
-    const ok = await new Promise((resolve) => {
-      const s = net.connect({ host: '127.0.0.1', port }, () => {
-        s.destroy();
-        resolve(true);
-      });
-      s.on('error', () => resolve(false));
-    });
-    if (ok) return;
-    await Bun.sleep(50);
-  }
-  throw new Error(`Timed out waiting for 127.0.0.1:${port}`);
-}
-
-async function stopProcess(proc) {
-  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
-  try { proc.kill('SIGTERM'); } catch {}
-  const deadline = Date.now() + 1500;
-  while (proc.exitCode === null && proc.signalCode === null && Date.now() < deadline) {
-    await Bun.sleep(25);
-  }
-  if (proc.exitCode === null && proc.signalCode === null) {
-    try { proc.kill('SIGKILL'); } catch {}
-  }
-}
+const stopProcess = stopServer;
 
 function buildRustFlow(name, flowsYaml, { files = {}, featuresExtra = '', topExtra = '' } = {}) {
   const dir = makeTempDir(`fnet-rs8c-${name}-`);
@@ -362,13 +322,11 @@ describe('Phase 8c: Rust flow CLI, untyped params, MCP tool: triggers, server mo
     expect(rsP1Mcp.responses.get(4).result.contents[0].text).toBe(bnP1Mcp.responses.get(4).result.contents[0].text);
 
     // 1f. MCP Streamable HTTP on params/01 WITHOUT input: accepts `{ times: "notnum" }`
-    const p1Port = await getFreePort();
-    const p1Http = spawn(rsP1.binPath, ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(p1Port)], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const p1Srv = await startCliServer(rsP1.binPath, ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1']);
+    const p1Port = p1Srv.port;
+    const p1Http = p1Srv.proc;
     SPAWNED.push(p1Http);
     try {
-      await waitForPort(p1Port, p1Http);
       const url = `http://127.0.0.1:${p1Port}/mcp`;
       const hdrs = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
       const initR = await fetch(url, {
@@ -616,22 +574,18 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
     const bn = buildBunFlow('bn-http-wh', makeFlowsYaml(false), { featuresExtra, topExtra });
 
     // --- Part A: HTTP mode ---
-    const rsHttpPort = await getFreePort();
-    const bnHttpPort = await getFreePort();
-    let rsHttpStderr = '';
-    const rsHttp = spawn(rs.binPath, ['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(rsHttpPort)], {
-      env: sharedEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    rsHttp.stderr.on('data', (c) => { rsHttpStderr += c.toString('utf8'); });
-    const bnHttp = spawn(process.execPath, [bn.entry, '--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(bnHttpPort)], {
-      env: sharedEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const [rsHttpSrv, bnHttpSrv] = await Promise.all([
+      startCliServer(rs.binPath, ['--cli-mode', 'http', '--cli-host', '127.0.0.1'], { env: sharedEnv }),
+      startCliServer(process.execPath, [bn.entry, '--cli-mode', 'http', '--cli-host', '127.0.0.1'], { env: sharedEnv }),
+    ]);
+    const rsHttpPort = rsHttpSrv.port;
+    const bnHttpPort = bnHttpSrv.port;
+    const rsHttp = rsHttpSrv.proc;
+    const bnHttp = bnHttpSrv.proc;
+    const rsHttpStderr = () => rsHttpSrv.stderr();
     SPAWNED.push(rsHttp, bnHttp);
 
     try {
-      await Promise.all([waitForPort(rsHttpPort, rsHttp), waitForPort(bnHttpPort, bnHttp)]);
 
       const [rsP1, rsP2, bnP1] = await Promise.all([
         fetch(`http://127.0.0.1:${rsHttpPort}/rs-http-wh`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'alpha' }) }),
@@ -667,28 +621,25 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
       const rsErrBody = await rsErr.text();
       expect(rsErrBody).not.toContain(secretVal);
       expect(rsErrBody).toContain('[secret api_secret]');
-      expect(rsHttpStderr).not.toContain(secretVal);
+      expect(rsHttpStderr()).not.toContain(secretVal);
     } finally {
       await Promise.all([stopProcess(rsHttp), stopProcess(bnHttp)]);
     }
 
     // --- Part B: Webhook mode ---
     const whSecret = 'wh-hmac-secret-8c';
-    const rsWhPort = await getFreePort();
-    const bnWhPort = await getFreePort();
     const whEnv = { ...sharedEnv, WEBHOOK_SECRET: whSecret };
-    const rsWh = spawn(rs.binPath, ['--cli-mode', 'webhook', '--cli-host', '127.0.0.1', '--cli-port', String(rsWhPort)], {
-      env: whEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const bnWh = spawn(process.execPath, [bn.entry, '--cli-mode', 'webhook', '--cli-host', '127.0.0.1', '--cli-port', String(bnWhPort)], {
-      env: whEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const [rsWhSrv, bnWhSrv] = await Promise.all([
+      startCliServer(rs.binPath, ['--cli-mode', 'webhook', '--cli-host', '127.0.0.1'], { env: whEnv }),
+      startCliServer(process.execPath, [bn.entry, '--cli-mode', 'webhook', '--cli-host', '127.0.0.1'], { env: whEnv }),
+    ]);
+    const rsWhPort = rsWhSrv.port;
+    const bnWhPort = bnWhSrv.port;
+    const rsWh = rsWhSrv.proc;
+    const bnWh = bnWhSrv.proc;
     SPAWNED.push(rsWh, bnWh);
 
     try {
-      await Promise.all([waitForPort(rsWhPort, rsWh), waitForPort(bnWhPort, bnWh)]);
 
       const payload = JSON.stringify({ text: 'from-webhook' });
       const validSig = 'sha256=' + crypto.createHmac('sha256', whSecret).update(payload).digest('hex');
@@ -753,13 +704,11 @@ process.stdout.write(JSON.stringify({ echoed: input.text ?? null }) + '\\n');
     const bn = buildBunFlow('bn-ws-flow', flowYaml, { featuresExtra });
 
     const runWsTwin = async (cmd, args) => {
-      const port = await getFreePort();
-      const proc = spawn(cmd, [...args, '--cli-mode', 'websocket', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const srv = await startCliServer(cmd, [...args, '--cli-mode', 'websocket', '--cli-host', '127.0.0.1']);
+      const port = srv.port;
+      const proc = srv.proc;
       SPAWNED.push(proc);
       try {
-        await waitForPort(port, proc);
         const ws = new WebSocket(`ws://127.0.0.1:${port}`);
         const queue = [];
         let waiter = null;
@@ -898,16 +847,15 @@ output:
     expect(rsStdio.responses.get(10).result.contents[0].text).toBe(bnStdio.responses.get(10).result.contents[0].text);
 
     // Streamable HTTP transport
-    const mcpPort = await getFreePort();
-    const rsMcpHttp = spawn(
+    const rsMcpSrv = await startCliServer(
       rs.binPath,
-      ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(mcpPort)],
-      { stdio: ['ignore', 'pipe', 'pipe'] }
+      ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1']
     );
+    const mcpPort = rsMcpSrv.port;
+    const rsMcpHttp = rsMcpSrv.proc;
     SPAWNED.push(rsMcpHttp);
 
     try {
-      await waitForPort(mcpPort, rsMcpHttp);
       const mcpUrl = `http://127.0.0.1:${mcpPort}/mcp`;
       const commonHeaders = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
 
@@ -1129,15 +1077,14 @@ split:
     expect(bnMultiStdio.responses.get(8).error?.code).toBe(-32602);
 
     // Also verify multi-tool dispatch over Streamable HTTP!
-    const multiPort = await getFreePort();
-    const rsMultiHttp = spawn(
+    const rsMultiSrv = await startCliServer(
       rsMulti.binPath,
-      ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', String(multiPort)],
-      { stdio: ['ignore', 'pipe', 'pipe'] }
+      ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1']
     );
+    const multiPort = rsMultiSrv.port;
+    const rsMultiHttp = rsMultiSrv.proc;
     SPAWNED.push(rsMultiHttp);
     try {
-      await waitForPort(multiPort, rsMultiHttp);
       const url = `http://127.0.0.1:${multiPort}/mcp`;
       const hdrs = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
       const initR = await fetch(url, {
