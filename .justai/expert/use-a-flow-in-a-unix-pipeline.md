@@ -83,7 +83,8 @@ of JSON.
   > 1, the order of side effects inside Cores is not deterministic; pass `--pipeline-concurrency 1`
   for fully deterministic side effects.
 - Bare `--pipeline-mode`, `--pipeline-format`, `--pipeline-order`, or `--pipeline-concurrency`
-  without a value exit `1` with `Error: Missing value for --<flag>` on both Bun and Rust.
+  without a value exit `1` with `--<flag>: needs a value` on both Bun and Rust (see
+  `reference/flags.md`).
 - `--pipeline-mode full` reads the whole input as one JSON value and runs once.
 - `--pipeline-format text` takes a line as it is, as the param `data`. In a pipe, text, numbers, and booleans print the same on Bun and Rust; objects use each runtime's human display (`Bun.inspect` on Bun, pretty JSON on Rust). Any script parsing structured output should use the default JSON format (`--pipeline-format json`).
 - Standard output carries only pipeline results. Flow `print:` steps, `print_steps`, Core logs (`console.log`, `process.stdout.write`, Rust `println!`), and inherited child-process stdout are diverted to standard error on Bun and Rust so downstream pipes (`jq`, etc.) never see log noise.
