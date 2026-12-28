@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { decide } from '../src/builder/schema/decide.js';
-import { buildBunSchemaView } from '../src/builder/runtimes/bun/schema-view.js';
+import { buildBunSchemaView, buildBunMcpSchemaView } from '../src/builder/runtimes/bun/schema-view.js';
 import { buildRustSchemaView } from '../src/builder/runtimes/rust/schema-view.js';
 import { resolveRustSchemaDecision } from '../src/builder/runtimes/rust/api/template-context.js';
 import {
@@ -142,7 +142,7 @@ describe('schemaView contract (#612 commit 1)', () => {
       path.join(BUN_TPL_DIR, 'src/default/validate/own/index.js.njk'),
     ];
     expect(collectTemplateKeys(bunFiles, 'schemaView', { exclude: ['unhandledMode'] })).toEqual(new Set(Object.keys(ownView)));
-    expect(collectNestedTemplateKeys(bunFiles, 'schemaView\\.own')).toEqual(new Set(Object.keys(ownView.own)));
+    expect(collectNestedTemplateKeys(bunFiles, 'schemaView\\.own')).toEqual(new Set(['helpers', 'schemaExpr']));
     expect(fs.readFileSync(bunFiles[0], 'utf8')).toContain('schemaView.unhandledMode');
   });
 
@@ -188,5 +188,124 @@ describe('schemaView contract (#612 commit 1)', () => {
         )
       ).rejects.toThrow(/Unknown key "unhandledMode"/);
     }
+  });
+
+  test('buildBunMcpSchemaView renders mixed memo + anyOf tools, enforces useDefaults: false, exact Ajv errorsText, and flat elicitation validator', async () => {
+    const toolA = {
+      type: 'object',
+      $defs: {
+        node: {
+          type: 'object',
+          properties: {
+            v: { type: 'integer' },
+            child: { $ref: '#/$defs/node' },
+          },
+        },
+      },
+      properties: {
+        port: { type: 'integer', default: 80 },
+      },
+      anyOf: [
+        { properties: { a: { $ref: '#/$defs/node' } } },
+        { properties: { b: { $ref: '#/$defs/node' } } },
+      ],
+      allOf: [
+        { properties: { a: { $ref: '#/$defs/node' } } },
+      ],
+      required: ['port'],
+    };
+    const toolB = {
+      type: 'object',
+      anyOf: [
+        { properties: { kind: { const: 'a' } }, required: ['kind'] },
+        { properties: { kind: { const: 'b' } }, required: ['kind'] },
+      ],
+    };
+    const outSchema = {
+      type: 'object',
+      properties: { score: { type: 'integer', minimum: 1 } },
+      required: ['score'],
+    };
+    const promptArgs = {
+      type: 'object',
+      properties: { topic: { type: 'string', minLength: 2 } },
+      required: ['topic'],
+    };
+
+    const mcpSchemaView = buildBunMcpSchemaView({
+      atom: {},
+      kind: 'flow',
+      mcpView: {
+        hasFlowTools: true,
+        tools: [
+          { definition: { name: 'rec_tool', inputSchema: toolA, outputSchema: outSchema } },
+          { definition: { name: 'anyof_tool', inputSchema: toolB } },
+        ],
+        hasPrompts: true,
+        prompts: [{ name: 'p0', arguments: promptArgs }],
+      },
+    });
+
+    expect(mcpSchemaView.helpers.memo).toBe(true);
+    expect(mcpSchemaView.helpers.anyOf).toBe(true);
+    expect(mcpSchemaView.validators).toHaveLength(4);
+
+    const sealed = sealStrictViews({ mcpSchemaView }, 'src/cli/mcp_validators.js.njk');
+    expect(() => sealed.mcpSchemaView.bogus).toThrow(/Unknown key "bogus"/);
+
+    const code = await renderFromOverlay({
+      dirs: [BUN_TPL_DIR],
+      file: 'src/cli/mcp_validators.js.njk',
+      context: { mcpSchemaView },
+      name: 'src/cli/mcp_validators.js.njk',
+    });
+
+    // Execute generated ES module via data: URL to verify real exports and zero ReferenceErrors.
+    const mod = await import(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`);
+
+    // tool_0_in: useDefaults: false rejects {} even though port has default: 80
+    const r0 = mod.mcpToolSchemas.tool_0_in['~standard'].validate({});
+    expect(r0.issues).toBeDefined();
+    expect(r0.issues[0].message).toBe("data must have required property 'port'");
+
+    // tool_0_in: raw schema preserved verbatim
+    expect(mod.mcpToolSchemas.tool_0_in['~standard'].jsonSchema.input()).toEqual(toolA);
+
+    // tool_0_out: Ajv errorsText format ("data<instancePath> <message>")
+    const rOutBad = mod.mcpToolSchemas.tool_0_out['~standard'].validate({ score: 0 });
+    expect(rOutBad.issues[0].message).toBe('data/score must be >= 1');
+    const rOutOk = mod.mcpToolSchemas.tool_0_out['~standard'].validate({ score: 5 });
+    expect(rOutOk.value).toEqual({ score: 5 });
+
+    // tool_1_in: non-recursive anyOf works alongside recursive memo tool in same module
+    expect(mod.mcpToolSchemas.tool_1_in['~standard'].validate({ kind: 'a' }).value).toEqual({ kind: 'a' });
+    expect(mod.mcpToolSchemas.tool_1_in['~standard'].validate({ kind: 'c' }).issues[0].message).toContain('must match a schema in anyOf');
+
+    // prompt_0_args: validates prompt arguments
+    expect(mod.mcpToolSchemas.prompt_0_args['~standard'].validate({ topic: 'x' }).issues[0].message).toBe('data/topic must NOT have fewer than 2 characters');
+    expect(mod.mcpToolSchemas.prompt_0_args['~standard'].validate({ topic: 'hi' }).value).toEqual({ topic: 'hi' });
+
+    // Flat elicitation validator (mcpValidateFlatSchema + mcpFlatValidator)
+    const flat = {
+      type: 'object',
+      properties: {
+        email: { type: 'string', format: 'email' },
+        age: { type: 'integer', minimum: 18 },
+        tags: { type: 'array', items: { type: 'string', enum: ['x', 'y'] }, minItems: 1 },
+      },
+      required: ['email'],
+    };
+    expect(mod.mcpValidateFlatSchema(flat, { email: 'a@b.com', age: 20, tags: ['x'] })).toBe(null);
+    expect(mod.mcpValidateFlatSchema(flat, { email: 'nope', age: 10, tags: [] })).toBe(
+      'data/email must match format "email", data/age must be >= 18, data/tags must NOT have fewer than 1 items'
+    );
+    expect(mod.mcpFlatValidator.getValidator(flat)({})).toEqual({
+      valid: false,
+      errorMessage: "data must have required property 'email'",
+    });
+    expect(mod.mcpFlatValidator.getValidator(flat)({ email: 'a@b.com' })).toEqual({
+      valid: true,
+      data: { email: 'a@b.com' },
+    });
   });
 });

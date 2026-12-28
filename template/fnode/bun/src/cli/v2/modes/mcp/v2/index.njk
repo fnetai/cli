@@ -34,7 +34,7 @@ if (cliMode === 'mcp') {
     const server = new McpServer({
       name: {{ mcpView.serverName | dump | safe }},
       version: {{ mcpView.serverVersion | dump | safe }}
-    }{% if mcpView.subscriptions %}, { capabilities: { resources: { subscribe: true, listChanged: true } } }{% endif %});
+    }, { {% if mcpView.subscriptions %}capabilities: { resources: { subscribe: true, listChanged: true } }, {% endif %}jsonSchemaValidator: mcpFlatValidator });
 
     {% include "./register.njk" %}
 

@@ -13,17 +13,8 @@ const toolAsker = {
   again: 'A tool runs its flow again with each answer'
 };
 
-// The checks of the answers, by their fields (not their texts), and not without end.
-const answerChecks = new Map();
-const checkAnswer = (schema, content) => {
-  const key = JSON.stringify(schema, (name, value) => (name === 'title' || name === 'description' ? undefined : value));
-  if (!answerChecks.has(key)) {
-    if (answerChecks.size >= 256) answerChecks.clear();
-    answerChecks.set(key, fromJsonSchema(schema));
-  }
-  const checked = answerChecks.get(key)['~standard'].validate(content);
-  return checked.issues ? checked.issues.map((issue) => issue.message).join('; ') : null;
-};
+// The answers to flat elicitation forms are validated with Flownet's own flat-form checker.
+const checkAnswer = (schema, content) => mcpValidateFlatSchema(schema, content);
 
 // Runs the flow of a tool: gives `run` what the engine takes from the one who runs it (the
 // asker of its questions, the signal that stops it, the hearer of its steps), and gives back

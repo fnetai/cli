@@ -1,0 +1,31 @@
+{# Flownet's own Bun MCP SDK v2 schema validators; rendered by src/builder/api/create-cli/index.js when cliView.mcpSdk2 #}
+{%- from "../default/validate/own/macros.js.njk" import renderOwnHelpers, renderOwnTables, renderOwnPlaces, renderOwnCall -%}
+{{ renderOwnHelpers(mcpSchemaView.helpers) }}
+{%- include "../default/validate/own/helpers/flat-mcp.js.njk" %}
+const __std = (rawSchema, run) => ({
+  "~standard": {
+    version: 1,
+    vendor: "flownet",
+    jsonSchema: {
+      input: () => rawSchema,
+      output: () => rawSchema,
+    },
+    validate: (data) => {
+      const E = run(data);
+      return E.length === 0
+        ? { value: data }
+        : { issues: [{ message: E.map((e) => `data${e.instancePath} ${e.message}`).join(", ") }] };
+    },
+  },
+});
+export const mcpToolSchemas = {
+{%- for v in mcpSchemaView.validators %}
+  [{{ v.keyLit | safe }}]: __std({{ v.rawSchemaExpr | safe }}, (() => {
+{{ renderOwnTables(v.own) }}{{ renderOwnPlaces(v.own) }}
+    return (data) => {
+      const E = [];{{ renderOwnCall(v.own) }}
+      return E;
+    };
+  })()),
+{%- endfor %}
+};

@@ -1,0 +1,179 @@
+{# Static helper: self-contained flat-form MCP elicitation validator (zero Nunjucks tags) #}
+const __mcpFlatEsc = (s) => String(s).replace(/~/g, "~0").replace(/\//g, "~1");
+const __mcpFlatIsObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const __mcpFlatLen = (s) => {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+    }
+    n++;
+  }
+  return n;
+};
+const __mcpFlatEq = (a, b) => {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!__mcpFlatEq(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    const k = ka[i];
+    if (!Object.prototype.hasOwnProperty.call(b, k) || !__mcpFlatEq(a[k], b[k])) return false;
+  }
+  return true;
+};
+const __mcpFlatFormatOk = (fmt, s) => {
+  if (fmt === "email") {
+    const at = s.indexOf("@");
+    if (at <= 0 || at !== s.lastIndexOf("@") || /\s/.test(s)) return false;
+    const domain = s.slice(at + 1);
+    return domain.length > 0 && domain.includes(".");
+  }
+  if (fmt === "uri") {
+    const colon = s.indexOf(":");
+    if (colon <= 0 || /\s/.test(s)) return false;
+    const scheme = s.slice(0, colon);
+    return /^[A-Za-z][A-Za-z0-9+.-]*$/.test(scheme) && s.slice(colon + 1).length > 0;
+  }
+  if (fmt === "date") {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    const m = Number(s.slice(5, 7));
+    const d = Number(s.slice(8, 10));
+    return m >= 1 && m <= 12 && d >= 1 && d <= 31;
+  }
+  if (fmt === "date-time") {
+    const m = /^(\d{4}-\d{2}-\d{2})[Tt ](.{8,})$/.exec(s);
+    return m ? __mcpFlatFormatOk("date", m[1]) && m[2].includes(":") : false;
+  }
+  return true;
+};
+const __mcpFlatConstMatch = (field, val) => {
+  if (Object.prototype.hasOwnProperty.call(field, "const") && __mcpFlatEq(field.const, val)) return true;
+  for (const comb of ["oneOf", "anyOf"]) {
+    if (Array.isArray(field[comb]) && field[comb].some((sub) => sub && Object.prototype.hasOwnProperty.call(sub, "const") && __mcpFlatEq(sub.const, val))) {
+      return true;
+    }
+  }
+  return false;
+};
+const __mcpFlatTypeOk = (ty, val) => {
+  if (ty === "string") return typeof val === "string";
+  if (ty === "boolean") return typeof val === "boolean";
+  if (ty === "number") return typeof val === "number" && Number.isFinite(val);
+  if (ty === "integer") return typeof val === "number" && Number.isFinite(val) && !(val % 1);
+  if (ty === "array") return Array.isArray(val);
+  if (ty === "object") return __mcpFlatIsObj(val);
+  if (ty === "null") return val === null;
+  return true;
+};
+const __mcpFlatCheckField = (field, val, path, errs) => {
+  if (!field || typeof field !== "object") return;
+  if (typeof field.type === "string" && !__mcpFlatTypeOk(field.type, val)) {
+    errs.push(`${path} must be ${field.type}`);
+    return;
+  }
+  if (Array.isArray(field.type) && !field.type.some((ty) => __mcpFlatTypeOk(ty, val))) {
+    errs.push(`${path} must be ${field.type.join(",")}`);
+    return;
+  }
+  if (Object.prototype.hasOwnProperty.call(field, "const") && !__mcpFlatEq(field.const, val)) {
+    errs.push(`${path} must be equal to constant`);
+  }
+  if (Array.isArray(field.enum)) {
+    if (!field.enum.some((e) => __mcpFlatEq(e, val))) {
+      errs.push(`${path} must be equal to one of the allowed values`);
+    }
+  } else if ((Array.isArray(field.oneOf) || Array.isArray(field.anyOf)) && !__mcpFlatConstMatch(field, val)) {
+    errs.push(`${path} must match allowed option`);
+  }
+  if (typeof val === "string") {
+    const len = __mcpFlatLen(val);
+    if (typeof field.minLength === "number" && len < field.minLength) {
+      errs.push(`${path} must NOT have fewer than ${field.minLength} characters`);
+    }
+    if (typeof field.maxLength === "number" && len > field.maxLength) {
+      errs.push(`${path} must NOT have more than ${field.maxLength} characters`);
+    }
+    if (typeof field.pattern === "string") {
+      try {
+        if (!new RegExp(field.pattern, "u").test(val)) {
+          errs.push(`${path} must match pattern "${field.pattern}"`);
+        }
+      } catch {}
+    }
+    if (typeof field.format === "string" && !__mcpFlatFormatOk(field.format, val)) {
+      errs.push(`${path} must match format "${field.format}"`);
+    }
+  }
+  if (typeof val === "number") {
+    if (typeof field.minimum === "number" && val < field.minimum) {
+      errs.push(`${path} must be >= ${field.minimum}`);
+    }
+    if (typeof field.maximum === "number" && val > field.maximum) {
+      errs.push(`${path} must be <= ${field.maximum}`);
+    }
+  }
+  if (Array.isArray(val)) {
+    if (typeof field.minItems === "number" && val.length < field.minItems) {
+      errs.push(`${path} must NOT have fewer than ${field.minItems} items`);
+    }
+    if (typeof field.maxItems === "number" && val.length > field.maxItems) {
+      errs.push(`${path} must NOT have more than ${field.maxItems} items`);
+    }
+    if (field.uniqueItems === true) {
+      for (let i = 0; i < val.length; i++) {
+        for (let j = i + 1; j < val.length; j++) {
+          if (__mcpFlatEq(val[i], val[j])) {
+            errs.push(`${path} must NOT have duplicate items (items ## ${j} and ${i} are identical)`);
+            i = val.length;
+            break;
+          }
+        }
+      }
+    }
+    if (field.items && typeof field.items === "object") {
+      for (let i = 0; i < val.length; i++) {
+        __mcpFlatCheckField(field.items, val[i], `${path}/${i}`, errs);
+      }
+    }
+  }
+};
+export function mcpValidateFlatSchema(schema, data) {
+  if (!schema || typeof schema !== "object") return null;
+  if (!__mcpFlatIsObj(data)) return "data must be object";
+  const errs = [];
+  if (Array.isArray(schema.required)) {
+    for (const k of schema.required) {
+      if (typeof k === "string" && !Object.prototype.hasOwnProperty.call(data, k)) {
+        errs.push(`data must have required property '${k}'`);
+      }
+    }
+  }
+  if (__mcpFlatIsObj(schema.properties)) {
+    for (const [k, field] of Object.entries(schema.properties)) {
+      if (Object.prototype.hasOwnProperty.call(data, k)) {
+        __mcpFlatCheckField(field, data[k], `data/${__mcpFlatEsc(k)}`, errs);
+      }
+    }
+  }
+  return errs.length > 0 ? errs.join(", ") : null;
+}
+export const mcpFlatValidator = {
+  getValidator(schema) {
+    return (data) => {
+      const errorMessage = mcpValidateFlatSchema(schema, data);
+      return errorMessage ? { valid: false, errorMessage } : { valid: true, data };
+    };
+  },
+};
