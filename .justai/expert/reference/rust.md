@@ -172,7 +172,7 @@ The generated binary supports:
 - Repeated keys (`--items latte --items tea` → `{"items":["latte","tea"]}`)
 - `--json '<json-object>'` (deep-merged with any additional flags; a lone non-object JSON value is still passed through for compatibility, while combining a non-object `--json` with CLI flags logs a stderr warning and uses the flags)
 - `--stdout-format json` (2-space indented JSON matching Bun byte-for-byte for both nodes and flows, including `null\n` for top-level `null`, since #322) or `pretty` (default: top-level `null` prints nothing, strings print raw, and other non-string values print as 2-space pretty JSON; without `--stdout-format json`, Bun's `util.inspect` formatting remains an intentional difference)
-- `-V` / `--version` and `-h` / `--help` (when `input:` is defined, `--help` prints a curated `Input:` section listing `--<flag>`, types, `(required)`, descriptions, defaults, enums, nested dotted keys, and resolved local `$ref` metadata; `--help=schema` prints the raw `input:` schema as JSON even when `validate_input: false`; both Bun and Rust share the same builder-generated help text across all modes)
+- `-V` / `--version` and `-h` / `--help` / `--help=schema` (shared curated layout with Bun across all modes; see `reference/flags.md` for every flag, repeat, error, and `--help` rule)
 
 ### Typing and JSON Schema validation from `input:` schema
 
