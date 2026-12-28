@@ -12,11 +12,15 @@ mod __fnet_validate_own {
 {%- if schemaView.own.helpers.duplicate %}
 {% include "./helpers/duplicate.rs.njk" %}
 {%- endif %}
+{%- if schemaView.own.helpers.memo %}
+{% include "./helpers/memo.rs.njk" %}
+{%- else %}
 {%- if schemaView.own.helpers.anyOf %}
 {% include "./helpers/any-of.rs.njk" %}
 {%- endif %}
 {%- if schemaView.own.helpers.oneOf %}
 {% include "./helpers/one-of.rs.njk" %}
+{%- endif %}
 {%- endif %}
 {%- if schemaView.own.helpers.escapePointer %}
 {% include "./helpers/escape-pointer.rs.njk" %}
@@ -71,12 +75,17 @@ mod __fnet_validate_own {
     }
 {%- endif %}
 {%- for place in schemaView.own.places %}
-{{ renderPlace(place) }}
+{{ renderPlace(place, schemaView.own.helpers.memo) }}
 {%- endfor %}
 
-    pub(super) fn validate_input_errors(input: &mut Value) -> Vec<OwnErr> {
+    pub(super) fn validate_input_errors(input: &mut Value) -> Vec<ErrItem> {
         let mut errs = Vec::new();
+{%- if schemaView.own.helpers.memo %}
+        let mut __m = __Memo::new();
+        {{ schemaView.own.rootFn }}(input, "", &mut errs, &mut __m);
+{%- else %}
         {{ schemaView.own.rootFn }}(input, "", &mut errs);
+{%- endif %}
         errs
     }
 

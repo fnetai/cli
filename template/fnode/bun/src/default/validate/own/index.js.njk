@@ -12,12 +12,16 @@
 {%- if schemaView.own.helpers.duplicate -%}
 {%- include "./helpers/duplicate.js.njk" %}
 {% endif -%}
+{%- if schemaView.own.helpers.memo -%}
+{%- include "./helpers/memo.js.njk" %}
+{% else -%}
 {%- if schemaView.own.helpers.anyOf -%}
 {%- include "./helpers/any-of.js.njk" %}
 {% endif -%}
 {%- if schemaView.own.helpers.oneOf -%}
 {%- include "./helpers/one-of.js.njk" %}
 {% endif -%}
+{%- endif -%}
 {%- if schemaView.own.helpers.escapePointer -%}
 {%- include "./helpers/escape-pointer.js.njk" %}
 {% endif -%}
@@ -46,11 +50,16 @@ const __c = [
 {% endif -%}
 export const schema = {{ schemaView.own.schemaExpr | safe }};
 {%- for place in schemaView.own.places %}
-{{ renderPlace(place) }}
+{{ renderPlace(place, schemaView.own.helpers.memo) }}
 {%- endfor %}
 export default function validate(data) {
   const E = [];
+{%- if schemaView.own.helpers.memo %}
+  const __m = { gen: 0, maps: new Map() };
+  {{ schemaView.own.rootFn }}(data, "", E, __m);
+{%- else %}
   {{ schemaView.own.rootFn }}(data, "", E);
+{%- endif %}
   validate.errors = E.length ? E : null;
   return E.length === 0;
 }

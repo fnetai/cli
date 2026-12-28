@@ -5,9 +5,9 @@
     if (d.length {{ rule.failOp | safe }} {{ rule.limitExpr | safe }}) {{ fail(rule) }}
 {%- endmacro -%}
 
-{%- macro prefixItems(rule) %}
+{%- macro prefixItems(rule, memo) %}
 {%- for item in rule.items %}
-    if (d.length > {{ item.index }}) {{ item.fnName }}(d[{{ item.index }}], p + "/{{ item.index }}", E);
+    if (d.length > {{ item.index }}) {{ item.fnName }}(d[{{ item.index }}], p + "/{{ item.index }}", E{% if memo %}, __m{% endif %});
 {%- endfor %}
 {%- endmacro -%}
 
@@ -15,8 +15,8 @@
     if (d.length > {{ rule.limitExpr | safe }}) {{ fail(rule) }}
 {%- endmacro -%}
 
-{%- macro items(rule) %}
-    for (let __i = {{ rule.startIndex }}; __i < d.length; __i++) {{ rule.fnName }}(d[__i], p + "/" + __i, E);
+{%- macro items(rule, memo) %}
+    for (let __i = {{ rule.startIndex }}; __i < d.length; __i++) {{ rule.fnName }}(d[__i], p + "/" + __i, E{% if memo %}, __m{% endif %});
 {%- endmacro -%}
 
 {%- macro uniqueItems(rule) %}

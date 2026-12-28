@@ -6,8 +6,9 @@ const __anyOf = (d, p, E, fns, sp) => {
     const e = [];
     fns[i](d, p, e);
     if (!e.length) ok = true;
-    else if (!ok) {
-      for (let j = 0; j < e.length; j++) errs.push(e[j]);
+    else if (!ok && errs.length < 1000) {
+      const take = Math.min(e.length, 1000 - errs.length);
+      for (let j = 0; j < take; j++) errs.push(e[j]);
     }
   }
   if (ok) return;

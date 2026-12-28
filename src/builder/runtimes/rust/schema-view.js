@@ -459,6 +459,8 @@ export function lowerRustSchemaModel(model) {
   const places = markStrictArray(
     model.places.map((place) => ({
       fnName: fnNameFor(place.id),
+      memo: Boolean(place.memo),
+      memoId: place.id,
       groups: markStrictArray(
         place.groups.map((group) => ({
           guardExpr: group.guardType ? GUARD_EXPRS[group.guardType] : null,
@@ -493,6 +495,7 @@ export function lowerRustSchemaModel(model) {
       extraKeys: Boolean(model.helpers.extraKeys),
       formatsCore,
       formatsRegex,
+      memo: Boolean(model.helpers.memo),
     },
     needsRegex,
     regexes: markStrictArray(regexes),

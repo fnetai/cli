@@ -8,7 +8,9 @@ pub(super) struct OwnErr {
     pub(super) message: Cow<'static, str>,
 }
 
-pub(super) fn format_own_errors(errors: &[OwnErr]) -> String {
+pub(super) type ErrItem = std::rc::Rc<OwnErr>;
+
+pub(super) fn format_own_errors(errors: &[ErrItem]) -> String {
     let mut out = String::from("Validation Errors:");
     for err in errors {
         out.push_str("\n- instancePath: ");

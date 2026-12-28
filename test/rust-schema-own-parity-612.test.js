@@ -112,25 +112,25 @@ function buildDeterministicTable() {
   add('pattern-class-range', { type: 'string', pattern: '^[a-c-e]$' }, ['a', 'b', 'c', '-', 'e', 'd']);
 
   const formatSamples = {
-    date: ['2024-02-29', '2023-02-29', '2024-13-01', '٢٠٢٤-12-01', 'bad', 123],
-    time: ['12:30:00Z', '23:59:60Z', '12:30:00', '25:00:00Z', '١٢:٣٠:٠٠Z', 'bad'],
-    'date-time': ['2024-02-29T12:30:00Z', '2024-02-29 12:30:00+02:00', '2023-02-29T12:30:00Z', '2024-02-29T12:30:00'],
-    'iso-time': ['12:30:00', '12:30:00Z', '99:00:00'],
-    'iso-date-time': ['2024-02-29T12:30:00', '2024-02-29 12:30:00Z', 'bad'],
+    date: ['2024-02-29', '2023-02-29', '2024-13-01', '٢٠٢٤-12-01', '2024-02-29\ufeff', 'bad', 123],
+    time: ['12:30:00Z', '12:30:00z', '12:30:00ſ', '23:59:60Z', '12:30:00', '25:00:00Z', '١٢:٣٠:٠٠Z', '12:30:00\u0085', 'bad'],
+    'date-time': ['2024-02-29T12:30:00Z', '2024-02-29 12:30:00+02:00', '2024-02-29\ufeff12:30:00Z', '2024-02-29T12:30:00ſ', '2023-02-29T12:30:00Z', '2024-02-29T12:30:00'],
+    'iso-time': ['12:30:00', '12:30:00Z', '12:30:00ſ', '99:00:00'],
+    'iso-date-time': ['2024-02-29T12:30:00', '2024-02-29 12:30:00Z', '2024-02-29T12:30:00\ufeff', 'bad'],
     duration: ['P1Y2M3DT4H5M6S', 'P2W', 'P', 'PT', 'P٢W', 'bad'],
-    uri: ['https://example.com/a?b=1#c', 'urn:isbn:0451450523', 'not a uri', 'foo'],
-    'uri-reference': ['/a/b', '../x', 'https://a.b', 'http://bad host'],
-    'uri-template': ['https://example.com/{id}', '{+path}/here', '{bad'],
-    url: ['https://example.com/x', 'http://127.0.0.1/a', 'not-a-url'],
-    email: ['a@b.co', 'user+tag@sub.example.com', 'bad@', 'nope'],
-    hostname: ['example.com', 'a-b.example', '-bad.com', 'bad..com'],
+    uri: ['https://example.com/a?b=1#c', 'HTTPS://EXAMPLE.COM', 'httpſ://a.co', 'Kttp://a.co', 'urn:isbn:0451450523', 'https://a.co/é', 'https://a.co/👍', 'not a uri', 'foo'],
+    'uri-reference': ['/a/b', '../x', 'https://a.b', 'Kttp://a.co', 'ſ.html', '/é', '/👍', 'http://bad host'],
+    'uri-template': ['https://example.com/{id}', '{+path}/here', '{K}', '{ſ}', '{é}', '{👍}', '{bad'],
+    url: ['https://example.com/x', 'https://K.co', 'https://ſ.co', 'httpſ://a.co', 'http://127.0.0.1/a', 'not-a-url'],
+    email: ['a@b.co', 'A@B.CO', 'user+tag@sub.example.com', 'Ka@b.co', 'Ka@b.co', 'ſa@b.co', 'a@K.co', 'é@b.co', '👍@b.co', '٣@b.co', 'a@b.co\u0085', 'a@b.co\ufeff', 'bad@', 'nope'],
+    hostname: ['example.com', 'EXAMPLE.COM', 'a-b.example', 'K.co', 'ſ.co', 'é.co', '👍.co', '-bad.com', 'bad..com'],
     ipv4: ['127.0.0.1', '255.255.255.0', '256.0.0.1', '1.2.3', '١٢٧.٠.٠.١'],
     ipv6: ['::1', '2001:db8::1', '2001:db8:::1', 'bad'],
-    uuid: ['550e8400-e29b-41d4-a716-446655440000', 'urn:uuid:550e8400-e29b-41d4-a716-446655440000', 'not-a-uuid'],
-    'json-pointer': ['/a/b~0c~1d', '', 'no-slash', '/bad~2'],
-    'json-pointer-uri-fragment': ['#/a/b%20c', '#', 'a/b'],
-    'relative-json-pointer': ['0', '1/a/b', '0#', '/a'],
-    byte: ['aGVsbG8=', '', 'not base64!'],
+    uuid: ['550e8400-e29b-41d4-a716-446655440000', 'URN:UUID:550e8400-e29b-41d4-a716-446655440000', 'ſrn:uuid:550e8400-e29b-41d4-a716-446655440000', 'urn:uuid:550e8400-e29b-41d4-a716-446655440000', 'not-a-uuid'],
+    'json-pointer': ['/a/b~0c~1d', '/é/👍/K/ſ', '', 'no-slash', '/bad~2'],
+    'json-pointer-uri-fragment': ['#/a/b%20c', '#/K', '#/ſ', '#/é', '#/👍', '#', 'a/b'],
+    'relative-json-pointer': ['0', '1/a/b', '0#', '٣/a', '/a'],
+    byte: ['aGVsbG8=', '', 'aGVsbG8=\u0085', 'aGVsbG8=\ufeff', 'not base64!'],
     int32: [0, 2147483647, -2147483648, 2147483648, 1.5, '123'],
     int64: [0, 2147483648, 1.5, '123'],
     float: [1.5, 'str'],
@@ -142,6 +142,36 @@ function buildDeterministicTable() {
   for (const [fmt, vals] of Object.entries(formatSamples)) {
     add(`format-${fmt}`, { format: fmt }, vals);
   }
+  // Extra 1.0 spelling parity (raw JSON preserves 1.0 distinct from 1 in serde_json).
+  cases.push({
+    name: 'raw-float-spelling-int',
+    schema: { type: 'integer' },
+    values: [1, 1.5],
+    rawInputs: ['1.0', '0.0', '-0.0', '2.0'],
+  });
+  cases.push({
+    name: 'raw-float-spelling-const',
+    schema: { const: { a: 1, b: [1, 2] } },
+    values: [{ a: 1, b: [1, 2] }],
+    rawInputs: ['{"a":1.0,"b":[1.0,2.0]}'],
+  });
+  cases.push({
+    name: 'raw-float-spelling-unique',
+    schema: { type: 'array', uniqueItems: true },
+    values: [[1, 2]],
+    rawInputs: ['[1,1.0]', '[1.0,2.0]', '[0,-0.0]'],
+  });
+  cases.push({
+    name: 'defs-with-defaults',
+    schema: {
+      $defs: {
+        leaf: { type: 'object', properties: { tag: { type: 'string', default: 'd' }, n: { type: 'integer', default: 1 } } },
+        node: { type: 'object', properties: { child: { $ref: '#/$defs/leaf', default: {} }, ok: { type: 'boolean', default: true } } },
+      },
+      $ref: '#/$defs/node',
+    },
+    values: [{}, { child: {} }, { child: { tag: 'x', n: 2 }, ok: false }],
+  });
 
   add('array-full', {
     type: 'array',
@@ -369,7 +399,64 @@ regex = "1"
           const filledJson = JSON.stringify(bunCopy);
           callLines.push(`    check_case(${rustStringLit(`${c.name}[${vi}]`)}, ${rustStringLit(JSON.stringify(input))}, ${ok}, ${rustStringLit(errText)}, ${rustStringLit(filledJson)}, case_${idx}::run, &mut failures);`);
         }
+        if (Array.isArray(c.rawInputs)) {
+          for (let ri = 0; ri < c.rawInputs.length; ri++) {
+            const raw = c.rawInputs[ri];
+            const parsed = JSON.parse(raw);
+            const ok = bunFn(parsed);
+            const errText = ok ? '' : formatBunErrors(bunFn.errors);
+            const filledJson = JSON.stringify(parsed);
+            callLines.push(`    check_case(${rustStringLit(`${c.name}[raw:${ri}]`)}, ${rustStringLit(raw)}, ${ok}, ${rustStringLit(errText)}, ${rustStringLit(filledJson)}, case_${idx}::run, &mut failures);`);
+          }
+        }
       }
+
+      // Memoized 100-deep recursive oneOf expression cases (none / branch1 / branch2 defaults).
+      const makeExprSchema = (withDefault) => {
+        const branch = (op, extra = {}) => ({
+          type: 'object',
+          required: ['op'],
+          properties: { op: { const: op }, arg: { $ref: '#/$defs/e' }, ...extra },
+        });
+        // Wrap branches in $defs so they are filling $ref targets (matching Ajv's useDefaults: true).
+        return {
+          $defs: {
+            b1: withDefault === 'branch1'
+              ? branch('not', { tag: { type: 'string', default: 'x' } })
+              : branch('not'),
+            b2: withDefault === 'branch2'
+              ? branch('neg', { tag: { type: 'string', default: 'x' } })
+              : branch('neg'),
+            e: {
+              oneOf: [{ $ref: '#/$defs/b1' }, { $ref: '#/$defs/b2' }],
+            },
+          },
+          $ref: '#/$defs/e',
+        };
+      };
+      const buildChain = (depth, leaf) => {
+        let cur = leaf;
+        for (let i = 0; i < depth; i++) cur = { op: 'neg', arg: cur };
+        return cur;
+      };
+      const memoCalls = [];
+      for (const mode of ['none', 'branch1', 'branch2']) {
+        const schema = makeExprSchema(mode);
+        const modIdx = `memo_${mode}`;
+        const rustMod = await renderRustOwnModule(schema);
+        modLines.push(`mod ${modIdx} {\n    use serde_json::Value;\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
+        const okJson = JSON.stringify(buildChain(100, { op: 'neg' }));
+        const badJson = JSON.stringify(buildChain(100, { op: 'bad' }));
+        memoCalls.push(`    check_memo(${rustStringLit(`memo-${mode}-ok`)}, ${rustStringLit(okJson)}, true, ${mode !== 'none'}, ${modIdx}::run, &mut failures);`);
+        memoCalls.push(`    check_memo(${rustStringLit(`memo-${mode}-bad`)}, ${rustStringLit(badJson)}, false, ${mode !== 'none'}, ${modIdx}::run, &mut failures);`);
+      }
+
+      // 1,000 branch-error cap check (1,500 wrong items -> 1,001 errors).
+      const capSchema = { anyOf: [{ type: 'array', items: { type: 'string' } }] };
+      const capMod = await renderRustOwnModule(capSchema);
+      modLines.push(`mod cap_any {\n    use serde_json::Value;\n${capMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
+      const capInput = JSON.stringify(new Array(1500).fill(1));
+      memoCalls.push(`    check_err_cap("cap-any-1500", ${rustStringLit(capInput)}, 1001, cap_any::run, &mut failures);`);
 
       const rxLines = rxCases.map((rc, i) => {
         const expBool = rc.expected.map((b) => (b ? 'true' : 'false')).join(',');
@@ -444,10 +531,55 @@ fn check_regex(
     }
 }
 
+fn check_memo(
+    name: &str,
+    input_json: &str,
+    expected_ok: bool,
+    expect_tag: bool,
+    run: fn(&mut Value) -> Result<(), String>,
+    failures: &mut Vec<String>,
+) {
+    let mut val: Value = serde_json::from_str(input_json).unwrap();
+    let t0 = std::time::Instant::now();
+    let res = run(&mut val);
+    let elapsed_ms = t0.elapsed().as_millis();
+    if elapsed_ms >= 1000 {
+        failures.push(format!("MEMO_SLOW {name}: {elapsed_ms}ms >= 1000ms"));
+    }
+    if res.is_ok() != expected_ok {
+        failures.push(format!("MEMO_VERDICT {name}: expected {expected_ok}, got {}", res.is_ok()));
+    }
+    if expect_tag && val.get("tag").and_then(|v| v.as_str()) != Some("x") {
+        failures.push(format!("MEMO_DEFAULT {name}: missing root tag=x"));
+    }
+    if !expected_ok {
+        let count = res.unwrap_err().matches("\n- instancePath: ").count();
+        if count > 1001 {
+            failures.push(format!("MEMO_CAP {name}: got {count} errors > 1001"));
+        }
+    }
+}
+
+fn check_err_cap(
+    name: &str,
+    input_json: &str,
+    expected_count: usize,
+    run: fn(&mut Value) -> Result<(), String>,
+    failures: &mut Vec<String>,
+) {
+    let mut val: Value = serde_json::from_str(input_json).unwrap();
+    let err = run(&mut val).expect_err("expected validation failure");
+    let count = err.matches("\n- instancePath: ").count();
+    if count != expected_count {
+        failures.push(format!("ERR_CAP {name}: expected {expected_count}, got {count}"));
+    }
+}
+
 fn main() {
     let mut failures: Vec<String> = Vec::new();
     let _unused: Cow<'static, str> = Cow::Borrowed("");
 ${callLines.join('\n')}
+${memoCalls.join('\n')}
     let rx_strings: Vec<&str> = vec![${rxStrings.map(rustStringLit).join(', ')}];
 ${rxLines.join('\n')}
     if !failures.is_empty() {

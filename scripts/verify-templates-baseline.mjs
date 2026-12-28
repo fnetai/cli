@@ -2695,6 +2695,64 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'src/index.rs': NODE_INDEX_RS,
   }, { expectedRuntime: 'rust', expectedExit: 0, mustExist: ['src/bin/cli.rs'] });
 
+  addSynth('rn-cov-612-own-memo', 'fnode', {
+    'fnode.yml': [
+      `name: rn-cov-612-own-memo`,
+      `features:`,
+      `  s::runtime.type: rust`,
+      `input:`,
+      `  $defs:`,
+      `    b1:`,
+      `      type: object`,
+      `      properties:`,
+      `        op: { const: not }`,
+      `        arg: { $ref: "#/$defs/e" }`,
+      `        tag: { default: x }`,
+      `        arr: { type: array, prefixItems: [{ type: string }], items: { type: number } }`,
+      `        m: { type: object, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } } }`,
+      `      allOf: [{ type: object }]`,
+      `      anyOf: [{ type: object }, { not: { type: string } }]`,
+      `      if: { type: object }`,
+      `      then: { type: object }`,
+      `      else: { type: object }`,
+      `    b2: { type: object, properties: { op: { const: neg }, arg: { $ref: "#/$defs/e" } } }`,
+      `    e:`,
+      `      oneOf: [{ $ref: "#/$defs/b1" }, { $ref: "#/$defs/b2" }]`,
+      `  $ref: "#/$defs/e"`,
+      '',
+    ].join('\n'),
+    'src/index.rs': NODE_INDEX_RS,
+  }, { expectedRuntime: 'rust', expectedExit: 0, mustExist: ['src/bin/cli.rs'] });
+
+  addSynth('bn-cov-612-own-memo', 'fnode', {
+    'fnode.yml': [
+      `name: bn-cov-612-own-memo`,
+      `features:`,
+      `  s::runtime.type: bun`,
+      `input:`,
+      `  $defs:`,
+      `    b1:`,
+      `      type: object`,
+      `      properties:`,
+      `        op: { const: not }`,
+      `        arg: { $ref: "#/$defs/e" }`,
+      `        tag: { default: x }`,
+      `        arr: { type: array, prefixItems: [{ type: string }], items: { type: number } }`,
+      `        m: { type: object, additionalProperties: { type: string }, patternProperties: { "^x": { type: number } } }`,
+      `      allOf: [{ type: object }]`,
+      `      anyOf: [{ type: object }, { not: { type: string } }]`,
+      `      if: { type: object }`,
+      `      then: { type: object }`,
+      `      else: { type: object }`,
+      `    b2: { type: object, properties: { op: { const: neg }, arg: { $ref: "#/$defs/e" } } }`,
+      `    e:`,
+      `      oneOf: [{ $ref: "#/$defs/b1" }, { $ref: "#/$defs/b2" }]`,
+      `  $ref: "#/$defs/e"`,
+      '',
+    ].join('\n'),
+    'src/index.js': 'export default async function () { return true; }\n',
+  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
+
   addSynth('rn-cov-612-lib', 'fnode', {
     'fnode.yml': [
       `name: rn-cov-612-lib`,

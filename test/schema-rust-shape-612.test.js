@@ -273,4 +273,41 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
       expect(src, rel).toContain('r"(?i)^(?:https?|ftp)://');
     }
   });
+
+  test('memo helper is emitted only for cyclic multi-branch $ref targets', async () => {
+    const plainCode = await renderRustOwn({ type: 'object', properties: { a: { type: 'string' } } });
+    expect(plainCode).not.toContain('__Memo');
+    expect(plainCode).not.toContain('__memo_run');
+
+    const exprSchema = {
+      $defs: {
+        b1: { type: 'object', required: ['op'], properties: { op: { const: 'not' }, arg: { $ref: '#/$defs/e' }, tag: { default: 'x' } } },
+        b2: { type: 'object', required: ['op'], properties: { op: { const: 'neg' }, arg: { $ref: '#/$defs/e' } } },
+        e: {
+          oneOf: [{ $ref: '#/$defs/b1' }, { $ref: '#/$defs/b2' }],
+        },
+      },
+      $ref: '#/$defs/e',
+    };
+    const memoCode = await renderRustOwn(exprSchema);
+    expect(memoCode).toContain('struct __Memo');
+    expect(memoCode).toContain('fn __memo_run(');
+    expect(memoCode).toContain('__memo_one_of(');
+    expect(memoCode).toContain('__m.bump();');
+    expect(memoCode).not.toContain('fn __one_of(');
+
+    const disjointSchema = {
+      $defs: {
+        e: {
+          oneOf: [
+            { type: 'object', properties: { left: { $ref: '#/$defs/e' } } },
+            { type: 'object', properties: { right: { $ref: '#/$defs/e' } } },
+          ],
+        },
+      },
+      $ref: '#/$defs/e',
+    };
+    const disjointCode = await renderRustOwn(disjointSchema);
+    expect(disjointCode).not.toContain('struct __Memo');
+  });
 });

@@ -343,6 +343,8 @@ export function lowerBunSchemaModel(model) {
 
   const places = model.places.map((place) => ({
     fnName: fnNameFor(place.id),
+    memo: Boolean(place.memo),
+    memoId: place.id,
     groups: markStrictArray(place.groups.map((group) => ({
       guardExpr: group.guardType ? TYPE_PREDICATE[group.guardType]('d') : null,
       elseErr: group.elseTypeError
@@ -371,6 +373,7 @@ export function lowerBunSchemaModel(model) {
       multipleOf: Boolean(model.helpers.multipleOf),
       extraKeys: Boolean(model.helpers.extraKeys),
       formats: Boolean(model.helpers.formats),
+      memo: Boolean(model.helpers.memo),
     },
     regexes: markStrictArray(regexes),
     consts: markStrictArray(consts),

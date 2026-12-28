@@ -11,8 +11,9 @@ const __oneOf = (d, p, E, fns, sp) => {
         break;
       }
       hit = i;
-    } else {
-      for (let j = 0; j < e.length; j++) errs.push(e[j]);
+    } else if (errs.length < 1000) {
+      const take = Math.min(e.length, 1000 - errs.length);
+      for (let j = 0; j < take; j++) errs.push(e[j]);
     }
   }
   if (hit !== null && !Array.isArray(hit)) return;

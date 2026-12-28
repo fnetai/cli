@@ -7,8 +7,11 @@
 {%- import "./rules/object.rs.njk" as objectRules -%}
 {%- import "./rules/combinators.rs.njk" as combinatorRules -%}
 
-{%- macro renderPlace(place) -%}
-fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<OwnErr>) {
+{%- macro renderPlace(place, memo) -%}
+fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<ErrItem>{% if memo %}, __m: &mut __Memo{% endif %}) {
+{%- if memo and place.memo %}
+    __memo_run(__m, {{ place.memoId }}, d, p, errs, |d, p, errs, __m| {
+{%- endif %}
 {%- for group in place.groups %}
 {%- if group.guardExpr %}
     if {{ group.guardExpr | safe }} {
@@ -19,21 +22,21 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<OwnErr>) {
 {%- elif rule.kind == 'type' %}
 {{- scalarRules.typeRule(rule) -}}
 {%- elif rule.kind == 'ref' %}
-{{- combinatorRules.ref(rule) -}}
+{{- combinatorRules.ref(rule, memo) -}}
 {%- elif rule.kind == 'const' %}
 {{- scalarRules.constVal(rule) -}}
 {%- elif rule.kind == 'enum' %}
 {{- scalarRules.enumVal(rule) -}}
 {%- elif rule.kind == 'not' %}
-{{- combinatorRules.notRule(rule) -}}
+{{- combinatorRules.notRule(rule, memo) -}}
 {%- elif rule.kind == 'anyOf' %}
-{{- combinatorRules.anyOf(rule) -}}
+{{- combinatorRules.anyOf(rule, memo) -}}
 {%- elif rule.kind == 'oneOf' %}
-{{- combinatorRules.oneOf(rule) -}}
+{{- combinatorRules.oneOf(rule, memo) -}}
 {%- elif rule.kind == 'allOf' %}
-{{- combinatorRules.allOf(rule) -}}
+{{- combinatorRules.allOf(rule, memo) -}}
 {%- elif rule.kind == 'ifThenElse' %}
-{{- combinatorRules.ifThenElse(rule) -}}
+{{- combinatorRules.ifThenElse(rule, memo) -}}
 {%- elif rule.kind == 'numberBound' %}
 {{- numberRules.numberBound(rule) -}}
 {%- elif rule.kind == 'multipleOf' %}
@@ -47,15 +50,15 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<OwnErr>) {
 {%- elif rule.kind == 'arrayLength' %}
 {{- arrayRules.arrayLength(rule) -}}
 {%- elif rule.kind == 'prefixItems' %}
-{{- arrayRules.prefixItems(rule) -}}
+{{- arrayRules.prefixItems(rule, memo) -}}
 {%- elif rule.kind == 'itemsMax' %}
 {{- arrayRules.itemsMax(rule) -}}
 {%- elif rule.kind == 'items' %}
-{{- arrayRules.items(rule) -}}
+{{- arrayRules.items(rule, memo) -}}
 {%- elif rule.kind == 'uniqueItems' %}
 {{- arrayRules.uniqueItems(rule) -}}
 {%- elif rule.kind == 'defaults' %}
-{{- objectRules.defaults(rule) -}}
+{{- objectRules.defaults(rule, memo) -}}
 {%- elif rule.kind == 'propertyCount' %}
 {{- objectRules.propertyCount(rule) -}}
 {%- elif rule.kind == 'required' %}
@@ -63,11 +66,11 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<OwnErr>) {
 {%- elif rule.kind == 'additionalPropertiesFalse' %}
 {{- objectRules.additionalPropertiesFalse(rule) -}}
 {%- elif rule.kind == 'additionalPropertiesSchema' %}
-{{- objectRules.additionalPropertiesSchema(rule) -}}
+{{- objectRules.additionalPropertiesSchema(rule, memo) -}}
 {%- elif rule.kind == 'properties' %}
-{{- objectRules.properties(rule) -}}
+{{- objectRules.properties(rule, memo) -}}
 {%- elif rule.kind == 'patternProperties' %}
-{{- objectRules.patternProperties(rule) -}}
+{{- objectRules.patternProperties(rule, memo) -}}
 {%- elif rule.kind == 'dependentRequired' %}
 {{- objectRules.dependentRequired(rule) -}}
 {%- else -%}
@@ -80,5 +83,8 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<OwnErr>) {
     }{% endif %}
 {%- endif %}
 {%- endfor %}
+{%- if memo and place.memo %}
+    });
+{%- endif %}
 }
 {%- endmacro -%}
