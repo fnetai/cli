@@ -77,7 +77,7 @@ At each segment, the exact property name wins; if there is no exact match, `two-
 - When `string` is in a type list, numeric values parse if a numeric type is also present, and everything else (`null`, `true`, `false`, `["a","b"]`, `{"a":1}`) stays text regardless of type order.
 - Without `string`, types are tried in order: `null`, `boolean`, `integer`, `number`, JSON object, array.
 - Whole integers above JavaScript's safe range (`> 2^53 - 1`, e.g. `9007199254740993`) are refused on Bun and kept exact on Rust.
-- Long hex numbers above 15 hex digits keep exact 64-bit integers on Rust and round larger values accurately to IEEE-754, while Bun's `Number("0x…")` can differ in the last digit (e.g. `0x123456789abcdef1` → Bun `1311768467463790300` · Rust `1311768467463790321`).
+- Long hex numbers: up to 16 hex digits Rust keeps the whole number exact (e.g. `0x1000000000000001` → `1152921504606846977`, `0x123456789abcdef1` → `1311768467463790321`) while Bun gives a double (matching the declared-integer rule), and above 16 digits Rust rounds accurately to IEEE-754 while Bun's `Number("0x…")` can differ in the last digit.
 
 ## 4. What happens when a flag is repeated?
 

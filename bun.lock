@@ -32,7 +32,7 @@
         "yargs": "^18.0.0",
       },
       "devDependencies": {
-        "@fnet/schema": "0.1.1",
+        "@fnet/schema": "0.1.2",
         "ajv": "^8.20.0",
         "ajv-formats": "^3.0.1",
         "node-cron": "4.6.2",
@@ -176,7 +176,7 @@
 
     "@fnet/prompt": ["@fnet/prompt@0.2.17", "", { "dependencies": { "@fnet/args": "^0.1", "enquirer": "^2.4" }, "bin": { "prompt": "dist/cli/esm/index.js" } }, "sha512-NN8ExVkcSUUSFOBAe9WW3YaIphsBg4YRQslzjre+CvSS3kimMjxh8A8NtvUxMMZWDIlTJ9fMr8WeeoRwXp8waQ=="],
 
-    "@fnet/schema": ["@fnet/schema@0.1.1", "", {}, "sha512-2JNpp5tfChoMSw77E3VDkOE4noYn8ZowSyybLTs126hPy7eol79+CRghNfPs6Dsbg765nxyplWGPKh7533GJPQ=="],
+    "@fnet/schema": ["@fnet/schema@0.1.2", "", {}, "sha512-17CqCDgYUQY3lvT3o6G1njI+u70C+DiVO24sINxZmvA8byg+vlRBdwvUUg0Ioo8H1fQxjeX0pfX5SCzsm6di7w=="],
 
     "@fnet/service": ["@fnet/service@0.2.0", "", {}, "sha512-0rFgP68eTzRUtehNZtoIwwliaLQNp8sJYA02WE509zX+ZzhhhGugsTyiV2TH9OuAd2pLcKBvbiYFFikk8e6mGg=="],
 
