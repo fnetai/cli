@@ -255,7 +255,7 @@ The commands, their options and the registry's shape are the same.
 | `~/.fnet/bin-registry.json` was loaded by every command and used by none | not read |
 | `fnode install` ran the `fbin` on the PATH | the same code, in process |
 | Windows: `SETX` | the user's PATH, unexpanded, backed up |
-| compiled MCP SDK v2 servers carried the SDK's unused Ajv validator | `fbin compile` analyzes `src/cli/index.js` once (empty `--config`) and leaves Ajv out via `@modelcontextprotocol/server/_shims` for Flownet's own CLI entry (falls back to ordinary `bun build --compile` with a warning if Core, `cli.extend`, a re-export, or any package imports `@modelcontextprotocol/server`; plain scripts and `@modelcontextprotocol/client` untouched) |
+| compiled MCP SDK v2 servers carried the SDK's unused Ajv validator | `fbin compile` checks `src/cli/index.js` (`packages: 'external'`) and the compiled entry (packages bundled) in one child `bun` (empty `--config`) and leaves Ajv out via `@modelcontextprotocol/server/_shims` for Flownet's own CLI entry (falls back to ordinary `bun build --compile` with a `Note:` if Core, `cli.extend`, a re-export, or any package imports `@modelcontextprotocol/server`; plain scripts and `@modelcontextprotocol/client` untouched) |
 
 ## Symptoms
 

@@ -23,6 +23,7 @@ export function buildProjectView(atom, { kind = 'node', runtime = 'bun' } = {}) 
     format,
     cliEnabled,
     secretsEnabled,
+    mcpSdk2,
     needsRedaction,
     // Match exact template truthiness (`{% if ...esm_enabled === true %}` / truthy check)
     esmEnabled: features.esm_enabled === true,

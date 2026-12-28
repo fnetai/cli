@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   MCP_SERVER_SHIM_SOURCE,
+  analyzeMcpServerImporters,
   assertMcpServerShimsExport,
   buildMcpCompileConfig,
   findExternalMcpServerImporters,
@@ -13,6 +14,7 @@ import {
 } from '../src/utils/fbin/mcp-shim.js';
 import { compileBinary } from '../src/utils/fbin/compile.js';
 import { readProject } from '../src/utils/fbin/project.js';
+import { buildPackageView } from '../src/builder/common/views/package.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_BIN = path.join(ROOT, 'bin', 'fnode');
@@ -263,7 +265,8 @@ export default async () => {
         timeout: 60_000,
       });
       expect(c.status).toBe(0);
-      expect(c.stderr + c.stdout).toMatch(/keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(c.stderr + c.stdout).toMatch(/Note: keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(c.stderr + c.stdout).not.toMatch(/Warning: keeping @modelcontextprotocol\/server/);
       expect(c.stderr + c.stdout).toContain('src/index.js');
 
       const r = spawnSync(out, ['--stdout-format', 'json'], { encoding: 'utf8', timeout: 15_000 });
@@ -307,7 +310,8 @@ export default async () => {
         timeout: 60_000,
       });
       expect(c.status).toBe(0);
-      expect(c.stderr + c.stdout).toMatch(/keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(c.stderr + c.stdout).toMatch(/Note: keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(c.stderr + c.stdout).not.toMatch(/Warning: keeping @modelcontextprotocol\/server/);
       expect(c.stderr + c.stdout).toContain('cli/index.js');
 
       const r = spawnSync(out, [], { encoding: 'utf8', timeout: 15_000 });
@@ -346,7 +350,8 @@ export default async () => ({ created: Boolean(new sdk.McpServer({ name: 'reexp'
         timeout: 60_000,
       });
       expect(c.status).toBe(0);
-      expect(c.stderr + c.stdout).toMatch(/keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(c.stderr + c.stdout).toMatch(/Note: keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(c.stderr + c.stdout).not.toMatch(/Warning: keeping @modelcontextprotocol\/server/);
       expect(c.stderr + c.stdout).toContain('lib/a.js');
 
       const r = spawnSync(out, ['--stdout-format', 'json'], { encoding: 'utf8', timeout: 15_000 });
@@ -468,11 +473,120 @@ features:
       });
       expect(r.status).toBe(0);
       expect(r.stderr + r.stdout).toContain('fake-sdk-helper');
-      expect(r.stderr + r.stdout).toMatch(/keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(r.stderr + r.stdout).toMatch(/Note: keeping @modelcontextprotocol\/server default Ajv validator/);
+      expect(r.stderr + r.stdout).not.toMatch(/Warning: keeping @modelcontextprotocol\/server/);
 
       const runRes = spawnSync(out, ['--stdout-format', 'json'], { encoding: 'utf8', timeout: 15_000 });
       expect(runRes.status).toBe(0);
       expect(JSON.parse(runRes.stdout.trim())).toEqual({ created: true });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('Core importing an ordinary workspace package uses shim with no Note line and runs', async () => {
+    const tmp = mkTmp('fnet-624-core-ord-pkg-');
+    try {
+      fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'fnode.yml'), `
+name: mcp-core-ord
+features:
+  app: false
+  cli:
+    mcp:
+      enabled: true
+`);
+      fs.writeFileSync(path.join(tmp, 'src', 'index.js'), 'export default async () => ({ v: 0 });\n');
+      execFileSync(process.execPath, [FNODE_BIN, 'build'], { cwd: tmp, stdio: 'pipe' });
+      const ws = path.join(tmp, '.workspace', 'bun');
+      const pkgDir = path.join(ws, 'node_modules', 'ordinary-helper');
+      fs.mkdirSync(pkgDir, { recursive: true });
+      fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'ordinary-helper', version: '1.0.0', type: 'module', main: 'index.js' }));
+      fs.writeFileSync(path.join(pkgDir, 'index.js'), 'export default () => 42;\n');
+      fs.writeFileSync(path.join(tmp, 'src', 'index.js'), "import helper from 'ordinary-helper';\nexport default async () => ({ v: helper() });\n");
+      execFileSync(process.execPath, ['run', 'build'], { cwd: ws, stdio: 'pipe' });
+
+      const distEntry = path.join(ws, 'dist', 'cli', 'esm', 'index.js');
+      const srcEntry = path.join(ws, 'src', 'cli', 'index.js');
+      const analysis = await analyzeMcpServerImporters({
+        bun: { file: process.execPath, env: undefined },
+        srcEntry,
+        entry: distEntry,
+        workspaceDir: ws,
+        runProcess: (file, args, opts) => {
+          const r = spawnSync(file, args, { cwd: opts.cwd, env: opts.env, encoding: 'utf8' });
+          return Promise.resolve({ code: r.status ?? 1, stdout: r.stdout || '', stderr: r.stderr || '' });
+        },
+      });
+      expect(analysis).toEqual({ ok: true, externalImporters: [] });
+
+      const out = path.join(tmp, 'mcp-core-ord-bin');
+      const c = spawnSync(process.execPath, [FBIN_BIN, 'compile', distEntry, '-o', out, '--yes'], {
+        cwd: ws,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(c.status).toBe(0);
+      expect(c.stderr).not.toMatch(/keeping @modelcontextprotocol\/server/);
+      expect(c.stdout).not.toMatch(/keeping @modelcontextprotocol\/server/);
+
+      const runRes = spawnSync(out, ['--stdout-format', 'json'], { encoding: 'utf8', timeout: 15_000 });
+      expect(runRes.status).toBe(0);
+      expect(JSON.parse(runRes.stdout.trim())).toEqual({ v: 42 });
+
+      // Compiling src/cli/index.js directly fails in build 2 (workspace pkg not above src/) and prints a single short Note line.
+      const srcFail = spawnSync(process.execPath, [FBIN_BIN, 'compile', srcEntry, '-o', path.join(tmp, 'mcp-core-ord-src'), '--yes'], {
+        cwd: ws,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(srcFail.status).toBe(1);
+      const noteLines = (srcFail.stderr || '').split(/\r?\n/).filter((l) => l.startsWith('Note: keeping @modelcontextprotocol/server'));
+      expect(noteLines.length).toBe(1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('cli.extend importing an ordinary workspace package uses shim with no Note line and runs', async () => {
+    const tmp = mkTmp('fnet-624-ext-ord-pkg-');
+    try {
+      fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(tmp, 'cli'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'fnode.yml'), `
+name: mcp-ext-ord
+features:
+  app: false
+  cli:
+    extend: true
+    mcp:
+      enabled: true
+`);
+      fs.writeFileSync(path.join(tmp, 'src', 'index.js'), 'export default async () => ({ ok: true });\n');
+      fs.writeFileSync(path.join(tmp, 'cli', 'index.js'), 'export default async () => { console.log(JSON.stringify({ v: 0 })); };\n');
+      execFileSync(process.execPath, [FNODE_BIN, 'build'], { cwd: tmp, stdio: 'pipe' });
+      const ws = path.join(tmp, '.workspace', 'bun');
+      const pkgDir = path.join(ws, 'node_modules', 'ordinary-helper');
+      fs.mkdirSync(pkgDir, { recursive: true });
+      fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: 'ordinary-helper', version: '1.0.0', type: 'module', main: 'index.js' }));
+      fs.writeFileSync(path.join(pkgDir, 'index.js'), 'export default () => 7;\n');
+      fs.writeFileSync(path.join(tmp, 'cli', 'index.js'), "import helper from 'ordinary-helper';\nexport default async () => { console.log(JSON.stringify({ v: helper() })); };\n");
+      execFileSync(process.execPath, ['run', 'build'], { cwd: ws, stdio: 'pipe' });
+
+      const distEntry = path.join(ws, 'dist', 'cli', 'esm', 'index.js');
+      const out = path.join(tmp, 'mcp-ext-ord-bin');
+      const c = spawnSync(process.execPath, [FBIN_BIN, 'compile', distEntry, '-o', out, '--yes'], {
+        cwd: ws,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(c.status).toBe(0);
+      expect(c.stderr).not.toMatch(/keeping @modelcontextprotocol\/server/);
+      expect(c.stdout).not.toMatch(/keeping @modelcontextprotocol\/server/);
+
+      const runRes = spawnSync(out, [], { encoding: 'utf8', timeout: 15_000 });
+      expect(runRes.status).toBe(0);
+      expect(JSON.parse(runRes.stdout.trim())).toEqual({ v: 7 });
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -489,6 +603,13 @@ features:
       const pkg = JSON.parse(fs.readFileSync(path.join(ws, 'package.json'), 'utf8'));
       expect(Object.hasOwn(pkg.flownet, 'mcpShim')).toBe(false);
       expect(readProject(ws).mcpShim).toBe(false);
+      // Stale cli.mcp.enabled + sdk: 2 with cli.enabled: false must NOT emit mcpShim.
+      expect(
+        buildPackageView({ doc: { features: { cli: { enabled: false, mcp: { enabled: true, sdk: 2 } } } } }).mcpShim
+      ).toBe(false);
+      expect(
+        buildPackageView({ doc: { features: { cli: { enabled: true, mcp: { enabled: true, sdk: 2 } } } } }).mcpShim
+      ).toBe(true);
 
       // Metafile helper ignores server internals and Flownet CLI entry, flags external importers only
       const importers = findExternalMcpServerImporters(

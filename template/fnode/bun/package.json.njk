@@ -72,7 +72,7 @@
   {% endif %}
   "flownet": {
     "type": {{ packageView.typeLabel | dump | safe }}{% if packageView.mcpShim %},
-    "mcpShim": true{% else %},{% endif %}
+    "mcpShim": true{% endif %}
   },
   {% if atom.doc.repo.url %}
     "repository": {

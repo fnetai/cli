@@ -179,17 +179,18 @@ export const compileBinary = async (options) => {
     const analysis = await analyzeMcpServerImporters({
       bun,
       srcEntry: mcpShimTarget.srcEntry,
+      entry,
       workspaceDir: entryProject.workspaceDir,
       external: options.external,
       runProcess,
     });
     if (!analysis.ok) {
       process.stderr.write(
-        `Warning: keeping @modelcontextprotocol/server default Ajv validator because analyzing src/cli/index.js failed${analysis.error ? ` (${analysis.error})` : ''}.\n`
+        `Note: keeping @modelcontextprotocol/server default Ajv validator because analyzing the project failed${analysis.error ? `: ${analysis.error}` : ''}\n`
       );
     } else if (analysis.externalImporters.length > 0) {
       process.stderr.write(
-        `Warning: keeping @modelcontextprotocol/server default Ajv validator because ${analysis.externalImporters.join(', ')} also imports @modelcontextprotocol/server.\n`
+        `Note: keeping @modelcontextprotocol/server default Ajv validator because ${analysis.externalImporters.join(', ')} also imports @modelcontextprotocol/server.\n`
       );
     } else {
       assertMcpServerShimsExport(entryProject.workspaceDir);
