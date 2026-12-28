@@ -1,0 +1,58 @@
+{# Single authoritative list of program-own CLI mode options (hyphen, underscore); never respelled by schema lookup. #}
+{%- if rust.anyServerEnabled %}
+const OPT_CLI_PORT: (&str, &str) = ("cli-port", "cli_port");
+const OPT_CLI_HOST: (&str, &str) = ("cli-host", "cli_host");
+const OPT_CLI_MAX_BODY: (&str, &str) = ("cli-max-body", "cli_max_body");
+{%- endif %}
+{%- if rust.mcpEnabled %}
+const OPT_MCP_TRANSPORT: (&str, &str) = ("mcp-transport", "mcp_transport");
+{%- endif %}
+{%- if rust.mcpEnabled or rust.a2aEnabled %}
+const OPT_CLI_VERBOSE: (&str, &str) = ("cli-verbose", "cli_verbose");
+{%- endif %}
+{%- if rust.webhookEnabled %}
+const OPT_WEBHOOK_PATH: (&str, &str) = ("webhook-path", "webhook_path");
+const OPT_WEBHOOK_SECRET: (&str, &str) = ("webhook-secret", "webhook_secret");
+const OPT_WEBHOOK_SIGNATURE_HEADER: (&str, &str) = ("webhook-signature-header", "webhook_signature_header");
+{%- endif %}
+{%- if rust.websocketEnabled %}
+const OPT_WS_HEARTBEAT: (&str, &str) = ("ws-heartbeat", "ws_heartbeat");
+{%- endif %}
+{%- if rust.pipelineEnabled %}
+const OPT_PIPELINE_MODE: (&str, &str) = ("pipeline-mode", "pipeline_mode");
+const OPT_PIPELINE_FORMAT: (&str, &str) = ("pipeline-format", "pipeline_format");
+const OPT_PIPELINE_ORDER: (&str, &str) = ("pipeline-order", "pipeline_order");
+const OPT_PIPELINE_CONCURRENCY: (&str, &str) = ("pipeline-concurrency", "pipeline_concurrency");
+{%- endif %}
+
+const PROGRAM_OWN_OPTS: &[(&str, &str)] = &[
+{%- if rust.anyServerEnabled %}
+    OPT_CLI_PORT,
+    OPT_CLI_HOST,
+    OPT_CLI_MAX_BODY,
+{%- endif %}
+{%- if rust.mcpEnabled %}
+    OPT_MCP_TRANSPORT,
+{%- endif %}
+{%- if rust.mcpEnabled or rust.a2aEnabled %}
+    OPT_CLI_VERBOSE,
+{%- endif %}
+{%- if rust.webhookEnabled %}
+    OPT_WEBHOOK_PATH,
+    OPT_WEBHOOK_SECRET,
+    OPT_WEBHOOK_SIGNATURE_HEADER,
+{%- endif %}
+{%- if rust.websocketEnabled %}
+    OPT_WS_HEARTBEAT,
+{%- endif %}
+{%- if rust.pipelineEnabled %}
+    OPT_PIPELINE_MODE,
+    OPT_PIPELINE_FORMAT,
+    OPT_PIPELINE_ORDER,
+    OPT_PIPELINE_CONCURRENCY,
+{%- endif %}
+];
+
+fn is_program_own_opt(key: &str) -> bool {
+    PROGRAM_OWN_OPTS.iter().any(|(h, u)| key == *h || key == *u)
+}

@@ -2,7 +2,7 @@ import { describe, test, expect, afterAll } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
@@ -255,6 +255,100 @@ describe('Rust CLI flags step 2 (#619)', () => {
       const r = run(bin, [bad, '1']);
       expect(r.status, bad).toBe(1);
       expect(r.stderr).toContain('Refused flag name');
+    }
+  }, 240_000);
+
+  test.if(HAS_CARGO)('fixes #2519 items 2-6: --no-x precedence, partial respelling, union bool bare/-, list item nodes, strict --b=', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        s: { type: 'string' },
+        b: { type: 'boolean' },
+        bn: { type: ['boolean', 'null'] },
+        bs: { type: ['boolean', 'string'] },
+        sb: { type: ['string', 'boolean'] },
+        lm: { type: 'array', items: { type: ['string', 'integer'] } },
+        lin: { type: 'array', items: { type: ['integer', 'null'] } },
+        camelObj: { type: 'object' },
+        camelBox: { type: 'object', properties: { innerName: { type: 'string' } } },
+        cache: { type: 'boolean' },
+        noCache: { type: 'boolean' },
+      },
+    };
+    const { bin } = buildRustNode('r2519', schema);
+
+    // 2: --no-cache prefers exact `cache` over alternate `noCache`
+    expect(JSON.parse(run(bin, ['--no-cache']).stdout)).toEqual({ cache: false });
+
+    // 3: respell as far as schema goes, keep undeclared suffix verbatim
+    expect(JSON.parse(run(bin, ['--camel-obj.foo', '1']).stdout)).toEqual({ camelObj: { foo: 1 } });
+    expect(JSON.parse(run(bin, ['--camel-box.zz', '5']).stdout)).toEqual({ camelBox: { zz: 5 } });
+    expect(JSON.parse(run(bin, ['--camel-box.inner-name', '5']).stdout)).toEqual({ camelBox: { innerName: '5' } });
+
+    // 4: union boolean bare flag and `-` starting next flag
+    expect(JSON.parse(run(bin, ['--bn', '-s', 'a']).stdout)).toEqual({ bn: true, s: 'a' });
+    expect(JSON.parse(run(bin, ['--bs']).stdout)).toEqual({ bs: true });
+    expect(JSON.parse(run(bin, ['--sb']).stdout)).toEqual({ sb: true });
+    expect(JSON.parse(run(bin, ['--bn', 'null']).stdout)).toEqual({ bn: null });
+
+    // 5: list items parsed by node graph (full multi-type + nullable rules)
+    expect(JSON.parse(run(bin, ['--lm', '5']).stdout)).toEqual({ lm: [5] });
+    expect(JSON.parse(run(bin, ['--lm', 'a']).stdout)).toEqual({ lm: ['a'] });
+    expect(JSON.parse(run(bin, ['--lin', 'null']).stdout)).toEqual({ lin: [null] });
+    expect(JSON.parse(run(bin, ['--lin', '5']).stdout)).toEqual({ lin: [5] });
+
+    // 6: --b=1 and --b=yes match space-separated error text
+    for (const bad of ['1', 'yes', '0', 'no']) {
+      const r = run(bin, [`--b=${bad}`]);
+      expect(r.status, `--b=${bad}`).toBe(1);
+      expect(r.stderr).toContain(`--b takes true or false, not "${bad}"`);
+    }
+    expect(JSON.parse(run(bin, ['--b=true']).stdout)).toEqual({ b: true });
+    expect(JSON.parse(run(bin, ['--b=false']).stdout)).toEqual({ b: false });
+  }, 240_000);
+
+  test.if(HAS_CARGO)('security (#2519 item 1): declared webhookSecret or webhook-secret never disables webhook HMAC verification', async () => {
+    for (const [label, propName] of [
+      ['camel', 'webhookSecret'],
+      ['kebab', 'webhook-secret'],
+    ]) {
+      const { bin } = buildRustNode(
+        `hook-${label}`,
+        { type: 'object', properties: { [propName]: { type: 'string' }, cliPort: { type: 'integer' } } },
+        { cli: { enabled: true, webhook: { enabled: true } } }
+      );
+      const child = spawn(bin, ['--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1', '--webhook-secret', 'topsecret'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      try {
+        const port = await new Promise((resolve, reject) => {
+          let buf = '';
+          const timer = setTimeout(() => reject(new Error(`timeout waiting for webhook port (${buf})`)), 10_000);
+          const onData = (d) => {
+            buf += d.toString('utf8');
+            const m = buf.match(/port (\d+)/i);
+            if (m) {
+              clearTimeout(timer);
+              resolve(Number(m[1]));
+            }
+          };
+          child.stdout.on('data', onData);
+          child.stderr.on('data', onData);
+          child.once('exit', (code) => {
+            clearTimeout(timer);
+            reject(new Error(`webhook exited early (${code}): ${buf}`));
+          });
+        });
+        const resp = await fetch(`http://127.0.0.1:${port}/webhook`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        });
+        expect(resp.status, `${label}: unsigned POST must be 401`).toBe(401);
+      } finally {
+        child.kill('SIGTERM');
+        await new Promise((r) => child.once('exit', r));
+      }
     }
   }, 240_000);
 });

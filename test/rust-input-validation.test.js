@@ -142,8 +142,8 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     expect(cliRs).not.toContain('validate_input_value');
     expect(cliRs).toContain('SchemaProp { name: "tag", node:');
     expect(cliRs).toContain('SchemaProp { name: "tree", node:');
-    expect(cliRs).toContain('primary_type: Some("string")');
-    expect(cliRs).toContain('primary_type: Some("object")');
+    expect(cliRs).toContain('types: &["string"]');
+    expect(cliRs).toContain('types: &["object"]');
   }, 60_000);
 
   test('existing Rust project with validate_input: false keeps >16 levels of non-$ref nested schema_type entries', () => {
@@ -162,7 +162,7 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
     for (let i = 1; i <= 19; i++) {
       expect(cliRs).toContain(`SchemaProp { name: "l${i}", node:`);
     }
-    expect(cliRs).toContain('primary_type: Some("string")');
+    expect(cliRs).toContain('types: &["string"]');
   }, 60_000);
 
   test.if(HAS_CARGO)('validates Ajv-parity formats, defaults (sibling + allOf, not $ref target), coercion type errors, cyclic $ref, and Ajv params/messages', () => {

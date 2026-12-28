@@ -134,32 +134,49 @@ fn parse_typed_number(raw: &str) -> Option<Value> {
     None
 }
 
-fn parse_with_type(key: &str, raw: &str, expected: &str) -> Result<Value, String> {
-    match expected {
-        "string" => Ok(Value::String(raw.to_string())),
-        "boolean" => match raw {
-            "true" | "1" => Ok(Value::Bool(true)),
-            "false" | "0" => Ok(Value::Bool(false)),
-            _ => Err(format!("Invalid boolean value for --{key}: {raw}")),
-        },
-        "integer" => parse_typed_integer(raw)
-            .ok_or_else(|| format!("Invalid integer value for --{key}: {raw}")),
-        "number" => parse_typed_number(raw)
-            .ok_or_else(|| format!("Invalid number value for --{key}: {raw}")),
-        "array" => {
-            if raw.starts_with('[') {
-                serde_json::from_str::<Value>(raw)
-                    .map_err(|e| format!("Invalid JSON array for --{key}: {e}"))
-            } else if let Some(item_ty) = schema_item_type(key) {
-                parse_with_type(key, raw, item_ty)
-            } else {
-                Ok(parse_untyped(raw))
-            }
-        }
-        "object" => serde_json::from_str::<Value>(raw)
-            .map_err(|e| format!("Invalid JSON object for --{key}: {e}")),
-        _ => Ok(parse_untyped(raw)),
+fn is_strict_bool_node(node: &SchemaNode) -> bool {
+    node.types == ["boolean"] && !node.nullable
+}
+
+fn is_bool_array_node(node: &SchemaNode) -> bool {
+    node.types.contains(&"array")
+        && node
+            .items
+            .and_then(|idx| SCHEMA_NODES.get(idx))
+            .is_some_and(|item| item.types.contains(&"boolean"))
+}
+
+fn allows_bare_flag(node: Option<&SchemaNode>) -> bool {
+    match node {
+        None => true,
+        Some(n) => (n.types.is_empty() && !n.nullable) || n.types.contains(&"boolean") || is_bool_array_node(n),
     }
+}
+
+fn takes_next_token(prefix: &str, key: &str, node: Option<&SchemaNode>, next: &str) -> Result<bool, String> {
+    if let Some(n) = node {
+        let bool_scalar = is_strict_bool_node(n);
+        let bool_arr = is_bool_array_node(n);
+        if bool_scalar || bool_arr {
+            return if next == "true" || next == "false" || (bool_arr && next.starts_with('[')) {
+                Ok(true)
+            } else if next.starts_with('-') {
+                Ok(false)
+            } else {
+                Err(format!("{prefix}{key} takes true or false, not \"{next}\""))
+            };
+        }
+        if n.types.contains(&"boolean") && !n.types.contains(&"string") && next.starts_with('-') {
+            let is_allowed_num = (n.types.contains(&"integer") && parse_typed_integer(next).is_some())
+                || (n.types.contains(&"number") && parse_typed_number(next).is_some());
+            return Ok(is_allowed_num);
+        }
+    }
+    Ok(!next.starts_with("--"))
+}
+
+fn is_refused_key(key: &str) -> bool {
+    key.split('.').any(|seg| matches!(seg, "__proto__" | "constructor" | "prototype"))
 }
 
 fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<Value, String> {
@@ -175,7 +192,35 @@ fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<Value, Str
         return Ok(parse_untyped(raw));
     }
     if types.len() == 1 && !node.nullable {
-        return parse_with_type(key, raw, types[0]);
+        return match types[0] {
+            "string" => Ok(Value::String(raw.to_string())),
+            "boolean" => match raw {
+                "true" => Ok(Value::Bool(true)),
+                "false" => Ok(Value::Bool(false)),
+                _ => Err(format!("--{key} takes true or false, not \"{raw}\"")),
+            },
+            "integer" => parse_typed_integer(raw)
+                .ok_or_else(|| format!("Invalid integer value for --{key}: {raw}")),
+            "number" => parse_typed_number(raw)
+                .ok_or_else(|| format!("Invalid number value for --{key}: {raw}")),
+            "array" => {
+                if raw.starts_with('[') {
+                    serde_json::from_str::<Value>(raw)
+                        .map_err(|e| format!("Invalid JSON array for --{key}: {e}"))
+                } else if let Some(item_node) = node
+                    .items
+                    .and_then(|idx| SCHEMA_NODES.get(idx))
+                    .filter(|n| !std::ptr::eq(*n, node))
+                {
+                    parse_with_node(key, raw, item_node)
+                } else {
+                    Ok(parse_untyped(raw))
+                }
+            }
+            "object" => serde_json::from_str::<Value>(raw)
+                .map_err(|e| format!("Invalid JSON object for --{key}: {e}")),
+            _ => Ok(parse_untyped(raw)),
+        };
     }
     if types.contains(&"string") {
         if types.contains(&"integer") {
@@ -224,8 +269,14 @@ fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<Value, Str
             }
         }
     }
-    if types.len() == 1 {
-        return parse_with_type(key, raw, types[0]);
+    if types.contains(&"array") {
+        if let Some(item_node) = node
+            .items
+            .and_then(|idx| SCHEMA_NODES.get(idx))
+            .filter(|n| !std::ptr::eq(*n, node))
+        {
+            return parse_with_node(key, raw, item_node);
+        }
     }
     Err(format!("Invalid value for --{key}: {raw}"))
 }
@@ -284,15 +335,17 @@ fn insert_nested_parts(
     }
 }
 
-fn insert_nested(
-    root: &mut Map<String, Value>,
-    key: &str,
-    value: Value,
-    force_array: bool,
+fn record_flag(
+    flag_map: &mut Map<String, Value>,
+    raw_flag_map: &mut Map<String, Value>,
+    parts: &[&str],
+    typed_val: Value,
+    raw_val: Value,
+    is_arr: bool,
     replace_scalar: bool,
 ) {
-    let parts: Vec<&str> = key.split('.').filter(|p| !p.is_empty()).collect();
-    insert_nested_parts(root, &parts, value, force_array, replace_scalar);
+    insert_nested_parts(flag_map, parts, typed_val, is_arr, replace_scalar);
+    insert_nested_parts(raw_flag_map, parts, raw_val, is_arr, replace_scalar);
 }
 
 fn deep_merge_object(target: &mut Map<String, Value>, source: Map<String, Value>) {

@@ -39,8 +39,8 @@ function makeSyntheticAtom(c) {
     isAsync: c.isAsync,
     inputSchemaNodes: c.validateInput
       ? [
-          { primaryTypeLiteral: '"object"', typeLiterals: ['"object"'], nullable: false, itemTypeLiteral: null, props: [{ nameLiteral: '"a"', node: 1 }] },
-          { primaryTypeLiteral: '"string"', typeLiterals: ['"string"'], nullable: false, itemTypeLiteral: null, props: [] },
+          { typeLiterals: ['"object"'], nullable: false, items: null, props: [{ nameLiteral: '"a"', node: 1 }] },
+          { typeLiterals: ['"string"'], nullable: false, items: null, props: [] },
         ]
       : [],
     ...(c.validateInput ? { inputSchemaHasProps: true } : {}),

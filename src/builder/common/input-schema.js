@@ -3,14 +3,6 @@ import { extractFlags } from '../schema/flags.js';
 const HELP_MAX_LINES = 500;
 
 /**
- * Pick the primary non-null type for CLI flag parsing from a node's type list.
- */
-function primaryType(types, nullable) {
-  if (types.length > 0) return types[0];
-  return nullable ? 'null' : null;
-}
-
-/**
  * Format a flag type list (`types`, `nullable`) for `--help` output.
  */
 function formatTypeLabel(types, nullable, isCycleRef = false) {
@@ -34,18 +26,12 @@ export function schemaDeclaresRootProp(table, name) {
  */
 export function flagNodesForRust(table) {
   if (!table || !Array.isArray(table.nodes) || table.nodes.length === 0) return [];
-  return table.nodes.map((node) => {
-    const type = primaryType(node.types, node.nullable);
-    const itemNode = type === 'array' && node.items !== null ? table.nodes[node.items] : null;
-    const itemType = itemNode ? primaryType(itemNode.types, itemNode.nullable) : null;
-    return {
-      primaryType: type,
-      types: node.types,
-      nullable: node.nullable,
-      itemType,
-      props: node.props.map((p) => ({ name: p.name, node: p.node })),
-    };
-  });
+  return table.nodes.map((node) => ({
+    types: node.types,
+    nullable: node.nullable,
+    items: node.items,
+    props: node.props.map((p) => ({ name: p.name, node: p.node })),
+  }));
 }
 
 /**

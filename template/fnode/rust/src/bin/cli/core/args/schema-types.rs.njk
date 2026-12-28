@@ -7,19 +7,17 @@ struct SchemaProp {
 }
 
 struct SchemaNode {
-    primary_type: Option<&'static str>,
     types: &'static [&'static str],
     nullable: bool,
-    item_type: Option<&'static str>,
+    items: Option<usize>,
     props: &'static [SchemaProp],
 }
 
 const SCHEMA_NODES: &[SchemaNode] = &[
 {% for node in rust.inputSchemaNodes %}    SchemaNode {
-        primary_type: {% if node.primaryTypeLiteral %}Some({{ node.primaryTypeLiteral | safe }}){% else %}None{% endif %},
         types: &[{{ node.typeLiterals | join(', ') | safe }}],
         nullable: {% if node.nullable %}true{% else %}false{% endif %},
-        item_type: {% if node.itemTypeLiteral %}Some({{ node.itemTypeLiteral | safe }}){% else %}None{% endif %},
+        items: {% if node.items !== null %}Some({{ node.items }}){% else %}None{% endif %},
         props: &[{% for prop in node.props %}{% if not loop.first %}, {% endif %}SchemaProp { name: {{ prop.nameLiteral | safe }}, node: {{ prop.node }} }{% endfor %}],
     },
 {% endfor %}];
@@ -85,14 +83,17 @@ fn match_prop_at(node: &'static SchemaNode, segment: &str, exact_only: bool) -> 
     node.props.iter().find(|p| p.name == alt)
 }
 
-fn resolve_schema_path(key: &str) -> Option<(&'static SchemaNode, Vec<&'static str>)> {
-    let mut node = SCHEMA_NODES.first()?;
+fn walk_schema<'a>(key: &'a str, allow_alt: bool) -> (Option<&'static SchemaNode>, Vec<&'a str>) {
+    let Some(mut node) = SCHEMA_NODES.first() else {
+        return (None, split_raw_key(key).collect());
+    };
     let mut rest = key;
-    let mut parts = Vec::new();
+    let mut parts: Vec<&'a str> = Vec::new();
+    let passes: &[bool] = if allow_alt { &[true, false] } else { &[true] };
     loop {
         // Exact match wins over alternate spelling at each node; longest name wins over shorter prefix.
-        let mut chosen: Option<(&'static SchemaProp, Option<&str>)> = None;
-        for exact_only in [true, false] {
+        let mut chosen: Option<(&'static SchemaProp, Option<&'a str>)> = None;
+        for &exact_only in passes {
             if let Some(p) = match_prop_at(node, rest, exact_only) {
                 chosen = Some((p, None));
                 break;
@@ -110,11 +111,19 @@ fn resolve_schema_path(key: &str) -> Option<(&'static SchemaNode, Vec<&'static s
                 break;
             }
         }
-        let (prop, next_rest) = chosen?;
+        let Some((prop, next_rest)) = chosen else {
+            parts.extend(split_raw_key(rest));
+            return (None, parts);
+        };
         parts.push(prop.name);
-        let next_node = SCHEMA_NODES.get(prop.node)?;
+        let Some(next_node) = SCHEMA_NODES.get(prop.node) else {
+            if let Some(rem) = next_rest {
+                parts.extend(split_raw_key(rem));
+            }
+            return (None, parts);
+        };
         match next_rest {
-            None => return Some((next_node, parts)),
+            None => return (Some(next_node), parts),
             Some(rem) => {
                 node = next_node;
                 rest = rem;
@@ -122,32 +131,43 @@ fn resolve_schema_path(key: &str) -> Option<(&'static SchemaNode, Vec<&'static s
         }
     }
 }
-
-fn find_schema_node(key: &str) -> Option<&'static SchemaNode> {
-    resolve_schema_path(key).map(|(n, _)| n)
-}
-
-fn schema_item_type(key: &str) -> Option<&'static str> {
-    find_schema_node(key).and_then(|n| n.item_type)
-}
 {%- else %}
 #[allow(dead_code)]
 struct SchemaNode {
-    primary_type: Option<&'static str>,
     types: &'static [&'static str],
     nullable: bool,
-    item_type: Option<&'static str>,
+    items: Option<usize>,
 }
 
-fn resolve_schema_path(_key: &str) -> Option<(&'static SchemaNode, Vec<&'static str>)> {
-    None
-}
+const SCHEMA_NODES: &[SchemaNode] = &[];
 
-fn find_schema_node(_key: &str) -> Option<&'static SchemaNode> {
-    None
-}
-
-fn schema_item_type(_key: &str) -> Option<&'static str> {
-    None
+fn walk_schema<'a>(key: &'a str, _allow_alt: bool) -> (Option<&'static SchemaNode>, Vec<&'a str>) {
+    (None, split_raw_key(key).collect())
 }
 {%- endif %}
+
+fn split_raw_key<'a>(key: &'a str) -> impl Iterator<Item = &'a str> {
+    key.split('.').filter(|p| !p.is_empty())
+}
+
+fn resolve_flag<'a>(key: &'a str) -> (Option<&'static SchemaNode>, Vec<&'a str>) {
+    walk_schema(key, !is_program_own_opt(key))
+}
+
+/// Returns None when `rest` matches a positive schema property (exact or alternate spelling),
+/// otherwise Some((node, parts)) for `--no-<neg>` in order:
+/// 1) exact `no-x` (None)  2) exact `x` (Some)  3) alt `noX` (None)  4) alt `x` (Some) or fallback.
+fn resolve_negated<'a>(rest: &'a str) -> Option<(Option<&'static SchemaNode>, Vec<&'a str>)> {
+    let neg = rest.strip_prefix("no-")?;
+    if walk_schema(rest, false).0.is_some() {
+        return None;
+    }
+    let exact_neg = walk_schema(neg, false);
+    if exact_neg.0.is_some() {
+        return Some(exact_neg);
+    }
+    if !is_program_own_opt(rest) && walk_schema(rest, true).0.is_some() {
+        return None;
+    }
+    Some(resolve_flag(neg))
+}

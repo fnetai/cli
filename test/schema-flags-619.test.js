@@ -235,6 +235,6 @@ describe('src/builder/schema/flags.js node graph (#619)', () => {
       expect(prop, `missing n${i}`).toBeDefined();
       idx = prop.node;
     }
-    expect(rustNodes[idx].primaryType).toBe('string');
+    expect(rustNodes[idx].types).toEqual(['string']);
   });
 });

@@ -2,8 +2,7 @@
 
 fn extract_pipeline_argv_opt(
     args: &[String],
-    hyphen_key: &str,
-    underscore_key: &str,
+    opt: (&str, &str),
 ) -> Result<Option<String>, String> {
     let mut found: Option<Result<String, String>> = None;
     let mut i = 0;
@@ -14,14 +13,14 @@ fn extract_pipeline_argv_opt(
         }
         if let Some(rest) = arg.strip_prefix("--") {
             if let Some((k, v)) = rest.split_once('=') {
-                if k == hyphen_key || k == underscore_key {
+                if k == opt.0 || k == opt.1 {
                     found = Some(Ok(v.to_string()));
                 }
             } else if let Some(neg) = rest.strip_prefix("no-") {
-                if neg == hyphen_key || neg == underscore_key {
+                if neg == opt.0 || neg == opt.1 {
                     found = Some(Ok(String::from("false")));
                 }
-            } else if rest == hyphen_key || rest == underscore_key {
+            } else if rest == opt.0 || rest == opt.1 {
                 if i + 1 < args.len() && !args[i + 1].starts_with("--") {
                     i += 1;
                     found = Some(Ok(args[i].clone()));
@@ -41,11 +40,10 @@ fn extract_pipeline_argv_opt(
 
 fn extract_pipeline_opt_with_default(
     args: &[String],
-    hyphen_key: &str,
-    underscore_key: &str,
+    opt: (&str, &str),
     default_val: &str,
 ) -> Result<String, String> {
-    match extract_pipeline_argv_opt(args, hyphen_key, underscore_key)? {
+    match extract_pipeline_argv_opt(args, opt)? {
         Some(s) if !s.is_empty() => Ok(s),
         _ => Ok(default_val.to_string()),
     }
@@ -55,9 +53,9 @@ fn extract_pipeline_opts(
     args: &[String],
 ) -> Result<(String, String, Option<String>, Option<String>), String> {
     Ok((
-        extract_pipeline_opt_with_default(args, "pipeline-mode", "pipeline_mode", "lines")?,
-        extract_pipeline_opt_with_default(args, "pipeline-format", "pipeline_format", "json")?,
-        extract_pipeline_argv_opt(args, "pipeline-order", "pipeline_order")?,
-        extract_pipeline_argv_opt(args, "pipeline-concurrency", "pipeline_concurrency")?,
+        extract_pipeline_opt_with_default(args, OPT_PIPELINE_MODE, "lines")?,
+        extract_pipeline_opt_with_default(args, OPT_PIPELINE_FORMAT, "json")?,
+        extract_pipeline_argv_opt(args, OPT_PIPELINE_ORDER)?,
+        extract_pipeline_argv_opt(args, OPT_PIPELINE_CONCURRENCY)?,
     ))
 }

@@ -1,7 +1,7 @@
 {# Server --cli-port and --cli-host option extractor; included by cli/core/args/index.rs.njk when rust.anyServerEnabled #}
 
 fn extract_http_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, Option<String>), String> {
-    let cli_port_opt = extract_raw_opt(raw_map, "cli-port", "cli_port")?;
+    let cli_port_opt = extract_raw_opt(raw_map, OPT_CLI_PORT)?;
     let port: u16 = if let Some(raw_port) = cli_port_opt {
         raw_port
             .trim()
@@ -26,7 +26,7 @@ fn extract_http_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, Option<S
 {%- endif %}
     };
 
-    let cli_host_opt = extract_raw_opt(raw_map, "cli-host", "cli_host")?;
+    let cli_host_opt = extract_raw_opt(raw_map, OPT_CLI_HOST)?;
     let host: Option<String> = if let Some(raw_host) = cli_host_opt {
         Some(raw_host)
     } else {

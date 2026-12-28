@@ -213,10 +213,9 @@ export default async function initFeaturesRust(apiContext) {
   const disableJsonFlag = Boolean(apiContext.flowDisableJsonFlag || schemaDeclaresJson);
   const validateInput = isInputValidationEnabled(features) && hasInputSchema;
   const inputSchemaNodes = flagNodesForRust(inputFlags).map((node) => ({
-    primaryTypeLiteral: node.primaryType ? toRustStringLiteral(node.primaryType) : null,
     typeLiterals: node.types.map(toRustStringLiteral),
     nullable: node.nullable,
-    itemTypeLiteral: node.itemType ? toRustStringLiteral(node.itemType) : null,
+    items: node.items,
     props: node.props.map((p) => ({ nameLiteral: toRustStringLiteral(p.name), node: p.node })),
   }));
   const inputSchemaHasProps = Boolean(inputSchemaNodes[0]?.props.length > 0);

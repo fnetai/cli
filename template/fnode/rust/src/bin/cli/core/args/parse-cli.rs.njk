@@ -102,89 +102,66 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
 
         let short_flag = arg
             .strip_prefix('-')
-            .filter(|s| !s.starts_with('-') && s.chars().count() == 1 && find_schema_node(s).is_some());
+            .filter(|s| !s.starts_with('-') && s.chars().count() == 1 && resolve_flag(s).0.is_some());
         if let Some(rest) = arg.strip_prefix("--").or(short_flag) {
             let is_short = short_flag.is_some();
             if rest.is_empty() || rest.starts_with('=') {
                 return Err("Empty flag name".to_string());
             }
-            let (key, explicit_val) = if let Some((k, v)) = rest.split_once('=').filter(|_| !is_short) {
+
+            let (key, snode, parts, explicit_val) = if let Some((k, v)) = rest.split_once('=').filter(|_| !is_short) {
                 if k.is_empty() {
                     return Err("Empty flag name".to_string());
                 }
-                if k.starts_with("no-") && find_schema_node(k).is_none() {
+                if k.starts_with("no-") && resolve_negated(k).is_some() {
                     return Err(format!("--{k} does not take a value"));
                 }
-                (k, Some(v.to_string()))
-            } else if let Some(neg) = rest.strip_prefix("no-").filter(|_| !is_short && find_schema_node(rest).is_none()) {
+                let (node, resolved_parts) = resolve_flag(k);
+                (k, node, resolved_parts, Some(v.to_string()))
+            } else if let Some((neg_node, neg_parts)) = if !is_short { resolve_negated(rest) } else { None } {
+                let neg = &rest[3..];
                 if neg.is_empty() {
                     return Err("Empty flag name".to_string());
                 }
-                if neg.split('.').any(|seg| matches!(seg, "__proto__" | "constructor" | "prototype")) {
+                if is_refused_key(neg) {
                     return Err(format!("Refused flag name: --{rest}"));
                 }
-                let resolved = resolve_schema_path(neg);
-                let neg_node = resolved.as_ref().map(|(n, _)| *n);
-                let neg_type = neg_node.and_then(|n| n.primary_type);
-                let is_arr = neg_type == Some("array");
-                let replace_scalar = neg_type == Some("boolean");
-                if let Some((_, parts)) = resolved {
-                    insert_nested_parts(&mut flag_map, &parts, Value::Bool(false), is_arr, replace_scalar);
-                    insert_nested_parts(&mut raw_flag_map, &parts, Value::Bool(false), is_arr, replace_scalar);
-                } else {
-                    insert_nested(&mut flag_map, neg, Value::Bool(false), is_arr, replace_scalar);
-                    insert_nested(&mut raw_flag_map, neg, Value::Bool(false), is_arr, replace_scalar);
-                }
+                let is_arr = neg_node.is_some_and(|n| n.types.first() == Some(&"array"));
+                let replace_scalar = neg_node.is_some_and(|n| n.types.first() == Some(&"boolean"));
+                record_flag(&mut flag_map, &mut raw_flag_map, &neg_parts, Value::Bool(false), Value::Bool(false), is_arr, replace_scalar);
                 i += 1;
                 continue;
             } else {
                 let prefix = if is_short { "-" } else { "--" };
-                let rest_node = find_schema_node(rest);
-                let rest_type = rest_node.and_then(|n| n.primary_type);
-                let is_bool_scalar = rest_node.is_some_and(|n| n.types == ["boolean"] && !n.nullable);
-                let is_bool_arr = rest_type == Some("array") && rest_node.and_then(|n| n.item_type) == Some("boolean");
-                if is_bool_scalar || is_bool_arr {
-                    if i + 1 < args.len() {
-                        let next = &args[i + 1];
-                        if next == "true" || next == "false" || (is_bool_arr && next.starts_with('[')) {
-                            let val = next.clone();
-                            i += 1;
-                            (rest, Some(val))
-                        } else if next.starts_with('-') {
-                            (rest, None)
-                        } else {
-                            return Err(format!("{prefix}{rest} takes true or false, not \"{next}\""));
-                        }
-                    } else {
-                        (rest, None)
-                    }
-                } else if i + 1 < args.len() && !args[i + 1].starts_with("--") {
-                    let val = args[i + 1].clone();
+                let (node, resolved_parts) = resolve_flag(rest);
+                let val = if i + 1 < args.len() && takes_next_token(prefix, rest, node, &args[i + 1])? {
                     i += 1;
-                    (rest, Some(val))
+                    Some(args[i].clone())
                 } else {
-                    (rest, None)
-                }
+                    None
+                };
+                (rest, node, resolved_parts, val)
             };
 
-            if key.split('.').any(|seg| matches!(seg, "__proto__" | "constructor" | "prototype")) {
+            if is_refused_key(key) {
                 return Err(format!("Refused flag name: --{key}"));
             }
 
-            let resolved = resolve_schema_path(key);
-            let snode = resolved.as_ref().map(|(n, _)| *n);
-            let stype = snode.and_then(|n| n.primary_type);
-            let is_arr = stype == Some("array");
-            let replace_bool = stype == Some("boolean");
-            let canonical_key = resolved
-                .as_ref()
-                .map(|(_, parts)| parts.join("\0"))
-                .unwrap_or_else(|| key.to_string());
+            let is_arr = snode.is_some_and(|n| n.types.first() == Some(&"array"));
+            let replace_bool = snode.is_some_and(|n| n.types.first() == Some(&"boolean"));
+            let canonical_key = parts.join("\0");
 
             match explicit_val {
                 Some(raw) => {
                     let typed_val = match snode {
-{% if rust.validateInput %}                        Some(node) => parse_with_node(key, &raw, node).unwrap_or_else(|_| Value::String(raw.clone())),
+{% if rust.validateInput %}                        Some(node) => {
+                            let parsed = parse_with_node(key, &raw, node);
+                            if is_strict_bool_node(node) {
+                                parsed?
+                            } else {
+                                parsed.unwrap_or_else(|_| Value::String(raw.clone()))
+                            }
+                        }
 {% else %}                        Some(node) => parse_with_node(key, &raw, node)?,
 {% endif %}                        None => {
                             let coerced = parse_untyped(&raw);
@@ -199,29 +176,13 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                         None => Value::String(raw),
                     };
                     let replace_scalar = replace_bool || (!is_arr && !typed_val.is_object() && seen_scalar_keys.insert(canonical_key));
-                    if let Some((_, parts)) = resolved {
-                        insert_nested_parts(&mut flag_map, &parts, typed_val, is_arr, replace_scalar);
-                        insert_nested_parts(&mut raw_flag_map, &parts, raw_val, is_arr, replace_scalar);
-                    } else {
-                        insert_nested(&mut flag_map, key, typed_val, is_arr, replace_scalar);
-                        insert_nested(&mut raw_flag_map, key, raw_val, is_arr, replace_scalar);
-                    }
+                    record_flag(&mut flag_map, &mut raw_flag_map, &parts, typed_val, raw_val, is_arr, replace_scalar);
                 }
                 None => {
-                    // A bare flag (--flag) is only boolean for booleans, boolean arrays, or undeclared flags.
-                    let is_bool_arr = is_arr && snode.and_then(|n| n.item_type) == Some("boolean");
-                    if let Some(expected) = stype {
-                        if expected != "boolean" && !is_bool_arr {
-                            return Err(format!("Missing value for --{key}"));
-                        }
+                    if !allows_bare_flag(snode) {
+                        return Err(format!("Missing value for --{key}"));
                     }
-                    if let Some((_, parts)) = resolved {
-                        insert_nested_parts(&mut flag_map, &parts, Value::Bool(true), is_arr, replace_bool);
-                        insert_nested_parts(&mut raw_flag_map, &parts, Value::Bool(true), is_arr, replace_bool);
-                    } else {
-                        insert_nested(&mut flag_map, key, Value::Bool(true), is_arr, replace_bool);
-                        insert_nested(&mut raw_flag_map, key, Value::Bool(true), is_arr, replace_bool);
-                    }
+                    record_flag(&mut flag_map, &mut raw_flag_map, &parts, Value::Bool(true), Value::Bool(true), is_arr, replace_bool);
                 }
             }
             i += 1;
@@ -247,14 +208,14 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         String::from("stdio")
     };
     let cli_verbose = if cli_mode == "mcp" && mcp_transport == "http"{% if rust.a2aEnabled %} || cli_mode == "a2a"{% endif %} {
-        extract_bool_flag(&raw_flag_map, "cli-verbose", "cli_verbose")
+        extract_bool_flag(&raw_flag_map, OPT_CLI_VERBOSE)
     } else {
         false
     };
 {%- elif rust.a2aEnabled %}
 
     let cli_verbose = if cli_mode == "a2a" {
-        extract_bool_flag(&raw_flag_map, "cli-verbose", "cli_verbose")
+        extract_bool_flag(&raw_flag_map, OPT_CLI_VERBOSE)
     } else {
         false
     };

@@ -116,8 +116,8 @@ input:
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
     expect(cliRs).toContain('SchemaProp { name: "email", node:');
     expect(cliRs).toContain('SchemaProp { name: "tree", node:');
-    expect(cliRs).toContain('primary_type: Some("string")');
-    expect(cliRs).toContain('primary_type: Some("object")');
+    expect(cliRs).toContain('types: &["string"]');
+    expect(cliRs).toContain('types: &["object"]');
 
     const binPath = path.join(dir, '.workspace', 'rust', '.bin', `help-demo${EXE_EXT}`);
     const rh = spawnSync(binPath, ['--help'], { encoding: 'utf8' });
