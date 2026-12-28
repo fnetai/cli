@@ -110,15 +110,29 @@ flows:
     const bunEntry = path.join(bunDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
 
     // Unit-check Bun redact() + createEnvRedactor() idempotency directly
-    const secMod = await import(path.join(bunDir, '.workspace', 'bun', 'src', 'default', 'secrets.js'));
-    const sInstance = new secMod.Secrets(async (name) => (name === 'token' ? 'token' : 'secret'));
-    await sInstance.read('token');
-    await sInstance.read('other');
-    const once = secMod.redact('use token and secret');
-    expect(once).toBe('use [secret token] and [secret other]');
-    expect(secMod.redact(once)).toBe(once);
-    const envRed = secMod.createEnvRedactor(IDEM_ENV);
-    expect(envRed.redact(envRed.redact('use token and secret'))).toBe('use [secret token] and [secret other]');
+    const everKey = Symbol.for('fnet.secrets.read');
+    const prevEver = globalThis[everKey];
+    const prevEntries = prevEver instanceof Map ? [...prevEver.entries()] : null;
+    try {
+      const secMod = await import(path.join(bunDir, '.workspace', 'bun', 'src', 'default', 'secrets.js'));
+      const sInstance = new secMod.Secrets(async (name) => (name === 'token' ? 'token' : 'secret'));
+      await sInstance.read('token');
+      await sInstance.read('other');
+      const once = secMod.redact('use token and secret');
+      expect(once).toBe('use [secret token] and [secret other]');
+      expect(secMod.redact(once)).toBe(once);
+      const envRed = secMod.createEnvRedactor(IDEM_ENV);
+      expect(envRed.redact(envRed.redact('use token and secret'))).toBe('use [secret token] and [secret other]');
+    } finally {
+      const cur = globalThis[everKey];
+      if (cur instanceof Map) {
+        cur.clear();
+        if (prevEntries) {
+          for (const [k, v] of prevEntries) cur.set(k, v);
+        }
+      }
+      if (!(prevEver instanceof Map)) delete globalThis[everKey];
+    }
 
     // Run Bun MCP & A2A (fresh processes for late_ask so secret isn't read yet)
     const bunMcpIdem = await startServer(process.execPath, [bunEntry, '--cli-mode', 'mcp', '--mcp-transport', 'http'], IDEM_ENV);
