@@ -37,16 +37,9 @@ export function makeEnv(extra = {}) {
   };
 }
 
-export function freePort() {
-  return new Promise((resolve, reject) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const p = s.address().port;
-      s.close(() => resolve(p));
-    });
-    s.on('error', reject);
-  });
-}
+import { reserveFreePort, captureProcessOutput, waitForServerReady } from './server-port.js';
+
+export const freePort = reserveFreePort;
 
 export async function waitForReady(url, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;
@@ -62,15 +55,14 @@ export async function waitForReady(url, timeoutMs = 15_000) {
 
 export function startServer(cmd, args, extraEnv = {}) {
   return (async () => {
-    const port = await freePort();
-    let logs = '';
+    const port = await reserveFreePort();
     const proc = spawn(cmd, [...args, '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
       env: makeEnv(extraEnv),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    proc.stdout.on('data', (d) => { logs += d.toString('utf8'); });
-    proc.stderr.on('data', (d) => { logs += d.toString('utf8'); });
-    await waitForReady(`http://127.0.0.1:${port}/`);
+    const out = captureProcessOutput(proc);
+    await waitForServerReady(proc, { port, out });
+    const logs = () => out.combined();
     const stop = async () => {
       if (proc.exitCode !== null || proc.signalCode !== null) return;
       try { proc.kill('SIGTERM'); } catch {}
@@ -82,7 +74,7 @@ export function startServer(cmd, args, extraEnv = {}) {
         }, 3_000)),
       ]);
     };
-    return { port, stop, getLogs: () => logs };
+    return { port, stop, getLogs: logs };
   })();
 }
 

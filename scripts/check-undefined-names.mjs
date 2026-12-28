@@ -92,7 +92,11 @@ export function checkUndefinedNames({
   const t0 = performance.now();
   const isFullScan = !Array.isArray(files);
   const targetFiles = isFullScan
-    ? walkJsFiles(path.join(rootDir, 'src')).sort()
+    ? ['src', 'scripts']
+        .map((sub) => path.join(rootDir, sub))
+        .filter((d) => fs.existsSync(d))
+        .flatMap((d) => walkJsFiles(d))
+        .sort()
     : files.map((f) => path.resolve(f));
 
   const options = {

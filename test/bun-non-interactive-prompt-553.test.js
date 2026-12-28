@@ -17,15 +17,9 @@ function makeTempDir(prefix) {
   return dir;
 }
 
-function getFreePort() {
-  return new Promise((resolve) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const p = s.address().port;
-      s.close(() => resolve(p));
-    });
-  });
-}
+import { reserveFreePort } from './helpers/server-port.js';
+
+const getFreePort = reserveFreePort;
 
 async function waitForPort(port, timeoutMs = 10_000) {
   const deadline = Date.now() + timeoutMs;

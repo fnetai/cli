@@ -11,16 +11,9 @@ const isWin = process.platform === 'win32';
 const SERVER_STOP_MS = 10_000;
 const BUILD_TIMEOUT_MS = 240_000;
 
-async function getFreePort() {
-  return await new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address();
-      srv.close((err) => (err ? reject(err) : resolve(addr.port)));
-    });
-    srv.on('error', reject);
-  });
-}
+import { reserveFreePort } from './server-port.js';
+
+const getFreePort = reserveFreePort;
 
 export async function waitUntil(fn, { timeoutMs = 10_000, intervalMs = 25, label = 'condition' } = {}) {
   const deadline = Date.now() + timeoutMs;

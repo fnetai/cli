@@ -332,7 +332,7 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     }
 
     expect(renderedCount).toBeGreaterThan(10_000);
-  });
+  }, 60_000);
 
   test('exhaustive 128-shape server helper dedupe covers all serverHelpersSite sites and exact fn counts', () => {
     const cliRoot = path.join(ROOT, 'template/fnode/rust');

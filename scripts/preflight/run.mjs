@@ -33,6 +33,10 @@ import {
   requiredDockerFreeSpaceMb,
   selectLeftoverPreflightVolumes,
   selectStaleStageDirs,
+  selectStaleTmpFnetDirs,
+  parseGitWorktreePaths,
+  shouldClearCargoCache,
+  DEFAULT_CARGO_CACHE_CAP_BYTES,
 } from './lib.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..', '..');
@@ -69,6 +73,120 @@ function runSyncChecked(cmd, args, opts = {}) {
     );
   }
   return r.stdout;
+}
+
+function measureDirSizeBytes(dirPath) {
+  const du = spawnSync('du', ['-sk', dirPath], { encoding: 'utf8', timeout: 30_000 });
+  if (du.status === 0 && du.stdout) {
+    const kb = Number(du.stdout.trim().split(/\s+/)[0]);
+    if (Number.isFinite(kb) && kb >= 0) return kb * 1024;
+  }
+  let total = 0;
+  const stack = [dirPath];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    let list;
+    try { list = fs.readdirSync(cur, { withFileTypes: true }); } catch { continue; }
+    for (const ent of list) {
+      const full = path.join(cur, ent.name);
+      try {
+        if (ent.isSymbolicLink()) continue;
+        if (ent.isDirectory()) stack.push(full);
+        else total += fs.statSync(full).size;
+      } catch {}
+    }
+  }
+  return total;
+}
+
+function newestDirMtimeMs(dirPath, rootMtimeMs) {
+  let newest = rootMtimeMs;
+  let children;
+  try {
+    children = fs.readdirSync(dirPath);
+  } catch {
+    return newest;
+  }
+  for (const name of children) {
+    try {
+      const st = fs.lstatSync(path.join(dirPath, name));
+      if (Number.isFinite(st.mtimeMs) && st.mtimeMs > newest) newest = st.mtimeMs;
+    } catch {}
+  }
+  return newest;
+}
+
+function hasLinkedGitFile(dirPath) {
+  try {
+    return fs.lstatSync(path.join(dirPath, '.git')).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function sweepStaleTmpFnetDirs({ dryRun = false } = {}) {
+  if (process.platform === 'win32') return [];
+  // Fail closed: skip the sweep if ANY protection probe fails.
+  const psRes = spawnSync('ps', ['-axo', 'args='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 10_000 });
+  if (psRes.status !== 0 || psRes.error) return [];
+  const lsofRes = spawnSync('lsof', ['-d', 'cwd', '-Fn'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 10_000 });
+  if (lsofRes.status !== 0 || lsofRes.error) return [];
+  const wtRes = spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 10_000 });
+  if (wtRes.status !== 0 || wtRes.error) return [];
+
+  const activeProcessLines = String(psRes.stdout || '').split(/\r?\n/).filter(Boolean);
+  for (const line of String(lsofRes.stdout || '').split(/\r?\n/)) {
+    if (line.startsWith('n/')) activeProcessLines.push(line.slice(1));
+  }
+
+  const registeredWorktrees = new Set();
+  for (const wt of parseGitWorktreePaths(wtRes.stdout || '')) {
+    registeredWorktrees.add(wt);
+    try { registeredWorktrees.add(fs.realpathSync(wt)); } catch {}
+  }
+
+  const tmpRoot = os.tmpdir();
+  let names;
+  try { names = fs.readdirSync(tmpRoot); } catch { return []; }
+  const entries = [];
+  for (const name of names) {
+    if (!name.startsWith('fnet-')) continue;
+    const fullPath = path.join(tmpRoot, name);
+    try {
+      const st = fs.lstatSync(fullPath);
+      if (!st.isDirectory()) continue;
+      let realPath = fullPath;
+      try { realPath = fs.realpathSync(fullPath); } catch {}
+      entries.push({
+        name,
+        fullPath,
+        realPath,
+        mtimeMs: st.mtimeMs,
+        newestMtimeMs: newestDirMtimeMs(fullPath, st.mtimeMs),
+        hasDotGitFile: hasLinkedGitFile(fullPath),
+      });
+    } catch {}
+  }
+
+  const stale = selectStaleTmpFnetDirs(entries, {
+    nowMs: Date.now(),
+    registeredWorktrees,
+    activeProcessLines,
+    excludedNames: new Set(['fnet-preflight-macos-cargo-target']),
+  });
+  if (dryRun) return stale.map((ent) => ent.fullPath);
+
+  const removed = [];
+  for (const ent of stale) {
+    try {
+      fs.rmSync(ent.fullPath, { recursive: true, force: true });
+      removed.push(ent.fullPath);
+    } catch {}
+  }
+  if (removed.length > 0) {
+    process.stderr.write(`[preflight] swept ${removed.length} stale fnet-* temp dir(s) older than 1 day from ${tmpRoot}.\n`);
+  }
+  return removed;
 }
 
 function spawnAsync(cmd, args, { cwd, env = process.env, streamStderrPrefix = null, stdinFile = null, timeoutMs = 60 * 60 * 1000 } = {}) {
@@ -318,6 +436,19 @@ async function runMacOs(opts, stageDir) {
   }
 
   const sharedCargoTarget = path.join(os.tmpdir(), 'fnet-preflight-macos-cargo-target');
+  if (fs.existsSync(sharedCargoTarget)) {
+    const cacheBytes = measureDirSizeBytes(sharedCargoTarget);
+    if (shouldClearCargoCache(cacheBytes)) {
+      const gib = (cacheBytes / (1024 * 1024 * 1024)).toFixed(1);
+      const capGib = (DEFAULT_CARGO_CACHE_CAP_BYTES / (1024 * 1024 * 1024)).toFixed(0);
+      try {
+        fs.rmSync(sharedCargoTarget, { recursive: true, force: true });
+        process.stderr.write(
+          `[preflight:macos] cleared oversized Cargo target cache (${gib} GiB > ${capGib} GiB cap).\n`
+        );
+      } catch {}
+    }
+  }
   try { fs.rmSync(path.join(sharedCargoTarget, 'debug', 'incremental'), { recursive: true, force: true }); } catch {}
   const args = [
     path.join(prDir, 'scripts', 'preflight', 'inner.mjs'),
@@ -845,6 +976,7 @@ async function main() {
   const stageDir = path.join(cacheRoot, currentRunDir);
   fs.mkdirSync(stageDir, { recursive: true });
   if (!opts.keepTemp) {
+    sweepStaleTmpFnetDirs();
     try {
       const stale = selectStaleStageDirs(fs.readdirSync(cacheRoot), { currentRunDir });
       let removed = 0;

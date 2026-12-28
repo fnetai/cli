@@ -14,16 +14,9 @@ const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore', timeout: 
 const BUN_INSTALL_CACHE_DIR =
   process.env.BUN_INSTALL_CACHE_DIR || path.join(os.homedir(), '.bun', 'install', 'cache');
 
-async function getFreePort() {
-  return await new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
+import { reserveFreePort } from './helpers/server-port.js';
+
+const getFreePort = reserveFreePort;
 
 async function waitForHttpReady(port, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs;

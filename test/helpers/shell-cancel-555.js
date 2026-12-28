@@ -47,12 +47,9 @@ export async function waitForCondition(fn, timeoutMs = 8_000, label = 'condition
   throw new Error(`Timed out waiting for ${label} after ${timeoutMs}ms`);
 }
 
-export function freePort() {
-  const srv = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') });
-  const port = srv.port;
-  srv.stop(true);
-  return port;
-}
+import { reserveFreePortSync } from './server-port.js';
+
+export const freePort = reserveFreePortSync;
 
 export function createShellCancelEnv({ cargoTargetDir = null } = {}) {
   const tmpDirs = [];

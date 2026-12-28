@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
 import { resolveTestCargoTargetDir } from './helpers/cargo-target.js';
+import { reserveFreePort } from './helpers/server-port.js';
 
 const CLI_ENTRY = path.resolve(import.meta.dir, '../src/fnet-cli/index.js');
 const FNET_REF_DIR = path.resolve(import.meta.dir, '../fnet-reference');
@@ -1294,15 +1295,7 @@ dive:
     const built = buildRustTwin('cf-r-secret-redact', secretYaml, secretFeatures, { topLevel: secretTop });
     const env = { ...process.env, API_KEY: SECRET_VAL };
 
-    const getFreePort = () =>
-      new Promise((resolve, reject) => {
-        const srv = net.createServer();
-        srv.listen(0, '127.0.0.1', () => {
-          const addr = srv.address();
-          srv.close(() => resolve(addr.port));
-        });
-        srv.on('error', reject);
-      });
+    const getFreePort = reserveFreePort;
 
     // 1) default mode
     const rDef = spawnSync(built.binPath, ['--stdout-format', 'json'], { cwd: built.dir, env, encoding: 'utf8', timeout: 15_000 });

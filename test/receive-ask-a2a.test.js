@@ -62,12 +62,9 @@ async function waitForCard(base, ms = 10000) {
   throw new Error(`A2A server at ${base} did not start within ${ms}ms`);
 }
 
-function freePort() {
-  const srv = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') });
-  const port = srv.port;
-  srv.stop(true);
-  return port;
-}
+import { reserveFreePortSync } from './helpers/server-port.js';
+
+const freePort = reserveFreePortSync;
 
 async function startAgent(cli, extraEnv = {}) {
   const port = freePort();
