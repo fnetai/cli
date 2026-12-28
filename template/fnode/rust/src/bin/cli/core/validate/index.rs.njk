@@ -1,8 +1,13 @@
-{# JSON Schema validation orchestrator (CLI input validator and shared AJV format validators); included by cli.rs.njk when rust.needsSchemaValidator #}
-{%- if rust.validateInput %}
-{%- include "./defaults.rs.njk" %}
+{# JSON Schema validation switch (library vs own) and shared format helpers; included by cli.rs.njk when rust.needsSchemaValidator #}
+{%- if schemaView.mode == 'library' %}
+{%- include "./library/defaults.rs.njk" %}
+{%- elif schemaView.mode == 'none' %}
+{%- else %}
+{{ schemaView.unhandledMode }}
 {%- endif %}
+{%- if schemaView.needsFormats %}
 {%- include "./formats.rs.njk" %}
-{%- if rust.validateInput %}
-{%- include "./validator.rs.njk" %}
+{%- endif %}
+{%- if schemaView.mode == 'library' %}
+{%- include "./library/validator.rs.njk" %}
 {%- endif %}

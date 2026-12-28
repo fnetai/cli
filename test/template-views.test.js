@@ -851,9 +851,11 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       'fnode/bun/gitignore': new Set([]),
       'fnode/bun/host': new Set(['atom', 'hostView']),
       'fnode/bun/input-args': new Set(['atom', 'enableJsonFlag', 'flowNonBooleanParams', 'inputArgsView']),
+      'fnode/bun/validate': new Set(['schemaView']),
       'fnode/bun/package': new Set(['atom', 'packageDependencies', 'packageDevDependencies', 'packagePeerDependencies', 'packageView']),
       'fnode/bun/tsconfig': new Set(['atom']),
       'fnode/project': new Set(['name', 'npm', 'runtime']),
+      'fnode/rust/validate': new Set(['schemaView']),
       'fnode/rust': new Set(['atom', 'cliCompileDevScript', 'cliCompileScript', 'content', 'exeExt', 'howto', 'input', 'output', 'rust']),
     };
 
@@ -964,6 +966,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       if (rel.startsWith('template/fnet/bun/src/default/')) return 'fnet/bun/blocks';
       if (rel === 'template/fnode/bun/src/default/engine.js.njk') return 'fnode/bun/engine';
       if (rel === 'template/fnode/bun/src/default/input.args.js.njk') return 'fnode/bun/input-args';
+      if (rel === 'template/fnode/bun/src/default/validate_input.js.njk' || rel.startsWith('template/fnode/bun/src/default/validate/')) return 'fnode/bun/validate';
       if (rel.startsWith('template/fnode/bun/src/host/')) return 'fnode/bun/host';
       if (rel === 'template/fnode/bun/package.json.njk') return 'fnode/bun/package';
       if (rel === 'template/fnode/bun/tsconfig.json.njk') return 'fnode/bun/tsconfig';
@@ -977,6 +980,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       if (rel.startsWith('template/fnet/project/')) return 'fnet/project';
       if (rel.startsWith('template/fnode/project/')) return 'fnode/project';
       if (rel.startsWith('template/fnet/rust/')) return 'fnet/rust';
+      if (rel.startsWith('template/fnode/rust/src/bin/cli/core/validate/')) return 'fnode/rust/validate';
       if (rel.startsWith('template/fnode/rust/')) return 'fnode/rust';
       throw new Error(`Unmapped template tree for ${rel}`);
     };

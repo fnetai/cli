@@ -1,6 +1,8 @@
 import { formatByteSize } from '../../../common/cli-serves.js';
 import { resolvePrintSteps } from '../../../common/print-steps.js';
 import PROCESS_SPEC from '../../../common/process-spec.json' with { type: 'json' };
+import { decide } from '../../../schema/decide.js';
+import { buildRustSchemaView } from '../schema-view.js';
 
 /**
  * Pure derived template-view flags and render-context builder for the Rust runtime (#356 Step 2).
@@ -12,10 +14,30 @@ import PROCESS_SPEC from '../../../common/process-spec.json' with { type: 'json'
  */
 
 /**
+ * Resolve the input schema validation decision for a Rust project without mutating `atom`.
+ */
+export function resolveRustSchemaDecision(atom) {
+  const base = atom?.doc?.features?.rust || {};
+  if (!base.validateInput) {
+    return { mode: 'none', reasons: [] };
+  }
+  const schema = atom?.doc?.input;
+  const isValidSchema =
+    typeof schema === 'boolean' ||
+    (schema !== null && typeof schema === 'object' && !Array.isArray(schema));
+  if (!isValidSchema) {
+    throw new Error(
+      `Cannot decide input schema validator for Rust: expected atom.doc.input to be an object or boolean, got ${Array.isArray(schema) ? 'array' : (schema === null ? 'null' : typeof schema)}.`
+    );
+  }
+  return decide({ schema, runtime: 'rust' });
+}
+
+/**
  * Computes derived Rust view flags from `features.rust` (and optional `mcp_project_resources`).
  * All values are pure data (booleans and mode-name strings — never Rust code fragments).
  */
-export function rustViewFlags(base = {}, mcpProjectResources = []) {
+export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
   const resources = Array.isArray(mcpProjectResources) ? mcpProjectResources : [];
   const anyServerEnabled = Boolean(
     base.httpServerEnabled ||
@@ -68,11 +90,16 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     base.mcpEnabled &&
     (base.mcpToolHasInputSchema || base.mcpToolOutputSchemaJson || base.mcpFlowTools || mcpNeedsElicitation)
   );
+  const inputSchemaMode = base.validateInput ? (opts.schemaMode || 'library') : 'none';
+  const inputUsesLibrary = inputSchemaMode === 'library';
   const needsSchemaValidator = Boolean(base.validateInput || mcpNeedsValidation);
+  const needsJsonschemaCrate = Boolean(inputUsesLibrary || mcpNeedsValidation);
+  const needsFormats = needsJsonschemaCrate;
   const mcpHasProjectResources = resources.length > 0;
   const mcpHasResources = Boolean(mcpHasProjectResources || mcpHasFlowResources);
   const mcpEnableResourcesCap = Boolean(mcpHasResources || base.mcpSubscriptions);
   const mcpNeedsUriTemplate = Boolean(mcpHasResourceTemplates || mcpHasToolChanges);
+  const needsRegexCrate = Boolean(needsFormats || mcpNeedsUriTemplate);
   const needsCallFlow = Boolean(mcpHasFlowTools || mcpHasFlowResources || mcpHasFlowPrompts || mcpHasCompletions);
   const mcpNeedsFlowInvoke = Boolean(
     mcpHasCompletions ||
@@ -155,7 +182,11 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
     serverModes,
     cliMaxBodyHelp: typeof base.cliMaxBody === 'number' ? formatByteSize(base.cliMaxBody) : null,
     mcpNeedsValidation,
+    inputSchemaMode,
     needsSchemaValidator,
+    needsJsonschemaCrate,
+    needsFormats,
+    needsRegexCrate,
     mcpProjectResources: resources,
     mcpHasProjectResources,
     mcpHasFlowResources,
@@ -218,7 +249,14 @@ export function rustViewFlags(base = {}, mcpProjectResources = []) {
  */
 export function buildRustTemplateContext(atom, extra = {}) {
   const base = atom?.doc?.features?.rust || {};
-  const flags = rustViewFlags(base, atom?.doc?.features?.mcp_project_resources);
+  const decision = resolveRustSchemaDecision(atom);
+  const flags = rustViewFlags(base, atom?.doc?.features?.mcp_project_resources, { schemaMode: decision.mode });
+  const schemaView = buildRustSchemaView({
+    inputSchemaJson: base.inputSchemaJson ?? null,
+    decision,
+    mcpNeedsValidation: flags.mcpNeedsValidation,
+    needsFormats: flags.needsFormats,
+  });
   const ps = resolvePrintSteps(atom?.doc?.features?.print_steps);
   const cliErrorFormat = base.cliErrorFormat || 'text';
   return {
@@ -234,6 +272,7 @@ export function buildRustTemplateContext(atom, extra = {}) {
       printStepsTimestamp: ps.timestamp,
       processSpec: PROCESS_SPEC,
     },
+    schemaView,
     ...extra,
   };
 }

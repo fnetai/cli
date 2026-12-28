@@ -1,4 +1,4 @@
-import { rustViewFlags } from './template-context.js';
+import { rustViewFlags, resolveRustSchemaDecision } from './template-context.js';
 
 /**
  * Refuse unquoted non-integer YAML float versions (e.g. `itertools: 0.10` becomes float `0.1`,
@@ -86,7 +86,8 @@ export default async function initDependenciesRust(apiContext) {
   setProgress('Initializing Rust dependencies...');
 
   const rust = atom.doc.features.rust;
-  const views = rustViewFlags(rust, atom.doc.features?.mcp_project_resources);
+  const schemaDecision = resolveRustSchemaDecision(atom);
+  const views = rustViewFlags(rust, atom.doc.features?.mcp_project_resources, { schemaMode: schemaDecision.mode });
   const depMap = new Map();
 
   // Base dependencies required by the Flownet Rust Layers
@@ -194,10 +195,10 @@ export default async function initDependenciesRust(apiContext) {
     depMap.set('http-body-util', '0.1');
   }
 
-  if (views.needsSchemaValidator) {
+  if (views.needsJsonschemaCrate) {
     depMap.set('jsonschema', { version: '0.66', defaultFeatures: false, features: ['idna'] });
-    depMap.set('regex', '1');
-  } else if (views.mcpNeedsUriTemplate) {
+  }
+  if (views.needsRegexCrate) {
     depMap.set('regex', '1');
   }
 
