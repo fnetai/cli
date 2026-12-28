@@ -919,6 +919,76 @@ export function formatPrPreflightLine(results, { headSha = 'HEAD', baseSha = 'ma
   return `Preflight: ${status} — ${osSummaries.join(' | ')} [${headSha} vs ${baseSha}]`;
 }
 
+export const SLEEP_JUMP_THRESHOLD_MS = 60_000;
+
+/**
+ * Parses `pmset -g batt` stdout on macOS to determine whether the machine is on battery power.
+ */
+export function parsePmsetBatteryOutput(text) {
+  const s = String(text || '');
+  const m = /Now drawing from '([^']+)'/.exec(s);
+  if (!m) return { onBattery: false, source: null };
+  const source = m[1];
+  return { onBattery: source === 'Battery Power', source };
+}
+
+/**
+ * Detects wall-clock sleep jumps during a preflight run using an injectable clock.
+ * A single timer gap exceeding `intervalMs + thresholdMs` accumulates into `totalSleepMs`.
+ */
+export function createSleepMonitor({
+  now = () => Date.now(),
+  intervalMs = 5_000,
+  thresholdMs = SLEEP_JUMP_THRESHOLD_MS,
+} = {}) {
+  let lastTick = now();
+  let totalSleepMs = 0;
+  let timer = null;
+
+  const tick = () => {
+    const cur = now();
+    const delta = cur - lastTick;
+    lastTick = cur;
+    const jump = delta - intervalMs;
+    if (jump > thresholdMs) {
+      totalSleepMs += jump;
+    }
+  };
+
+  const sleptMinutes = () => (totalSleepMs > 0 ? Math.max(1, Math.round(totalSleepMs / 60_000)) : 0);
+
+  const formatVoidMessage = () => {
+    if (totalSleepMs <= 0) return null;
+    return `the machine slept ${sleptMinutes()} min: this run is void`;
+  };
+
+  const start = () => {
+    if (timer) return;
+    lastTick = now();
+    timer = setInterval(tick, intervalMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  };
+
+  const stop = () => {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+    tick();
+  };
+
+  return {
+    get totalSleepMs() {
+      return totalSleepMs;
+    },
+    tick,
+    sleptMinutes,
+    formatVoidMessage,
+    start,
+    stop,
+  };
+}
+
 /**
  * Parses CLI flags for `scripts/preflight/run.mjs`.
  */
@@ -934,6 +1004,7 @@ export function parsePreflightArgs(argv) {
     keepCache: false,
     keepTemp: false,
     skipWindows: false,
+    onBattery: false,
     json: false,
     help: false,
   };
@@ -972,6 +1043,8 @@ export function parsePreflightArgs(argv) {
       opts.keepTemp = true;
     } else if (a === '--skip-windows') {
       opts.skipWindows = true;
+    } else if (a === '--on-battery') {
+      opts.onBattery = true;
     } else if (a === '--json') {
       opts.json = true;
     } else {

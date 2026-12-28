@@ -21,6 +21,7 @@ import {
   DOCKER_LABEL,
   SHARED_CACHE_VOLUMES,
   computeTimeoutWarnings,
+  createSleepMonitor,
   encodePowerShellCommand,
   extractPreflightJson,
   formatDuration,
@@ -28,6 +29,7 @@ import {
   formatPrPreflightLine,
   computeSlowestFiles,
   needsTwoLanes,
+  parsePmsetBatteryOutput,
   parsePreflightArgs,
   parseWorkflowJobTimeouts,
   requiredDockerFreeSpaceMb,
@@ -54,6 +56,7 @@ Options:
   --keep-cache          Keep labelled Linux Docker cache volumes after the run (default: remove volumes at end of run)
   --strict-compares     Fail when generated code differs from the base (default: say so in the summary)
   --skip-windows        Convenience alias to omit windows from --os
+  --on-battery          Allow starting on battery power on macOS
   --keep-temp           Keep temporary staging directories for debugging
   --json                Also print raw JSON report at the end
   -h, --help            Show this help
@@ -965,6 +968,25 @@ async function main() {
     process.exit(0);
   }
 
+  if (process.platform === 'darwin' && !opts.onBattery) {
+    const battRes = spawnSync('pmset', ['-g', 'batt'], { encoding: 'utf8', timeout: 5_000 });
+    if (battRes.status === 0 && parsePmsetBatteryOutput(battRes.stdout).onBattery) {
+      process.stderr.write(
+        '[preflight] Refusing to start on battery power (macOS may sleep even under caffeinate). Plug in AC power or pass --on-battery to override.\n'
+      );
+      process.exit(2);
+    }
+  }
+
+  let caffeinateChild = null;
+  if (process.platform === 'darwin') {
+    try {
+      caffeinateChild = spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' });
+      caffeinateChild.on('error', () => {});
+      if (typeof caffeinateChild.unref === 'function') caffeinateChild.unref();
+    } catch {}
+  }
+
   const headSha = resolveGitSha('HEAD') || 'HEAD';
   const baseRef = opts.suites.includes('compares') ? resolveMergeBase(resolveBaseRef(opts.baseRef)) : opts.baseRef;
   const baseSha = resolveGitSha(baseRef) || baseRef;
@@ -993,6 +1015,7 @@ async function main() {
   }
 
   const overallStart = performance.now();
+  const sleepMonitor = process.platform === 'darwin' ? createSleepMonitor() : null;
   let exitCode = 1;
   try {
     process.stderr.write(
@@ -1015,6 +1038,7 @@ async function main() {
     }, 5000);
     if (typeof hostLoadTimer.unref === 'function') hostLoadTimer.unref();
 
+    sleepMonitor?.start();
     let results;
     try {
       const tasks = opts.oses.map((osName) => {
@@ -1026,109 +1050,135 @@ async function main() {
       results = await Promise.all(tasks);
     } finally {
       clearInterval(hostLoadTimer);
+      sleepMonitor?.stop();
     }
 
-    const [hostEnd1m, hostEnd5m, hostEnd15m] = os.loadavg();
-    const hostLoad = {
-      peak1m: Number(hostPeakLoad1m.toFixed(2)),
-      end1m: Number(hostEnd1m.toFixed(2)),
-      end5m: Number(hostEnd5m.toFixed(2)),
-      end15m: Number(hostEnd15m.toFixed(2)),
-      cpus: os.cpus().length,
-    };
-    const totalWallMs = Math.round(performance.now() - overallStart);
-
-    const regPath = path.join(REPO_ROOT, '.github', 'workflows', 'regression.yml');
-    const fbinPath = path.join(REPO_ROOT, '.github', 'workflows', 'fbin.yml');
-    const jobTimeouts = fs.existsSync(regPath)
-      ? parseWorkflowJobTimeouts(
-          fs.readFileSync(regPath, 'utf8'),
-          fs.existsSync(fbinPath) ? fs.readFileSync(fbinPath, 'utf8') : ''
-        )
-      : {};
-    const timeoutWarnings = computeTimeoutWarnings(results, jobTimeouts, 0.7);
-
-    console.log('\n=== Preflight Summary ===');
-    for (const res of results) {
-      console.log(formatOsSummaryLine(res));
-    }
-
-    if (timeoutWarnings.length > 0) {
-      console.log('\n=== Timeout Warnings (>70% of CI limit) ===');
-      for (const w of timeoutWarnings) {
+    const sleepVoidMsg = sleepMonitor?.formatVoidMessage() || null;
+    if (sleepVoidMsg) {
+      console.log(`\n${sleepVoidMsg}`);
+      if (opts.json) {
         console.log(
-          `  WARN [${w.os.padEnd(7)}] ${w.target} (${w.jobId}): ${formatDuration(w.ms)} / ${w.timeoutMinutes}m (${w.pct.toFixed(1)}%)`
+          '\n' +
+            JSON.stringify(
+              {
+                ok: false,
+                void: true,
+                reason: sleepVoidMsg,
+                sleptMs: sleepMonitor.totalSleepMs,
+              },
+              null,
+              2
+            )
         );
       }
-    }
+      exitCode = 1;
+    } else {
+      const [hostEnd1m, hostEnd5m, hostEnd15m] = os.loadavg();
+      const hostLoad = {
+        peak1m: Number(hostPeakLoad1m.toFixed(2)),
+        end1m: Number(hostEnd1m.toFixed(2)),
+        end5m: Number(hostEnd5m.toFixed(2)),
+        end15m: Number(hostEnd15m.toFixed(2)),
+        cpus: os.cpus().length,
+      };
+      const totalWallMs = Math.round(performance.now() - overallStart);
 
-    const slowest = computeSlowestFiles(results, 10);
-    if (slowest.length > 0) {
-      console.log('\n=== Slowest 10 Test Files ===');
-      for (let i = 0; i < slowest.length; i++) {
-        const s = slowest[i];
-        const rank = String(i + 1).padStart(2);
-        const mark = s.ok ? '✓' : '✗';
-        console.log(
-          `  ${rank}. ${mark} [${s.os.padEnd(7)}] ${formatDuration(s.ms).padStart(7)} (${s.pct.toFixed(1).padStart(4)}%)  ${s.file}`
-        );
-      }
-    }
-
-    const allFailures = results.flatMap((r) => (r.failures || []).map((f) => ({ os: r.os, ...f })));
-    if (allFailures.length > 0) {
-      console.log('\n=== Failures ===');
-      for (const f of allFailures) {
-        console.log(`\n--- [${f.os}] ${f.suite}: ${f.target} ---`);
-        console.log(f.tail);
-      }
-    }
-
-    const processWarnings = results.flatMap((r) => (r.warnings || []).map((w) => ({ os: r.os, ...w })));
-    if (processWarnings.length > 0) {
-      console.log('\n=== Leftover Process Warnings ===');
-      for (const w of processWarnings) {
-        console.log(
-          `  WARN [${w.os.padEnd(7)}] ${w.suite}: ${w.target} exited ${w.status} but left a program holding output open`
-        );
-      }
-    }
-
-    const prLine = formatPrPreflightLine(results, { headSha, baseSha });
-    console.log(`\nTotal wall time: ${formatDuration(totalWallMs)}`);
-    console.log(`Host load (1m): peak ${hostLoad.peak1m.toFixed(2)}, end ${hostLoad.end1m.toFixed(2)} (${hostLoad.cpus} CPUs)`);
-    for (const res of results) {
-      if (res.load && typeof res.load.peak1m === 'number') {
-        console.log(
-          `  ${res.os} load (1m): peak ${res.load.peak1m.toFixed(2)}, end ${res.load.end1m.toFixed(2)} (${res.load.cpus} CPUs)`
-        );
-      }
-    }
-    console.log('\nPaste into PR body:');
-    console.log(prLine);
-
-    if (opts.json) {
-      console.log(
-        '\n' +
-          JSON.stringify(
-            {
-              ok: results.every((r) => r.ok),
-              totalWallMs,
-              hostLoad,
-              timeoutWarnings,
-              processWarnings,
-              prLine,
-              results,
-              slowest,
-            },
-            null,
-            2
+      const regPath = path.join(REPO_ROOT, '.github', 'workflows', 'regression.yml');
+      const fbinPath = path.join(REPO_ROOT, '.github', 'workflows', 'fbin.yml');
+      const jobTimeouts = fs.existsSync(regPath)
+        ? parseWorkflowJobTimeouts(
+            fs.readFileSync(regPath, 'utf8'),
+            fs.existsSync(fbinPath) ? fs.readFileSync(fbinPath, 'utf8') : ''
           )
-      );
-    }
+        : {};
+      const timeoutWarnings = computeTimeoutWarnings(results, jobTimeouts, 0.7);
 
-    exitCode = results.every((r) => r.ok) ? 0 : 1;
+      console.log('\n=== Preflight Summary ===');
+      for (const res of results) {
+        console.log(formatOsSummaryLine(res));
+      }
+
+      if (timeoutWarnings.length > 0) {
+        console.log('\n=== Timeout Warnings (>70% of CI limit) ===');
+        for (const w of timeoutWarnings) {
+          console.log(
+            `  WARN [${w.os.padEnd(7)}] ${w.target} (${w.jobId}): ${formatDuration(w.ms)} / ${w.timeoutMinutes}m (${w.pct.toFixed(1)}%)`
+          );
+        }
+      }
+
+      const slowest = computeSlowestFiles(results, 10);
+      if (slowest.length > 0) {
+        console.log('\n=== Slowest 10 Test Files ===');
+        for (let i = 0; i < slowest.length; i++) {
+          const s = slowest[i];
+          const rank = String(i + 1).padStart(2);
+          const mark = s.ok ? '✓' : '✗';
+          console.log(
+            `  ${rank}. ${mark} [${s.os.padEnd(7)}] ${formatDuration(s.ms).padStart(7)} (${s.pct.toFixed(1).padStart(4)}%)  ${s.file}`
+          );
+        }
+      }
+
+      const allFailures = results.flatMap((r) => (r.failures || []).map((f) => ({ os: r.os, ...f })));
+      if (allFailures.length > 0) {
+        console.log('\n=== Failures ===');
+        for (const f of allFailures) {
+          console.log(`\n--- [${f.os}] ${f.suite}: ${f.target} ---`);
+          console.log(f.tail);
+        }
+      }
+
+      const processWarnings = results.flatMap((r) => (r.warnings || []).map((w) => ({ os: r.os, ...w })));
+      if (processWarnings.length > 0) {
+        console.log('\n=== Leftover Process Warnings ===');
+        for (const w of processWarnings) {
+          console.log(
+            `  WARN [${w.os.padEnd(7)}] ${w.suite}: ${w.target} exited ${w.status} but left a program holding output open`
+          );
+        }
+      }
+
+      const prLine = formatPrPreflightLine(results, { headSha, baseSha });
+      console.log(`\nTotal wall time: ${formatDuration(totalWallMs)}`);
+      console.log(`Host load (1m): peak ${hostLoad.peak1m.toFixed(2)}, end ${hostLoad.end1m.toFixed(2)} (${hostLoad.cpus} CPUs)`);
+      for (const res of results) {
+        if (res.load && typeof res.load.peak1m === 'number') {
+          console.log(
+            `  ${res.os} load (1m): peak ${res.load.peak1m.toFixed(2)}, end ${res.load.end1m.toFixed(2)} (${res.load.cpus} CPUs)`
+          );
+        }
+      }
+      console.log('\nPaste into PR body:');
+      console.log(prLine);
+
+      if (opts.json) {
+        console.log(
+          '\n' +
+            JSON.stringify(
+              {
+                ok: results.every((r) => r.ok),
+                totalWallMs,
+                hostLoad,
+                timeoutWarnings,
+                processWarnings,
+                prLine,
+                results,
+                slowest,
+              },
+              null,
+              2
+            )
+        );
+      }
+
+      exitCode = results.every((r) => r.ok) ? 0 : 1;
+    }
   } finally {
+    sleepMonitor?.stop();
+    if (caffeinateChild) {
+      try { caffeinateChild.kill(); } catch {}
+    }
     if (!opts.keepTemp) {
       try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch {}
     } else {
