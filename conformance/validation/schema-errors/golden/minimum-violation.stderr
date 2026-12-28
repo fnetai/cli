@@ -1,8 +1,1 @@
-Validation Errors:
-- instancePath: /count
-  schemaPath: #/properties/count/minimum
-  keyword: minimum
-  params:
-    comparison: >=
-    limit: 1
-  message: must be >= 1
+--count: must be >= 1

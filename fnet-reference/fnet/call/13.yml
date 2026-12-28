@@ -116,21 +116,14 @@ $play:
         message: "Unknown tax region: MARS"
     - exit: 0
 
-    # 5. Bun ValidationError caught in except: (full message including /qty detail)
+    # 5. Bun ValidationError caught in except: (unified single-line message)
     - run: [--mode, guarded, --qty, x, --stdout-format, json]
     - prints:
         caught: true
         name: ValidationError
         code: null
         status: null
-        message: |-
-          Validation Errors:
-          - instancePath: /qty
-            schemaPath: #/properties/qty/type
-            keyword: type
-            params:
-              type: number
-            message: must be number
+        message: "qty: must be a number"
     - exit: 0
 
 main:
