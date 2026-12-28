@@ -1038,7 +1038,6 @@ async function main() {
     }, 5000);
     if (typeof hostLoadTimer.unref === 'function') hostLoadTimer.unref();
 
-    sleepMonitor?.start();
     let results;
     try {
       const tasks = opts.oses.map((osName) => {
@@ -1050,7 +1049,7 @@ async function main() {
       results = await Promise.all(tasks);
     } finally {
       clearInterval(hostLoadTimer);
-      sleepMonitor?.stop();
+      sleepMonitor?.measure();
     }
 
     const sleepVoidMsg = sleepMonitor?.formatVoidMessage() || null;
@@ -1175,7 +1174,6 @@ async function main() {
       exitCode = results.every((r) => r.ok) ? 0 : 1;
     }
   } finally {
-    sleepMonitor?.stop();
     if (caffeinateChild) {
       try { caffeinateChild.kill(); } catch {}
     }

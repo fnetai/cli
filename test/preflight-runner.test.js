@@ -558,40 +558,55 @@ describe('preflight harness helpers & repo wiring', () => {
     });
     expect(parsePmsetBatteryOutput('')).toEqual({ onBattery: false, source: null });
 
-    // Normal 5s ticks and a 40s stall stay clean (jump <= 60s threshold).
-    let nowMs = 1_000_000;
-    const clean = createSleepMonitor({ now: () => nowMs, intervalMs: 5_000 });
-    nowMs += 5_000;
-    clean.tick();
-    nowMs += 45_000; // jump = 40s
-    clean.tick();
-    expect(clean.totalSleepMs).toBe(0);
+    // Normal run (diff = 0) and small drift (diff = 50s <= 60s) stay clean.
+    let wall = 1_000_000;
+    let mono = 0;
+    const clean = createSleepMonitor({ wallNow: () => wall, monoNow: () => mono });
+    wall += 120_000;
+    mono += 120_000;
+    expect(clean.measure()).toBe(0);
+    expect(clean.formatVoidMessage()).toBeNull();
+    wall += 50_000; // cumulative diff = 50s
+    expect(clean.measure()).toBe(0);
     expect(clean.formatVoidMessage()).toBeNull();
 
-    // Exact 60s jump is not flagged; strictly >60s jump is flagged and rounded to >= 1 min.
-    nowMs += 65_000; // jump = 60s
-    clean.tick();
+    // Exact 60s diff stays clean; strictly >60s triggers void message rounded to >= 1 min.
+    wall += 10_000; // cumulative diff = 60s
+    expect(clean.measure()).toBe(0);
     expect(clean.formatVoidMessage()).toBeNull();
-    nowMs += 66_000; // jump = 61s
-    clean.tick();
+    wall += 1_000; // cumulative diff = 61s
+    expect(clean.measure()).toBe(61_000);
     expect(clean.sleptMinutes()).toBe(1);
     expect(clean.formatVoidMessage()).toBe('the machine slept 1 min: this run is void');
 
-    // Multiple sleep jumps accumulate (454s + 242s + 787s = 1483s ≈ 25 min).
-    let sleepClock = 0;
-    const slept = createSleepMonitor({ now: () => sleepClock, intervalMs: 5_000 });
-    for (const sleepSec of [454, 242, 787]) {
-      sleepClock += 5_000 + sleepSec * 1_000;
-      slept.tick();
+    // Short naps accumulate (8s + 27s + 75s = 110s -> 2 min).
+    let napWall = 0;
+    let napMono = 0;
+    const naps = createSleepMonitor({ wallNow: () => napWall, monoNow: () => napMono });
+    for (const [workSec, sleepSec] of [[100, 8], [200, 27], [300, 75]]) {
+      napMono += workSec * 1_000;
+      napWall += (workSec + sleepSec) * 1_000;
     }
-    expect(slept.sleptMinutes()).toBe(25);
-    expect(slept.formatVoidMessage()).toBe('the machine slept 25 min: this run is void');
+    expect(naps.measure()).toBe(110_000);
+    expect(naps.sleptMinutes()).toBe(2);
+    expect(naps.formatVoidMessage()).toBe('the machine slept 2 min: this run is void');
+
+    // Void-run profile (wall = 3614s, mono = 1910s -> 1704s ≈ 28 min).
+    let voidWall = 0;
+    let voidMono = 0;
+    const voidRun = createSleepMonitor({ wallNow: () => voidWall, monoNow: () => voidMono });
+    voidWall += 3_614_000;
+    voidMono += 1_910_000;
+    expect(voidRun.measure()).toBe(1_704_000);
+    expect(voidRun.sleptMinutes()).toBe(28);
+    expect(voidRun.formatVoidMessage()).toBe('the machine slept 28 min: this run is void');
 
     // Static wiring check in run.mjs.
     const runSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/run.mjs'), 'utf8');
     expect(runSrc).toContain("spawn('caffeinate', ['-i', '-w', String(process.pid)]");
     expect(runSrc).toContain("spawnSync('pmset', ['-g', 'batt']");
     expect(runSrc).toContain('!opts.onBattery');
+    expect(runSrc).toContain('sleepMonitor?.measure()');
     expect(runSrc).toContain('formatVoidMessage()');
   });
 });

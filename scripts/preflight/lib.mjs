@@ -933,59 +933,39 @@ export function parsePmsetBatteryOutput(text) {
 }
 
 /**
- * Detects wall-clock sleep jumps during a preflight run using an injectable clock.
- * A single timer gap exceeding `intervalMs + thresholdMs` accumulates into `totalSleepMs`.
+ * Detects machine sleep during a preflight run by comparing wall-clock elapsed time
+ * against monotonic elapsed time. No timer is used, so blocked synchronous calls never
+ * trigger false positives and short naps accumulate naturally.
  */
 export function createSleepMonitor({
-  now = () => Date.now(),
-  intervalMs = 5_000,
+  wallNow = () => Date.now(),
+  monoNow = () => performance.now(),
   thresholdMs = SLEEP_JUMP_THRESHOLD_MS,
 } = {}) {
-  let lastTick = now();
-  let totalSleepMs = 0;
-  let timer = null;
+  const startWall = wallNow();
+  const startMono = monoNow();
+  let sleptMs = 0;
 
-  const tick = () => {
-    const cur = now();
-    const delta = cur - lastTick;
-    lastTick = cur;
-    const jump = delta - intervalMs;
-    if (jump > thresholdMs) {
-      totalSleepMs += jump;
-    }
+  const measure = () => {
+    const diff = (wallNow() - startWall) - (monoNow() - startMono);
+    sleptMs = diff > thresholdMs ? Math.round(diff) : 0;
+    return sleptMs;
   };
 
-  const sleptMinutes = () => (totalSleepMs > 0 ? Math.max(1, Math.round(totalSleepMs / 60_000)) : 0);
+  const sleptMinutes = () => (sleptMs > 0 ? Math.max(1, Math.round(sleptMs / 60_000)) : 0);
 
   const formatVoidMessage = () => {
-    if (totalSleepMs <= 0) return null;
+    if (sleptMs <= 0) return null;
     return `the machine slept ${sleptMinutes()} min: this run is void`;
-  };
-
-  const start = () => {
-    if (timer) return;
-    lastTick = now();
-    timer = setInterval(tick, intervalMs);
-    if (typeof timer.unref === 'function') timer.unref();
-  };
-
-  const stop = () => {
-    if (timer) {
-      clearInterval(timer);
-      timer = null;
-    }
-    tick();
   };
 
   return {
     get totalSleepMs() {
-      return totalSleepMs;
+      return sleptMs;
     },
-    tick,
+    measure,
     sleptMinutes,
     formatVoidMessage,
-    start,
-    stop,
   };
 }
 
