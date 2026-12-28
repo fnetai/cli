@@ -82,6 +82,6 @@ env: default
       encoding: 'utf8',
     });
     expect(afterDash.status, afterDash.stderr).toBe(1);
-    expect(afterDash.stderr).toContain("must have required property 'name'");
+    expect(afterDash.stderr.trim()).toBe('--name: is required');
   }, 120_000);
 });

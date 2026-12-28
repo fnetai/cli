@@ -855,7 +855,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       'fnode/bun/package': new Set(['atom', 'packageDependencies', 'packageDevDependencies', 'packagePeerDependencies', 'packageView']),
       'fnode/bun/tsconfig': new Set(['atom']),
       'fnode/project': new Set(['name', 'npm', 'runtime']),
-      'fnode/rust/validate': new Set(['schemaView']),
+      'fnode/rust/validate': new Set(['schemaView', 'emitInputFn']),
       'fnode/rust': new Set(['atom', 'cliCompileDevScript', 'cliCompileScript', 'content', 'exeExt', 'howto', 'input', 'mcpSchemaView', 'output', 'rust']),
     };
 
