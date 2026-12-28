@@ -1,4 +1,4 @@
-/**
+/*!
  * Undeclared-flag helpers matching yargs-parser 22.0.1 behavior for Flownet
  * CLI Bun programs (zero process/console/eval dependencies).
  *

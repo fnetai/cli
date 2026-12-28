@@ -113,7 +113,7 @@ No error line repeats a flag value, because a value may contain a secret and log
 | Written | Exit | stderr |
 | --- | --- | --- |
 | `--name` | `1` | `Error: Missing value for --name` |
-| `--name Ada --verbose yes` | `1` | Bun: `Error: --verbose takes only true or false` *(Rust currently prints `not "yes"`)* |
+| `--name Ada --verbose yes` | `1` | `Error: --verbose takes only true or false` |
 | `--name Ada --no-verbose=false` | `1` | `Error: --no-verbose does not take a value` |
 | `--=x` | `1` | `Error: Empty flag name` |
 | `--__proto__.x 1` | `1` | `Error: Refused flag name: --__proto__.x` |

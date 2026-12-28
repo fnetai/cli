@@ -56,7 +56,9 @@ describe('Bun CLI shared flag reader and unified --help (#619 Step 3)', () => {
     expect(fs.existsSync(path.join(dir, '.workspace/bun/node_modules/yargs-parser'))).toBe(false);
     expect(fs.existsSync(path.join(dir, '.workspace/bun/node_modules/ajv'))).toBe(false);
     const src = fs.readFileSync(bundle, 'utf8');
-    expect(src).not.toContain('yargs-parser');
+    // Strip block comments so the preserved ISC attribution comment is allowed while code/imports stay clean.
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(code).not.toContain('yargs-parser');
     expect(src).not.toContain('ajv/dist/2020');
   }, 60_000);
 
@@ -338,5 +340,22 @@ describe('Bun CLI shared flag reader and unified --help (#619 Step 3)', () => {
       expect(r.stderr, argv.join(' ')).toContain(expected);
       expect(r.stderr, `${argv.join(' ')} leaked secret`).not.toContain('s3cr3t');
     }
+  }, 60_000);
+
+  test('preserves ISC license notice in both built Bun CLI bundle and compiled binary', () => {
+    const { bundle, dir } = buildBunNode('isc_notice', {
+      type: 'object',
+      properties: { name: { type: 'string' } },
+    });
+    const builtText = fs.readFileSync(bundle, 'utf8');
+    expect(builtText).toContain('Copyright (c) 2016, Contributors');
+    expect(builtText).toContain('distributed under the ISC license');
+
+    const exe = path.join(dir, process.platform === 'win32' ? 'isc_notice.exe' : 'isc_notice');
+    const comp = spawnSync('bun', ['build', '--compile', '--minify', bundle, '--outfile', exe], { encoding: 'utf8' });
+    expect(comp.status, comp.stderr).toBe(0);
+    const binBuf = fs.readFileSync(exe);
+    expect(binBuf.includes(Buffer.from('Copyright (c) 2016, Contributors'))).toBe(true);
+    expect(binBuf.includes(Buffer.from('distributed under the ISC license'))).toBe(true);
   }, 60_000);
 });
