@@ -1,4 +1,4 @@
-{# Cached JSON Schema validator and AJV-compatible error formatter; included by cli/core/validate/index.rs.njk when rust.validateInput #}
+{# Cached JSON Schema validator and AJV-compatible error formatter; included by cli/core/validate/index.rs.njk when schemaView.mode == 'library' #}
 
 fn format_ajv_error(err: &jsonschema::ValidationError<'_>) -> String {
     use jsonschema::error::{TypeKind, ValidationErrorKind};

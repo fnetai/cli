@@ -1,0 +1,6 @@
+{# Input schema validator switch (library vs own); rendered by src/builder/api/create-input-args/index.js #}
+{%- if schemaView.mode == 'library' -%}
+{%- include "./validate/library.js.njk" -%}
+{%- else -%}
+{{ schemaView.unhandledMode }}
+{%- endif -%}

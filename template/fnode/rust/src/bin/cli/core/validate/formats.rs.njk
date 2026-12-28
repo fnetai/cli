@@ -1,4 +1,4 @@
-{# AJV-compatible JSON Schema format validators (date, time, email, uuid, uri, etc.); included by cli/core/validate/index.rs.njk when rust.needsSchemaValidator #}
+{# AJV-compatible JSON Schema format validators (date, time, email, uuid, uri, etc.); included by cli/core/validate/index.rs.njk when schemaView.needsFormats #}
 
 fn ajv_regex_match(cell: &'static std::sync::OnceLock<regex::Regex>, pat: &str, s: &str) -> bool {
     cell.get_or_init(|| regex::Regex::new(pat).expect("valid format regex"))

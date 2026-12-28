@@ -1,5 +1,5 @@
-{# Input schema JSON constant, local $ref resolver, and default applier; included by cli/core/validate/index.rs.njk when rust.validateInput #}
-const INPUT_SCHEMA_JSON: &str = {{ rust.inputSchemaJson | dump | safe }};
+{# Input schema JSON constant, local $ref resolver, and default applier; included by cli/core/validate/index.rs.njk when schemaView.mode == 'library' #}
+const INPUT_SCHEMA_JSON: &str = {{ schemaView.library.inputSchemaJson | dump | safe }};
 
 fn resolve_local_ref<'a>(root: &'a Value, schema: &'a Value, depth: usize) -> &'a Value {
     if depth >= 16 {

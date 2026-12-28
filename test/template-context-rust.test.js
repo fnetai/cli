@@ -85,7 +85,7 @@ function makeSyntheticAtom(c) {
       ],
     }[c.res];
   }
-  return { coreRelativePath: '../src/index.rs', doc: { name: 'demo', features } };
+  return { coreRelativePath: '../src/index.rs', doc: { name: 'demo', ...(c.validateInput ? { input: { type: 'object' } } : {}), features } };
 }
 
 describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
@@ -95,7 +95,11 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     expect(empty.availableModes).toEqual(['default', 'pipeline', 'call']);
     expect(empty.serverModes).toEqual([]);
     expect(empty.mcpNeedsValidation).toBe(false);
+    expect(empty.inputSchemaMode).toBe('none');
     expect(empty.needsSchemaValidator).toBe(false);
+    expect(empty.needsJsonschemaCrate).toBe(false);
+    expect(empty.needsFormats).toBe(false);
+    expect(empty.needsRegexCrate).toBe(false);
     expect(empty.mcpProjectResources).toEqual([]);
     expect(empty.mcpHasProjectResources).toBe(false);
     expect(empty.mcpHasInputResource).toBe(false);
@@ -153,9 +157,32 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     expect(allModes.serverModes).toEqual(['http', 'webhook', 'websocket', 'mcp']);
     expect(allModes.mcpNeedsValidation).toBe(true);
     expect(allModes.needsSchemaValidator).toBe(true);
-    expect(allModes.mcpHasProjectResources).toBe(true);
-    expect(allModes.mcpHasInputResource).toBe(true);
-    expect(allModes.mcpToolHasMeta).toBe(true);
+    expect(allModes.needsJsonschemaCrate).toBe(true);
+    expect(allModes.needsFormats).toBe(true);
+    expect(allModes.needsRegexCrate).toBe(true);
+
+    // Split flag behavior when input schema uses 'own' mode (future Rust own validator)
+    expect(rustViewFlags({ validateInput: true }, [], { schemaMode: 'own' })).toMatchObject({
+      inputSchemaMode: 'own',
+      needsSchemaValidator: true,
+      needsJsonschemaCrate: false,
+      needsFormats: false,
+      needsRegexCrate: false,
+    });
+    expect(rustViewFlags({ validateInput: true, mcpEnabled: true, mcpToolHasInputSchema: true }, [], { schemaMode: 'own' })).toMatchObject({
+      inputSchemaMode: 'own',
+      needsSchemaValidator: true,
+      needsJsonschemaCrate: true,
+      needsFormats: true,
+      needsRegexCrate: true,
+    });
+    expect(rustViewFlags({ validateInput: true, mcpEnabled: true, mcpFlowResources: [{ isTemplate: true }] }, [], { schemaMode: 'own' })).toMatchObject({
+      inputSchemaMode: 'own',
+      needsSchemaValidator: true,
+      needsJsonschemaCrate: false,
+      needsFormats: false,
+      needsRegexCrate: true,
+    });
 
     // Single source of truth with initDependenciesRust for jsonschema + regex
     for (const cfg of [
@@ -166,11 +193,14 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
       { validateInput: false, mcpEnabled: true, mcpToolOutputSchemaJson: '{}' },
       { validateInput: false, mcpEnabled: true, mcpFlowTools: [{}] },
     ]) {
-      const atom = { doc: { features: { rust: { ...cfg } } } };
+      const atom = { doc: { ...(cfg.validateInput ? { input: { type: 'object' } } : {}), features: { rust: { ...cfg } } } };
       await initDependenciesRust({ atom, setProgress: async () => {} });
       const depLines = atom.rustDependencies.map((d) => d.tomlLine);
+      const flags = rustViewFlags(cfg);
       const hasJsonschema = depLines.some((l) => l.startsWith('jsonschema ='));
-      expect(hasJsonschema).toBe(rustViewFlags(cfg).needsSchemaValidator);
+      const hasRegex = depLines.some((l) => l.startsWith('regex ='));
+      expect(hasJsonschema).toBe(flags.needsJsonschemaCrate);
+      expect(hasRegex).toBe(flags.needsRegexCrate);
     }
   });
 
@@ -195,6 +225,27 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     expect(ctx.rust.mcpHasProjectResources).toBe(true);
     expect(ctx.rust.mcpHasInputResource).toBe(false);
     expect(ctx.rust.mcpProjectResources).toEqual([{ kind: 'readme', name: 'project-readme' }]);
+    expect(ctx.schemaView).toEqual({
+      mode: 'none',
+      needsFormats: false,
+      library: null,
+    });
+
+    const validatedAtom = {
+      doc: {
+        name: 'demo',
+        input: { type: 'object', properties: { a: { type: 'string' } } },
+        features: {
+          rust: { crateName: 'demo', validateInput: true, inputSchemaJson: '{"type":"object"}' },
+        },
+      },
+    };
+    const validatedCtx = buildRustTemplateContext(validatedAtom);
+    expect(validatedCtx.schemaView).toEqual({
+      mode: 'library',
+      needsFormats: true,
+      library: { inputSchemaJson: '{"type":"object"}' },
+    });
   });
 
   test('sampled combinatorial render across all 7 Rust templates (step 64) satisfies flag invariants with zero render errors', () => {
@@ -244,7 +295,7 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
             // Verify key flag invariants on cli.rs.njk (i === 0)
             if (i === 0) {
               expect(out.includes('fn extract_http_bind_opts(')).toBe(ctx.rust.anyServerEnabled);
-              expect(out.includes('fn ajv_regex_match(')).toBe(ctx.rust.needsSchemaValidator);
+              expect(out.includes('fn ajv_regex_match(')).toBe(ctx.rust.needsFormats);
               expect(out.includes('fn format_mcp_validation_error(')).toBe(ctx.rust.mcpNeedsValidation);
               expect(out.includes('const MCP_TOOL_INPUT_SCHEMA_PRETTY_JSON:')).toBe(
                 Boolean(ctx.rust.mcpEnabled && ctx.rust.mcpHasInputResource)

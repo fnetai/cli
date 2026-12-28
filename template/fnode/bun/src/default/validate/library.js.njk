@@ -1,0 +1,7 @@
+{# Ajv standalone input validator; included by src/default/validate_input.js.njk when schemaView.mode == 'library' #}
+{%- if schemaView.library.needsFormats -%}
+import * as __ajvFormatsMod from 'ajv-formats/dist/formats.js';
+const __ajvFormats = __ajvFormatsMod.fullFormats || __ajvFormatsMod.default?.fullFormats;
+{% endif -%}
+{{ schemaView.library.code | safe }}
+export { schema31 as schema };
