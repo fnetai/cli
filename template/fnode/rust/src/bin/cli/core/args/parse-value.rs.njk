@@ -78,6 +78,62 @@ fn parse_untyped(raw: &str) -> Value {
 {%- endif %}
 }
 
+fn parse_typed_integer(raw: &str) -> Option<Value> {
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(i) = raw.parse::<i64>() {
+        return Some(Value::Number(i.into()));
+    }
+    if let Ok(u) = raw.parse::<u64>() {
+        return Some(Value::Number(u.into()));
+    }
+    let (neg, body) = if let Some(b) = raw.strip_prefix('-') {
+        (true, b)
+    } else if let Some(b) = raw.strip_prefix('+') {
+        (false, b)
+    } else {
+        (false, raw)
+    };
+    if let Some(hex) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+        if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if neg {
+                if let Ok(v) = i128::from_str_radix(hex, 16) {
+                    if let Ok(i) = i64::try_from(-v) {
+                        return Some(Value::Number(i.into()));
+                    }
+                }
+            } else if let Ok(i) = i64::from_str_radix(hex, 16) {
+                return Some(Value::Number(i.into()));
+            } else if let Ok(u) = u64::from_str_radix(hex, 16) {
+                return Some(Value::Number(u.into()));
+            }
+        }
+        return None;
+    }
+    if let Ok(f) = raw.parse::<f64>() {
+        if f.is_finite() && f.fract() == 0.0 && f >= (i64::MIN as f64) && f < (u64::MAX as f64) {
+            if f >= 0.0 {
+                return Some(Value::Number((f as u64).into()));
+            }
+            return Some(Value::Number((f as i64).into()));
+        }
+    }
+    None
+}
+
+fn parse_typed_number(raw: &str) -> Option<Value> {
+    if let Some(v) = parse_typed_integer(raw) {
+        return Some(v);
+    }
+    if let Ok(f) = raw.parse::<f64>() {
+        if f.is_finite() {
+            return serde_json::Number::from_f64(f).map(Value::Number);
+        }
+    }
+    None
+}
+
 fn parse_with_type(key: &str, raw: &str, expected: &str) -> Result<Value, String> {
     match expected {
         "string" => Ok(Value::String(raw.to_string())),
@@ -86,28 +142,10 @@ fn parse_with_type(key: &str, raw: &str, expected: &str) -> Result<Value, String
             "false" | "0" => Ok(Value::Bool(false)),
             _ => Err(format!("Invalid boolean value for --{key}: {raw}")),
         },
-        "integer" => {
-            if let Ok(i) = raw.parse::<i64>() {
-                Ok(Value::Number(i.into()))
-            } else if let Ok(u) = raw.parse::<u64>() {
-                Ok(Value::Number(u.into()))
-            } else {
-                Err(format!("Invalid integer value for --{key}: {raw}"))
-            }
-        }
-        "number" => {
-            if let Ok(i) = raw.parse::<i64>() {
-                Ok(Value::Number(i.into()))
-            } else if let Ok(u) = raw.parse::<u64>() {
-                Ok(Value::Number(u.into()))
-            } else if let Ok(f) = raw.parse::<f64>() {
-                serde_json::Number::from_f64(f)
-                    .map(Value::Number)
-                    .ok_or_else(|| format!("Invalid number value for --{key}: {raw}"))
-            } else {
-                Err(format!("Invalid number value for --{key}: {raw}"))
-            }
-        }
+        "integer" => parse_typed_integer(raw)
+            .ok_or_else(|| format!("Invalid integer value for --{key}: {raw}")),
+        "number" => parse_typed_number(raw)
+            .ok_or_else(|| format!("Invalid number value for --{key}: {raw}")),
         "array" => {
             if raw.starts_with('[') {
                 serde_json::from_str::<Value>(raw)
@@ -122,6 +160,74 @@ fn parse_with_type(key: &str, raw: &str, expected: &str) -> Result<Value, String
             .map_err(|e| format!("Invalid JSON object for --{key}: {e}")),
         _ => Ok(parse_untyped(raw)),
     }
+}
+
+fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<Value, String> {
+    let types = node.types;
+    if types.is_empty() {
+        if node.nullable {
+            return if raw == "null" {
+                Ok(Value::Null)
+            } else {
+                Err(format!("Invalid null value for --{key}: {raw}"))
+            };
+        }
+        return Ok(parse_untyped(raw));
+    }
+    if types.len() == 1 && !node.nullable {
+        return parse_with_type(key, raw, types[0]);
+    }
+    if types.contains(&"string") {
+        if types.contains(&"integer") {
+            if let Some(v) = parse_typed_integer(raw) {
+                return Ok(v);
+            }
+        } else if types.contains(&"number") {
+            if let Some(v) = parse_typed_number(raw) {
+                return Ok(v);
+            }
+        }
+        return Ok(Value::String(raw.to_string()));
+    }
+    if node.nullable && raw == "null" {
+        return Ok(Value::Null);
+    }
+    if types.contains(&"boolean") {
+        if raw == "true" {
+            return Ok(Value::Bool(true));
+        }
+        if raw == "false" {
+            return Ok(Value::Bool(false));
+        }
+    }
+    if types.contains(&"integer") {
+        if let Some(v) = parse_typed_integer(raw) {
+            return Ok(v);
+        }
+    }
+    if types.contains(&"number") {
+        if let Some(v) = parse_typed_number(raw) {
+            return Ok(v);
+        }
+    }
+    if types.contains(&"object") && raw.starts_with('{') {
+        if let Ok(v) = serde_json::from_str::<Value>(raw) {
+            if v.is_object() {
+                return Ok(v);
+            }
+        }
+    }
+    if types.contains(&"array") && raw.starts_with('[') {
+        if let Ok(v) = serde_json::from_str::<Value>(raw) {
+            if v.is_array() {
+                return Ok(v);
+            }
+        }
+    }
+    if types.len() == 1 {
+        return parse_with_type(key, raw, types[0]);
+    }
+    Err(format!("Invalid value for --{key}: {raw}"))
 }
 
 fn insert_nested(
@@ -153,6 +259,11 @@ fn insert_nested(
         return;
     }
     match current.get_mut(&leaf) {
+        Some(Value::Object(existing_obj)) if value.is_object() => {
+            if let Value::Object(new_obj) = value {
+                deep_merge_object(existing_obj, new_obj);
+            }
+        }
         Some(Value::Array(arr)) => {
             if let Value::Array(mut extra) = value {
                 arr.append(&mut extra);

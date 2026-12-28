@@ -6,6 +6,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
     let{% if not rust.disableJsonFlag %} mut{% endif %} json_override: Option<Value> = None;
     let mut flag_map = Map::new();
     let mut raw_flag_map = Map::new();
+    let mut seen_scalar_keys = std::collections::HashSet::new();
     let mut has_untyped_coercion = false;
 
     let mut i = 0;
@@ -108,9 +109,9 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
             } else if let Some(neg) = rest.strip_prefix("no-") {
                 let neg_type = schema_type(neg);
                 let is_arr = neg_type == Some("array");
-                let replace_bool = neg_type == Some("boolean");
-                insert_nested(&mut flag_map, neg, Value::Bool(false), is_arr, replace_bool);
-                insert_nested(&mut raw_flag_map, neg, Value::Bool(false), is_arr, replace_bool);
+                let replace_scalar = neg_type == Some("boolean");
+                insert_nested(&mut flag_map, neg, Value::Bool(false), is_arr, replace_scalar);
+                insert_nested(&mut raw_flag_map, neg, Value::Bool(false), is_arr, replace_scalar);
                 i += 1;
                 continue;
             } else {
@@ -141,15 +142,16 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                 }
             };
 
-            let stype = schema_type(key);
+            let snode = find_schema_node(key);
+            let stype = snode.and_then(|_| schema_type(key));
             let is_arr = stype == Some("array");
             let replace_bool = stype == Some("boolean");
 
             match explicit_val {
                 Some(raw) => {
-                    let typed_val = match stype {
-{% if rust.validateInput %}                        Some(expected) => parse_with_type(key, &raw, expected).unwrap_or_else(|_| Value::String(raw.clone())),
-{% else %}                        Some(expected) => parse_with_type(key, &raw, expected)?,
+                    let typed_val = match snode {
+{% if rust.validateInput %}                        Some(node) => parse_with_node(key, &raw, node).unwrap_or_else(|_| Value::String(raw.clone())),
+{% else %}                        Some(node) => parse_with_node(key, &raw, node)?,
 {% endif %}                        None => {
                             let coerced = parse_untyped(&raw);
                             if !coerced.is_string() {
@@ -158,12 +160,13 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                             coerced
                         }
                     };
-                    let raw_val = match stype {
+                    let raw_val = match snode {
                         Some(_) => typed_val.clone(),
                         None => Value::String(raw),
                     };
-                    insert_nested(&mut flag_map, key, typed_val, is_arr, replace_bool);
-                    insert_nested(&mut raw_flag_map, key, raw_val, is_arr, replace_bool);
+                    let replace_scalar = replace_bool || (!is_arr && !typed_val.is_object() && seen_scalar_keys.insert(key.to_string()));
+                    insert_nested(&mut flag_map, key, typed_val, is_arr, replace_scalar);
+                    insert_nested(&mut raw_flag_map, key, raw_val, is_arr, replace_scalar);
                 }
                 None => {
                     // A bare flag (--flag) is only boolean for booleans, boolean arrays, or undeclared flags.

@@ -40,6 +40,8 @@ export function flagNodesForRust(table) {
     const itemType = itemNode ? primaryType(itemNode.types, itemNode.nullable) : null;
     return {
       primaryType: type,
+      types: node.types,
+      nullable: node.nullable,
       itemType,
       props: node.props.map((p) => ({ name: p.name, node: p.node })),
     };

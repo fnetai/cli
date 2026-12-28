@@ -214,6 +214,8 @@ export default async function initFeaturesRust(apiContext) {
   const validateInput = isInputValidationEnabled(features) && hasInputSchema;
   const inputSchemaNodes = flagNodesForRust(inputFlags).map((node) => ({
     primaryTypeLiteral: node.primaryType ? toRustStringLiteral(node.primaryType) : null,
+    typeLiterals: node.types.map(toRustStringLiteral),
+    nullable: node.nullable,
     itemTypeLiteral: node.itemType ? toRustStringLiteral(node.itemType) : null,
     props: node.props.map((p) => ({ nameLiteral: toRustStringLiteral(p.name), node: p.node })),
   }));

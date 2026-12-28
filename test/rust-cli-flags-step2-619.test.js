@@ -159,4 +159,47 @@ describe('Rust CLI flags step 2 (#619)', () => {
     // Repeated scalar string stays refused (promoted to array)
     expect(run(bin, ['--s', 'a', '--s', 'b']).status).toBe(1);
   }, 240_000);
+
+  test.if(HAS_CARGO)('typed numbers (1e3, 3.0, 0x10, 007, +5, exact >2^53), multi-type & nullable, and object merge in both orders', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        i: { type: 'integer' },
+        n: { type: 'number' },
+        sn: { type: ['string', 'null'] },
+        inn: { type: ['integer', 'null'] },
+        multi: { type: ['string', 'integer'] },
+        o: { type: 'object', properties: { s: { type: 'string' }, i: { type: 'integer' } } },
+      },
+    };
+    const { bin } = buildRustNode('nums', schema);
+
+    expect(JSON.parse(run(bin, ['--i', '1e3']).stdout)).toEqual({ i: 1000 });
+    expect(JSON.parse(run(bin, ['--i', '3.0']).stdout)).toEqual({ i: 3 });
+    expect(JSON.parse(run(bin, ['--i', '0x10']).stdout)).toEqual({ i: 16 });
+    expect(JSON.parse(run(bin, ['--i', '007']).stdout)).toEqual({ i: 7 });
+    expect(JSON.parse(run(bin, ['--n', '+5']).stdout)).toEqual({ n: 5 });
+    // Keep >2^53 integer exact in raw stdout string (before JSON.parse rounds it in JS)
+    expect(run(bin, ['--i', '9007199254740993']).stdout.trim()).toBe('{"i":9007199254740993}');
+    expect(run(bin, ['--i', '3.5']).status).toBe(1);
+    expect(run(bin, ['--i', 'abc']).status).toBe(1);
+    expect(run(bin, ['--n', '1e400']).status).toBe(1);
+    expect(run(bin, ['--n', 'Infinity']).status).toBe(1);
+
+    // Multi-type & nullable (Point 3)
+    expect(JSON.parse(run(bin, ['--sn', 'null']).stdout)).toEqual({ sn: 'null' });
+    expect(JSON.parse(run(bin, ['--inn', 'null']).stdout)).toEqual({ inn: null });
+    expect(JSON.parse(run(bin, ['--inn', '5']).stdout)).toEqual({ inn: 5 });
+    expect(JSON.parse(run(bin, ['--multi', '5']).stdout)).toEqual({ multi: 5 });
+    expect(JSON.parse(run(bin, ['--multi', 'a']).stdout)).toEqual({ multi: 'a' });
+
+    // Untyped leading zero stays string (Point 6)
+    expect(JSON.parse(run(bin, ['--lead', '01']).stdout)).toEqual({ lead: '01' });
+
+    // Object deep-merge in both orders (Point 4)
+    expect(JSON.parse(run(bin, ['--o', '{"s":"a"}', '--o.i', '3']).stdout)).toEqual({ o: { s: 'a', i: 3 } });
+    expect(JSON.parse(run(bin, ['--o.i', '3', '--o', '{"s":"a"}']).stdout)).toEqual({ o: { s: 'a', i: 3 } });
+    expect(JSON.parse(run(bin, ['--o.i', '3', '--o', '{"s":"a","i":9}']).stdout)).toEqual({ o: { s: 'a', i: 9 } });
+    expect(JSON.parse(run(bin, ['--o', '{"s":"a","i":9}', '--o.i', '3']).stdout)).toEqual({ o: { s: 'a', i: 3 } });
+  }, 240_000);
 });

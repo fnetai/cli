@@ -8,6 +8,8 @@ struct SchemaProp {
 
 struct SchemaNode {
     primary_type: Option<&'static str>,
+    types: &'static [&'static str],
+    nullable: bool,
     item_type: Option<&'static str>,
     props: &'static [SchemaProp],
 }
@@ -15,6 +17,8 @@ struct SchemaNode {
 const SCHEMA_NODES: &[SchemaNode] = &[
 {% for node in rust.inputSchemaNodes %}    SchemaNode {
         primary_type: {% if node.primaryTypeLiteral %}Some({{ node.primaryTypeLiteral | safe }}){% else %}None{% endif %},
+        types: &[{% for t in node.typeLiterals %}{% if not loop.first %}, {% endif %}{{ t | safe }}{% endfor %}],
+        nullable: {% if node.nullable %}true{% else %}false{% endif %},
         item_type: {% if node.itemTypeLiteral %}Some({{ node.itemTypeLiteral | safe }}){% else %}None{% endif %},
         props: &[{% for prop in node.props %}{% if not loop.first %}, {% endif %}SchemaProp { name: {{ prop.nameLiteral | safe }}, node: {{ prop.node }} }{% endfor %}],
     },
@@ -51,6 +55,15 @@ fn schema_item_type(key: &str) -> Option<&'static str> {
     find_schema_node(key).and_then(|n| n.item_type)
 }
 {%- else %}
+struct SchemaNode {
+    types: &'static [&'static str],
+    nullable: bool,
+}
+
+fn find_schema_node(_key: &str) -> Option<&'static SchemaNode> {
+    None
+}
+
 fn schema_type(_key: &str) -> Option<&'static str> {
     None
 }
