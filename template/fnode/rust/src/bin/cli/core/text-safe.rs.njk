@@ -46,7 +46,7 @@ fn push_escaped_control(out: &mut String, c: char) {
             if cp <= 0xFFFF {
                 out.push_str(&format!("\\u{cp:04x}"));
             } else {
-                out.push_str(&format!("\\u{{{cp:x}}}"));
+                out.push_str(&format!("\\u{}{cp:x}{}", '{', '}'));
             }
         }
     }

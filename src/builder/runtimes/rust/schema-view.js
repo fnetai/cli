@@ -99,7 +99,14 @@ export function rustStringLit(value) {
     else if (code === 0x0d) out += '\\r';
     else if (code === 0x09) out += '\\t';
     else if (code === 0x00) out += '\\0';
-    else if (code < 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029) {
+    else if (
+      code < 0x20 ||
+      code === 0x7f ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    ) {
       out += `\\u{${code.toString(16)}}`;
     } else {
       out += s[i];

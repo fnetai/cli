@@ -393,12 +393,12 @@ describe('Rust CLI flags step 2 (#619)', () => {
     const rx = spawnSync(bin, ['--x', '5'], { encoding: 'utf8', timeout: 5_000 });
     expect(rx.error, 'mutual list-of-lists must not hang').toBeUndefined();
     expect(rx.status).toBe(1);
-    expect(rx.stderr).toContain('must be array');
+    expect(rx.stderr.trim()).toBe('--x: must be a list');
 
     const rll = spawnSync(bin, ['--ll', '5'], { encoding: 'utf8', timeout: 5_000 });
     expect(rll.error).toBeUndefined();
     expect(rll.status).toBe(1);
-    expect(rll.stderr).toContain('must be array');
+    expect(rll.stderr.trim()).toBe('--ll: must be a list');
     expect(JSON.parse(run(bin, ['--ll', '[[5]]']).stdout)).toEqual({ ll: [[5]] });
     expect(JSON.parse(run(bin, ['--x', '[]']).stdout)).toEqual({ x: [] });
 
@@ -463,11 +463,10 @@ describe('Rust CLI flags step 2 (#619)', () => {
     expect(JSON.parse(run(bin, ['--li', '[1]', '--li', '2']).stdout)).toEqual({ li: [1, 2] });
     expect(JSON.parse(run(bin, ['--lb', '[true]', '--lb', 'false']).stdout)).toEqual({ lb: [true, false] });
 
-    // (e) --li x reports item error at /li/0
+    // (e) --li x reports item error in unified lines format
     const rli = run(bin, ['--li', 'x']);
     expect(rli.status).toBe(1);
-    expect(rli.stderr).toContain('instancePath: /li/0');
-    expect(rli.stderr).toContain('must be integer');
+    expect(rli.stderr.trim()).toBe('--li: item 1 must be an integer');
 
     // Object followed by scalar on the same path must NOT silently drop the object
     expect(run(bin, ['--o', '{"ba":["a"]}', '--o', '5']).status).toBe(1);

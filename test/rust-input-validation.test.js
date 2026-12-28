@@ -256,23 +256,23 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
 
     const badUrl = spawnSync(binPath, ['--name', 'Ada', '--homepage', 'notaurl'], { encoding: 'utf8' });
     expect(badUrl.status).toBe(1);
-    expect(badUrl.stderr).toContain('format: url');
+    expect(badUrl.stderr.trim()).toBe('--homepage: must be a valid url');
 
     const loopbackUrl = spawnSync(binPath, ['--name', 'Ada', '--homepage', 'http://127.0.0.1'], { encoding: 'utf8' });
     expect(loopbackUrl.status).toBe(1);
-    expect(loopbackUrl.stderr).toContain('format: url');
+    expect(loopbackUrl.stderr.trim()).toBe('--homepage: must be a valid url');
 
     const badByte = spawnSync(binPath, ['--name', 'Ada', '--payload', 'not base64!'], { encoding: 'utf8' });
     expect(badByte.status).toBe(1);
-    expect(badByte.stderr).toContain('format: byte');
+    expect(badByte.stderr.trim()).toBe('--payload: must be a valid byte');
 
     const badInt32 = spawnSync(binPath, ['--json', '{"name":"Ada","smallInt":2147483648}'], { encoding: 'utf8' });
     expect(badInt32.status).toBe(1);
-    expect(badInt32.stderr).toContain('format: int32');
+    expect(badInt32.stderr.trim()).toBe('--smallInt: must be a whole number that fits in 32 bits');
 
     const badInt64 = spawnSync(binPath, ['--json', '{"name":"Ada","bigInt":1.5}'], { encoding: 'utf8' });
     expect(badInt64.status).toBe(1);
-    expect(badInt64.stderr).toContain('format: int64');
+    expect(badInt64.stderr.trim()).toBe('--bigInt: must be a whole number that fits in 64 bits');
   }, 180_000);
 
   test('uncovered keyword (unevaluatedProperties) fails build naming keyword and opt-out', () => {

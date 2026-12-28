@@ -629,36 +629,36 @@ regress = "0.12"
 
       // Shared lines fixture (both flags and pipeline modes) against rendered Rust format_own_errors.
       const linesMod = await renderRustOwnModule({ type: 'object' });
-      modLines.push(`mod lines_fixture_mod {\n    use serde_json::Value;\n    use std::borrow::Cow;\n    use super::{escape_text, format_name_token};\n${linesMod}\n    pub fn fmt(errs: Vec<__fnet_validate_own::OwnErr>, flags_mode: bool, value_json: Option<&str>) -> String {\n        let items: Vec<__fnet_validate_own::ErrItem> = errs.into_iter().map(std::rc::Rc::new).collect();\n        let val = value_json.map(|s| serde_json::from_str::<Value>(s).unwrap());\n        __fnet_validate_own::format_own_errors(&items, flags_mode, val.as_ref())\n    }\n    pub fn make_err(ip: &str, sp: &'static str, kind: __fnet_validate_own::ErrKind, phrase: &'static str, extra_prop: Option<String>, pn: Option<String>) -> __fnet_validate_own::OwnErr {\n        __fnet_validate_own::OwnErr {\n            instance_path: ip.to_string(),\n            schema_path: sp,\n            kind,\n            phrase,\n            extra_prop: extra_prop.map(Cow::Owned),\n            property_name: pn,\n        }\n    }\n}`);
+      modLines.push(`mod lines_fixture_mod {\n    use serde_json::Value;\n    use std::borrow::Cow;\n    use super::{escape_text, format_name_token};\n${linesMod.replace('pub(super) enum ErrKind', 'pub enum ErrKind').replace('pub(super) struct OwnErr', 'pub struct OwnErr')}\n    pub use __fnet_validate_own::ErrKind;\n    pub fn fmt(errs: Vec<__fnet_validate_own::OwnErr>, flags_mode: bool, value_json: Option<&str>) -> String {\n        let items: Vec<__fnet_validate_own::ErrItem> = errs.into_iter().map(std::rc::Rc::new).collect();\n        let val = value_json.map(|s| serde_json::from_str::<Value>(s).unwrap());\n        __fnet_validate_own::format_own_errors(&items, flags_mode, val.as_ref())\n    }\n    pub fn make_err(ip: &str, sp: &'static str, kind: __fnet_validate_own::ErrKind, phrase: &'static str, extra_prop: Option<String>, pn: Option<String>) -> __fnet_validate_own::OwnErr {\n        __fnet_validate_own::OwnErr {\n            instance_path: ip.to_string(),\n            schema_path: sp,\n            kind,\n            phrase,\n            extra_prop: extra_prop.map(Cow::Owned),\n            property_name: pn,\n        }\n    }\n}`);
       const makeRustErrKind = (f) => {
         const p = f.params || {};
-        if (f.keyword === 'if') return { kind: 'lines_fixture_mod::__fnet_validate_own::ErrKind::If', phrase: '""', extraProp: null };
-        if (f.keyword === 'contains') return { kind: 'lines_fixture_mod::__fnet_validate_own::ErrKind::Contains', phrase: rustStringLit(describeFault(f, 'pipeline')), extraProp: null };
-        if (f.keyword === 'propertyNames') return { kind: 'lines_fixture_mod::__fnet_validate_own::ErrKind::PropertyNames', phrase: '"has an invalid property name"', extraProp: p.propertyName ?? null, isPropNameSummary: true };
+        if (f.keyword === 'if') return { kind: 'lines_fixture_mod::ErrKind::If', phrase: '""', extraProp: null };
+        if (f.keyword === 'contains') return { kind: 'lines_fixture_mod::ErrKind::Contains', phrase: rustStringLit(describeFault(f, 'pipeline')), extraProp: null };
+        if (f.keyword === 'propertyNames') return { kind: 'lines_fixture_mod::ErrKind::PropertyNames', phrase: '"has an invalid property name"', extraProp: p.propertyName ?? null, isPropNameSummary: true };
         if (f.keyword === 'type') {
           const rawTypes = Array.isArray(p.type) ? p.type : [p.type];
-          return { kind: `lines_fixture_mod::__fnet_validate_own::ErrKind::Type { allows_array: ${rawTypes.includes('array')} }`, phrase: rustStringLit(describeFault(f, 'pipeline')), extraProp: null };
+          return { kind: `lines_fixture_mod::ErrKind::Type { allows_array: ${rawTypes.includes('array')} }`, phrase: rustStringLit(describeFault(f, 'pipeline')), extraProp: null };
         }
-        if (f.keyword === 'const') return { kind: `lines_fixture_mod::__fnet_validate_own::ErrKind::Const(${rustStringLit(formatSchemaLiteral(p.allowedValue))})`, phrase: '""', extraProp: null };
+        if (f.keyword === 'const') return { kind: `lines_fixture_mod::ErrKind::Const(${rustStringLit(formatSchemaLiteral(p.allowedValue))})`, phrase: '""', extraProp: null };
         if (f.keyword === 'enum') {
           const vals = Array.isArray(p.allowedValues) ? p.allowedValues : [];
-          return { kind: `lines_fixture_mod::__fnet_validate_own::ErrKind::Enum(std::borrow::Cow::Borrowed(&[${vals.map((v) => rustStringLit(formatSchemaLiteral(v))).join(', ')}]))`, phrase: '""', extraProp: null };
+          return { kind: `lines_fixture_mod::ErrKind::Enum(std::borrow::Cow::Borrowed(&[${vals.map((v) => rustStringLit(formatSchemaLiteral(v))).join(', ')}]))`, phrase: '""', extraProp: null };
         }
-        if (f.keyword === 'anyOf') return { kind: 'lines_fixture_mod::__fnet_validate_own::ErrKind::AnyOf', phrase: '"does not fit any of the allowed forms"', extraProp: null };
+        if (f.keyword === 'anyOf') return { kind: 'lines_fixture_mod::ErrKind::AnyOf', phrase: '"does not fit any of the allowed forms"', extraProp: null };
         if (f.keyword === 'oneOf') {
           const multi = Array.isArray(p.passingSchemas) && p.passingSchemas.length > 1;
-          return { kind: `lines_fixture_mod::__fnet_validate_own::ErrKind::OneOf { multi_match: ${multi} }`, phrase: '""', extraProp: null };
+          return { kind: `lines_fixture_mod::ErrKind::OneOf { multi_match: ${multi} }`, phrase: '""', extraProp: null };
         }
         if (f.keyword === 'uniqueItems') {
           const pair = typeof p.i === 'number' && typeof p.j === 'number' ? `Some((${p.i}, ${p.j}))` : 'None';
-          return { kind: `lines_fixture_mod::__fnet_validate_own::ErrKind::UniqueItems(${pair})`, phrase: '"must not have duplicate items"', extraProp: null };
+          return { kind: `lines_fixture_mod::ErrKind::UniqueItems(${pair})`, phrase: '"must not have duplicate items"', extraProp: null };
         }
         if (f.keyword === 'dependentRequired' || f.keyword === 'dependencies') {
-          return { kind: `lines_fixture_mod::__fnet_validate_own::ErrKind::DependentRequired { trigger: ${rustStringLit(p.property ?? '')} }`, phrase: '""', extraProp: p.missingProperty ?? null };
+          return { kind: `lines_fixture_mod::ErrKind::DependentRequired { trigger: ${rustStringLit(p.property ?? '')} }`, phrase: '""', extraProp: p.missingProperty ?? null };
         }
-        if (f.keyword === 'required') return { kind: 'lines_fixture_mod::__fnet_validate_own::ErrKind::Other', phrase: '"is required"', extraProp: p.missingProperty ?? null };
-        if (f.keyword === 'additionalProperties') return { kind: 'lines_fixture_mod::__fnet_validate_own::ErrKind::Other', phrase: '"is not known here"', extraProp: p.additionalProperty ?? null };
-        return { kind: 'lines_fixture_mod::__fnet_validate_own::ErrKind::Other', phrase: rustStringLit(describeFault(f, 'pipeline')), extraProp: null };
+        if (f.keyword === 'required') return { kind: 'lines_fixture_mod::ErrKind::Other', phrase: '"is required"', extraProp: p.missingProperty ?? null };
+        if (f.keyword === 'additionalProperties') return { kind: 'lines_fixture_mod::ErrKind::Other', phrase: '"is not known here"', extraProp: p.additionalProperty ?? null };
+        return { kind: 'lines_fixture_mod::ErrKind::Other', phrase: rustStringLit(describeFault(f, 'pipeline')), extraProp: null };
       };
       const fixtureCalls = [];
       for (const c of LINES_FIXTURE.cases) {
