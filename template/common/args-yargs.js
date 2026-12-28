@@ -25,7 +25,7 @@
 const HEX_RE = /^0x[0-9a-f]+$/i;
 const DEC_RE = /^[-]?(?:\d+(?:\.\d*)?|\.\d+)(e[-+]?\d+)?$/;
 const NEG_NUM_RE = /^-([0-9]+(\.[0-9]+)?|\.[0-9]+)$/;
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const UNSAFE_KEYS = /* @__PURE__ */ new Set(['__proto__', 'constructor', 'prototype']);
 
 export function parseYargsNumber(raw) {
   if (typeof raw !== 'string' || raw.length === 0) return raw;
