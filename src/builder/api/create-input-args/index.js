@@ -28,6 +28,7 @@ export default async function createInputArgs({ atom, setProgress, context, cliE
   const defaultDir = path.resolve(projectDir, 'src/default');
   fs.mkdirSync(defaultDir, { recursive: true });
   fs.copyFileSync(resolveTemplatePath('./template/common/args-yargs.js'), path.join(defaultDir, 'args-yargs.js'));
+  fs.copyFileSync(resolveTemplatePath('./template/common/lines.js'), path.join(defaultDir, 'lines.js'));
   fs.copyFileSync(resolveTemplatePath('./template/common/args-reader.js'), path.join(defaultDir, 'args-reader.js'));
 
   const templateRender = await renderFromOverlay({

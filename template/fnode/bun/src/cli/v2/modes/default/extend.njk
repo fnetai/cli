@@ -12,7 +12,7 @@ if (cliMode === 'default') {
     : await argv();
 {% if cliView.validateInput %}
   if (cliErrorFormat === 'json' && typeof validateInput === 'function' && !validateInput(_defaultInput)) {
-    const err = new Error(formatAjvValidationErrors(validateInput.errors));
+    const err = new Error(formatValidationErrors(validateInput.errors, { mode: 'flags', value: _defaultInput }));
     err.name = 'ValidationError';
     throw err;
   }

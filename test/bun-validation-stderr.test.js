@@ -70,19 +70,14 @@ input:
       const missing = run(['--count', '2']);
       expect(missing.status).toBe(1);
       expect(missing.stdout).toBe('');
-      expect(missing.stderr).toContain('Validation Errors:');
-      expect(missing.stderr).toContain('- instancePath:');
-      expect(missing.stderr).toContain('  keyword: required');
-      expect(missing.stderr).toContain('  message:');
+      expect(missing.stderr.trim()).toBe('--name: is required');
       expect(ANSI_RE.test(missing.stderr)).toBe(false);
 
       // Minimum constraint violation
       const badMin = run(['--name', 'Ada', '--count', '0']);
       expect(badMin.status).toBe(1);
       expect(badMin.stdout).toBe('');
-      expect(badMin.stderr).toContain('Validation Errors:');
-      expect(badMin.stderr).toContain('- instancePath: /count');
-      expect(badMin.stderr).toContain('  keyword: minimum');
+      expect(badMin.stderr.trim()).toBe('--count: must be >= 1');
       expect(ANSI_RE.test(badMin.stderr)).toBe(false);
 
       // Valid input still prints clean JSON on stdout with empty stderr
@@ -131,8 +126,7 @@ input:
       });
       expect(missing.status).toBe(1);
       expect(missing.stdout).toBe('');
-      expect(missing.stderr).toContain('Validation Errors:');
-      expect(missing.stderr).toContain('  keyword: required');
+      expect(missing.stderr.trim()).toBe('--name: is required');
       expect(ANSI_RE.test(missing.stderr)).toBe(false);
     },
     TEST_TIMEOUT

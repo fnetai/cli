@@ -10,7 +10,7 @@ const parseArgs = async () => {
   } catch (err) {
     if (err instanceof InputError) {
       if (cliErrorFormat === 'json') writeCliErrorJson(err);
-      else console.error(`Error: ${err.message}`);
+      else console.error(err.message);
       process.exit(1);
     }
     throw err;

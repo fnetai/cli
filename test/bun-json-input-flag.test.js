@@ -119,24 +119,24 @@ input:
     expect(rVer.status).toBe(0);
     expect(rVer.stdout.trim()).toMatch(/\d+\.\d+\.\d+/);
 
-    // 4. Ajv validates merged --json payload (minimum: 1 violation fails)
+    // 4. Schema validates merged --json payload (minimum: 1 violation fails)
     const rBadMin = runCli(['--json', '{"name":"Ada","count":0}']);
     expect(rBadMin.status).toBe(1);
-    expect(rBadMin.stderr).toContain('Validation Errors:');
+    expect(rBadMin.stderr.trim()).toBe('--count: must be >= 1');
 
-    // 5. Invalid JSON, non-object JSON, and missing value exit 1 with `Error: ` prefix (no echoed secret)
+    // 5. Invalid JSON, non-object JSON, and missing value exit 1 with unified reader wording (no echoed secret)
     const rBadJson = runCli(['--json', '{s3cr3t']);
     expect(rBadJson.status).toBe(1);
-    expect(rBadJson.stderr).toContain('Error: --json: not valid JSON');
+    expect(rBadJson.stderr.trim()).toBe('--json: not valid JSON');
     expect(rBadJson.stderr).not.toContain('s3cr3t');
 
     const rArrJson = runCli(['--json', '[1,2,3]']);
     expect(rArrJson.status).toBe(1);
-    expect(rArrJson.stderr).toContain('Error: Invalid JSON for --json: expected a JSON object');
+    expect(rArrJson.stderr.trim()).toBe('--json: must be a JSON object');
 
     const rMissing = runCli(['--json']);
     expect(rMissing.status).toBe(1);
-    expect(rMissing.stderr).toContain('Error: Missing value for --json');
+    expect(rMissing.stderr.trim()).toBe('--json: needs a value');
 
     // 6. Flag-like value (--name=--json) is not hijacked as --json input;
     //    space-separated `--name --json` refuses `--json` as a value (matching Rust `!next.startsWith('--')`).
@@ -145,8 +145,8 @@ input:
     expect(JSON.parse(rValEq.stdout)).toEqual({ name: '--json', count: 1, flag: false });
     const rValSp = runCli(['--name', '--json', '--stdout-format', 'json']);
     expect(rValSp.status).toBe(1);
-    expect(rValSp.stderr).toContain('Missing value for --name');
-    expect(rValSp.stderr).not.toContain('Missing value for --json');
+    expect(rValSp.stderr.trim()).toBe('--name: needs a value');
+    expect(rValSp.stderr).not.toContain('--json: needs a value');
   }, 120_000);
 
   test('does not hijack --json when input: schema explicitly declares a json property', () => {

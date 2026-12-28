@@ -231,7 +231,7 @@ export const CALL_1_CONFORMANCE_CASES = [
     expectExit: 1,
     expectError: {
       name: 'ValidationError',
-      messageIncludes: 'Validation Errors:\n- instancePath: /count',
+      messageIncludes: 'count: must be an integer',
     },
   },
 

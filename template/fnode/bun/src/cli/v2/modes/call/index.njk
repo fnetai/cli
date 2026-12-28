@@ -239,7 +239,7 @@ if (cliMode === 'call') {
 
 {%- if cliView.validateInput %}
   if (typeof validateInput === 'function' && !validateInput(parsed)) {
-    await failEnvelope(formatAjvValidationErrors(validateInput.errors), { name: 'ValidationError' });
+    await failEnvelope(formatValidationErrors(validateInput.errors, { mode: 'pipeline', value: parsed }), { name: 'ValidationError' });
     return;
   }
 {%- endif %}

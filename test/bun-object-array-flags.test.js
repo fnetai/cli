@@ -103,7 +103,7 @@ input:
       expect(rNumSingle.status, rNumSingle.stderr).toBe(0);
       expect(JSON.parse(rNumSingle.stdout)).toEqual({ ns: [1.5] });
 
-      // 4. Invalid JSON on object flag exits 1 with empty stdout and Validation Errors on stderr
+      // 4. Invalid JSON on object flag exits 1 with empty stdout and unified error line on stderr
       for (const argv of [
         ['--opts', '{not-json'],
         ['--json', '{"opts":{"a":1}}', '--opts', '{not-json'],
@@ -111,8 +111,7 @@ input:
         const bad = run(argv);
         expect(bad.status).toBe(1);
         expect(bad.stdout).toBe('');
-        expect(bad.stderr).toContain('Validation Errors:');
-        expect(bad.stderr).toContain('instancePath: /opts');
+        expect(bad.stderr.trim()).toBe('--opts: must be an object');
       }
     },
     TEST_TIMEOUT

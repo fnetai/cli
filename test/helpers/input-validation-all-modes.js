@@ -189,7 +189,7 @@ export async function exerciseAllModes({ runtime, binCmd, binArgs, cwd, expectVa
   if (expectValidated) {
     expect(outLines.length).toBe(1);
     expect(JSON.parse(outLines[0]).echo.greeting).toBe('hello');
-    expect(pipeLines.stderr).toContain('Validation Errors');
+    expect(pipeLines.stderr).toContain('name: must match pattern');
     expect(pipeLines.stderr).not.toContain(SENTINEL);
   } else {
     expect(outLines.length).toBe(2);
@@ -241,7 +241,7 @@ export async function exerciseAllModes({ runtime, binCmd, binArgs, cwd, expectVa
     const badText = await badRes.text();
     if (expectValidated) {
       expect(badRes.status).toBe(400);
-      expect(badText).toContain('Validation Errors');
+      expect(badText).toContain('name: must match pattern');
       expect(badText).not.toContain(SENTINEL);
     } else {
       expect(badRes.status).toBe(200);
@@ -275,7 +275,7 @@ export async function exerciseAllModes({ runtime, binCmd, binArgs, cwd, expectVa
     const badText = await badRes.text();
     if (expectValidated) {
       expect(badRes.status).toBe(400);
-      expect(badText).toContain('Validation Errors');
+      expect(badText).toContain('name: must match pattern');
       expect(badText).not.toContain(SENTINEL);
     } else {
       expect(badRes.status).toBe(200);

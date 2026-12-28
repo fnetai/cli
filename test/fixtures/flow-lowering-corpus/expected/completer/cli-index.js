@@ -1,6 +1,7 @@
 import "./arm-root.js";
 import { divertStdoutToStderr, writeStderrLineSync } from "./divert.js";
 import argv, { parseCliEntry, InputError } from "../default/input.args.js";
+import { formatFaultLines } from "../default/lines.js";
 import validateInput, {
   schema as inputSchema,
 } from "../default/validate_input.js";
@@ -52,7 +53,7 @@ const parseArgs = async () => {
   } catch (err) {
     if (err instanceof InputError) {
       if (cliErrorFormat === "json") writeCliErrorJson(err);
-      else console.error(`Error: ${err.message}`);
+      else console.error(err.message);
       process.exit(1);
     }
     throw err;
@@ -481,26 +482,8 @@ const installJsonCrashHandlers = () => {
   installCrashHandlers((err) => formatCliErrorJson(err, { trimHint: true }));
 };
 
-const formatAjvValidationErrors = (errors) => {
-  let out = "Validation Errors:";
-  for (const err of errors || []) {
-    out += `\n- instancePath: ${err.instancePath || ""}\n  schemaPath: ${err.schemaPath || ""}\n  keyword: ${err.keyword || ""}`;
-    const entries =
-      err.params && typeof err.params === "object"
-        ? Object.entries(err.params)
-        : [];
-    if (entries.length > 0) {
-      out += "\n  params:";
-      for (const [k, v] of entries) {
-        const rendered =
-          v !== null && typeof v === "object" ? JSON.stringify(v) : String(v);
-        out += `\n    ${k}: ${rendered}`;
-      }
-    }
-    out += `\n  message: ${err.message || "invalid"}`;
-  }
-  return out;
-};
+const formatValidationErrors = (errors, { mode = "pipeline", value } = {}) =>
+  formatFaultLines(errors, { mode, value }).join("\n");
 
 const cliErrorFormat = resolveCliErrorFormat(process.argv.slice(2), "text");
 

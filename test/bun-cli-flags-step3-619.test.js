@@ -97,7 +97,7 @@ describe('Bun CLI shared flag reader and unified --help (#619 Step 3)', () => {
     expect(run(bundle, ['--flag=1']).status).toBe(1);
     const badBool = run(bundle, ['--flag=yes']);
     expect(badBool.status).toBe(1);
-    expect(badBool.stderr).toContain('--flag takes only true or false');
+    expect(badBool.stderr).toContain('--flag: must be true or false');
     expect(badBool.stderr).not.toContain('yes');
     expect(run(bundle, ['--no-flag=false']).status).toBe(1);
     expect(JSON.parse(run(bundle, ['--flag', '--no-flag', '--flag']).stdout)).toEqual({ flag: true });
@@ -107,18 +107,22 @@ describe('Bun CLI shared flag reader and unified --help (#619 Step 3)', () => {
     expect(JSON.parse(run(bundle, ['--li', '2', '--li', '[1]']).stdout)).toEqual({ li: [2, 1] });
     const rli = run(bundle, ['--li', 'x']);
     expect(rli.status).toBe(1);
-    expect(rli.stderr).toContain('/li/0');
-    expect(rli.stderr).toContain('must be integer');
+    expect(rli.stderr.trim()).toBe('--li: item 1 must be an integer');
+
+    // Repeated scalar flag in flags mode says why it failed
+    const rRepeat = run(bundle, ['--name', 'a', '--name', 'b']);
+    expect(rRepeat.status).toBe(1);
+    expect(rRepeat.stderr.trim()).toBe('--name: takes one value, but was given more than once');
 
     // Closed schema: only written spelling added (1 additionalProperty fault, not 2)
     const closedRoot = run(bundle, ['--bad-key', '1']);
     expect(closedRoot.status).toBe(1);
-    expect(closedRoot.stderr).toContain('bad-key');
+    expect(closedRoot.stderr.trim()).toBe('--bad-key: is not known here');
     expect(closedRoot.stderr).not.toContain('badKey');
 
     const closedBox = run(bundle, ['--box.bad-key', '1']);
     expect(closedBox.status).toBe(1);
-    expect(closedBox.stderr).toContain('bad-key');
+    expect(closedBox.stderr.trim()).toBe('--box.bad-key: is not known here');
     expect(closedBox.stderr).not.toContain('badKey');
 
     // --json < flags deep merge
@@ -189,20 +193,25 @@ describe('Bun CLI shared flag reader and unified --help (#619 Step 3)', () => {
     expect(hSchema.status).toBe(0);
     expect(JSON.parse(hSchema.stdout)).toEqual(schema);
 
-    // Reader errors in text and json error format
-    for (const argv of [['--b=1'], ['--=x'], ['--__proto__', 'x'], ['--json', '{bad']]) {
+    // Reader errors in text and json error format (unified wording without "Error: " prefix)
+    for (const [argv, expected] of [
+      [['--b=1'], '--b: must be true or false'],
+      [['--=x'], '"": is not allowed as a name'],
+      [['--__proto__', 'x'], '--__proto__: is not allowed as a name'],
+      [['--json', '{bad'], '--json: not valid JSON'],
+    ]) {
       const rTxt = run(bundle, argv);
       expect(rTxt.status, `text ${argv.join(' ')}`).toBe(1);
       expect(rTxt.stdout).toBe('');
-      expect(rTxt.stderr).toContain('Error: ');
+      expect(rTxt.stderr.trim()).toBe(expected);
+      expect(rTxt.stderr).not.toContain('Error: ');
 
       const rJson = run(bundle, [...argv, '--cli-error-format', 'json']);
       expect(rJson.status, `json ${argv.join(' ')}`).toBe(1);
       expect(rJson.stdout).toBe('');
       const env = JSON.parse(rJson.stderr.trim());
       expect(env.error?.name).toBe('InputError');
-      expect(typeof env.error?.message).toBe('string');
-      expect(env.error.message.length).toBeGreaterThan(0);
+      expect(env.error?.message).toBe(expected);
     }
 
     // --b=1 --help: help wins over deferred reader error
@@ -325,12 +334,12 @@ describe('Bun CLI shared flag reader and unified --help (#619 Step 3)', () => {
       runtime: { validate_input: false },
     });
     const checks = [
-      [['--i', 's3cr3t'], '--i takes an integer'],
-      [['--n', 's3cr3t'], '--n takes a number'],
-      [['--o', '{s3cr3t'], '--o takes a JSON object'],
+      [['--i', 's3cr3t'], '--i: must be an integer'],
+      [['--n', 's3cr3t'], '--n: must be a number'],
+      [['--o', '{s3cr3t'], '--o: must be a JSON object'],
       [['--l', '[s3cr3t'], '--l: not a valid JSON array'],
-      [['--l', 's3cr3t'], '--l: the value does not fit the schema'],
-      [['--u', 's3cr3t'], '--u: the value does not fit the schema'],
+      [['--l', 's3cr3t'], '--l: does not fit the schema'],
+      [['--u', 's3cr3t'], '--u: does not fit the schema'],
       [['--json', '{s3cr3t'], '--json: not valid JSON'],
     ];
     for (const [argv, expected] of checks) {

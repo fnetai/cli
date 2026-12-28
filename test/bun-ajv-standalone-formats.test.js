@@ -101,21 +101,21 @@ input:
 
     const badDate = run(['--d', '2025-02-30']);
     expect(badDate.status).toBe(1);
-    expect(badDate.stderr).toContain('Validation Errors:');
+    expect(badDate.stderr.trim()).toBe('--d: must be a date like 2024-01-31');
     expect(badDate.stderr).not.toMatch(/TypeError|is not a function|is not an object/i);
 
     const badUri = run(['--u', 'not a uri']);
     expect(badUri.status).toBe(1);
-    expect(badUri.stderr).toContain('Validation Errors:');
+    expect(badUri.stderr.trim()).toBe('--u: must be a full URL like https://example.com');
     expect(badUri.stderr).not.toMatch(/TypeError|is not a function|is not an object/i);
 
     const badByte = run(['--b', 'not base64!']);
     expect(badByte.status).toBe(1);
-    expect(badByte.stderr).toContain('Validation Errors:');
+    expect(badByte.stderr.trim()).toBe('--b: must be a valid byte');
 
     const badInt32 = run(['--i32', '2147483648']);
     expect(badInt32.status).toBe(1);
-    expect(badInt32.stderr).toContain('Validation Errors:');
+    expect(badInt32.stderr.trim()).toBe('--i32: must be a whole number that fits in 32 bits');
   }, 120_000);
 
   test('Bun flow with input: format date/uri validates cleanly', () => {
@@ -150,7 +150,7 @@ input:
 
     const bad = spawnSync(process.execPath, [cliEntry, '--when', 'nope'], { encoding: 'utf8' });
     expect(bad.status).toBe(1);
-    expect(bad.stderr).toContain('Validation Errors:');
+    expect(bad.stderr.trim()).toBe('--when: must be a date like 2024-01-31');
   }, 120_000);
 
   test('uncovered keyword fails the build naming keyword, path, and validate_input: false', () => {
