@@ -8,6 +8,7 @@ import { describe, test, expect } from 'bun:test';
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { decide } from '../src/builder/schema/decide.js';
+import { checkToolSchemas } from '../src/builder/common/tool-schemas.js';
 import {
   ANNOTATION_KEYWORDS,
   KNOWN_KEYWORDS,
@@ -268,5 +269,42 @@ describe('schema self-check (#612)', () => {
         expect(ours.invalid, `false positive invalid schema #${i}: ${JSON.stringify(schema)} -> ${JSON.stringify(ours)}`).toBe(false);
       }
     }
+  });
+
+  test('checkToolSchemas accepts MCP dialects (2020-12, 2019-09, draft-07, draft-06) and rejects invalid tool schemas', () => {
+    const mkFeatures = (schema, { sdk = 2, enabled = true } = {}) => ({
+      cli: { mcp: { enabled, sdk } },
+      mcp_tools: [{ name: 't1', flow: 'f1', input: schema }],
+    });
+
+    for (const uri of [
+      undefined,
+      'https://json-schema.org/draft/2020-12/schema',
+      'https://json-schema.org/draft/2019-09/schema',
+      'http://json-schema.org/draft-07/schema#',
+      'http://json-schema.org/draft-06/schema#',
+    ]) {
+      const schema = uri ? { $schema: uri, type: 'object', properties: { a: { type: 'string' } } } : { type: 'object' };
+      expect(() => checkToolSchemas({ features: mkFeatures(schema), runtime: 'bun' })).not.toThrow();
+      expect(() => checkToolSchemas({ features: mkFeatures(schema, { sdk: 1 }), runtime: 'rust' })).not.toThrow();
+    }
+
+    // Bun SDK v1 and MCP disabled skip checks.
+    expect(() => checkToolSchemas({ features: mkFeatures({ pattern: '(' }, { sdk: 1 }), runtime: 'bun' })).not.toThrow();
+    expect(() => checkToolSchemas({ features: mkFeatures({ pattern: '(' }, { enabled: false }), runtime: 'rust' })).not.toThrow();
+
+    // Uncovered keywords (e.g. unevaluatedProperties) do not throw in checkToolSchemas.
+    expect(() => checkToolSchemas({ features: mkFeatures({ unevaluatedProperties: false }), runtime: 'bun' })).not.toThrow();
+
+    // Unsupported dialect throws exact message.
+    expect(() => checkToolSchemas({
+      features: mkFeatures({ $schema: 'http://json-schema.org/draft-04/schema#' }),
+      runtime: 'bun',
+    })).toThrow(/tool 't1' \(flow 'f1'\).*a dialect the MCP SDK does not take \(2020-12, 2019-09, draft-07 or draft-06\)/);
+
+    // Invalid schema throws with fault detail.
+    expect(() => checkToolSchemas({ features: mkFeatures({ pattern: '(' }), runtime: 'bun' })).toThrow(/tool 't1'.*invalid pattern/);
+    expect(() => checkToolSchemas({ features: mkFeatures({ $ref: '#/$defs/missing' }), runtime: 'rust' })).toThrow(/tool 't1'.*unresolved \$ref/);
+    expect(() => checkToolSchemas({ features: mkFeatures({ minLength: 'bad' }), runtime: 'bun' })).toThrow(/tool 't1'.*minLength/);
   });
 });

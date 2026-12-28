@@ -190,6 +190,22 @@ const DRAFT_2020_12_URIS = new Set([
   'https://json-schema.org/draft/2020-12/schema#',
 ]);
 
+const MCP_SCHEMA_URIS = new Set([
+  ...DRAFT_2020_12_URIS,
+  'http://json-schema.org/draft/2019-09/schema',
+  'http://json-schema.org/draft/2019-09/schema#',
+  'https://json-schema.org/draft/2019-09/schema',
+  'https://json-schema.org/draft/2019-09/schema#',
+  'http://json-schema.org/draft-07/schema',
+  'http://json-schema.org/draft-07/schema#',
+  'https://json-schema.org/draft-07/schema',
+  'https://json-schema.org/draft-07/schema#',
+  'http://json-schema.org/draft-06/schema',
+  'http://json-schema.org/draft-06/schema#',
+  'https://json-schema.org/draft-06/schema',
+  'https://json-schema.org/draft-06/schema#',
+]);
+
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 export function isAlwaysValid(schema) {
@@ -293,10 +309,11 @@ function resolveRefTargetPath(canonicalRef, anchorInfo) {
  * meta-schema faults and uncovered-keyword reasons in one pass without stopping at the first fault.
  *
  * @param {object|boolean|null|undefined} root
- * @param {{ runtime?: 'bun'|'rust' }} [opts]
+ * @param {{ runtime?: 'bun'|'rust', dialects?: '2020-12'|'mcp' }} [opts]
  * @returns {{ ok: boolean, reasons: string[], uncoveredLabels: string[], invalid: boolean, faults: Array<{ path: string, keyword: string, message: string, invalid: boolean, label: string|null }> }}
  */
-export function inspectSchema(root, { runtime = 'bun' } = {}) {
+export function inspectSchema(root, { runtime = 'bun', dialects = '2020-12' } = {}) {
+  const allowedSchemaUris = dialects === 'mcp' ? MCP_SCHEMA_URIS : DRAFT_2020_12_URIS;
   const reasons = [];
   const seenReasons = new Set();
   const uncoveredLabels = [];
@@ -349,8 +366,11 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
 
     if (doShape) {
       if (Object.hasOwn(node, '$schema')) {
-        if (typeof node.$schema !== 'string' || !DRAFT_2020_12_URIS.has(node.$schema)) {
-          addFault(`${path}/$schema`, '$schema', `$schema "${String(node.$schema)}" is not draft 2020-12`, { invalid: true });
+        if (typeof node.$schema !== 'string' || !allowedSchemaUris.has(node.$schema)) {
+          const msg = dialects === 'mcp'
+            ? `its $schema is ${node.$schema}, a dialect the MCP SDK does not take (2020-12, 2019-09, draft-07 or draft-06)`
+            : `$schema "${String(node.$schema)}" is not draft 2020-12`;
+          addFault(`${path}/$schema`, '$schema', msg, { invalid: true });
         }
       }
       if (Object.hasOwn(node, '$id')) {
