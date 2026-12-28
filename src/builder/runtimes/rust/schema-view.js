@@ -410,6 +410,14 @@ export function lowerRustSchemaModel(model) {
             ...makeErrFields(item.schemaPath, rule.keyword, item.params, item.message),
           }))),
         };
+      case 'propertyNames':
+        return {
+          kind: 'propertyNames',
+          fnName: fnNameFor(rule.placeId),
+          schemaPathLit: rustStringLit(rule.schemaPath),
+          keywordLit: rustStringLit(rule.keyword),
+          messageLit: rustStringLit(rule.message),
+        };
       case 'additionalPropertiesFalse': {
         const { knownExpr, patMatchExpr } = lowerExtraMatchers(rule.knownKeys, rule.patternKeys);
         return {

@@ -190,6 +190,20 @@ function buildDeterministicTable() {
   add('contains-false', { type: 'array', contains: false }, [[], [1]]);
   add('contains-order', { type: 'array', minItems: 2, contains: { type: 'number' }, uniqueItems: true }, [['a', 'a']]);
   add('contains-no-defaults', { type: 'array', contains: { type: 'object', properties: { a: { default: 1 } } } }, [[{}, {}]]);
+  add('propertyNames-basic', { type: 'object', propertyNames: { minLength: 2, pattern: '^[a-z]+$' } }, [{}, { ok: 1 }, { a: 1, B: 2 }]);
+  add('propertyNames-false', { type: 'object', propertyNames: false }, [{}, { a: 1 }]);
+  add('propertyNames-nested', { propertyNames: { anyOf: [{ minLength: 3 }, { pattern: '^_' }] } }, [{ a: 1 }, { _x: 1, abc: 2 }]);
+  add('propertyNames-memo', {
+    $defs: {
+      e: {
+        type: 'object',
+        propertyNames: { minLength: 2 },
+        properties: { arg: { $ref: '#/$defs/e' } },
+        anyOf: [{ properties: { arg: { $ref: '#/$defs/e' } } }],
+      },
+    },
+    $ref: '#/$defs/e',
+  }, [{ arg: { ok: 1 } }, { a: 1, arg: { b: 2 } }]);
 
   add('object-full', {
     type: 'object',

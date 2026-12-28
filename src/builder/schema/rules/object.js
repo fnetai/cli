@@ -16,6 +16,7 @@ export function hasObjectRules(schema) {
     Object.hasOwn(schema, 'additionalProperties') ||
     Object.hasOwn(schema, 'properties') ||
     Object.hasOwn(schema, 'patternProperties') ||
+    Object.hasOwn(schema, 'propertyNames') ||
     Object.hasOwn(schema, 'dependentRequired')
   );
 }
@@ -79,6 +80,18 @@ export function buildObjectRules(schema, schemaPath, allowDefaults, ctx) {
         params: { missingProperty: key },
         message: `must have required property '${key}'`,
       })),
+    });
+  }
+
+  if (Object.hasOwn(schema, 'propertyNames') && !ctx.isAlwaysValid(schema.propertyNames)) {
+    const placeId = ctx.compileQueryPlace(schema.propertyNames, `${schemaPath}/propertyNames`);
+    rules.push({
+      kind: 'propertyNames',
+      keyword: 'propertyNames',
+      placeId,
+      schemaPath: `${schemaPath}/propertyNames`,
+      params: { propertyName: null },
+      message: 'property name must be valid',
     });
   }
 

@@ -294,6 +294,14 @@ export function lowerBunSchemaModel(model) {
             ...makeErrFields(item.schemaPath, rule.keyword, item.params, item.message),
           }))),
         };
+      case 'propertyNames':
+        return {
+          kind: 'propertyNames',
+          fnName: fnNameFor(rule.placeId),
+          schemaPathLit: jsDoubleString(rule.schemaPath),
+          keywordLit: jsDoubleString(rule.keyword),
+          messageLit: jsDoubleString(rule.message),
+        };
       case 'additionalPropertiesFalse': {
         const { knownExpr, resExpr } = lowerExtraMatchers(rule.knownKeys, rule.patternKeys);
         return {

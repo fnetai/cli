@@ -65,6 +65,8 @@ function {{ place.fnName }}(d, p, E{% if memo %}, __m{% endif %}) {
 {{- objectRules.propertyCount(rule) -}}
 {%- elif rule.kind == 'required' %}
 {{- objectRules.required(rule) -}}
+{%- elif rule.kind == 'propertyNames' %}
+{{- objectRules.propertyNames(rule, memo) -}}
 {%- elif rule.kind == 'additionalPropertiesFalse' %}
 {{- objectRules.additionalPropertiesFalse(rule) -}}
 {%- elif rule.kind == 'additionalPropertiesSchema' %}

@@ -102,7 +102,7 @@ export function hasUnguardedSameValueCycle(root) {
         }
       }
     }
-    for (const singleKey of ['additionalProperties', 'not', 'if', 'then', 'else']) {
+    for (const singleKey of ['additionalProperties', 'propertyNames', 'not', 'if', 'then', 'else']) {
       if (Object.hasOwn(node, singleKey) && scan(node[singleKey])) return true;
     }
     if (Object.hasOwn(node, 'items') && !Array.isArray(node.items) && scan(node.items)) return true;
@@ -130,14 +130,14 @@ export const KNOWN_KEYWORDS = new Set([
   'maxLength', 'minLength', 'pattern', 'format',
   'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items', 'contains', 'minContains', 'maxContains',
   'maxProperties', 'minProperties', 'required', 'additionalProperties',
-  'properties', 'patternProperties', 'dependentRequired',
+  'properties', 'patternProperties', 'propertyNames', 'dependentRequired',
   'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
 ]);
 
 export const UNCOVERED_KEYWORDS = new Set([
   '$dynamicRef', '$dynamicAnchor', '$anchor', '$recursiveRef', '$recursiveAnchor',
   '$async',
-  'propertyNames', 'dependentSchemas', 'dependencies',
+  'dependentSchemas', 'dependencies',
   'unevaluatedItems', 'unevaluatedProperties',
   'nullable', 'discriminator',
   'formatMinimum', 'formatMaximum', 'formatExclusiveMinimum', 'formatExclusiveMaximum',
@@ -414,6 +414,9 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
 
     if (Object.hasOwn(node, 'additionalProperties')) {
       walk(node.additionalProperties, false);
+    }
+    if (Object.hasOwn(node, 'propertyNames')) {
+      walk(node.propertyNames, false);
     }
     if (Object.hasOwn(node, 'not')) {
       walk(node.not, false);

@@ -254,6 +254,36 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
     }
   });
 
+  test('propertyNames matches Ajv including inside recursive memoized schemas', async () => {
+    const cases = [
+      [{ type: 'object', propertyNames: { minLength: 2, pattern: '^[a-z]+$' } }, [{}, { ok: 1 }, { a: 1, B: 2 }]],
+      [{ type: 'object', propertyNames: {} }, [{ a: 1 }]],
+      [{ type: 'object', propertyNames: false }, [{}, { a: 1 }]],
+      [{ propertyNames: { anyOf: [{ minLength: 3 }, { pattern: '^_' }] } }, [{ a: 1 }, { _x: 1, abc: 2 }]],
+      [{
+        $defs: {
+          e: {
+            type: 'object',
+            propertyNames: { minLength: 2 },
+            properties: { arg: { $ref: '#/$defs/e' } },
+            anyOf: [{ properties: { arg: { $ref: '#/$defs/e' } } }],
+          },
+        },
+        $ref: '#/$defs/e',
+      }, [{ arg: { ok: 1 } }, { a: 1, arg: { b: 2 } }]],
+    ];
+    for (const [schema, vals] of cases) {
+      const ajv = compileAjv(schema);
+      const own = await compileOwn(schema);
+      for (const v of vals) {
+        const d1 = structuredClone(v);
+        const d2 = structuredClone(v);
+        expect(own(d2), `${JSON.stringify(schema)} ${JSON.stringify(v)}`).toBe(ajv(d1));
+        expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+      }
+    }
+  });
+
   test('patternProperties checks pattern by pattern matching Ajv error order', async () => {
     const schema = {
       type: 'object',

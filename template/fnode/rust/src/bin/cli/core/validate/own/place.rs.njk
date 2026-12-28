@@ -65,6 +65,8 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<ErrItem>{% if memo 
 {{- objectRules.propertyCount(rule) -}}
 {%- elif rule.kind == 'required' %}
 {{- objectRules.required(rule) -}}
+{%- elif rule.kind == 'propertyNames' %}
+{{- objectRules.propertyNames(rule, memo) -}}
 {%- elif rule.kind == 'additionalPropertiesFalse' %}
 {{- objectRules.additionalPropertiesFalse(rule) -}}
 {%- elif rule.kind == 'additionalPropertiesSchema' %}

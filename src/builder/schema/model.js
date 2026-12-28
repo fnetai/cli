@@ -35,6 +35,7 @@ export const RULE_KINDS = Object.freeze([
   'defaults',
   'propertyCount',
   'required',
+  'propertyNames',
   'additionalPropertiesFalse',
   'additionalPropertiesSchema',
   'properties',
@@ -265,6 +266,9 @@ function placeEdges(place) {
         case 'patternProperties':
           for (const it of rule.items) child.push({ label: 'anyProp', placeId: it.placeId });
           break;
+        case 'propertyNames':
+          child.push({ label: 'propName', placeId: rule.placeId });
+          break;
         case 'additionalPropertiesSchema':
           child.push({ label: 'anyProp', placeId: rule.placeId });
           break;
@@ -420,6 +424,12 @@ function markMemoPlaces(places) {
               if (reach.size > 0) ways.push({ tag: 'propOrPat', reach });
             }
             break;
+          case 'propertyNames': {
+            const reach = new Map();
+            collectUnderLabel(rule.placeId, 'propName', reach);
+            if (reach.size > 0) ways.push({ tag: 'propName', reach });
+            break;
+          }
           case 'additionalPropertiesSchema': {
             const reach = new Map();
             collectUnderLabel(rule.placeId, 'anyProp', reach);
