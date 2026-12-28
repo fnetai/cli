@@ -235,6 +235,14 @@ function buildDeterministicTable() {
   add('contains-impossible', { type: 'array', contains: { type: 'number' }, minContains: 3, maxContains: 1 }, [[], ['a', 'b'], [1, 2, 3]]);
   add('contains-early-exit-min1', { type: 'array', contains: { type: 'number' }, minContains: 1 }, [[1, 'a', 'b']]);
   add('nullable-false', { type: 'string', nullable: false }, [null, 'a']);
+  add('regress-lookahead', { type: 'string', pattern: '^(?=.*\\d)(?=.*[a-z])[a-z\\d]{3,8}$' }, ['ab1', 'abc', '123', 'ab1cdefgh', 5]);
+  add('regress-lookbehind', { type: 'string', pattern: '(?<=foo)bar|(?<!foo)baz' }, ['foobar', 'xbar', 'baz', 'foobaz']);
+  add('regress-backref-012-fix', { type: 'string', pattern: '(?<!\\d)(?<g>a|b)?\\1\\k<g>' }, ['', 'a', 'ab', '0', '0ab', 'aa']);
+  add('regress-backref-num', { type: 'string', pattern: '^(a|b)\\1$' }, ['aa', 'bb', 'ab', 'a']);
+  add('regress-unicode-prop', { type: 'string', pattern: '^\\p{L}+$' }, ['café', 'αβγ', 'abc1', '']);
+  add('regress-named-empty-cls', { type: 'string', pattern: '^(?<g>a|b)[^]$' }, ['ax', 'b\n', 'a', 'cx']);
+  add('regress-pat-props', { type: 'object', patternProperties: { '^(?=.*x)[a-z]+$': { type: 'integer' } } }, [{ ax: 1, ab: 'ok' }, { ax: 'bad' }]);
+  add('format-regex', { type: 'string', format: 'regex' }, ['^https://example.com/private.*$', 'a\\Z', '(', '\\\\Z', '[a-z]+', 123]);
   add('anchor-basic', { $defs: { x: { $anchor: 'x', type: 'string' } }, $ref: '#x' }, [1, 'ok']);
   add('anchor-chained', { $defs: { a: { $anchor: 'a1', $ref: '#b1' }, b: { $anchor: 'b1', type: 'integer' } }, $ref: '#a1' }, ['no', 3]);
   add('anchor-recursive', { $defs: { node: { $anchor: 'n', type: 'object', properties: { v: { type: 'integer' }, next: { $ref: '#n' } } } }, $ref: '#n' }, [{ v: 1, next: { v: 2 } }, { v: 1, next: { v: 'x' } }]);
@@ -416,11 +424,59 @@ function buildRandomRegexCases(count = 150) {
   return { strings, cases: out };
 }
 
+function buildHardRegressCases(count = 300) {
+  let seed = 6122026;
+  const R = () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const pick = (a) => a[Math.floor(R() * a.length)];
+  const atoms = [
+    'a', 'b', '0', '_', 'é', 'ſ', 'K', '٣', '👍', '.',
+    '\\d', '\\D', '\\w', '\\W', '\\s', '\\S', '\\b', '\\B',
+    '[a-z]', '[^a-z]', '[]', '[^]', '\\p{L}', '\\P{Number}',
+    '(?=a)', '(?!a)', '(?<=a)', '(?<!\\d)', '(a)', '(a|b)', '(?:a|b)', '(?<g>a|b)',
+  ];
+  const quants = ['', '', '', '?', '*', '+', '{1,2}', '{0,2}', '*?', '+?'];
+  const strings = ['', 'a', 'b', 'ab', 'ba', 'aa', 'a1_b', '123', '   ', 'café', 'é', 'ſ', 'K', '٣', '👍', 'a\nb', 'a\u2028b', 'a\u00a0b', 'αβγ', '00', 'hello world'];
+  const patterns = [];
+  const seen = new Set();
+  const tryAdd = (pat) => {
+    if (seen.has(pat)) return;
+    try { new RegExp(pat, 'u'); seen.add(pat); patterns.push(pat); } catch {}
+  };
+  ['(?<!\\d)(?<g>a|b)?\\1\\k<g>', '(a)?b\\1', '^(?:(a)|b)+\\1$', '(?<=a|bbb)x', '(?<n>a+)b\\k<n>', '\\p{L}+', '[]', '[^]'].forEach(tryAdd);
+  let tries = 0;
+  while (patterns.length < count && tries < 5000) {
+    tries++;
+    const parts = [];
+    const len = 1 + Math.floor(R() * 3);
+    let caps = 0;
+    let hasNamed = false;
+    for (let i = 0; i < len; i++) {
+      let atom = pick(atoms);
+      if (atom === '(?<g>a|b)') {
+        if (hasNamed) atom = '(a|b)';
+        else { hasNamed = true; caps++; }
+      } else if (atom === '(a)' || atom === '(a|b)') caps++;
+      const isAssert = (atom.startsWith('(?') && !atom.startsWith('(?:') && !atom.startsWith('(?<g>')) || atom === '\\b' || atom === '\\B';
+      parts.push(atom + (isAssert ? '' : pick(quants)));
+    }
+    if (caps > 0 && R() < 0.35) parts.push('\\1');
+    if (hasNamed && R() < 0.35) parts.push('\\k<g>');
+    tryAdd(pick(['', '', '^']) + parts.join('') + pick(['', '', '$']));
+  }
+  const cases = patterns.map((pat) => {
+    const re = new RegExp(pat, 'u');
+    return { jsPat: pat, expected: strings.map((s) => re.test(s)) };
+  });
+  return { strings, cases };
+}
+
 describe('Rust own validator single-crate parity (#612)', () => {
-  test('deterministic table + 200 random schemas + 150 random regexes match Bun in one crate', async () => {
+  test('deterministic table + 200 random schemas + 150 random regexes + 300 hard regress regexes match Bun in one crate', async () => {
     const allCases = [...buildDeterministicTable(), ...buildRandomSchemas(200)];
     const { strings: rxStrings, cases: rxCases } = buildRandomRegexCases(150);
+    const { strings: rgStrings, cases: rgCases } = buildHardRegressCases(300);
     expect(rxCases.length).toBeGreaterThanOrEqual(100);
+    expect(rgCases.length).toBe(300);
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-612-rust-parity-'));
     try {
@@ -436,6 +492,7 @@ edition = "2021"
 serde = "1"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "unbounded_depth"] }
 regex = "1"
+regress = "0.12"
 `
       );
 
@@ -578,6 +635,10 @@ regex = "1"
         const expBool = rc.expected.map((b) => (b ? 'true' : 'false')).join(',');
         return `    check_regex(${i}, ${rustStringLit(rc.jsPat)}, ${rustStringLit(rc.rustPat)}, &[${expBool}], &rx_strings, &mut failures);`;
       });
+      const rgLines = rgCases.map((rc, i) => {
+        const expBool = rc.expected.map((b) => (b ? 'true' : 'false')).join(',');
+        return `    check_regress(${i}, ${rustStringLit(rc.jsPat)}, &[${expBool}], &rg_strings, &mut failures);`;
+      });
 
       const mainRs = `use serde_json::Value;
 use std::borrow::Cow;
@@ -645,6 +706,28 @@ fn check_regex(
         let actual = re.is_match(s);
         if actual != expected[si] {
             failures.push(format!("REGEX_MATCH [{idx}] js={js_pat:?} rust={rust_pat:?} str={s:?}: expected {}, got {actual}", expected[si]));
+        }
+    }
+}
+
+fn check_regress(
+    idx: usize,
+    js_pat: &str,
+    expected: &[bool],
+    strings: &[&str],
+    failures: &mut Vec<String>,
+) {
+    let re = match regress::Regex::with_flags(js_pat, "u") {
+        Ok(r) => r,
+        Err(e) => {
+            failures.push(format!("REGRESS_COMPILE [{idx}] js={js_pat:?}: {e}"));
+            return;
+        }
+    };
+    for (si, s) in strings.iter().enumerate() {
+        let actual = re.find(s).is_some();
+        if actual != expected[si] {
+            failures.push(format!("REGRESS_MATCH [{idx}] js={js_pat:?} str={s:?}: expected {}, got {actual}", expected[si]));
         }
     }
 }
@@ -737,6 +820,8 @@ ${callLines.join('\n')}
 ${memoCalls.join('\n')}
     let rx_strings: Vec<&str> = vec![${rxStrings.map(rustStringLit).join(', ')}];
 ${rxLines.join('\n')}
+    let rg_strings: Vec<&str> = vec![${rgStrings.map(rustStringLit).join(', ')}];
+${rgLines.join('\n')}
     if !failures.is_empty() {
         for f in failures.iter().take(40) {
             eprintln!("{f}");
@@ -744,7 +829,7 @@ ${rxLines.join('\n')}
         eprintln!("TOTAL_FAILURES={}", failures.len());
         std::process::exit(1);
     }
-    println!("PARITY_OK cases={} regexes={}", ${allCases.length}, ${rxCases.length});
+    println!("PARITY_OK cases={} regexes={} regress={}", ${allCases.length}, ${rxCases.length}, ${rgCases.length});
 }
 `;
       fs.writeFileSync(path.join(tmpDir, 'src/main.rs'), mainRs);
@@ -754,7 +839,7 @@ ${rxLines.join('\n')}
         encoding: 'utf8',
         timeout: 180_000,
       });
-      expect(out.trim()).toMatch(/^PARITY_OK cases=\d+ regexes=\d+$/);
+      expect(out.trim()).toMatch(/^PARITY_OK cases=\d+ regexes=\d+ regress=300$/);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

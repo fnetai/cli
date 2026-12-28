@@ -118,9 +118,21 @@ describe('Rust own validator shape (#612)', () => {
     expect(noRegexView.own.helpers.formatsRegex).toBe(false);
   });
 
-  test('Rust-specific fallbacks: format regex, oversized multipleOf divisor, unguarded $ref cycles, rx.mjs cases', () => {
-    expect(decide({ schema: { format: 'regex' }, runtime: 'rust' }).mode).toBe('library');
-    expect(decide({ schema: { format: 'regex' }, runtime: 'rust' }).notice).toContain('format "regex" on Rust');
+  test('Rust regex routing (regress for lookaround, backrefs, and format regex), oversized multipleOf divisor, unguarded $ref cycles, rx.mjs cases', () => {
+    const fmtRegexDecision = decide({ schema: { format: 'regex' }, runtime: 'rust' });
+    expect(fmtRegexDecision.mode).toBe('own');
+    const fmtRegexView = buildRustSchemaView({ schema: { format: 'regex' }, decision: fmtRegexDecision });
+    expect(fmtRegexView.own.needsRegress).toBe(true);
+    expect(fmtRegexView.own.needsRegex).toBe(false);
+    expect(fmtRegexView.own.helpers.formatsRegress).toBe(true);
+
+    for (const pat of ['(?=.*\\d)[a-z\\d]+', '(a)\\1', '(?<g>a)\\k<g>', '(?<!\\d)(?<g>a|b)?\\1\\k<g>']) {
+      const d = decide({ schema: { pattern: pat }, runtime: 'rust' });
+      expect(d.mode, pat).toBe('own');
+      const v = buildRustSchemaView({ schema: { pattern: pat }, decision: d });
+      expect(v.own.needsRegress, pat).toBe(true);
+      expect(v.own.regressRegexes.length, pat).toBe(1);
+    }
 
     expect(parseRustMultipleOfDivisor(0.1)).toEqual({ digits: '1', exp: -1 });
     expect(parseRustMultipleOfDivisor(2)).toEqual({ digits: '2', exp: 0 });

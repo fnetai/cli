@@ -144,6 +144,41 @@ describe('schema self-check (#612)', () => {
     expect(faultKeys).toContain('/$defs/c/$anchor:$anchor');
   });
 
+  test('unused $defs ignore uncovered keywords, bad patterns, and unresolved $ref, but still enforce shape faults', () => {
+    const unusedOk = inspectSchema({
+      type: 'object',
+      $defs: {
+        unusedUncovered: { unevaluatedProperties: false },
+        unusedPattern: { pattern: '(' },
+        unusedRef: { $ref: '#/$defs/missing' },
+        unusedExternal: { $ref: 'https://example.com/other.json' },
+      },
+    });
+    expect(unusedOk.ok).toBe(true);
+    expect(unusedOk.invalid).toBe(false);
+    expect(unusedOk.faults).toEqual([]);
+
+    // Once referenced from root, the same definition IS checked.
+    const usedBad = inspectSchema({
+      $ref: '#/$defs/unusedUncovered',
+      $defs: {
+        unusedUncovered: { unevaluatedProperties: false },
+      },
+    });
+    expect(usedBad.ok).toBe(false);
+    expect(usedBad.uncoveredLabels).toContain('"unevaluatedProperties"');
+
+    // Plain meta-schema shape fault inside unused $defs is still invalid.
+    const unusedBadShape = inspectSchema({
+      type: 'object',
+      $defs: {
+        bad: { minLength: 'a' },
+      },
+    });
+    expect(unusedBadShape.invalid).toBe(true);
+    expect(unusedBadShape.faults.some((f) => f.path === '/$defs/bad/minLength' && f.keyword === 'minLength')).toBe(true);
+  });
+
   test('differential fuzzer: 300 mutations agree with Ajv 2020-12 validateSchema', () => {
     const ajv = createAjv();
     let seed = 61203;

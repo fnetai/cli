@@ -1,5 +1,4 @@
-import { collectAnchors, encodePointerSegment, resolveLocalRef } from './refs.js';
-import { translateJsRegexToRust } from '../runtimes/rust/regex-translate.js';
+import { encodePointerSegment, collectAnchors, resolveLocalRef } from './refs.js';
 
 const U64_MAX = 18446744073709551615n;
 
@@ -242,24 +241,18 @@ export function hasUnsupportedRustRegex(pattern) {
   return false;
 }
 
-function validatePattern(pat, keyLabel, faultPath, keyword, runtime, addFault) {
+function validatePatternShape(pat, keyLabel, faultPath, keyword, addFault) {
   if (typeof pat !== 'string') {
     addFault(faultPath, keyword, `${keyLabel} must be a string`, { invalid: true });
-    return;
   }
+}
+
+function validatePatternReachable(pat, keyLabel, faultPath, keyword, addFault) {
+  if (typeof pat !== 'string') return;
   try {
     new RegExp(pat, 'u');
   } catch (err) {
     addFault(faultPath, keyword, `invalid ${keyLabel} regex "${pat}": ${err.message}`, { invalid: true });
-    return;
-  }
-  if (runtime === 'rust') {
-    const tr = translateJsRegexToRust(pat);
-    if (!tr.ok) {
-      addFault(faultPath, keyword, `${keyLabel} "${pat}" unsupported on Rust: ${tr.reason}`, {
-        label: `pattern "${pat}" on Rust`,
-      });
-    }
   }
 }
 
@@ -339,214 +332,235 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
     }
   }
 
-  const visited = new WeakSet();
+  const visitedShape = new WeakSet();
+  const visitedReachable = new WeakSet();
 
-  const walk = (node, isRoot, path) => {
+  const walk = (node, isRoot, path, reachable) => {
     if (typeof node === 'boolean') return;
     if (!isPlainObject(node)) {
       addFault(path, 'schema', 'subschema must be an object or boolean', { invalid: true });
       return;
     }
-    if (visited.has(node)) return;
-    visited.add(node);
+    const doShape = !visitedShape.has(node);
+    const doReachable = reachable && !visitedReachable.has(node);
+    if (!doShape && !doReachable) return;
+    if (doShape) visitedShape.add(node);
+    if (doReachable) visitedReachable.add(node);
 
-    if (Object.hasOwn(node, '$schema')) {
-      if (typeof node.$schema !== 'string' || !DRAFT_2020_12_URIS.has(node.$schema)) {
-        addFault(`${path}/$schema`, '$schema', `$schema "${String(node.$schema)}" is not draft 2020-12`, { invalid: true });
+    if (doShape) {
+      if (Object.hasOwn(node, '$schema')) {
+        if (typeof node.$schema !== 'string' || !DRAFT_2020_12_URIS.has(node.$schema)) {
+          addFault(`${path}/$schema`, '$schema', `$schema "${String(node.$schema)}" is not draft 2020-12`, { invalid: true });
+        }
       }
-    }
-    if (Object.hasOwn(node, '$id')) {
-      if (typeof node.$id !== 'string' || !ID_FRAGMENT_RE.test(node.$id)) {
-        addFault(`${path}/$id`, '$id', `$id must be a string without a non-empty fragment`, { invalid: true });
-      } else if (!isRoot) {
-        addFault(`${path}/$id`, '$id', 'subschema $id is not supported', { label: 'subschema $id' });
+      if (Object.hasOwn(node, '$id')) {
+        if (typeof node.$id !== 'string' || !ID_FRAGMENT_RE.test(node.$id)) {
+          addFault(`${path}/$id`, '$id', `$id must be a string without a non-empty fragment`, { invalid: true });
+        }
       }
-    }
-    if (Object.hasOwn(node, '$vocabulary')) {
-      const vocab = node.$vocabulary;
-      if (!isPlainObject(vocab)) {
-        addFault(`${path}/$vocabulary`, '$vocabulary', '$vocabulary must be an object', { invalid: true });
-      } else {
-        for (const [vk, vv] of Object.entries(vocab)) {
-          if (typeof vv !== 'boolean') {
-            addFault(`${path}/$vocabulary/${encodePointerSegment(vk)}`, '$vocabulary', `$vocabulary["${vk}"] must be a boolean`, { invalid: true });
+      if (Object.hasOwn(node, '$vocabulary')) {
+        const vocab = node.$vocabulary;
+        if (!isPlainObject(vocab)) {
+          addFault(`${path}/$vocabulary`, '$vocabulary', '$vocabulary must be an object', { invalid: true });
+        } else {
+          for (const [vk, vv] of Object.entries(vocab)) {
+            if (typeof vv !== 'boolean') {
+              addFault(`${path}/$vocabulary/${encodePointerSegment(vk)}`, '$vocabulary', `$vocabulary["${vk}"] must be a boolean`, { invalid: true });
+            }
+          }
+        }
+      }
+      for (const metaKey of STRING_META_KEYWORDS) {
+        if (Object.hasOwn(node, metaKey) && typeof node[metaKey] !== 'string') {
+          addFault(`${path}/${metaKey}`, metaKey, `${metaKey} must be a string`, { invalid: true });
+        }
+      }
+      for (const boolKey of BOOLEAN_META_KEYWORDS) {
+        if (Object.hasOwn(node, boolKey) && typeof node[boolKey] !== 'boolean') {
+          addFault(`${path}/${boolKey}`, boolKey, `${boolKey} must be a boolean`, { invalid: true });
+        }
+      }
+      if (Object.hasOwn(node, 'examples') && !Array.isArray(node.examples)) {
+        addFault(`${path}/examples`, 'examples', 'examples must be an array', { invalid: true });
+      }
+      if (Object.hasOwn(node, 'type') && !isValidTypeValue(node.type)) {
+        addFault(`${path}/type`, 'type', `invalid type ${JSON.stringify(node.type)}`, { invalid: true });
+      }
+      if (Object.hasOwn(node, 'nullable')) {
+        if (typeof node.nullable !== 'boolean') {
+          addFault(`${path}/nullable`, 'nullable', 'nullable must be a boolean', { invalid: true });
+        } else if (!Object.hasOwn(node, 'type')) {
+          addFault(`${path}/nullable`, 'nullable', '"nullable" cannot be used without "type"', { invalid: true });
+        } else if (node.nullable === false) {
+          const ts = Array.isArray(node.type) ? node.type : [node.type];
+          if (ts.includes('null')) {
+            addFault(`${path}/nullable`, 'nullable', 'type: null contradicts nullable: false', { invalid: true });
+          }
+        }
+      }
+      if (Object.hasOwn(node, 'enum') && (!Array.isArray(node.enum) || node.enum.length === 0)) {
+        addFault(`${path}/enum`, 'enum', 'enum must be a non-empty array', { invalid: true });
+      }
+      for (const numKey of ['maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum']) {
+        if (Object.hasOwn(node, numKey) && (typeof node[numKey] !== 'number' || !Number.isFinite(node[numKey]))) {
+          addFault(`${path}/${numKey}`, numKey, `${numKey} must be a finite number`, { invalid: true });
+        }
+      }
+      if (Object.hasOwn(node, 'multipleOf')) {
+        if (typeof node.multipleOf !== 'number' || !Number.isFinite(node.multipleOf) || node.multipleOf <= 0) {
+          addFault(`${path}/multipleOf`, 'multipleOf', 'multipleOf must be a finite positive number', { invalid: true });
+        }
+      }
+      if (Object.hasOwn(node, 'format') && typeof node.format !== 'string') {
+        addFault(`${path}/format`, 'format', 'format must be a string', { invalid: true });
+      }
+      for (const intKey of ['minLength', 'maxLength', 'minItems', 'maxItems', 'minProperties', 'maxProperties', 'minContains', 'maxContains']) {
+        if (Object.hasOwn(node, intKey)) {
+          const v = node[intKey];
+          if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
+            addFault(`${path}/${intKey}`, intKey, `${intKey} must be a non-negative integer`, { invalid: true });
+          }
+        }
+      }
+      if (Object.hasOwn(node, 'uniqueItems') && typeof node.uniqueItems !== 'boolean') {
+        addFault(`${path}/uniqueItems`, 'uniqueItems', 'uniqueItems must be a boolean', { invalid: true });
+      }
+      if (Object.hasOwn(node, 'pattern')) {
+        validatePatternShape(node.pattern, 'pattern', `${path}/pattern`, 'pattern', addFault);
+      }
+      if (Object.hasOwn(node, 'required') && !isUniqueStringArray(node.required)) {
+        addFault(`${path}/required`, 'required', 'required must be an array of unique strings', { invalid: true });
+      }
+      if (Object.hasOwn(node, 'dependentRequired')) {
+        if (!isPlainObject(node.dependentRequired)) {
+          addFault(`${path}/dependentRequired`, 'dependentRequired', 'dependentRequired must be an object', { invalid: true });
+        } else {
+          for (const [k, deps] of Object.entries(node.dependentRequired)) {
+            if (!isUniqueStringArray(deps)) {
+              addFault(`${path}/dependentRequired/${encodePointerSegment(k)}`, 'dependentRequired', `dependentRequired["${k}"] must be an array of unique strings`, { invalid: true });
+            }
           }
         }
       }
     }
 
-    for (const metaKey of STRING_META_KEYWORDS) {
-      if (Object.hasOwn(node, metaKey) && typeof node[metaKey] !== 'string') {
-        addFault(`${path}/${metaKey}`, metaKey, `${metaKey} must be a string`, { invalid: true });
+    if (doReachable) {
+      if (!isRoot && Object.hasOwn(node, '$id') && typeof node.$id === 'string' && ID_FRAGMENT_RE.test(node.$id)) {
+        addFault(`${path}/$id`, '$id', 'subschema $id is not supported', { label: 'subschema $id' });
       }
-    }
-    for (const boolKey of BOOLEAN_META_KEYWORDS) {
-      if (Object.hasOwn(node, boolKey) && typeof node[boolKey] !== 'boolean') {
-        addFault(`${path}/${boolKey}`, boolKey, `${boolKey} must be a boolean`, { invalid: true });
-      }
-    }
-    if (Object.hasOwn(node, 'examples') && !Array.isArray(node.examples)) {
-      addFault(`${path}/examples`, 'examples', 'examples must be an array', { invalid: true });
-    }
-    if (Object.hasOwn(node, 'contentSchema')) {
-      walk(node.contentSchema, false, `${path}/contentSchema`);
-    }
-
-    for (const key of Object.keys(node)) {
-      if (UNCOVERED_KEYWORDS.has(key)) {
-        if (key === 'id') {
-          addFault(`${path}/id`, 'id', `uncovered keyword "id"`, { invalid: true });
-        } else {
-          addFault(`${path}/${encodePointerSegment(key)}`, key, `uncovered keyword "${key}"`, { label: `"${key}"` });
+      for (const key of Object.keys(node)) {
+        if (UNCOVERED_KEYWORDS.has(key)) {
+          if (key === 'id') {
+            addFault(`${path}/id`, 'id', `uncovered keyword "id"`, { invalid: true });
+          } else {
+            addFault(`${path}/${encodePointerSegment(key)}`, key, `uncovered keyword "${key}"`, { label: `"${key}"` });
+          }
         }
       }
-    }
-
-    if (Object.hasOwn(node, 'type') && !isValidTypeValue(node.type)) {
-      addFault(`${path}/type`, 'type', `invalid type ${JSON.stringify(node.type)}`, { invalid: true });
-    }
-    if (Object.hasOwn(node, 'nullable')) {
-      if (typeof node.nullable !== 'boolean') {
-        addFault(`${path}/nullable`, 'nullable', 'nullable must be a boolean', { invalid: true });
-      } else if (!Object.hasOwn(node, 'type')) {
-        addFault(`${path}/nullable`, 'nullable', '"nullable" cannot be used without "type"', { invalid: true });
-      } else if (node.nullable === false) {
-        const ts = Array.isArray(node.type) ? node.type : [node.type];
-        if (ts.includes('null')) {
-          addFault(`${path}/nullable`, 'nullable', 'type: null contradicts nullable: false', { invalid: true });
-        }
-      }
-    }
-    if (Object.hasOwn(node, 'enum') && (!Array.isArray(node.enum) || node.enum.length === 0)) {
-      addFault(`${path}/enum`, 'enum', 'enum must be a non-empty array', { invalid: true });
-    }
-
-    for (const numKey of ['maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum']) {
-      if (Object.hasOwn(node, numKey) && (typeof node[numKey] !== 'number' || !Number.isFinite(node[numKey]))) {
-        addFault(`${path}/${numKey}`, numKey, `${numKey} must be a finite number`, { invalid: true });
-      }
-    }
-    if (Object.hasOwn(node, 'multipleOf')) {
-      if (typeof node.multipleOf !== 'number' || !Number.isFinite(node.multipleOf) || node.multipleOf <= 0) {
-        addFault(`${path}/multipleOf`, 'multipleOf', 'multipleOf must be a finite positive number', { invalid: true });
-      } else if (runtime === 'rust' && !parseRustMultipleOfDivisor(node.multipleOf)) {
+      if (
+        runtime === 'rust' &&
+        Object.hasOwn(node, 'multipleOf') &&
+        typeof node.multipleOf === 'number' &&
+        Number.isFinite(node.multipleOf) &&
+        node.multipleOf > 0 &&
+        !parseRustMultipleOfDivisor(node.multipleOf)
+      ) {
         addFault(`${path}/multipleOf`, 'multipleOf', `multipleOf ${node.multipleOf} divisor exceeds Rust u64 limit`, {
           label: 'multipleOf divisor on Rust',
         });
       }
-    }
-    if (Object.hasOwn(node, 'format')) {
-      if (typeof node.format !== 'string') {
-        addFault(`${path}/format`, 'format', 'format must be a string', { invalid: true });
-      } else if (runtime === 'rust' && node.format === 'regex') {
-        addFault(`${path}/format`, 'format', 'format "regex" requires JS regex semantics on Rust', {
-          label: 'format "regex" on Rust',
-        });
+      if (Object.hasOwn(node, 'pattern')) {
+        validatePatternReachable(node.pattern, 'pattern', `${path}/pattern`, 'pattern', addFault);
       }
-    }
-    for (const intKey of ['minLength', 'maxLength', 'minItems', 'maxItems', 'minProperties', 'maxProperties', 'minContains', 'maxContains']) {
-      if (Object.hasOwn(node, intKey)) {
-        const v = node[intKey];
-        if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
-          addFault(`${path}/${intKey}`, intKey, `${intKey} must be a non-negative integer`, { invalid: true });
+      if (Object.hasOwn(node, '$ref')) {
+        const res = resolveLocalRef(root, node.$ref);
+        if (!res.ok) {
+          const isExternal = res.reason.startsWith('external or unsupported');
+          addFault(`${path}/$ref`, '$ref', res.reason, isExternal ? { label: `external $ref "${node.$ref}"` } : { invalid: true });
+        } else {
+          // Always inspect the resolved target as reachable (even outside $defs/properties).
+          walk(res.target, false, resolveRefTargetPath(res.canonicalRef, anchorInfo), true);
         }
       }
     }
+
+    if (Object.hasOwn(node, 'contentSchema')) {
+      walk(node.contentSchema, false, `${path}/contentSchema`, false);
+    }
     if (Object.hasOwn(node, 'contains')) {
-      walk(node.contains, false, `${path}/contains`);
-    }
-    if (Object.hasOwn(node, 'uniqueItems') && typeof node.uniqueItems !== 'boolean') {
-      addFault(`${path}/uniqueItems`, 'uniqueItems', 'uniqueItems must be a boolean', { invalid: true });
-    }
-    if (Object.hasOwn(node, 'pattern')) {
-      validatePattern(node.pattern, 'pattern', `${path}/pattern`, 'pattern', runtime, addFault);
-    }
-    if (Object.hasOwn(node, '$ref')) {
-      const res = resolveLocalRef(root, node.$ref);
-      if (!res.ok) {
-        const isExternal = res.reason.startsWith('external or unsupported');
-        addFault(`${path}/$ref`, '$ref', res.reason, isExternal ? { label: `external $ref "${node.$ref}"` } : { invalid: true });
-      } else {
-        // Always inspect the resolved target (even outside $defs/properties, e.g. #/components/X).
-        walk(res.target, false, resolveRefTargetPath(res.canonicalRef, anchorInfo));
-      }
+      walk(node.contains, false, `${path}/contains`, reachable);
     }
 
     for (const mapKey of ['$defs', 'definitions', 'properties', 'patternProperties']) {
       if (Object.hasOwn(node, mapKey)) {
         const map = node[mapKey];
+        const isDefMap = mapKey === '$defs' || mapKey === 'definitions';
         if (!isPlainObject(map)) {
-          addFault(`${path}/${mapKey}`, mapKey, `${mapKey} must be an object`, { invalid: true });
+          if (doShape) {
+            addFault(`${path}/${mapKey}`, mapKey, `${mapKey} must be an object`, { invalid: true });
+          }
           continue;
         }
         for (const [k, sub] of Object.entries(map)) {
           const entryPath = `${path}/${mapKey}/${encodePointerSegment(k)}`;
-          if (mapKey === 'patternProperties') {
-            validatePattern(k, `patternProperties["${k}"]`, entryPath, 'patternProperties', runtime, addFault);
+          if (mapKey === 'patternProperties' && doReachable) {
+            validatePatternReachable(k, `patternProperties["${k}"]`, entryPath, 'patternProperties', addFault);
           }
-          walk(sub, false, entryPath);
-        }
-      }
-    }
-
-    if (Object.hasOwn(node, 'dependentRequired')) {
-      if (!isPlainObject(node.dependentRequired)) {
-        addFault(`${path}/dependentRequired`, 'dependentRequired', 'dependentRequired must be an object', { invalid: true });
-      } else {
-        for (const [k, deps] of Object.entries(node.dependentRequired)) {
-          if (!isUniqueStringArray(deps)) {
-            addFault(`${path}/dependentRequired/${encodePointerSegment(k)}`, 'dependentRequired', `dependentRequired["${k}"] must be an array of unique strings`, { invalid: true });
-          }
+          walk(sub, false, entryPath, isDefMap ? false : reachable);
         }
       }
     }
 
     if (Object.hasOwn(node, 'dependentSchemas')) {
       if (!isPlainObject(node.dependentSchemas)) {
-        addFault(`${path}/dependentSchemas`, 'dependentSchemas', 'dependentSchemas must be an object', { invalid: true });
+        if (doShape) {
+          addFault(`${path}/dependentSchemas`, 'dependentSchemas', 'dependentSchemas must be an object', { invalid: true });
+        }
       } else {
         for (const [k, sub] of Object.entries(node.dependentSchemas)) {
-          walk(sub, false, `${path}/dependentSchemas/${encodePointerSegment(k)}`);
+          walk(sub, false, `${path}/dependentSchemas/${encodePointerSegment(k)}`, reachable);
         }
       }
     }
 
     if (Object.hasOwn(node, 'dependencies')) {
       if (!isPlainObject(node.dependencies)) {
-        addFault(`${path}/dependencies`, 'dependencies', 'dependencies must be an object', { invalid: true });
+        if (doShape) {
+          addFault(`${path}/dependencies`, 'dependencies', 'dependencies must be an object', { invalid: true });
+        }
       } else {
         for (const [k, val] of Object.entries(node.dependencies)) {
           const depPath = `${path}/dependencies/${encodePointerSegment(k)}`;
           if (Array.isArray(val)) {
-            if (!isUniqueStringArray(val)) {
+            if (doShape && !isUniqueStringArray(val)) {
               addFault(depPath, 'dependencies', `dependencies["${k}"] must be an array of unique strings`, { invalid: true });
             }
           } else {
-            walk(val, false, depPath);
+            walk(val, false, depPath, reachable);
           }
         }
       }
     }
 
-    if (Object.hasOwn(node, 'required') && !isUniqueStringArray(node.required)) {
-      addFault(`${path}/required`, 'required', 'required must be an array of unique strings', { invalid: true });
-    }
-
     if (Object.hasOwn(node, 'items')) {
       if (Array.isArray(node.items)) {
-        addFault(`${path}/items`, 'items', 'array-form items (draft-07 tuple syntax) is not supported', { invalid: true });
+        if (doShape) {
+          addFault(`${path}/items`, 'items', 'array-form items (draft-07 tuple syntax) is not supported', { invalid: true });
+        }
       } else {
-        walk(node.items, false, `${path}/items`);
+        walk(node.items, false, `${path}/items`, reachable);
       }
     }
 
     for (const arrKey of ['prefixItems', 'allOf', 'anyOf', 'oneOf']) {
       if (Object.hasOwn(node, arrKey)) {
         if (!Array.isArray(node[arrKey]) || node[arrKey].length === 0) {
-          addFault(`${path}/${arrKey}`, arrKey, `${arrKey} must be a non-empty array`, { invalid: true });
+          if (doShape) {
+            addFault(`${path}/${arrKey}`, arrKey, `${arrKey} must be a non-empty array`, { invalid: true });
+          }
         } else {
           for (let i = 0; i < node[arrKey].length; i++) {
-            walk(node[arrKey][i], false, `${path}/${arrKey}/${i}`);
+            walk(node[arrKey][i], false, `${path}/${arrKey}/${i}`, reachable);
           }
         }
       }
@@ -554,12 +568,12 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
 
     for (const singleKey of ['additionalProperties', 'propertyNames', 'not', 'if', 'then', 'else']) {
       if (Object.hasOwn(node, singleKey)) {
-        walk(node[singleKey], false, `${path}/${singleKey}`);
+        walk(node[singleKey], false, `${path}/${singleKey}`, reachable);
       }
     }
   };
 
-  walk(root, true, '');
+  walk(root, true, '', true);
   if (runtime === 'rust' && hasUnguardedSameValueCycle(root)) {
     addFault('', '$ref', 'unguarded recursive $ref cycle on Rust', {
       label: 'unguarded recursive "$ref" on Rust',

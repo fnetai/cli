@@ -23,7 +23,7 @@ const GUARD_EXPRS = Object.freeze({
 const RUST_STRING_FORMATS = new Set([
   'date', 'time', 'date-time', 'iso-time', 'iso-date-time', 'duration',
   'uri', 'uri-reference', 'uri-template', 'url', 'email', 'hostname',
-  'ipv4', 'ipv6', 'uuid', 'json-pointer', 'json-pointer-uri-fragment',
+  'ipv4', 'ipv6', 'regex', 'uuid', 'json-pointer', 'json-pointer-uri-fragment',
   'relative-json-pointer', 'byte',
 ]);
 
@@ -42,6 +42,7 @@ const RUST_FORMAT_FN = Object.freeze({
   hostname: '__fmt_hostname',
   ipv4: '__fmt_ipv4',
   ipv6: '__fmt_ipv6',
+  regex: '__fmt_regex',
   uuid: '__fmt_uuid',
   'json-pointer': '__fmt_json_pointer',
   'json-pointer-uri-fragment': '__fmt_json_pointer_uri_fragment',
@@ -57,6 +58,8 @@ const REGEX_FORMAT_NAMES = new Set([
   'ipv4', 'uuid', 'json-pointer', 'json-pointer-uri-fragment',
   'relative-json-pointer', 'byte',
 ]);
+
+const REGRESS_FORMAT_NAMES = new Set(['regex']);
 
 const CORE_FORMAT_NAMES = new Set(['int32', 'int64', 'ipv6']);
 
@@ -185,16 +188,22 @@ function lowerFormatExpr(fmt) {
 export function lowerRustSchemaModel(model) {
   const regexes = [];
   const regexIdxByKey = new Map();
-  const addRegex = (jsPattern) => {
-    if (regexIdxByKey.has(jsPattern)) return regexIdxByKey.get(jsPattern);
+  const regressRegexes = [];
+  const regressIdxByKey = new Map();
+  const addPattern = (jsPattern) => {
     const tr = translateJsRegexToRust(jsPattern);
-    if (!tr.ok) {
-      throw new Error(`Cannot lower pattern "${jsPattern}" for Rust own validator: ${tr.reason}`);
+    if (tr.ok) {
+      if (regexIdxByKey.has(jsPattern)) return { useRegress: false, idx: regexIdxByKey.get(jsPattern) };
+      const idx = regexes.length;
+      regexIdxByKey.set(jsPattern, idx);
+      regexes.push(rustStringLit(tr.pattern));
+      return { useRegress: false, idx };
     }
-    const idx = regexes.length;
-    regexIdxByKey.set(jsPattern, idx);
-    regexes.push(rustStringLit(tr.pattern));
-    return idx;
+    if (regressIdxByKey.has(jsPattern)) return { useRegress: true, idx: regressIdxByKey.get(jsPattern) };
+    const idx = regressRegexes.length;
+    regressIdxByKey.set(jsPattern, idx);
+    regressRegexes.push(rustStringLit(jsPattern));
+    return { useRegress: true, idx };
   };
 
   const consts = [];
@@ -223,7 +232,12 @@ export function lowerRustSchemaModel(model) {
       ? `&[${knownKeys.map(rustStringLit).join(', ')}]`
       : '&[]';
     const patMatchExpr = patternKeys.length > 0
-      ? `|__k| ${patternKeys.map((pat) => `__regex_at(${addRegex(pat)}).is_match(__k)`).join(' || ')}`
+      ? `|__k| ${patternKeys.map((pat) => {
+          const p = addPattern(pat);
+          return p.useRegress
+            ? `__regress_at(${p.idx}).find(__k).is_some()`
+            : `__regex_at(${p.idx}).is_match(__k)`;
+        }).join(' || ')}`
       : '|_| false';
     return { knownExpr, patMatchExpr };
   };
@@ -321,12 +335,15 @@ export function lowerRustSchemaModel(model) {
           limitExpr: rustUsizeLit(rule.limit),
           ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
         };
-      case 'pattern':
+      case 'pattern': {
+        const p = addPattern(rule.pattern);
         return {
           kind: 'pattern',
-          regexIdx: addRegex(rule.pattern),
+          regexIdx: p.idx,
+          useRegress: p.useRegress,
           ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
         };
+      }
       case 'format':
         return {
           kind: 'format',
@@ -451,10 +468,14 @@ export function lowerRustSchemaModel(model) {
       case 'patternProperties':
         return {
           kind: 'patternProperties',
-          items: markStrictArray(rule.items.map((item) => ({
-            regexIdx: addRegex(item.pattern),
-            fnName: fnNameFor(item.placeId),
-          }))),
+          items: markStrictArray(rule.items.map((item) => {
+            const p = addPattern(item.pattern);
+            return {
+              regexIdx: p.idx,
+              useRegress: p.useRegress,
+              fnName: fnNameFor(item.placeId),
+            };
+          })),
         };
       case 'dependentRequired':
         return {
@@ -506,7 +527,9 @@ export function lowerRustSchemaModel(model) {
   const formats = Array.isArray(model.formats) ? model.formats : [];
   const formatsCore = formats.some((f) => CORE_FORMAT_NAMES.has(f));
   const formatsRegex = formats.some((f) => REGEX_FORMAT_NAMES.has(f));
+  const formatsRegress = formats.some((f) => REGRESS_FORMAT_NAMES.has(f));
   const needsRegex = Boolean(regexes.length > 0 || formatsRegex);
+  const needsRegress = Boolean(regressRegexes.length > 0 || formatsRegress);
 
   return {
     rootFn: fnNameFor(model.rootPlaceId),
@@ -520,10 +543,13 @@ export function lowerRustSchemaModel(model) {
       extraKeys: Boolean(model.helpers.extraKeys),
       formatsCore,
       formatsRegex,
+      formatsRegress,
       memo: Boolean(model.helpers.memo),
     },
     needsRegex,
+    needsRegress,
     regexes: markStrictArray(regexes),
+    regressRegexes: markStrictArray(regressRegexes),
     consts: markStrictArray(consts),
     places,
   };

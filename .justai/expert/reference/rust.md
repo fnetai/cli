@@ -180,7 +180,7 @@ When `fnode.yml` defines an `input:` JSON Schema, the CLI parses each flag accor
 
 #### What Flownet's own Rust check covers
 
-For covered JSON Schema 2020-12 schemas, Flownet generates a standalone Rust validator (`mod __fnet_validate_own`) from the same shared schema model used by Bun (`src/builder/schema/`). It requires **no `jsonschema` crate**; `regex = "1"` is added only when a `pattern` or regex-backed `format` is used (all patterns pass through an allowlist JS-to-Rust translator so `\d`/`\w`/`\s`/`.` and class operators match JavaScript, and non-`url` format regexes use ASCII `a-zA-Z`/`[0-9]` instead of Unicode `(?i)`/`\d`).
+For covered JSON Schema 2020-12 schemas, Flownet generates a standalone Rust validator (`mod __fnet_validate_own`) from the same shared schema model used by Bun (`src/builder/schema/`). It requires **no `jsonschema` crate**; `regex = "1"` is added only when a translated `pattern` or regex-backed `format` is used (all patterns pass through an allowlist JS-to-Rust translator so `\d`/`\w`/`\s`/`.`/`\b`/`\B` and class operators match JavaScript, and non-`url` format regexes use ASCII `a-zA-Z`/`[0-9]` instead of Unicode `(?i)`/`\d`). Patterns the allowlist translator declines (lookahead, lookbehind, backreferences, `\p{…}`, named groups, empty character classes, large repetitions) and `format: "regex"` use `regress = "0.12"` (added only when used, compiled once per pattern via `OnceLock`). Every valid JavaScript `/u` regex pattern works on Rust.
 
 Measured cost on macOS arm64 cold `--release` (small node with `input:`, fresh `CARGO_TARGET_DIR`): **`3.87s` / `811,920` bytes (`0.77 MiB`)** with own validator and no regex, **`3.82s` / `2,517,680` bytes (`2.40 MiB`)** with own validator + `regex` (`format: email`), vs **`19.48s` / `8,407,728` bytes (`8.02 MiB`)** with the `jsonschema` fallback (`contains`).
 
@@ -189,11 +189,12 @@ Measured cost on macOS arm64 cold `--release` (small node with `input:`, fresh `
 - Matches Bun/Ajv error messages, `params`, `schemaPath`, error order, `default` filling (including `then`/`else`/`prefixItems`/`patternProperties`/`additionalProperties` and filling `$ref` targets), and `multipleOf` union semantics (exact decimal digit-by-digit OR `f64` quotient `< 1e21`).
 - When a `$ref` target lies on a cycle and can be reached from more than one branch or rule of the same value, Flownet memoizes `(place, value) -> errors` per run (guarded by a defaults-written counter that replaces the map on every `serde_json::Map` insert so cached addresses are invalidated and capacity shrinks back).
 - **1,000-error cap:** `anyOf`/`oneOf` cap collected branch errors at `1,000` before appending the summary line (`1,001` total), and memoized places stop appending once the caller's error list reaches `1,000` (so in `then`/`else` on an already-full list, the extra `if` summary line may be omitted). This is an intentional difference from Ajv above `1,000`.
+- **`regress` notes:** `format: "regex"` accepts `\b{2}` and `a\B{1}` on Rust (rejected in JS), and `regress` has no backtracking limit on pathological patterns (same as JS/Bun).
 - Object key iteration order differs for numeric-looking keys (`"10"` before `"a"` in JS vs text order in `serde_json`), and fallback schemas keep `jsonschema`'s wording for rare keywords.
 
 #### When `jsonschema` is still used
 
-Uncovered keywords (e.g. `unevaluated*`, `$dynamicRef`, `$recursiveRef`), `format: "regex"`, patterns rejected by the translator (lookaround, backreferences, `\b`/`\B`, `\p{}`, empty classes, large repetitions), `multipleOf` divisors exceeding `u64::MAX`, and unguarded same-value recursive `$ref` cycles automatically fall back to the `jsonschema` crate (requiring Rust `1.88+`) with one build line:
+Uncovered keywords (e.g. `unevaluated*`, `$dynamicRef`, `$recursiveRef`), `multipleOf` divisors exceeding `u64::MAX`, and unguarded same-value recursive `$ref` cycles automatically fall back to the `jsonschema` crate (requiring Rust `1.88+`) with one build line:
 
 `input: is checked with jsonschema, because Flownet's own check does not cover <items> yet.`
 

@@ -91,12 +91,15 @@ export default async function initDependenciesRust(apiContext) {
   if (schemaDecision.mode === 'library' && schemaDecision.notice) {
     console.warn(schemaDecision.notice);
   }
-  const schemaNeedsRegex = schemaDecision.mode === 'own'
-    ? Boolean(buildRustSchemaView({ schema: atom?.doc?.input, decision: schemaDecision }).own?.needsRegex)
-    : false;
+  const schemaView = schemaDecision.mode === 'own'
+    ? buildRustSchemaView({ schema: atom?.doc?.input, decision: schemaDecision })
+    : null;
+  const schemaNeedsRegex = Boolean(schemaView?.own?.needsRegex);
+  const schemaNeedsRegress = Boolean(schemaView?.own?.needsRegress);
   const views = rustViewFlags(rust, atom.doc.features?.mcp_project_resources, {
     schemaMode: schemaDecision.mode,
     schemaNeedsRegex,
+    schemaNeedsRegress,
   });
   const depMap = new Map();
 
@@ -124,9 +127,6 @@ export default async function initDependenciesRust(apiContext) {
         sha2Crate,
         sha2Crate === 'sha2' ? '0.11' : { package: 'sha2', version: '0.11' }
       );
-    }
-    if (views.shellNeedsRegress) {
-      depMap.set('regress', '0.12');
     }
     if (views.shellNeedsMd5) {
       depMap.set('md-5', '0.11');
@@ -210,6 +210,9 @@ export default async function initDependenciesRust(apiContext) {
   }
   if (views.needsRegexCrate) {
     depMap.set('regex', '1');
+  }
+  if (views.needsRegressCrate) {
+    depMap.set('regress', '0.12');
   }
 
   if (views.mcpHasFlowResources || views.flowNeedsReceiveAsk) {

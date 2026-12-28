@@ -150,6 +150,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
   const shellNeedsFile = Boolean(base.flowNeedsShell && base.flowNeedsShellFile);
   const shellNeedsHttp = Boolean(base.flowNeedsShell && base.flowNeedsShellHttp);
   const shellNeedsRegress = Boolean(base.flowNeedsShell && base.flowNeedsShellRegress);
+  const needsRegressCrate = Boolean(shellNeedsRegress || (inputUsesOwn && opts.schemaNeedsRegress));
   const shellNeedsPrompt = Boolean(base.flowNeedsShell && base.flowNeedsShellPrompt);
   const shellNeedsPause = Boolean(base.flowNeedsShell && base.flowNeedsShellPause);
   const flowNeedsPromptReplay = Boolean(flowNeedsPromptWidgets && (base.a2aEnabled || mcpNeedsElicitation));
@@ -188,6 +189,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
     needsJsonschemaCrate,
     needsFormats,
     needsRegexCrate,
+    needsRegressCrate,
     mcpProjectResources: resources,
     mcpHasProjectResources,
     mcpHasFlowResources,
@@ -260,6 +262,7 @@ export function buildRustTemplateContext(atom, extra = {}) {
   const flags = rustViewFlags(base, atom?.doc?.features?.mcp_project_resources, {
     schemaMode: decision.mode,
     schemaNeedsRegex: Boolean(preSchemaView.own?.needsRegex),
+    schemaNeedsRegress: Boolean(preSchemaView.own?.needsRegress),
   });
   const schemaView = {
     ...preSchemaView,

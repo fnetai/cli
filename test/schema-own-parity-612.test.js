@@ -255,6 +255,18 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
       }
     }
+
+    // Known Ajv bug: inside `if`, `contains: {}` beside `prefixItems` wrongly evaluates true on `[]`.
+    // Ours follows JSON Schema 2020-12: `[]` has 0 matching items, so `else` runs and fails `contains`.
+    const ajvBugSchema = {
+      if: { prefixItems: [{ $ref: '#/$defs/a' }], contains: {} },
+      else: { contains: {} },
+      $defs: { a: {} },
+    };
+    const ajvBug = compileAjv(ajvBugSchema);
+    const ownBug = await compileOwn(ajvBugSchema);
+    expect(ajvBug([])).toBe(true);
+    expect(ownBug([])).toBe(false);
   });
 
   test('propertyNames matches Ajv including inside recursive memoized schemas', async () => {

@@ -366,7 +366,8 @@ describe('schema reader & Rust regex detection (#612)', () => {
     expect(inspectSchema({ properties: { x: { unevaluatedProperties: false } } }).ok).toBe(false);
     expect(inspectSchema({ components: { X: { unevaluatedProperties: false } }, $ref: '#/components/X' }).ok).toBe(false);
     expect(inspectSchema({ pattern: '(?=a)' }, { runtime: 'bun' }).ok).toBe(true);
-    expect(inspectSchema({ pattern: '(?=a)' }, { runtime: 'rust' }).ok).toBe(false);
+    expect(inspectSchema({ pattern: '(?=a)' }, { runtime: 'rust' }).ok).toBe(true);
+    expect(inspectSchema({ pattern: '(a)\\1' }, { runtime: 'rust' }).ok).toBe(true);
     expect(inspectSchema({ $ref: '#/$defs/missing' }).ok).toBe(false);
   });
 });

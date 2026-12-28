@@ -37,6 +37,9 @@ mod __fnet_validate_own {
 {%- if schemaView.own.helpers.formatsRegex %}
 {% include "./helpers/formats-regex.rs.njk" %}
 {%- endif %}
+{%- if schemaView.own.helpers.formatsRegress %}
+{% include "./helpers/formats-regress.rs.njk" %}
+{%- endif %}
 {%- if schemaView.own.regexes.length > 0 %}
     fn __regex_at(idx: usize) -> &'static regex::Regex {
         static CACHE: std::sync::OnceLock<Vec<regex::Regex>> = std::sync::OnceLock::new();
@@ -53,6 +56,22 @@ mod __fnet_validate_own {
                         .build()
                         .expect("valid translated regex")
                 })
+                .collect()
+        });
+        &list[idx]
+    }
+{%- endif %}
+{%- if schemaView.own.regressRegexes.length > 0 %}
+    fn __regress_at(idx: usize) -> &'static regress::Regex {
+        static CACHE: std::sync::OnceLock<Vec<regress::Regex>> = std::sync::OnceLock::new();
+        let list = CACHE.get_or_init(|| {
+            let pats: &[&str] = &[
+{%- for patLit in schemaView.own.regressRegexes %}
+                {{ patLit | safe }},
+{%- endfor %}
+            ];
+            pats.iter()
+                .map(|p| regress::Regex::with_flags(p, "u").expect("valid JS regex"))
                 .collect()
         });
         &list[idx]

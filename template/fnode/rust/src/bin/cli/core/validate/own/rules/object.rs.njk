@@ -94,7 +94,7 @@
         {
             let __keys: Vec<String> = obj
                 .keys()
-                .filter(|__k| __regex_at({{ item.regexIdx }}).is_match(__k.as_str()))
+                .filter(|__k| {% if item.useRegress %}__regress_at({{ item.regexIdx }}).find(__k.as_str()).is_some(){% else %}__regex_at({{ item.regexIdx }}).is_match(__k.as_str()){% endif %})
                 .cloned()
                 .collect();
             for __k in __keys {

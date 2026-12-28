@@ -205,7 +205,7 @@ describe('schemaView contract (#612 commit 1)', () => {
     expect(collectTemplateKeys(rustFiles, 'schemaView', { exclude: ['unhandledMode'] })).toEqual(new Set(Object.keys(libView)));
     expect(collectNestedTemplateKeys(rustFiles, 'schemaView\\.library')).toEqual(new Set(Object.keys(libView.library)));
     expect(collectNestedTemplateKeys(rustFiles, 'schemaView\\.own')).toEqual(
-      new Set(Object.keys(ownView.own).filter((k) => k !== 'needsRegex'))
+      new Set(Object.keys(ownView.own).filter((k) => k !== 'needsRegex' && k !== 'needsRegress'))
     );
     expect(fs.readFileSync(rustFiles[0], 'utf8')).toContain('schemaView.unhandledMode');
   });
