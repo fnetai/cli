@@ -1,4 +1,6 @@
 import { formatByteSize } from '../../../common/cli-serves.js';
+import { buildAvailableModes, buildModeOwnOpts } from '../../../common/cli-own-opts.js';
+import { buildCliHelpOptionLines } from '../../../common/cli-help.js';
 import { resolvePrintSteps } from '../../../common/print-steps.js';
 import PROCESS_SPEC from '../../../common/process-spec.json' with { type: 'json' };
 import { decide } from '../../../schema/decide.js';
@@ -58,14 +60,22 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
 
   const pipelineEnabled = base.pipelineDisabled !== true;
   // Exact Rust `--cli-mode` help/error order: default, [http], [pipeline], [webhook], [websocket], [mcp], [a2a], call
-  const availableModes = ['default'];
-  if (base.httpEnabled) availableModes.push('http');
-  if (pipelineEnabled) availableModes.push('pipeline');
-  if (base.webhookEnabled) availableModes.push('webhook');
-  if (base.websocketEnabled) availableModes.push('websocket');
-  if (base.mcpEnabled) availableModes.push('mcp');
-  if (base.a2aEnabled) availableModes.push('a2a');
-  availableModes.push('call');
+  const availableModes = buildAvailableModes({
+    httpEnabled: base.httpEnabled,
+    pipelineEnabled,
+    webhookEnabled: base.webhookEnabled,
+    websocketEnabled: base.websocketEnabled,
+    mcpEnabled: base.mcpEnabled,
+    a2aEnabled: base.a2aEnabled,
+  });
+  const modeOwnOpts = buildModeOwnOpts({
+    anyServerEnabled,
+    mcpEnabled: base.mcpEnabled,
+    a2aEnabled: base.a2aEnabled,
+    webhookEnabled: base.webhookEnabled,
+    websocketEnabled: base.websocketEnabled,
+    pipelineEnabled,
+  });
 
   // Pure mode names that accept `--cli-port` / `--cli-host`
   // (rendered into Rust conditions in cli/core/args/parse-cli, cli/core/help, and cli/core/main-*)
@@ -186,6 +196,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
     anyServerEnabled,
     pipelineEnabled,
     availableModes,
+    modeOwnOpts,
     serverModes,
     cliMaxBodyHelp: typeof base.cliMaxBody === 'number' ? formatByteSize(base.cliMaxBody) : null,
     mcpNeedsValidation,
@@ -268,6 +279,23 @@ export function buildRustTemplateContext(atom, extra = {}) {
   });
   const ps = resolvePrintSteps(atom?.doc?.features?.print_steps);
   const cliErrorFormat = base.cliErrorFormat || 'text';
+  const cliErrorFormatHelp = cliErrorFormat === 'json' ? 'json (default) or text' : 'text (default) or json';
+  const cliHelpOptionLines = buildCliHelpOptionLines({
+    availableModes: flags.availableModes,
+    cliErrorFormatHelp,
+    httpEnabled: base.httpEnabled,
+    webhookEnabled: base.webhookEnabled,
+    websocketEnabled: base.websocketEnabled,
+    mcpEnabled: base.mcpEnabled,
+    a2aEnabled: base.a2aEnabled,
+    anyServerEnabled: flags.anyServerEnabled,
+    pipelineEnabled: flags.pipelineEnabled,
+    cliPort: base.cliPort,
+    cliHost: base.cliHost,
+    cliMaxBodyHelp: flags.cliMaxBodyHelp,
+    showJsonFlag: !base.disableJsonFlag,
+    fargsEnabled: false,
+  });
   return {
     atom,
     rust: {
@@ -276,7 +304,8 @@ export function buildRustTemplateContext(atom, extra = {}) {
       cliEnabled: atom?.doc?.features?.cli?.enabled === true,
       cliTrim: atom?.doc?.features?.cli?.trim !== false,
       cliErrorFormat,
-      cliErrorFormatHelp: cliErrorFormat === 'json' ? 'json (default) or text' : 'text (default) or json',
+      cliErrorFormatHelp,
+      cliHelpOptionLines,
       printSteps: ps.enabled,
       printStepsTimestamp: ps.timestamp,
       processSpec: PROCESS_SPEC,
