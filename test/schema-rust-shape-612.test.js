@@ -261,4 +261,16 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
     expect(src).not.toContain('\\d');
     expect(src).toContain('([0-9]{4})-([0-9]{2})-([0-9]{2})');
   });
+
+  test('format regexes avoid Unicode (?i) except url (which matches Ajv /u)', () => {
+    for (const rel of [
+      'src/bin/cli/core/validate/formats.rs.njk',
+      'src/bin/cli/core/validate/own/helpers/formats-regex.rs.njk',
+    ]) {
+      const src = fs.readFileSync(path.join(RUST_TPL_DIR, rel), 'utf8');
+      const matches = src.match(/\(\?i\)/g) || [];
+      expect(matches.length, rel).toBe(1);
+      expect(src, rel).toContain('r"(?i)^(?:https?|ftp)://');
+    }
+  });
 });
