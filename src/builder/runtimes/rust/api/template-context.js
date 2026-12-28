@@ -30,7 +30,11 @@ export function resolveRustSchemaDecision(atom) {
       `Cannot decide input schema validator for Rust: expected atom.doc.input to be an object or boolean, got ${Array.isArray(schema) ? 'array' : (schema === null ? 'null' : typeof schema)}.`
     );
   }
-  const decision = decide({ schema, runtime: 'rust' });
+  const mcpChecksInput = Boolean(
+    base.mcpEnabled &&
+    !(Array.isArray(base.mcpFlowTools) && base.mcpFlowTools.length > 0)
+  );
+  const decision = decide({ schema, runtime: 'rust', mcpChecksInput });
   if (decision.mode !== 'own') {
     throw new Error(decision.errorMessage || decision.reasons.join('; '));
   }

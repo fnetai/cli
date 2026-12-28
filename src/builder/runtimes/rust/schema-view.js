@@ -604,7 +604,13 @@ export function buildRustMcpSchemaViews(base = {}) {
     const check = inspectSchema(norm.schema, { runtime: 'rust' });
     if (!check.ok) {
       const detail = check.faults.map((f) => `${f.path || '/'} (${f.keyword}): ${f.message}`).join('; ');
-      throw new Error(`${label} cannot be compiled, so its MCP server could not start: ${detail}`);
+      const hasUncovered = check.faults.some((f) => !f.invalid);
+      const hint = hasUncovered
+        ? (modName === '__fnet_mcp_tool_input'
+            ? ' An MCP server always checks its arguments, so features.runtime.validate_input: false does not help while features.cli.mcp.enabled is true. Write the schema without this keyword.'
+            : ' Write the schema without this keyword.')
+        : '';
+      throw new Error(`${label} cannot be compiled, so its MCP server could not start: ${detail}${hint}`);
     }
     const own = lowerRustSchemaModel(buildSchemaModel(norm.schema, { useDefaults: false }));
     if (own.needsRegex) needsRegex = true;

@@ -89,10 +89,15 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
 
   const validateEnabled = isInputValidationEnabled(atom?.doc?.features);
   let decision;
+  const mcpChecksInput = Boolean(
+    atom?.doc?.features?.cli?.mcp?.enabled === true &&
+    atom?.doc?.features?.cli?.mcp?.sdk === 2 &&
+    !(Array.isArray(atom?.doc?.features?.mcp_tools) && atom.doc.features.mcp_tools.length > 0)
+  );
   if (!validateEnabled) {
     decision = { mode: 'none', reasons: [] };
   } else {
-    decision = decide({ schema, runtime: 'bun' });
+    decision = decide({ schema, runtime: 'bun', mcpChecksInput });
     if (decision.mode !== 'own') {
       throw new Error(decision.errorMessage || decision.reasons.join('; '));
     }

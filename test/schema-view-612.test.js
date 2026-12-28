@@ -1,9 +1,12 @@
 import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { decide } from '../src/builder/schema/decide.js';
+import { checkToolSchemas } from '../src/builder/common/tool-schemas.js';
 import { buildBunSchemaView, buildBunMcpSchemaView } from '../src/builder/runtimes/bun/schema-view.js';
-import { buildRustSchemaView } from '../src/builder/runtimes/rust/schema-view.js';
+import { buildRustSchemaView, buildRustMcpSchemaViews } from '../src/builder/runtimes/rust/schema-view.js';
 import { resolveRustSchemaDecision } from '../src/builder/runtimes/rust/api/template-context.js';
 import {
   createPartialEnv,
@@ -312,4 +315,89 @@ describe('schemaView contract (#612 commit 1)', () => {
       data: { email: 'a@b.com' },
     });
   });
+
+  test('uncovered keyword with MCP enabled explains validate_input: false does not disable MCP checks on Bun and Rust', () => {
+    const uncovered = { type: 'object', unevaluatedProperties: false };
+
+    // Non-MCP still advises validate_input: false
+    for (const runtime of ['bun', 'rust']) {
+      const d = decide({ schema: uncovered, runtime });
+      expect(d.mode).toBe('error');
+      expect(d.errorMessage).toContain('To skip input schema validation, set features.runtime.validate_input: false.');
+      expect(d.errorMessage).not.toContain('An MCP server always checks its arguments');
+
+      const dMcp = decide({ schema: uncovered, runtime, mcpChecksInput: true });
+      expect(dMcp.mode).toBe('error');
+      expect(dMcp.errorMessage).not.toContain('To skip input schema validation');
+      expect(dMcp.errorMessage).toContain('An MCP server always checks its arguments');
+      expect(dMcp.errorMessage).toContain('Write the schema without this keyword.');
+
+      // Flow tool uncovered keyword ends with "Write the schema without this keyword."
+      expect(() => checkToolSchemas({
+        runtime,
+        features: {
+          cli: { mcp: { enabled: true, sdk: 2 } },
+          mcp_tools: [{ name: 't1', flow: 'f1', input: uncovered }],
+        },
+      })).toThrow(/Write the schema without this keyword\.$/);
+    }
+
+    // Direct MCP schema views explain why validate_input: false does not help
+    expect(() => buildBunMcpSchemaView({
+      atom: { doc: { input: uncovered } },
+      kind: 'node',
+      mcpView: { hasFlowTools: false, projectTool: { hasOutput: false }, hasPrompts: false },
+    })).toThrow(/An MCP server always checks its arguments.*Write the schema without this keyword\.$/);
+
+    expect(() => buildRustMcpSchemaViews({
+      mcpEnabled: true,
+      mcpToolHasInputSchema: true,
+      mcpToolInputSchemaJson: JSON.stringify(uncovered),
+    })).toThrow(/An MCP server always checks its arguments.*Write the schema without this keyword\.$/);
+
+    // Real fnode build --mode file on both runtimes with MCP on (validate_input ON and OFF)
+    const fnodeBin = path.join(ROOT, 'bin', 'fnode');
+    for (const runtime of ['bun', 'rust']) {
+      for (const validateOff of [false, true]) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), `fnet-mcp-uncov-${runtime}-`));
+        try {
+          fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+          const entry = runtime === 'rust' ? 'src/index.rs' : 'src/index.js';
+          fs.writeFileSync(
+            path.join(dir, entry),
+            runtime === 'rust'
+              ? 'pub fn default(input: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(input) }\n'
+              : 'export default async function (input) { return input; }\n',
+            'utf8'
+          );
+          fs.writeFileSync(
+            path.join(dir, 'fnode.yml'),
+            [
+              'name: mcp-uncov',
+              'input:',
+              '  type: object',
+              '  unevaluatedProperties: false',
+              'features:',
+              `  s::runtime.type: ${runtime}`,
+              ...(validateOff ? ['  s::runtime.validate_input: false'] : []),
+              '  cli:',
+              '    enabled: true',
+              '    mcp:',
+              '      enabled: true',
+              '',
+            ].join('\n'),
+            'utf8'
+          );
+          const res = spawnSync(fnodeBin, ['build', '--mode', 'file'], { cwd: dir, encoding: 'utf8', timeout: 60_000 });
+          expect(res.status, `${runtime} validateOff=${validateOff}`).not.toBe(0);
+          const out = `${res.stdout}\n${res.stderr}`;
+          expect(out, `${runtime} validateOff=${validateOff}`).not.toContain('To skip input schema validation');
+          expect(out, `${runtime} validateOff=${validateOff}`).toContain('An MCP server always checks its arguments');
+          expect(out, `${runtime} validateOff=${validateOff}`).toContain('Write the schema without this keyword.');
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    }
+  }, 60_000);
 });

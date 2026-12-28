@@ -445,7 +445,13 @@ export function buildBunMcpSchemaView({ atom = {}, mcpView = {}, kind = 'node' }
     const check = inspectSchema(norm.schema, { runtime: 'bun' });
     if (!check.ok) {
       const detail = check.faults.map((f) => `${f.path || '/'} (${f.keyword}): ${f.message}`).join('; ');
-      throw new Error(`${label} cannot be compiled: ${detail}`);
+      const hasUncovered = check.faults.some((f) => !f.invalid);
+      const hint = hasUncovered
+        ? (key === 'project_in'
+            ? ' An MCP server always checks its arguments, so features.runtime.validate_input: false does not help while features.cli.mcp.enabled is true. Write the schema without this keyword.'
+            : ' Write the schema without this keyword.')
+        : '';
+      throw new Error(`${label} cannot be compiled: ${detail}${hint}`);
     }
     const own = lowerBunSchemaModel(buildSchemaModel(norm.schema, { useDefaults: false }));
     for (const h of Object.keys(helpers)) {

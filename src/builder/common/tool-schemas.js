@@ -19,7 +19,10 @@ export function checkToolSchemas({ features, runtime = 'bun' }) {
       const check = inspectSchema(norm.schema, { runtime });
       if (!check.ok) {
         const detail = check.faults.map((f) => `${f.path || '/'} (${f.keyword}): ${f.message}`).join('; ');
-        throw new Error(`The ${key} schema of the tool '${tool.name}' (flow '${tool.flow}') cannot be compiled, so its MCP server could not start: ${detail}`);
+        const hint = check.faults.some((f) => !f.invalid)
+          ? ' Write the schema without this keyword.'
+          : '';
+        throw new Error(`The ${key} schema of the tool '${tool.name}' (flow '${tool.flow}') cannot be compiled, so its MCP server could not start: ${detail}${hint}`);
       }
     }
   }
