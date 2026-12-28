@@ -50,6 +50,8 @@ const MCP_TOOL_ANNOTATIONS_JSON: &str = {{ rust.mcpToolAnnotationsJson | dump | 
 {%- endif %}
 {%- if rust.mcpNeedsElicitation %}
 {%- include "./elicitation/state.rs.njk" %}
+{%- include "../../core/validate/own/helpers/equal.rs.njk" %}
+{%- include "../../core/validate/own/helpers/formats-basic.rs.njk" %}
 {%- include "./elicitation/schema.rs.njk" %}
 {%- if rust.mcpNeedsReceiveAsk %}
 {%- include "./elicitation/until.rs.njk" %}

@@ -36,6 +36,7 @@ mod {{ modName }} {
 {% include "./helpers/formats-core.rs.njk" %}
 {%- endif %}
 {%- if own.helpers.formatsRegex %}
+{% include "./helpers/formats-basic.rs.njk" %}
 {% include "./helpers/formats-regex.rs.njk" %}
 {%- endif %}
 {%- if own.helpers.formatsRegress %}

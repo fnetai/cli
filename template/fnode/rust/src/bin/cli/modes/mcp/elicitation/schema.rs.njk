@@ -1,4 +1,4 @@
-{# Tag-free static MCP elicitation schema conversion, capability checks, and response parser; included by cli/modes/mcp/index.rs.njk when rust.mcpNeedsElicitation #}
+{# Tag-free static MCP elicitation schema conversion, capability checks, and closed-list Ajv-parity response validator (requires equal.rs.njk and formats-basic.rs.njk); included by cli/modes/mcp/index.rs.njk when rust.mcpNeedsElicitation #}
 
 fn mcp_json_to_elicitation_schema(raw: &Value) -> Result<rmcp::model::ElicitationSchema, String> {
     serde_json::from_value::<rmcp::model::ElicitationSchema>(raw.clone())
@@ -20,70 +20,157 @@ fn mcp_parse_elicit_response(raw: &Value) -> Option<(String, Map<String, Value>)
     Some((action, content))
 }
 
-fn mcp_elicit_format_ok(fmt: &str, s: &str) -> bool {
-    match fmt {
-        "email" => {
-            if let Some((local, domain)) = s.split_once('@') {
-                !local.is_empty()
-                    && !domain.is_empty()
-                    && !domain.contains('@')
-                    && domain.contains('.')
-                    && !s.chars().any(char::is_whitespace)
-            } else {
-                false
-            }
-        }
-        "uri" => {
-            if let Some((scheme, rest)) = s.split_once(':') {
-                !scheme.is_empty()
-                    && scheme.as_bytes()[0].is_ascii_alphabetic()
-                    && scheme
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.')
-                    && !rest.is_empty()
-                    && !s.chars().any(char::is_whitespace)
-            } else {
-                false
-            }
-        }
-        "date" => {
-            let b = s.as_bytes();
-            b.len() == 10
-                && b[4] == b'-'
-                && b[7] == b'-'
-                && b.iter()
-                    .enumerate()
-                    .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
-                && matches!(s[5..7].parse::<u32>(), Ok(1..=12))
-                && matches!(s[8..10].parse::<u32>(), Ok(1..=31))
-        }
-        "date-time" => {
-            let sep = s.find('T').or_else(|| s.find('t')).or_else(|| s.find(' '));
-            if let Some(idx) = sep {
-                let (d, t) = (&s[..idx], &s[idx + 1..]);
-                mcp_elicit_format_ok("date", d) && t.len() >= 8 && t.contains(':')
-            } else {
-                false
-            }
-        }
-        _ => true,
-    }
+fn mcp_elicit_esc(s: &str) -> String {
+    s.replace('~', "~0").replace('/', "~1")
 }
 
-fn mcp_elicit_const_matches(schema: &Value, val: &Value) -> bool {
-    if let Some(c) = schema.get("const") {
-        if c == val {
-            return true;
+fn mcp_elicit_num_str(n: f64) -> String {
+    let v = if n == 0.0 { 0.0 } else { n };
+    format!("{v}")
+}
+
+fn mcp_elicit_check_field_schema(field: &Value) -> Option<String> {
+    let Some(obj) = field.as_object() else {
+        return Some("Unsupported elicitation schema keyword \"field\"".to_string());
+    };
+    for k in obj.keys() {
+        if !matches!(
+            k.as_str(),
+            "type"
+                | "title"
+                | "description"
+                | "default"
+                | "enumNames"
+                | "minLength"
+                | "maxLength"
+                | "format"
+                | "enum"
+                | "oneOf"
+                | "minimum"
+                | "maximum"
+                | "items"
+        ) {
+            return Some(format!("Unsupported elicitation schema keyword \"{k}\""));
         }
     }
-    for comb in ["oneOf", "anyOf"] {
-        if let Some(arr) = schema.get(comb).and_then(Value::as_array) {
-            if arr.iter().any(|sub| sub.get("const") == Some(val)) {
-                return true;
+    if let Some(ty) = obj.get("type") {
+        let ok = ty
+            .as_str()
+            .is_some_and(|s| matches!(s, "string" | "number" | "integer" | "boolean" | "array"));
+        if !ok {
+            return Some("Unsupported elicitation schema keyword \"type\"".to_string());
+        }
+    }
+    if let Some(fmt) = obj.get("format") {
+        let ok = fmt
+            .as_str()
+            .is_some_and(|s| matches!(s, "email" | "uri" | "date" | "date-time"));
+        if !ok {
+            return Some("Unsupported elicitation schema keyword \"format\"".to_string());
+        }
+    }
+    if let Some(en) = obj.get("enum") {
+        if !en.is_array() {
+            return Some("Unsupported elicitation schema keyword \"enum\"".to_string());
+        }
+    }
+    if let Some(one_of) = obj.get("oneOf") {
+        let Some(arr) = one_of.as_array() else {
+            return Some("Unsupported elicitation schema keyword \"oneOf\"".to_string());
+        };
+        for sub in arr {
+            let Some(sub_obj) = sub.as_object() else {
+                return Some("Unsupported elicitation schema keyword \"oneOf\"".to_string());
+            };
+            if !sub_obj.contains_key("const") {
+                return Some("Unsupported elicitation schema keyword \"oneOf\"".to_string());
+            }
+            for sk in sub_obj.keys() {
+                if !matches!(sk.as_str(), "const" | "title" | "description") {
+                    return Some(format!("Unsupported elicitation schema keyword \"{sk}\""));
+                }
             }
         }
     }
-    false
+    if let Some(min_l) = obj.get("minLength") {
+        if min_l.as_u64().is_none() {
+            return Some("Unsupported elicitation schema keyword \"minLength\"".to_string());
+        }
+    }
+    if let Some(max_l) = obj.get("maxLength") {
+        if max_l.as_u64().is_none() {
+            return Some("Unsupported elicitation schema keyword \"maxLength\"".to_string());
+        }
+    }
+    if let Some(min_v) = obj.get("minimum") {
+        if !min_v.as_f64().is_some_and(f64::is_finite) {
+            return Some("Unsupported elicitation schema keyword \"minimum\"".to_string());
+        }
+    }
+    if let Some(max_v) = obj.get("maximum") {
+        if !max_v.as_f64().is_some_and(f64::is_finite) {
+            return Some("Unsupported elicitation schema keyword \"maximum\"".to_string());
+        }
+    }
+    if let Some(items) = obj.get("items") {
+        if let Some(err) = mcp_elicit_check_field_schema(items) {
+            return Some(err);
+        }
+    }
+    None
+}
+
+fn mcp_elicit_check_root_schema(schema: &Value) -> Option<String> {
+    let Some(obj) = schema.as_object() else {
+        return Some("Unsupported elicitation schema keyword \"root\"".to_string());
+    };
+    for k in obj.keys() {
+        if !matches!(
+            k.as_str(),
+            "type" | "properties" | "required" | "additionalProperties" | "$schema" | "title" | "description"
+        ) {
+            return Some(format!("Unsupported elicitation schema keyword \"{k}\""));
+        }
+    }
+    if let Some(ty) = obj.get("type") {
+        if ty.as_str() != Some("object") {
+            return Some("Unsupported elicitation schema keyword \"type\"".to_string());
+        }
+    }
+    if let Some(ap) = obj.get("additionalProperties") {
+        if ap.as_bool() != Some(false) {
+            return Some("Unsupported elicitation schema keyword \"additionalProperties\"".to_string());
+        }
+    }
+    if let Some(req) = obj.get("required") {
+        if !req
+            .as_array()
+            .is_some_and(|arr| arr.iter().all(|v| v.is_string()))
+        {
+            return Some("Unsupported elicitation schema keyword \"required\"".to_string());
+        }
+    }
+    if let Some(props) = obj.get("properties") {
+        let Some(pmap) = props.as_object() else {
+            return Some("Unsupported elicitation schema keyword \"properties\"".to_string());
+        };
+        for field in pmap.values() {
+            if let Some(err) = mcp_elicit_check_field_schema(field) {
+                return Some(err);
+            }
+        }
+    }
+    None
+}
+
+fn mcp_elicit_format_ok(fmt: &str, s: &str) -> bool {
+    match fmt {
+        "email" => __fmt_email(s),
+        "uri" => __fmt_uri(s),
+        "date" => __fmt_date(s),
+        "date-time" => __fmt_date_time(s, true),
+        _ => false,
+    }
 }
 
 fn mcp_validate_elicit_field(field: &Value, val: &Value, path: &str, errs: &mut Vec<String>) {
@@ -91,37 +178,52 @@ fn mcp_validate_elicit_field(field: &Value, val: &Value, path: &str, errs: &mut 
         let ok = match ty {
             "string" => val.is_string(),
             "boolean" => val.is_boolean(),
-            "number" => val.is_number(),
+            "number" => val.as_f64().is_some_and(f64::is_finite),
             "integer" => val
                 .as_f64()
                 .is_some_and(|n| n.is_finite() && n.fract() == 0.0),
             "array" => val.is_array(),
-            _ => true,
+            _ => false,
         };
         if !ok {
             errs.push(format!("{path} must be {ty}"));
-            return;
         }
     }
     if let Some(enum_arr) = field.get("enum").and_then(Value::as_array) {
-        if !enum_arr.iter().any(|e| e == val) {
+        if !enum_arr.iter().any(|e| __eq(e, val)) {
             errs.push(format!("{path} must be equal to one of the allowed values"));
         }
-    } else if (field.get("oneOf").is_some() || field.get("anyOf").is_some())
-        && !mcp_elicit_const_matches(field, val)
-    {
-        errs.push(format!("{path} must match allowed option"));
     }
-    if let Some(s) = val.as_str() {
-        let len = s.chars().count();
-        if let Some(min_l) = field.get("minLength").and_then(Value::as_u64) {
-            if (len as u64) < min_l {
-                errs.push(format!("{path} must NOT have fewer than {min_l} characters"));
+    if let Some(one_of_arr) = field.get("oneOf").and_then(Value::as_array) {
+        let mut matches = 0usize;
+        let mut branch_errs = Vec::new();
+        for sub in one_of_arr {
+            if sub.get("const").is_some_and(|c| __eq(c, val)) {
+                matches += 1;
+                if matches == 2 {
+                    break;
+                }
+            } else {
+                branch_errs.push(format!("{path} must be equal to constant"));
             }
         }
+        if matches == 0 {
+            errs.extend(branch_errs);
+            errs.push(format!("{path} must match exactly one schema in oneOf"));
+        } else if matches > 1 {
+            errs.push(format!("{path} must match exactly one schema in oneOf"));
+        }
+    }
+    if let Some(s) = val.as_str() {
+        let len = s.chars().count() as u64;
         if let Some(max_l) = field.get("maxLength").and_then(Value::as_u64) {
-            if (len as u64) > max_l {
+            if len > max_l {
                 errs.push(format!("{path} must NOT have more than {max_l} characters"));
+            }
+        }
+        if let Some(min_l) = field.get("minLength").and_then(Value::as_u64) {
+            if len < min_l {
+                errs.push(format!("{path} must NOT have fewer than {min_l} characters"));
             }
         }
         if let Some(fmt) = field.get("format").and_then(Value::as_str) {
@@ -131,28 +233,18 @@ fn mcp_validate_elicit_field(field: &Value, val: &Value, path: &str, errs: &mut 
         }
     }
     if let Some(n) = val.as_f64() {
-        if let Some(min_v) = field.get("minimum").and_then(Value::as_f64) {
-            if n < min_v {
-                errs.push(format!("{path} must be >= {min_v}"));
-            }
-        }
         if let Some(max_v) = field.get("maximum").and_then(Value::as_f64) {
             if n > max_v {
-                errs.push(format!("{path} must be <= {max_v}"));
+                errs.push(format!("{path} must be <= {}", mcp_elicit_num_str(max_v)));
+            }
+        }
+        if let Some(min_v) = field.get("minimum").and_then(Value::as_f64) {
+            if n < min_v {
+                errs.push(format!("{path} must be >= {}", mcp_elicit_num_str(min_v)));
             }
         }
     }
     if let Some(arr) = val.as_array() {
-        if let Some(min_i) = field.get("minItems").and_then(Value::as_u64) {
-            if (arr.len() as u64) < min_i {
-                errs.push(format!("{path} must NOT have fewer than {min_i} items"));
-            }
-        }
-        if let Some(max_i) = field.get("maxItems").and_then(Value::as_u64) {
-            if (arr.len() as u64) > max_i {
-                errs.push(format!("{path} must NOT have more than {max_i} items"));
-            }
-        }
         if let Some(item_schema) = field.get("items") {
             for (i, item) in arr.iter().enumerate() {
                 mcp_validate_elicit_field(item_schema, item, &format!("{path}/{i}"), errs);
@@ -162,6 +254,9 @@ fn mcp_validate_elicit_field(field: &Value, val: &Value, path: &str, errs: &mut 
 }
 
 fn mcp_validate_elicit_answer(schema: &Value, content: &Map<String, Value>) -> Option<String> {
+    if let Some(err) = mcp_elicit_check_root_schema(schema) {
+        return Some(err);
+    }
     let mut errors = Vec::new();
     if let Some(req_arr) = schema.get("required").and_then(Value::as_array) {
         for rv in req_arr {
@@ -172,10 +267,18 @@ fn mcp_validate_elicit_answer(schema: &Value, content: &Map<String, Value>) -> O
             }
         }
     }
-    if let Some(props) = schema.get("properties").and_then(Value::as_object) {
-        for (k, field) in props {
+    let props = schema.get("properties").and_then(Value::as_object);
+    if schema.get("additionalProperties").and_then(Value::as_bool) == Some(false) {
+        for k in content.keys() {
+            if !props.is_some_and(|p| p.contains_key(k)) {
+                errors.push("data must NOT have additional properties".to_string());
+            }
+        }
+    }
+    if let Some(props_map) = props {
+        for (k, field) in props_map {
             if let Some(v) = content.get(k) {
-                mcp_validate_elicit_field(field, v, &format!("data/{k}"), &mut errors);
+                mcp_validate_elicit_field(field, v, &format!("data/{}", mcp_elicit_esc(k)), &mut errors);
             }
         }
     }

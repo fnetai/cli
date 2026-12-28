@@ -101,7 +101,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
   const mcpHasResources = Boolean(mcpHasProjectResources || mcpHasFlowResources);
   const mcpEnableResourcesCap = Boolean(mcpHasResources || base.mcpSubscriptions);
   const mcpNeedsUriTemplate = Boolean(mcpHasResourceTemplates || mcpHasToolChanges);
-  const needsRegexCrate = Boolean(mcpNeedsUriTemplate || opts.schemaNeedsRegex);
+  const needsRegexCrate = Boolean(mcpNeedsUriTemplate || mcpNeedsElicitation || opts.schemaNeedsRegex);
   const needsCallFlow = Boolean(mcpHasFlowTools || mcpHasFlowResources || mcpHasFlowPrompts || mcpHasCompletions);
   const mcpNeedsFlowInvoke = Boolean(
     mcpHasCompletions ||

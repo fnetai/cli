@@ -291,13 +291,17 @@ describe('schemaView contract (#612 commit 1)', () => {
       properties: {
         email: { type: 'string', format: 'email' },
         age: { type: 'integer', minimum: 18 },
-        tags: { type: 'array', items: { type: 'string', enum: ['x', 'y'] }, minItems: 1 },
+        tags: { type: 'array', items: { type: 'string', enum: ['x', 'y'] } },
       },
       required: ['email'],
+      additionalProperties: false,
     };
     expect(mod.mcpValidateFlatSchema(flat, { email: 'a@b.com', age: 20, tags: ['x'] })).toBe(null);
-    expect(mod.mcpValidateFlatSchema(flat, { email: 'nope', age: 10, tags: [] })).toBe(
-      'data/email must match format "email", data/age must be >= 18, data/tags must NOT have fewer than 1 items'
+    expect(mod.mcpValidateFlatSchema(flat, { email: 'nope', age: 10, tags: ['z'] })).toBe(
+      'data/email must match format "email", data/age must be >= 18, data/tags/0 must be equal to one of the allowed values'
+    );
+    expect(mod.mcpValidateFlatSchema({ type: 'object', properties: { a: { type: 'array', minItems: 1 } } }, { a: [] })).toBe(
+      'Unsupported elicitation schema keyword "minItems"'
     );
     expect(mod.mcpFlatValidator.getValidator(flat)({})).toEqual({
       valid: false,

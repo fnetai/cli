@@ -31,6 +31,9 @@
 {%- if helpers.extraKeys -%}
 {%- include "./helpers/extra-keys.js.njk" %}
 {% endif -%}
+{%- if helpers.formatsBasic -%}
+{%- include "./helpers/formats-basic.js.njk" %}
+{% endif -%}
 {%- if helpers.formats -%}
 {%- include "./helpers/formats.js.njk" %}
 {% endif -%}

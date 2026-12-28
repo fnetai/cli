@@ -370,6 +370,7 @@ export function lowerBunSchemaModel(model) {
       escapePointer: Boolean(model.helpers.escapePointer),
       multipleOf: Boolean(model.helpers.multipleOf),
       extraKeys: Boolean(model.helpers.extraKeys),
+      formatsBasic: Boolean(model.helpers.formats),
       formats: Boolean(model.helpers.formats),
       memo: Boolean(model.helpers.memo),
     },
@@ -430,6 +431,7 @@ export function buildBunMcpSchemaView({ atom = {}, mcpView = {}, kind = 'node' }
     escapePointer: false,
     multipleOf: false,
     extraKeys: false,
+    formatsBasic: true,
     formats: false,
     memo: false,
   };
