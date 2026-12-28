@@ -155,7 +155,7 @@ function parseQuantifier(pattern, braceIdx) {
 /**
  * Translate a JS Unicode regex pattern (`new RegExp(pattern, 'u')`) into an equivalent Rust
  * `regex::Regex` pattern using a strict allowlist. Any unrecognized syntax, empty character class,
- * lookaround, backreference, Unicode property, `\b`/`\B`, or large counted repetition returns `{ ok: false }`.
+ * lookaround, backreference, Unicode property, or large counted repetition returns `{ ok: false }`.
  *
  * @param {string} pattern
  * @returns {{ ok: true, pattern: string } | { ok: false, reason: string }}
@@ -204,6 +204,8 @@ export function translateJsRegexToRust(pattern) {
       if (next === 'W') { out += '[^0-9A-Za-z_]'; i += 2; const c = addAtom(1); if (!c.ok) return c; continue; }
       if (next === 's') { out += `[${JS_WS_CLASS_BODY}]`; i += 2; const c = addAtom(4); if (!c.ok) return c; continue; }
       if (next === 'S') { out += `[^${JS_WS_CLASS_BODY}]`; i += 2; const c = addAtom(4); if (!c.ok) return c; continue; }
+      if (next === 'b') { out += '(?-u:\\b)'; i += 2; groupStack[groupStack.length - 1].lastAtom = 0; continue; }
+      if (next === 'B') { out += '(?-u:\\B)'; i += 2; groupStack[groupStack.length - 1].lastAtom = 0; continue; }
       const esc = parseEscape(pattern, i);
       if (!esc.ok) return esc;
       out += esc.out;

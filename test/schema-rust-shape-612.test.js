@@ -195,6 +195,14 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
       ok: true,
       pattern: '[^0-9][^0-9A-Za-z_]',
     });
+    expect(translateJsRegexToRust('\\bfoo\\b')).toEqual({
+      ok: true,
+      pattern: '(?-u:\\b)foo(?-u:\\b)',
+    });
+    expect(translateJsRegexToRust('\\Bfoo')).toEqual({
+      ok: true,
+      pattern: '(?-u:\\B)foo',
+    });
     expect(translateJsRegexToRust('^.$')).toEqual({
       ok: true,
       pattern: '^[^\\n\\r\\u{2028}\\u{2029}]$',
@@ -223,7 +231,7 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
     });
   });
 
-  test('rejects lookaround, backrefs, \\b/\\B, \\p{}, unknown escapes, and large repetitions', () => {
+  test('rejects lookaround, backrefs, quantified \\b/\\B, \\p{}, unknown escapes, and large repetitions', () => {
     const rejected = [
       '(?=a)b',
       '(?!a)b',
@@ -232,8 +240,8 @@ describe('JS-to-Rust allowlist regex translator (#612)', () => {
       '(?<name>a)',
       '(a)\\1',
       '\\k<x>',
-      '\\bfoo\\b',
-      '\\Bfoo',
+      'a\\b{2}',
+      'a\\B{1,2}',
       '\\p{Letter}',
       '\\P{Number}',
       '\\q',
