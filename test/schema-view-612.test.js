@@ -120,11 +120,18 @@ describe('schemaView contract (#612 commit 1)', () => {
     const ownView = buildBunSchemaView({ schema, decision: decide({ schema, runtime: 'bun' }) });
 
     expect(JSON.stringify(schema)).toBe(snapshot);
-    expect(Object.keys(ownView).sort()).toEqual(['mode', 'own']);
+    expect(Object.keys(ownView).sort()).toEqual(['mode', 'own', 'schemaExpr']);
     expect(ownView.mode).toBe('own');
+    expect(ownView.schemaExpr).toBe(null);
     expect(Object.keys(ownView.own).sort()).toEqual(['consts', 'helpers', 'places', 'regexes', 'rootFn', 'schemaExpr']);
     for (const v of Object.values(ownView)) expect(v).not.toBeUndefined();
     for (const v of Object.values(ownView.own)) expect(v).not.toBeUndefined();
+
+    const noneView = buildBunSchemaView({ schema, decision: { mode: 'none', reasons: [] } });
+    expect(Object.keys(noneView).sort()).toEqual(['mode', 'own', 'schemaExpr']);
+    expect(noneView.mode).toBe('none');
+    expect(noneView.own).toBe(null);
+    expect(typeof noneView.schemaExpr).toBe('string');
 
     const sealed = sealStrictViews({ schemaView: ownView }, 'validate_input.js.njk');
     expect(() => sealed.schemaView.unknownKey).toThrow(/Unknown key "unknownKey"/);
@@ -173,7 +180,7 @@ describe('schemaView contract (#612 commit 1)', () => {
         renderFromOverlay({
           dirs: [BUN_TPL_DIR],
           file: 'src/default/validate_input.js.njk',
-          context: { schemaView: { mode: badMode, own: null } },
+          context: { schemaView: { mode: badMode, own: null, schemaExpr: null } },
           name: 'src/default/validate_input.js.njk',
         })
       ).rejects.toThrow(/Unknown key "unhandledMode"/);

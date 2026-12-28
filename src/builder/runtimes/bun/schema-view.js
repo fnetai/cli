@@ -380,7 +380,7 @@ export function lowerBunSchemaModel(model) {
 /**
  * Build the sealed `schemaView` for Bun `src/default/validate_input.js.njk`.
  *
- * Fixed keys (`mode`, `own`), zero `undefined`, never mutates `schema`.
+ * Fixed keys (`mode`, `own`, `schemaExpr`), zero `undefined`, never mutates `schema`.
  *
  * @param {{ schema: object|boolean, decision: { mode: string, reasons?: string[] }, model?: object }} params
  */
@@ -390,10 +390,19 @@ export function buildBunSchemaView({ schema, decision, model }) {
     return {
       mode: 'own',
       own: lowerBunSchemaModel(m),
+      schemaExpr: null,
+    };
+  }
+  if (decision.mode === 'none') {
+    return {
+      mode: 'none',
+      own: null,
+      schemaExpr: jsonExpr(schema),
     };
   }
   return {
     mode: decision.mode,
     own: null,
+    schemaExpr: null,
   };
 }

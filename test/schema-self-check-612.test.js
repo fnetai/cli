@@ -6,8 +6,15 @@
  */
 import { describe, test, expect } from 'bun:test';
 import Ajv from 'ajv/dist/2020.js';
+import Ajv2019 from 'ajv/dist/2019.js';
+import Ajv7 from 'ajv';
 import addFormats from 'ajv-formats';
 import { decide } from '../src/builder/schema/decide.js';
+import { normalizeToDraft2020_12 } from '../src/builder/schema/normalize.js';
+import { buildSchemaModel } from '../src/builder/schema/model.js';
+import { buildBunSchemaView } from '../src/builder/runtimes/bun/schema-view.js';
+import { createPartialEnv, compilePartialFile, renderTemplate } from '../src/builder/common/render-template.js';
+import path from 'node:path';
 import { checkToolSchemas } from '../src/builder/common/tool-schemas.js';
 import {
   ANNOTATION_KEYWORDS,
@@ -293,8 +300,11 @@ describe('schema self-check (#612)', () => {
     expect(() => checkToolSchemas({ features: mkFeatures({ pattern: '(' }, { sdk: 1 }), runtime: 'bun' })).not.toThrow();
     expect(() => checkToolSchemas({ features: mkFeatures({ pattern: '(' }, { enabled: false }), runtime: 'rust' })).not.toThrow();
 
-    // Uncovered keywords (e.g. unevaluatedProperties) do not throw in checkToolSchemas.
-    expect(() => checkToolSchemas({ features: mkFeatures({ unevaluatedProperties: false }), runtime: 'bun' })).not.toThrow();
+    // Uncovered keywords (e.g. unevaluatedProperties, $dynamicRef) NOW throw in checkToolSchemas.
+    expect(() => checkToolSchemas({ features: mkFeatures({ unevaluatedProperties: false }), runtime: 'bun' }))
+      .toThrow(/tool 't1'.*unevaluatedProperties/);
+    expect(() => checkToolSchemas({ features: mkFeatures({ $dynamicRef: '#x' }), runtime: 'rust' }))
+      .toThrow(/tool 't1'.*\$dynamicRef/);
 
     // Unsupported dialect throws exact message.
     expect(() => checkToolSchemas({
@@ -306,5 +316,50 @@ describe('schema self-check (#612)', () => {
     expect(() => checkToolSchemas({ features: mkFeatures({ pattern: '(' }), runtime: 'bun' })).toThrow(/tool 't1'.*invalid pattern/);
     expect(() => checkToolSchemas({ features: mkFeatures({ $ref: '#/$defs/missing' }), runtime: 'rust' })).toThrow(/tool 't1'.*unresolved \$ref/);
     expect(() => checkToolSchemas({ features: mkFeatures({ minLength: 'bad' }), runtime: 'bun' })).toThrow(/tool 't1'.*minLength/);
+  });
+
+  test('normalizeToDraft2020_12 matches Ajv draft-07 and 2019-09 across tuples, $id anchors, $ref rewrites, and siblings', async () => {
+    const bunTplDir = path.resolve(import.meta.dir, '../template/fnode/bun');
+    const env = createPartialEnv([bunTplDir]);
+    const tpl = compilePartialFile(path.join(bunTplDir, 'src/default/validate_input.js.njk'), env);
+    const compileOwn = async (s) => {
+      const sv = buildBunSchemaView({ schema: s, decision: { mode: 'own', reasons: [] }, model: buildSchemaModel(s) });
+      const code = await renderTemplate(tpl, { schemaView: sv }, 'src/default/validate_input.js.njk');
+      const js = code.replace(/^export const schema = /m, 'const schema = ').replace(/^export default function validate/m, 'return function validate');
+      return new Function(js)();
+    };
+
+    const a7 = new Ajv7({ strict: false, validateSchema: false, allErrors: true });
+    const a19 = new Ajv2019({ strict: false, validateSchema: false, allErrors: true });
+
+    const cases = [
+      ['draft-07 tuple', a7, { $schema: 'http://json-schema.org/draft-07/schema#', properties: { a: { items: [{ type: 'string' }], additionalItems: false } } }, [{ a: ['x'] }, { a: ['x', 1] }, { a: [1] }]],
+      ['2019-09 tuple', a19, { $schema: 'https://json-schema.org/draft/2019-09/schema', properties: { a: { items: [{ type: 'string' }], additionalItems: false } } }, [{ a: ['x'] }, { a: ['x', 1] }, { a: [1] }]],
+      ['draft-07 $id #a anchor', a7, { $schema: 'http://json-schema.org/draft-07/schema#', definitions: { x: { $id: '#a', type: 'string' } }, $ref: '#a' }, ['ok', 5]],
+      ['draft-07 $ref /items/0 and /additionalItems', a7, { $schema: 'http://json-schema.org/draft-07/schema#', items: [{ type: 'string' }], additionalItems: { type: 'integer' }, properties: { x: { $ref: '#/items/0' }, y: { $ref: '#/additionalItems' } } }, [{ x: 'a', y: 1 }, { x: 1, y: 1 }, { x: 'a', y: 'no' }]],
+      ['draft-07 additionalItems without array items', a7, { $schema: 'http://json-schema.org/draft-07/schema#', items: { type: 'string' }, additionalItems: false }, [['a', 'b'], ['a', 1]]],
+      ['draft-07 $ref with valid sibling type enforced', a7, { $schema: 'http://json-schema.org/draft-07/schema#', $defs: { x: { type: 'string' } }, $ref: '#/$defs/x', type: 'integer' }, ['ok', 5]],
+    ];
+
+    for (const [name, ajv, rawSchema, values] of cases) {
+      const snapshot = JSON.stringify(rawSchema);
+      const norm = normalizeToDraft2020_12(rawSchema);
+      expect(norm.ok, name).toBe(true);
+      expect(JSON.stringify(rawSchema), `${name} mutated`).toBe(snapshot);
+      expect(inspectSchema(norm.schema).ok, name).toBe(true);
+
+      const ajvFn = ajv.compile(rawSchema);
+      const ownFn = await compileOwn(norm.schema);
+      for (const v of values) {
+        expect(ownFn(structuredClone(v)), `${name} ${JSON.stringify(v)}`).toBe(ajvFn(structuredClone(v)));
+      }
+    }
+
+    // Invalid sibling beside $ref (type: 5) is rejected in draft-07 just like Ajv 8.
+    const badSibling = { $schema: 'http://json-schema.org/draft-07/schema#', $defs: { x: { type: 'string' } }, $ref: '#/$defs/x', type: 5 };
+    expect(() => a7.compile(badSibling)).toThrow();
+    const normBad = normalizeToDraft2020_12(badSibling);
+    expect(normBad.ok).toBe(true);
+    expect(inspectSchema(normBad.schema).invalid).toBe(true);
   });
 });

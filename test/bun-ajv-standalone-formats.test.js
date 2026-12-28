@@ -173,4 +173,32 @@ input:
     expect(`${res.stdout}\n${res.stderr}`).toContain('unevaluatedProperties');
     expect(`${res.stdout}\n${res.stderr}`).toContain('features.runtime.validate_input: false');
   }, 60_000);
+
+  test('uncovered keyword with features.runtime.validate_input: false builds, runs, and keeps --help on Bun', () => {
+    const dir = makeTempDir('fnet-bun-novalidate-', {
+      'fnode.yml': `name: bun-no-validate
+features:
+  s::runtime.type: bun
+  s::runtime.validate_input: false
+  app: false
+input:
+  type: object
+  unevaluatedProperties: false
+  properties:
+    name: { type: string }
+`,
+      'src/index.js': 'export default async (args) => args;\n',
+    });
+
+    const buildRes = runCli(FNODE_CLI, dir, ['build', '--dev']);
+    expect(buildRes.status, `${buildRes.stdout}\n${buildRes.stderr}`).toBe(0);
+    const cliEntry = path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js');
+    const runRes = spawnSync(process.execPath, [cliEntry, '--name', 'Ada', '--extra', 'ok', '--stdout-format', 'json'], { encoding: 'utf8' });
+    expect(runRes.status, `${runRes.stdout}\n${runRes.stderr}`).toBe(0);
+    expect(JSON.parse(runRes.stdout)).toMatchObject({ name: 'Ada' });
+
+    const helpRes = spawnSync(process.execPath, [cliEntry, '--help'], { encoding: 'utf8' });
+    expect(helpRes.status).toBe(0);
+    expect(`${helpRes.stdout}\n${helpRes.stderr}`).toContain('unevaluatedProperties');
+  }, 120_000);
 });

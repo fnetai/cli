@@ -11,6 +11,7 @@ import {
   extractInputSchemaHelpLines as extractInputSchemaHelpPlainLines,
 } from '../../../common/input-schema.js';
 import { readProjectResources } from '../../../api/project-resources/index.js';
+import { isInputValidationEnabled } from '../../../schema/decide.js';
 import { rustViewFlags } from './template-context.js';
 import { stripRustCommentsAndStrings, stripRustToTopLevel } from '../../../common/rust-strip.js';
 
@@ -210,7 +211,7 @@ export default async function initFeaturesRust(apiContext) {
   // Only set license when explicitly stated by the project (never assume MIT).
   const license = atom.doc.license ? String(atom.doc.license) : null;
   const hasInputSchema = Boolean(atom.doc.input && typeof atom.doc.input === 'object' && !Array.isArray(atom.doc.input));
-  const validateInput = features.runtime.validate_input !== false && hasInputSchema;
+  const validateInput = isInputValidationEnabled(features) && hasInputSchema;
   const inputSchemaFields = extractInputSchemaFields(atom.doc.input, { resolveRefs: validateInput });
   const inputSchemaHelpLiterals = extractInputSchemaHelpLines(atom.doc.input);
 

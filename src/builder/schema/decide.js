@@ -1,6 +1,14 @@
 import { inspectSchema } from './read.js';
 
 /**
+ * Shared switch for whether project `input:` schema validation is enabled.
+ * Single source of truth for both Bun and Rust builders.
+ */
+export function isInputValidationEnabled(features) {
+  return features?.runtime?.validate_input !== false;
+}
+
+/**
  * Format all schema faults with JSON Pointer path, keyword, and message.
  * When any fault is an uncovered feature, note how to opt out with `features.runtime.validate_input: false`.
  */

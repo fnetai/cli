@@ -81,7 +81,7 @@
   "fnode/bun/src/default/engine.js.njk#3": "CALLER-GUARDED: root fnode builds always set atom.relativePath (else branch is defensive fallback).",
   "fnode/bun/src/default/engine.js.njk#6": "CALLER-GUARDED: root fnode builds always set atom.relativePath (else branch is defensive fallback).",
   "fnode/bun/src/default/validate/own/place.js.njk#38": "FAIL-CLOSED (#612 commit 2): unknown rule.kind throws via sealed {{ rule.unhandledKind }} (covered by Guard 1 in test/schema-own-guards-612.test.js).",
-  "fnode/bun/src/default/validate_input.js.njk#2": "FAIL-CLOSED (#612): unknown schemaView.mode throws via sealed {{ schemaView.unhandledMode }} (covered by unit test in test/schema-view-612.test.js).",
+  "fnode/bun/src/default/validate_input.js.njk#3": "FAIL-CLOSED (#612): unknown schemaView.mode throws via sealed {{ schemaView.unhandledMode }} (covered by unit test in test/schema-view-612.test.js).",
   "fnode/project/fnet/targets.yaml.njk#1:F": "EXHAUSTIVE IF/ELIF: template uses {% if runtime === \"bun\" %}{% elif runtime === \"rust\" %} with no else; create-cmd only accepts bun|rust (synthetic :F point).",
   "fnode/project/fnode.yml.njk#1:F": "EXHAUSTIVE IF/ELIF: template uses {% if runtime === \"bun\" %}{% elif runtime === \"rust\" %} with no else; create-cmd only accepts bun|rust (synthetic :F point).",
   "fnode/rust/src/bin/cli.rs.njk#8:F": "RUST-CLI/MCP OPTIONAL EDGE: specific Rust MCP/CLI flag combination (description omitted, serverHelpersSite, cliHost, mcpWsEndpointEnabled, secretsEnabled in single-tool server/helpers, multi-element completion/resource loops, updates without every/list/templates).",

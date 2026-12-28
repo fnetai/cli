@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { renderFromOverlay } from '../../common/render-template.js';
 import { buildInputArgsView } from '../../common/views/input-args.js';
-import { decide } from '../../schema/decide.js';
+import { decide, isInputValidationEnabled } from '../../schema/decide.js';
 import { buildBunSchemaView } from '../../runtimes/bun/schema-view.js';
 
 function extractFlowParamsInfo(params) {
@@ -87,9 +87,15 @@ export default async function createInputArgs({ atom, setProgress, context, njEn
   const filePath = path.resolve(projectDir, `src/default/input.args.js`);
   fs.writeFileSync(filePath, templateRender, 'utf8');
 
-  const decision = decide({ schema, runtime: 'bun' });
-  if (decision.mode !== 'own') {
-    throw new Error(decision.errorMessage || decision.reasons.join('; '));
+  const validateEnabled = isInputValidationEnabled(atom?.doc?.features);
+  let decision;
+  if (!validateEnabled) {
+    decision = { mode: 'none', reasons: [] };
+  } else {
+    decision = decide({ schema, runtime: 'bun' });
+    if (decision.mode !== 'own') {
+      throw new Error(decision.errorMessage || decision.reasons.join('; '));
+    }
   }
   const schemaView = buildBunSchemaView({ schema, decision });
   const validateRender = await renderFromOverlay({

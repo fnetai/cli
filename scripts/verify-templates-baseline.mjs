@@ -2623,6 +2623,22 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'src/index.js': NODE_INDEX_JS,
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
 
+  addSynth('bn-cov-612-no-validate', 'fnode', {
+    'fnode.yml': [
+      `name: bn-cov-612-no-validate`,
+      `features:`,
+      `  s::runtime.type: bun`,
+      `  s::runtime.validate_input: false`,
+      `  app: false`,
+      `  cli: true`,
+      `input:`,
+      `  type: object`,
+      `  unevaluatedProperties: false`,
+      '',
+    ].join('\n'),
+    'src/index.js': NODE_INDEX_JS,
+  }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/validate_input.js'] });
+
   // Coverage fixtures for Flownet's own Rust schema validator (#612)
   addSynth('rn-cov-612-own-full', 'fnode', {
     'fnode.yml': [
