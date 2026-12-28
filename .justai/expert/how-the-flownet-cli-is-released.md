@@ -25,6 +25,8 @@ queries:
   - "How does release-please publish binaries and update Homebrew?"
   - "What happens when main is red in fnetai/cli?"
   - "How do I merge a pull request in fnetai/cli?"
+  - "How are the Flownet CLI release binaries compiled?"
+  - "Are the Flownet CLI binaries compiled ahead of time (--aot)?"
 
   # Noun/keyword phrases
   - "release trains"
@@ -35,6 +37,8 @@ queries:
   - "release-please"
   - "main-red issue"
   - "rules RT1 to RT12"
+  - "RELEASE_AOT RELEASE_TRIM compile-binaries.mjs"
+  - "aot-trial.yml try-aot.mjs"
 
   # Imperative/task forms
   - "Install @fnet/cli@next"
@@ -80,6 +84,30 @@ and an npm `next` dist-tag for nightly previews.
 | RT10 | **Conventional Commit squash titles build the changelog.** Every PR is squash-merged with a Conventional Commit title (`feat(bun): ...`, `fix(rust): ...`, `docs: ...`). `release-please-config.json` groups user-visible types (`feat`, `fix`, `perf`, `revert`, `docs`, `refactor`) into `CHANGELOG.md` and hides internal types (`ci`, `chore`, `test`, `build`, `style`). |
 | RT11 | **Cross-team dependencies use pre-releases only.** When `fnetai/atom` needs an unreleased `@fnet/cli` change, it installs from npm dist-tag `next` (`@fnet/cli@next`), never by forcing a `latest` release; likewise `fnetai/cli` takes unreleased Atom changes from Atom's `dev` nightly, never by forcing a stable Atom release. |
 | RT12 | **A contract test holds the workflows to these rules.** `test/ci-workflows.test.js` parses `.github/workflows/*.yml`, `release-please-config.json`, `.release-please-manifest.json`, and the `.justai` version markers, and unit-tests `scripts/ci/tier.mjs` (including `--no-renames` moves, `runtime-feature-matrix.md` as code, and fail-closed `ci` checks) and `scripts/release/next-due.mjs` (including newest-completed-run precedence). |
+
+## How are the release binaries compiled, and what is the AOT trial?
+
+`scripts/release/compile-binaries.mjs` compiles `frun`, `fbin`, `fservice`, `fnode` and `fnet`
+from `dist/`. Two lines in it decide how:
+
+| Constant | Today | What it does |
+| --- | --- | --- |
+| `RELEASE_TRIM` | `true` | Bun's `--trim`: leaves out the APIs the program does not use. `--no-trim` or `FNET_RELEASE_TRIM=0` turns it off for one run. |
+| `RELEASE_AOT` | `false` | Bun's `--aot`: machine code at build time and no JIT in the binary. `--aot` turns it on for one run. It compiles only for the system it runs on, so it refuses `--target`. |
+
+The released binaries are not compiled ahead of time yet (`fnetai/cli#611`). To see what it
+would change on the machine you are on:
+
+```bash
+bun run build
+bun scripts/release/try-aot.mjs
+```
+
+It compiles the five both ways and compares size, `--version` and `--help`, the files
+`fnet build` writes, and time. It exits with 1 when a binary does not compile, does not run or
+writes something else; times are only shown. The workflow `.github/workflows/aot-trial.yml` runs
+the same script on a machine of each release target (`gh workflow run aot-trial.yml`). It is
+started by hand only, publishes nothing and reads no secret.
 
 ## Installing the nightly `next` channel
 

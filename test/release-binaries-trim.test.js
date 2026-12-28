@@ -7,6 +7,7 @@ import {
   RELEASE_CLIS,
   RELEASE_TRIM,
   RELEASE_TRIM_ALLOW,
+  RELEASE_AOT,
   buildReleaseCompileOptions,
   parseCompileArgs,
   compileReleaseBinaries,
@@ -61,9 +62,20 @@ describe('release binary trimming (#478 step 1)', () => {
       target: 'bun-linux-x64',
       clis: ['fbin', 'fnet'],
       trim: false,
+      aot: false,
     });
     expect(parseCompileArgs([], { FNET_RELEASE_TRIM: '0' }).trim).toBe(false);
     expect(parseCompileArgs(['--trim'], { FNET_RELEASE_TRIM: '0' }).trim).toBe(true);
+
+    // --aot (#611): off by default, and only for the system it runs on.
+    expect(RELEASE_AOT).toBe(false);
+    expect(parseCompileArgs(['--aot'], {}).aot).toBe(true);
+    expect(parseCompileArgs(['--aot', '--no-aot'], {}).aot).toBe(false);
+    expect(() => parseCompileArgs(['--aot', '--target', 'bun-linux-x64'], {})).toThrow('--target');
+    expect(buildReleaseCompileOptions({ entry: '/a/index.js', outfile: '/b/fnet', trim: false, aot: true })).toEqual({
+      entrypoints: ['/a/index.js'],
+      compile: { outfile: '/b/fnet', aot: true },
+    });
 
     const releaseWf = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/release-binaries.yml'), 'utf8');
     expect(releaseWf).toContain('bun scripts/release/compile-binaries.mjs --outdir release');
