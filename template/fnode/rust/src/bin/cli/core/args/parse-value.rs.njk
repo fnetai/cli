@@ -124,7 +124,13 @@ fn parse_with_type(key: &str, raw: &str, expected: &str) -> Result<Value, String
     }
 }
 
-fn insert_nested(root: &mut Map<String, Value>, key: &str, value: Value, force_array: bool) {
+fn insert_nested(
+    root: &mut Map<String, Value>,
+    key: &str,
+    value: Value,
+    force_array: bool,
+    replace_scalar: bool,
+) {
     let parts: Vec<&str> = key.split('.').filter(|p| !p.is_empty()).collect();
     if parts.is_empty() {
         return;
@@ -142,6 +148,10 @@ fn insert_nested(root: &mut Map<String, Value>, key: &str, value: Value, force_a
     }
 
     let leaf = parts[parts.len() - 1].to_string();
+    if replace_scalar {
+        current.insert(leaf, value);
+        return;
+    }
     match current.get_mut(&leaf) {
         Some(Value::Array(arr)) => {
             if let Value::Array(mut extra) = value {

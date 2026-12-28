@@ -104,4 +104,59 @@ describe('Rust CLI flags step 2 (#619)', () => {
     expect(emptyHs.status).toBe(0);
     expect(JSON.parse(emptyHs.stdout)).toEqual({});
   }, 240_000);
+
+  test.if(HAS_CARGO)('missing values, strict booleans, --no-=val refusal, repeated scalar bool last-wins, and --lb list', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        s: { type: 'string' },
+        b: { type: 'boolean' },
+        lb: { type: 'array', items: { type: 'boolean' } },
+      },
+    };
+    const { bin } = buildRustNode('bools', schema);
+
+    // Missing value & empty string & negative text
+    const sm = run(bin, ['--s']);
+    expect(sm.status).toBe(1);
+    expect(sm.stderr).toContain('Missing value for --s');
+    const sm2 = run(bin, ['--s', '--b']);
+    expect(sm2.status).toBe(1);
+    expect(sm2.stderr).toContain('Missing value for --s');
+    expect(JSON.parse(run(bin, ['--s=']).stdout)).toEqual({ s: '' });
+    expect(JSON.parse(run(bin, ['--s', '']).stdout)).toEqual({ s: '' });
+    expect(JSON.parse(run(bin, ['--s', '-5']).stdout)).toEqual({ s: '-5' });
+
+    // Strict booleans: only true/false as next word, -flag starts next flag, anything else refused
+    for (const bad of ['yes', 'no', '1', 'x']) {
+      const r = run(bin, ['--b', bad]);
+      expect(r.status, `--b ${bad}`).toBe(1);
+      expect(r.stderr).toContain(`--b takes true or false, not "${bad}"`);
+    }
+    expect(run(bin, ['--b', '-h']).status).toBe(0);
+    expect(run(bin, ['--b', '-h']).stdout).toContain('Usage:');
+    expect(run(bin, ['--b', '-V']).stdout).toContain('s2-bools');
+
+    // --no-b=false refused
+    const nob = run(bin, ['--no-b=false']);
+    expect(nob.status).toBe(1);
+    expect(nob.stderr).toContain('--no-b does not take a value');
+
+    // Repeated scalar boolean: last wins
+    expect(JSON.parse(run(bin, ['--b', '--b']).stdout)).toEqual({ b: true });
+    expect(JSON.parse(run(bin, ['--b', '--no-b']).stdout)).toEqual({ b: false });
+    expect(JSON.parse(run(bin, ['--no-b', '--b']).stdout)).toEqual({ b: true });
+
+    // List of booleans: bare --lb => [true], repeated appends, --no-lb appends false, JSON array works
+    expect(JSON.parse(run(bin, ['--lb']).stdout)).toEqual({ lb: [true] });
+    expect(JSON.parse(run(bin, ['--lb', '--lb']).stdout)).toEqual({ lb: [true, true] });
+    expect(JSON.parse(run(bin, ['--lb', '--no-lb']).stdout)).toEqual({ lb: [true, false] });
+    expect(JSON.parse(run(bin, ['--lb', '[true,false]']).stdout)).toEqual({ lb: [true, false] });
+    const lby = run(bin, ['--lb', 'yes']);
+    expect(lby.status).toBe(1);
+    expect(lby.stderr).toContain('--lb takes true or false, not "yes"');
+
+    // Repeated scalar string stays refused (promoted to array)
+    expect(run(bin, ['--s', 'a', '--s', 'b']).status).toBe(1);
+  }, 240_000);
 });

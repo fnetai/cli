@@ -101,23 +101,49 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
 
         if let Some(rest) = arg.strip_prefix("--") {
             let (key, explicit_val) = if let Some((k, v)) = rest.split_once('=') {
+                if k.starts_with("no-") && schema_type(k).is_none() {
+                    return Err(format!("--{k} does not take a value"));
+                }
                 (k, Some(v.to_string()))
             } else if let Some(neg) = rest.strip_prefix("no-") {
-                let is_arr = schema_type(neg) == Some("array");
-                insert_nested(&mut flag_map, neg, Value::Bool(false), is_arr);
-                insert_nested(&mut raw_flag_map, neg, Value::Bool(false), is_arr);
+                let neg_type = schema_type(neg);
+                let is_arr = neg_type == Some("array");
+                let replace_bool = neg_type == Some("boolean");
+                insert_nested(&mut flag_map, neg, Value::Bool(false), is_arr, replace_bool);
+                insert_nested(&mut raw_flag_map, neg, Value::Bool(false), is_arr, replace_bool);
                 i += 1;
                 continue;
-            } else if i + 1 < args.len() && !args[i + 1].starts_with("--") {
-                let val = args[i + 1].clone();
-                i += 1;
-                (rest, Some(val))
             } else {
-                (rest, None)
+                let rest_type = schema_type(rest);
+                let is_bool_scalar = rest_type == Some("boolean");
+                let is_bool_arr = rest_type == Some("array") && schema_item_type(rest) == Some("boolean");
+                if is_bool_scalar || is_bool_arr {
+                    if i + 1 < args.len() {
+                        let next = &args[i + 1];
+                        if next == "true" || next == "false" || (is_bool_arr && next.starts_with('[')) {
+                            let val = next.clone();
+                            i += 1;
+                            (rest, Some(val))
+                        } else if next.starts_with('-') {
+                            (rest, None)
+                        } else {
+                            return Err(format!("--{rest} takes true or false, not \"{next}\""));
+                        }
+                    } else {
+                        (rest, None)
+                    }
+                } else if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                    let val = args[i + 1].clone();
+                    i += 1;
+                    (rest, Some(val))
+                } else {
+                    (rest, None)
+                }
             };
 
             let stype = schema_type(key);
             let is_arr = stype == Some("array");
+            let replace_bool = stype == Some("boolean");
 
             match explicit_val {
                 Some(raw) => {
@@ -136,18 +162,19 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                         Some(_) => typed_val.clone(),
                         None => Value::String(raw),
                     };
-                    insert_nested(&mut flag_map, key, typed_val, is_arr);
-                    insert_nested(&mut raw_flag_map, key, raw_val, is_arr);
+                    insert_nested(&mut flag_map, key, typed_val, is_arr, replace_bool);
+                    insert_nested(&mut raw_flag_map, key, raw_val, is_arr, replace_bool);
                 }
                 None => {
-                    // A bare flag (--flag) is only boolean when not declared as another type.
+                    // A bare flag (--flag) is only boolean for booleans, boolean arrays, or undeclared flags.
+                    let is_bool_arr = is_arr && schema_item_type(key) == Some("boolean");
                     if let Some(expected) = stype {
-                        if expected != "boolean" {
+                        if expected != "boolean" && !is_bool_arr {
                             return Err(format!("Missing value for --{key}"));
                         }
                     }
-                    insert_nested(&mut flag_map, key, Value::Bool(true), is_arr);
-                    insert_nested(&mut raw_flag_map, key, Value::Bool(true), is_arr);
+                    insert_nested(&mut flag_map, key, Value::Bool(true), is_arr, replace_bool);
+                    insert_nested(&mut raw_flag_map, key, Value::Bool(true), is_arr, replace_bool);
                 }
             }
             i += 1;
