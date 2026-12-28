@@ -124,10 +124,11 @@ input:
     expect(rBadMin.status).toBe(1);
     expect(rBadMin.stderr).toContain('Validation Errors:');
 
-    // 5. Invalid JSON, non-object JSON, and missing value exit 1 with `Error: ` prefix
-    const rBadJson = runCli(['--json', '{not-json']);
+    // 5. Invalid JSON, non-object JSON, and missing value exit 1 with `Error: ` prefix (no echoed secret)
+    const rBadJson = runCli(['--json', '{s3cr3t']);
     expect(rBadJson.status).toBe(1);
-    expect(rBadJson.stderr).toContain('Error: Invalid JSON for --json:');
+    expect(rBadJson.stderr).toContain('Error: --json: not valid JSON');
+    expect(rBadJson.stderr).not.toContain('s3cr3t');
 
     const rArrJson = runCli(['--json', '[1,2,3]']);
     expect(rArrJson.status).toBe(1);

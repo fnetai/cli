@@ -104,7 +104,7 @@ function matchPropAt(node, segment, exactOnly) {
 }
 
 function splitRawKey(key) {
-  return key.split('.').filter((p) => p.length > 0);
+  return key.split('.');
 }
 
 function hasRefusedSegment(key) {
@@ -249,8 +249,8 @@ function parseWithNode(nodes, key, raw, node) {
     if (raw.startsWith('[')) {
       try {
         return { ok: true, value: cloneSafe(JSON.parse(raw)), isItem: false };
-      } catch (err) {
-        return { ok: false, error: `Invalid JSON array for --${key}: ${err.message}` };
+      } catch {
+        return { ok: false, error: `--${key}: not a valid JSON array` };
       }
     }
     const itemNode = node.items !== null ? nodes[node.items] : null;
@@ -260,19 +260,19 @@ function parseWithNode(nodes, key, raw, node) {
       }
       const iv = parseOwnTypes(raw, itemNode);
       if (iv.ok) return { ok: true, value: iv.value, isItem: true };
-      return { ok: false, error: `Invalid value for --${key}: ${raw}` };
+      return { ok: false, error: `--${key}: the value does not fit the schema` };
     }
     return { ok: true, value: parseUntypedNode(raw), isItem: true };
   }
   if (types.length === 0 && nullable) {
-    return { ok: false, error: `Invalid null value for --${key}: ${raw}` };
+    return { ok: false, error: `--${key}: the value does not fit the schema` };
   }
   if (types.length === 1 && !nullable) {
-    if (types[0] === 'integer') return { ok: false, error: `Invalid integer value for --${key}: ${raw}` };
-    if (types[0] === 'number') return { ok: false, error: `Invalid number value for --${key}: ${raw}` };
-    if (types[0] === 'object') return { ok: false, error: `Invalid JSON object for --${key}: ${raw}` };
+    if (types[0] === 'integer') return { ok: false, error: `--${key} takes an integer` };
+    if (types[0] === 'number') return { ok: false, error: `--${key} takes a number` };
+    if (types[0] === 'object') return { ok: false, error: `--${key} takes a JSON object` };
   }
-  return { ok: false, error: `Invalid value for --${key}: ${raw}` };
+  return { ok: false, error: `--${key}: the value does not fit the schema` };
 }
 
 function insertDeclared(root, parts, value, isItem, firstFlagForPath) {
@@ -320,8 +320,8 @@ function parseJsonFlagValue(raw) {
   let parsed;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
-    return { error: `Invalid JSON for --json: ${err.message}` };
+  } catch {
+    return { error: '--json: not valid JSON' };
   }
   if (!isPlainObject(parsed)) {
     return { error: 'Invalid JSON for --json: expected a JSON object' };
@@ -676,5 +676,5 @@ export function readCliArgs(words, opts = {}) {
   if (jsonOverride) input = deepMerge(input, jsonOverride);
   if (Object.keys(flagMap).length > 0) input = deepMerge(input, flagMap);
 
-  return { input, own, ignored, positionals, help, version };
+  return { input, flags: flagMap, own, ignored, positionals, help, version };
 }

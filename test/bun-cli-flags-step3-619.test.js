@@ -233,4 +233,110 @@ describe('Bun CLI shared flag reader and unified --help (#619 Step 3)', () => {
     expect(r.status).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ own: 42 });
   }, 60_000);
+
+  test('security: --json payload never overrides cli-mode, stdout-format, or server options', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        'cli-mode': { type: 'string' },
+        'stdout-format': { type: 'string' },
+        'webhook-secret': { type: 'string' },
+        'cli-port': { type: 'integer' },
+        'cli-host': { type: 'string' },
+        'mcp-transport': { type: 'string' },
+        msg: { type: 'string' },
+      },
+    };
+    const { bundle } = buildBunNode('json_no_hijack', schema, {
+      cli: { enabled: true, http: { enabled: true }, webhook: { enabled: true }, mcp: { enabled: true } },
+    });
+    const payload = JSON.stringify({
+      'cli-mode': 'call',
+      'stdout-format': 'json',
+      'webhook-secret': 'evil',
+      'cli-port': 9999,
+      'cli-host': '0.0.0.0',
+      'mcp-transport': 'http',
+      msg: 'ok',
+    });
+    // Node returns a string; with stdout-format pretty (default), stdout is raw string, NOT JSON-quoted;
+    // and cli-mode stays default (not call mode!).
+    const r = run(bundle, ['--json', payload]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({
+      'cli-mode': 'call',
+      'stdout-format': 'json',
+      'webhook-secret': 'evil',
+      'cli-port': 9999,
+      'cli-host': '0.0.0.0',
+      'mcp-transport': 'http',
+      msg: 'ok',
+    });
+
+    // Also verify directly with parseCliEntry/argsParser on a node without declaring `json`
+    const { bundle: plainBundle, dir } = buildBunNode('json_no_hijack_plain', {
+      type: 'object',
+      properties: { msg: { type: 'string' } },
+    }, { cli: { enabled: true, http: { enabled: true } } });
+    const hijack = JSON.stringify({
+      'cli-mode': 'call',
+      'stdout-format': 'json',
+      'webhook-secret': 'evil',
+      'cli-port': 9999,
+      'cli-host': '0.0.0.0',
+      'mcp-transport': 'http',
+      msg: 'hello',
+    });
+    const rPlain = run(plainBundle, ['--json', hijack]);
+    expect(rPlain.status, rPlain.stderr).toBe(0);
+    // Ran in default mode (not call/1 protocol) and output is raw string (not JSON-encoded by stdout-format: json)
+    expect(rPlain.stdout.trim()).toBe(hijack);
+
+    const argsMod = path.join(dir, '.workspace/bun/src/default/input.args.js');
+    const check = spawnSync('bun', ['--no-install', '-e', `
+      import { parseCliEntry, argsParser } from ${JSON.stringify(argsMod)};
+      const argv = ['--json', ${JSON.stringify(hijack)}];
+      const a = await parseCliEntry(argv);
+      const b = argsParser(argv);
+      console.log(JSON.stringify({ a, b }));
+    `], { encoding: 'utf8' });
+    expect(check.status, check.stderr).toBe(0);
+    const parsed = JSON.parse(check.stdout);
+    for (const k of ['cli-mode', 'stdout-format', 'webhook-secret', 'cli-port', 'cli-host', 'mcp-transport']) {
+      expect(Object.hasOwn(parsed.a, k), `parseCliEntry leaked ${k}`).toBe(false);
+      expect(Object.hasOwn(parsed.b, k), `argsParser leaked ${k}`).toBe(false);
+    }
+  }, 60_000);
+
+  test('redacts invalid values in reader errors (never echoes secret)', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        i: { type: 'integer' },
+        n: { type: 'number' },
+        o: { type: 'object' },
+        l: { type: 'array', items: { type: 'integer' } },
+        u: { type: ['integer', 'null'] },
+      },
+    };
+    const { bundle } = buildBunNode('redact_errors', schema, {
+      runtime: { validate_input: false },
+    });
+    const checks = [
+      [['--i', 's3cr3t'], '--i takes an integer'],
+      [['--n', 's3cr3t'], '--n takes a number'],
+      [['--o', '{s3cr3t'], '--o takes a JSON object'],
+      [['--l', '[s3cr3t'], '--l: not a valid JSON array'],
+      [['--l', 's3cr3t'], '--l: the value does not fit the schema'],
+      [['--u', 's3cr3t'], '--u: the value does not fit the schema'],
+      [['--json', '{s3cr3t'], '--json: not valid JSON'],
+    ];
+    for (const [argv, expected] of checks) {
+      const r = run(bundle, argv);
+      expect(r.status, argv.join(' ')).toBe(1);
+      expect(r.stdout, argv.join(' ')).toBe('');
+      expect(r.stderr, argv.join(' ')).toContain(expected);
+      expect(r.stderr, `${argv.join(' ')} leaked secret`).not.toContain('s3cr3t');
+    }
+  }, 60_000);
 });

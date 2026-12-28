@@ -39,6 +39,7 @@ function sortKeys(v) {
 const UNDECLARED_FLAGS = [
   'zz', 'foo-bar', 'fooBar', 'FOO-BAR', 'foo_bar', 'a-b.c-d', 'a.b', 'a.b-c',
   'foo-1', 'foo-1a', 'a--b', 'no-zz', 'no-foo-bar', 'x', 'n', 'p.q.r',
+  'a..b', 'a.', '.a', '-x',
 ];
 const UNDECLARED_VALUES = [
   '0', '-0', '1', '-5', '0x10', '0x0', '0x20000000000000',
@@ -48,10 +49,19 @@ const UNDECLARED_VALUES = [
   'true', 'false', 'null', 'NaN', 'Infinity', '1_000',
   '', ' 5', '5 ', 'hello', '"quoted"', "'single'", 'b=c', '-', '-x', 'pos',
 ];
-const SHORT_TOKENS = ['-a', '-x', '-abc', '-x5', '-ab5', '-n=5', '-ab=3', '-a=b=c'];
+const SHORT_TOKENS = [
+  '-a', '-x', '-abc', '-x5', '-ab5', '-n=5', '-ab=3', '-a=b=c',
+  '-a.b=1', '-a.b', '-a-b', '-a/usr', '-ab', '-n',
+];
 
 describe('Bun args-reader 100k seeded parity vs yargs-parser (#619)', () => {
-  test('Set A: 50,000 random no-schema command lines match yargs-parser 22 exactly', () => {
+  test('yardstick yargs-parser is pinned to exact 22.0.1', () => {
+    const pkgUrl = import.meta.resolve('yargs-parser/package.json');
+    const pkg = JSON.parse(require('node:fs').readFileSync(new URL(pkgUrl), 'utf8'));
+    expect(pkg.version).toBe('22.0.1');
+  });
+
+  test('Set A: 50,000 random no-schema command lines match yargs-parser 22.0.1 exactly', () => {
     const rng = mulberry32(0x619a0001);
     const diffs = [];
 
@@ -94,6 +104,31 @@ describe('Bun args-reader 100k seeded parity vs yargs-parser (#619)', () => {
       throw new Error(`Set A mismatches (${diffs.length} shown):\n` + diffs.map((d) =>
         `  argv=${JSON.stringify(d.argv)}\n    got=${JSON.stringify(d.got)}\n    exp=${JSON.stringify(d.exp)}`
       ).join('\n'));
+    }
+
+    // Explicit 22.0.1 cases from review
+    const exactCases = [
+      ['--x', '5', '--x', '1'],
+      ['--zz', '1', '--zz', '2', '--zz', '1'],
+      ['--zz', 'a', '--zz', '1'],
+      ['--a.b', 'x', '-a=1'],
+      ['-ab', '--', '--x'],
+      ['-n', '--', '-h'],
+      ['-a.b=1'],
+      ['-a.b', '1'],
+      ['-a-b'],
+      ['-a/usr'],
+      ['--no-zz', '--zz', '1'],
+      ['--a..b=1'],
+      ['--a.=1'],
+      ['--.a=1'],
+      ['---x'],
+    ];
+    for (const argv of exactCases) {
+      const got = readCliArgs(argv, { graph: { root: 0, nodes: [] }, strictInput: true });
+      expect(got.help, argv.join(' ')).toBeNull();
+      expect(sortKeys({ _: got.positionals, input: got.input }), argv.join(' '))
+        .toEqual(sortKeys(normalizeYargs(yargsParser(argv))));
     }
   }, 60_000);
 

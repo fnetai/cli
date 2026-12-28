@@ -97,9 +97,6 @@ function assignNested(target, parts, value) {
   if (isUnsafeKey(leaf)) return;
   if (!Object.hasOwn(cur, leaf)) {
     cur[leaf] = value;
-  } else if (value === 1) {
-    // Matches yargs-parser 22's unconditional `+= 1` when an existing key receives numeric `1`.
-    cur[leaf] += 1;
   } else if (Array.isArray(cur[leaf])) {
     cur[leaf].push(value);
   } else {
@@ -143,26 +140,49 @@ export function setUndeclaredPath(target, aliasMap, rawParts, value, closed) {
 }
 
 /**
- * Parse an undeclared short-flag token (e.g. `-abc`, `-x5`, `-ab=3`, `-x foo`, `-x -5`, `-x -`).
+ * Parse an undeclared short-flag token matching yargs-parser 22.0.1:
+ * - `-abc` -> `a: true, b: true, c: true`
+ * - `-ab1` / `-a1` -> `a: true, b: 1` / `a: 1`
+ * - `-a-b` / `-a/usr` -> `a: "-b"` / `a: "/usr"`
+ * - `-a.b=1` / `-a.b 1` -> `a: { b: 1 }`
+ * - `-ab=3` / `-a=b=c` -> `a: true, b: 3` / `a: "b=c"`
+ * - `-ab -- --x` / `-n -- -h` -> never consumes `--` as a value
  * Calls `emit(key, value)` for each flag emitted and returns whether `nextToken` was consumed.
  */
 export function parseUndeclaredShort(rest, nextToken, hasNext, emit) {
-  // `-a=b=c` or `-ab=3`
   const eqIdx = rest.indexOf('=');
-  if (eqIdx > 0) {
-    const flags = rest.slice(0, eqIdx);
-    const val = parseYargsNumber(rest.slice(eqIdx + 1));
-    for (let i = 0; i < flags.length - 1; i += 1) {
-      emit(flags[i], true);
+  const head = eqIdx > 0 ? rest.slice(0, eqIdx) : rest;
+  const hasEq = eqIdx > 0;
+  const eqVal = hasEq ? parseYargsNumber(stripYargsQuotes(rest.slice(eqIdx + 1))) : undefined;
+  const canTakeNextDotted = hasNext && !nextToken.startsWith('-');
+  const canTakeNextShort = hasNext && nextToken !== '--' && (nextToken === '-' || !/^-{1,2}[^-]/.test(nextToken) || isYargsNegNumber(nextToken));
+
+  // Dotted short flag (e.g. `-a.b=1`, `-a.b 1`), only when the key starts with a letter (not `-5.`).
+  if (head.includes('.') && /^[a-zA-Z]/.test(head)) {
+    if (hasEq) {
+      emit(head, eqVal);
+      return false;
     }
-    emit(flags[flags.length - 1], val);
+    if (canTakeNextDotted) {
+      emit(head, parseYargsNumber(nextToken));
+      return true;
+    }
+    emit(head, true);
+    return false;
+  }
+
+  if (hasEq) {
+    for (let i = 0; i < head.length - 1; i += 1) {
+      emit(head[i], true);
+    }
+    emit(head[head.length - 1], eqVal);
     return false;
   }
 
   for (let i = 0; i < rest.length; i += 1) {
     const ch = rest[i];
     const tail = rest.slice(i + 1);
-    if (tail.length > 0 && /^\d/.test(tail) && (DEC_RE.test(tail) || HEX_RE.test(tail))) {
+    if (tail.length > 0 && !/^[a-zA-Z.]/.test(tail)) {
       emit(ch, parseYargsNumber(tail));
       return false;
     }
@@ -170,8 +190,7 @@ export function parseUndeclaredShort(rest, nextToken, hasNext, emit) {
       emit(ch, true);
       continue;
     }
-    // Last short flag: consumes next token unless it's a flag (except bare `-`, `--`, or negative number).
-    if (hasNext && (nextToken === '-' || nextToken === '--' || !nextToken.startsWith('-') || isYargsNegNumber(nextToken))) {
+    if (canTakeNextShort) {
       emit(ch, parseYargsNumber(nextToken));
       return true;
     }

@@ -138,12 +138,12 @@ export default async ({ skipValidate = false, throwOnError = false, throwOnJsonE
 export const parseCliEntry = async (rawArgv = process.argv.slice(2)) => {
   const res = readCliArgs(rawArgv, { ...READER_DATA, strictInput: false });
   await handleMetaFlags(res);
-  return { _: res.positionals, ...res.input, ...res.own };
+  return { _: res.positionals, ...res.flags, ...res.own };
 };
 
 export const argsParser = (rawArgv = process.argv.slice(2)) => {
   const res = readCliArgs(rawArgv, { ...READER_DATA, strictInput: false });
-  return { _: res.positionals, ...res.input, ...res.own };
+  return { _: res.positionals, ...res.flags, ...res.own };
 };
 
 export { InputError };
