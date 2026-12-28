@@ -107,7 +107,7 @@ export function buildSchemaModel(rootSchema) {
     const place = { id, groups: [] };
     places.push(place);
     refCache.set(cacheKey, id);
-    const basePath = isRecursive ? '#' : writtenRef;
+    const basePath = isRecursive ? '#' : canonicalRef;
     place.groups = compileGroups(target, basePath, effectiveAllowDefaults);
     return id;
   }

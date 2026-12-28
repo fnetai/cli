@@ -5,14 +5,79 @@
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 const KNOWN_OR_REF_KEYS = new Set([
-  '$ref', 'type', 'enum', 'const',
+  '$ref', 'type', 'nullable', 'enum', 'const',
   'maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum', 'multipleOf',
   'maxLength', 'minLength', 'pattern', 'format',
-  'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items',
+  'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items', 'contains', 'minContains', 'maxContains',
   'maxProperties', 'minProperties', 'required', 'additionalProperties',
-  'properties', 'patternProperties', 'dependentRequired',
+  'properties', 'patternProperties', 'propertyNames', 'dependentRequired', 'dependentSchemas', 'dependencies',
   'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else',
 ]);
+
+const ANCHOR_RE = /^[A-Za-z_][A-Za-z0-9._-]*$/;
+const _anchorCache = new WeakMap();
+
+/**
+ * Collect and validate all `$anchor` definitions inside schema-valued subtrees of `root`.
+ * Results are cached per root object in a WeakMap (never traverses `const`/`enum`/`default`/`examples`).
+ *
+ * @param {object|boolean} root
+ * @returns {{ ok: boolean, anchors: Map<string, { target: object|boolean, canonicalRef: string }>, reason: string|null }}
+ */
+export function collectAnchors(root) {
+  if (!isPlainObject(root)) {
+    return { ok: true, anchors: new Map(), reason: null };
+  }
+  const cached = _anchorCache.get(root);
+  if (cached) return cached;
+
+  const anchors = new Map();
+  const seen = new WeakSet();
+  let reason = null;
+
+  const visit = (node) => {
+    if (!isPlainObject(node) || seen.has(node)) return;
+    seen.add(node);
+
+    if (Object.hasOwn(node, '$anchor')) {
+      const val = node.$anchor;
+      if (typeof val !== 'string' || !ANCHOR_RE.test(val)) {
+        if (!reason) reason = `invalid $anchor "${String(val)}"`;
+      } else if (anchors.has(val)) {
+        if (!reason) reason = `duplicate $anchor "${val}"`;
+      } else {
+        anchors.set(val, { target: node, canonicalRef: `#${val}` });
+      }
+    }
+
+    for (const mapKey of ['$defs', 'definitions', 'properties', 'patternProperties', 'dependentSchemas']) {
+      if (Object.hasOwn(node, mapKey) && isPlainObject(node[mapKey])) {
+        for (const sub of Object.values(node[mapKey])) visit(sub);
+      }
+    }
+    if (Object.hasOwn(node, 'dependencies') && isPlainObject(node.dependencies)) {
+      for (const val of Object.values(node.dependencies)) {
+        if (!Array.isArray(val)) visit(val);
+      }
+    }
+    for (const singleKey of ['additionalProperties', 'propertyNames', 'contains', 'not', 'if', 'then', 'else']) {
+      if (Object.hasOwn(node, singleKey)) visit(node[singleKey]);
+    }
+    if (Object.hasOwn(node, 'items') && !Array.isArray(node.items)) {
+      visit(node.items);
+    }
+    for (const arrKey of ['prefixItems', 'allOf', 'anyOf', 'oneOf']) {
+      if (Object.hasOwn(node, arrKey) && Array.isArray(node[arrKey])) {
+        for (const sub of node[arrKey]) visit(sub);
+      }
+    }
+  };
+
+  visit(root);
+  const res = { ok: reason === null, anchors, reason };
+  _anchorCache.set(root, res);
+  return res;
+}
 
 export function encodePointerSegment(seg) {
   return String(seg).replace(/~/g, '~0').replace(/\//g, '~1');
@@ -28,6 +93,13 @@ export function decodePointerSegment(seg) {
 
 function stepPointer(root, ref) {
   if (ref === '#') return { ok: true, value: root };
+  if (typeof ref === 'string' && ref.startsWith('#') && !ref.startsWith('#/')) {
+    const info = collectAnchors(root);
+    if (!info.ok) return { ok: false, reason: info.reason };
+    const entry = info.anchors.get(ref.slice(1));
+    if (!entry) return { ok: false, reason: `unresolved $ref "${ref}"` };
+    return { ok: true, value: entry.target };
+  }
   if (typeof ref !== 'string' || !ref.startsWith('#/')) {
     return { ok: false, reason: `external or unsupported $ref "${ref}"` };
   }
@@ -75,7 +147,7 @@ function isPureRef(schema) {
  * @returns {{ ok: true, target: object|boolean, canonicalRef: string } | { ok: false, reason: string }}
  */
 export function resolveLocalRef(root, ref) {
-  if (typeof ref !== 'string' || (ref !== '#' && !ref.startsWith('#/'))) {
+  if (typeof ref !== 'string' || !ref.startsWith('#')) {
     return { ok: false, reason: `external or unsupported $ref "${String(ref)}"` };
   }
   const seen = new Set([ref]);

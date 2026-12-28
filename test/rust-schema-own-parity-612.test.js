@@ -229,6 +229,10 @@ function buildDeterministicTable() {
   add('nullable-multi', { type: ['string', 'integer'], nullable: true, minLength: 2, format: 'email' }, [null, 'a', 'a@b.co', 5, true]);
   add('nullable-obj', { type: 'object', required: ['x'], nullable: true }, [null, {}, { x: 1 }, 5]);
   add('nullable-false', { type: 'string', nullable: false }, [null, 'a']);
+  add('anchor-basic', { $defs: { x: { $anchor: 'x', type: 'string' } }, $ref: '#x' }, [1, 'ok']);
+  add('anchor-chained', { $defs: { a: { $anchor: 'a1', $ref: '#b1' }, b: { $anchor: 'b1', type: 'integer' } }, $ref: '#a1' }, ['no', 3]);
+  add('anchor-recursive', { $defs: { node: { $anchor: 'n', type: 'object', properties: { v: { type: 'integer' }, next: { $ref: '#n' } } } }, $ref: '#n' }, [{ v: 1, next: { v: 2 } }, { v: 1, next: { v: 'x' } }]);
+  add('anchor-defaults', { $defs: { d: { $anchor: 'defA', type: 'object', properties: { x: { default: 7 } } } }, $ref: '#defA' }, [{}]);
 
   add('object-full', {
     type: 'object',

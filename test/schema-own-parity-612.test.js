@@ -284,6 +284,35 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
     }
   });
 
+  test('$anchor resolves local recursive, chained, default, and invalid anchors', async () => {
+    const ajvCases = [
+      [{ $defs: { x: { $anchor: 'x', type: 'string' } }, $ref: '#x' }, [1, 'ok']],
+      [{ type: 'object', properties: { a: { $anchor: 'a1', type: 'integer' }, b: { $ref: '#a1' } } }, [{ a: 1, b: 'no' }, { a: 1, b: 2 }]],
+      [{ $defs: { a: { $anchor: 'a1', $ref: '#b1' }, b: { $anchor: 'b1', type: 'integer' } }, $ref: '#a1' }, ['no', 3]],
+      [{ $defs: { d: { $anchor: 'defA', type: 'object', properties: { x: { default: 7 } } } }, $ref: '#defA' }, [{}]],
+      [{ $defs: { a: { $anchor: 'ok' } }, $ref: '#ok' }, [123]],
+      [{ $defs: { node: { $anchor: 'n', type: 'object', properties: { v: { type: 'integer' }, next: { $ref: '#n' } } } }, $ref: '#n' }, [{ v: 1, next: { v: 2 } }, { v: 1, next: { v: 'x' } }]],
+    ];
+    for (const [schema, vals] of ajvCases) {
+      const ajv = compileAjv(schema);
+      const own = await compileOwn(schema);
+      for (const v of vals) {
+        const d1 = structuredClone(v);
+        const d2 = structuredClone(v);
+        expect(own(d2), `${JSON.stringify(schema)} ${JSON.stringify(v)}`).toBe(ajv(d1));
+        expect(JSON.stringify(d2)).toBe(JSON.stringify(d1));
+        expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+      }
+    }
+    // Root $anchor works per JSON Schema 2020-12.
+    const rootAnchorOwn = await compileOwn({ $anchor: 'r', type: 'object', properties: { a: { $ref: '#r' } } });
+    expect(rootAnchorOwn({ a: {} })).toBe(true);
+    expect(rootAnchorOwn({ a: 1 })).toBe(false);
+    // Invalid and duplicate anchors are rejected.
+    expect(decide({ schema: { $defs: { a: { $anchor: '1bad', type: 'string' } }, $ref: '#1bad' }, runtime: 'bun' }).mode).toBe('library');
+    expect(decide({ schema: { $defs: { a: { $anchor: 'dup', type: 'string' }, b: { $anchor: 'dup', type: 'number' } }, $ref: '#dup' }, runtime: 'bun' }).mode).toBe('library');
+  });
+
   test('nullable matches Ajv across single/multi types, enum/const, and invalid uses', async () => {
     const cases = [
       [{ type: 'string', nullable: true, minLength: 2 }, [null, 'ab', 'a', 123]],

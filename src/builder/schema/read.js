@@ -1,4 +1,4 @@
-import { resolveLocalRef } from './refs.js';
+import { collectAnchors, resolveLocalRef } from './refs.js';
 import { translateJsRegexToRust } from '../runtimes/rust/regex-translate.js';
 
 const U64_MAX = 18446744073709551615n;
@@ -161,7 +161,7 @@ export const KNOWN_KEYWORDS = new Set([
 ]);
 
 export const UNCOVERED_KEYWORDS = new Set([
-  '$dynamicRef', '$dynamicAnchor', '$anchor', '$recursiveRef', '$recursiveAnchor',
+  '$dynamicRef', '$dynamicAnchor', '$recursiveRef', '$recursiveAnchor',
   '$async',
   'unevaluatedItems', 'unevaluatedProperties',
   'discriminator',
@@ -289,6 +289,11 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
   if (!isPlainObject(root)) {
     addReason('schema root must be an object or boolean', { invalid: true });
     return { ok: false, reasons, uncoveredLabels, invalid };
+  }
+
+  const anchorInfo = collectAnchors(root);
+  if (!anchorInfo.ok) {
+    addReason(anchorInfo.reason, { invalid: true });
   }
 
   const visited = new WeakSet();

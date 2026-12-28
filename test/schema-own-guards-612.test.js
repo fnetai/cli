@@ -29,7 +29,7 @@ const COVERED_KEYWORDS = new Set([
   'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items', 'contains', 'minContains', 'maxContains',
   'maxProperties', 'minProperties', 'required', 'additionalProperties',
   'properties', 'patternProperties', 'propertyNames', 'dependentRequired', 'dependentSchemas', 'dependencies',
-  'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
+  'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref', '$anchor',
 ]);
 
 const ANNOTATION_OR_NOOP_KEYWORDS = new Set([
