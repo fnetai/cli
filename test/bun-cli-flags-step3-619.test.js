@@ -112,7 +112,16 @@ describe('Bun CLI shared flag reader and unified --help (#619 Step 3)', () => {
     // Repeated scalar flag in flags mode says why it failed
     const rRepeat = run(bundle, ['--name', 'a', '--name', 'b']);
     expect(rRepeat.status).toBe(1);
-    expect(rRepeat.stderr.trim()).toBe('--name: takes one value, but was given more than once');
+    expect(rRepeat.stderr.trim()).toBe('--name: takes one value, but was given several');
+
+    // Empty / single-entry JSON lists keep plain type wording
+    const rEmpty = run(bundle, ['--json', '{"name":[]}']);
+    expect(rEmpty.status).toBe(1);
+    expect(rEmpty.stderr.trim()).toBe('--name: must be a string');
+
+    const rOne = run(bundle, ['--json', '{"name":["a"]}']);
+    expect(rOne.status).toBe(1);
+    expect(rOne.stderr.trim()).toBe('--name: must be a string');
 
     // Closed schema: only written spelling added (1 additionalProperty fault, not 2)
     const closedRoot = run(bundle, ['--bad-key', '1']);

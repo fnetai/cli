@@ -312,8 +312,29 @@
       "name": "repeated scalar flag in flags mode",
       "value": { "name": ["a", "b"] },
       "faults": [{ "instancePath": "/name", "schemaPath": "#/properties/name/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" }],
-      "flags": ["--name: takes one value, but was given more than once"],
+      "flags": ["--name: takes one value, but was given several"],
       "pipeline": ["name: must be a string"]
+    },
+    {
+      "name": "empty array for scalar flag in flags mode",
+      "value": { "name": [] },
+      "faults": [{ "instancePath": "/name", "schemaPath": "#/properties/name/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" }],
+      "flags": ["--name: must be a string"],
+      "pipeline": ["name: must be a string"]
+    },
+    {
+      "name": "single-element array for scalar flag in flags mode",
+      "value": { "name": ["a"] },
+      "faults": [{ "instancePath": "/name", "schemaPath": "#/properties/name/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" }],
+      "flags": ["--name: must be a string"],
+      "pipeline": ["name: must be a string"]
+    },
+    {
+      "name": "root array in flags mode",
+      "value": [1, 2],
+      "faults": [{ "instancePath": "", "schemaPath": "#/type", "keyword": "type", "params": { "type": "object" }, "message": "must be object" }],
+      "flags": ["input: must be an object"],
+      "pipeline": ["input: must be an object"]
     },
     {
       "name": "unicode categories (Cf, Co, unassigned Cn)",

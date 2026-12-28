@@ -180,10 +180,11 @@ export function describeFault(fault, mode, value) {
     case 'false schema':
       return 'is not allowed';
     case 'type': {
-      if (mode === 'flags' && value !== undefined) {
+      if (mode === 'flags' && value !== undefined && fault.instancePath && fault.instancePath !== '/') {
         const rawTypes = Array.isArray(params.type) ? params.type : [params.type];
-        if (!rawTypes.includes('array') && Array.isArray(getValueAtPointer(value, fault.instancePath))) {
-          return 'takes one value, but was given more than once';
+        const actual = getValueAtPointer(value, fault.instancePath);
+        if (!rawTypes.includes('array') && Array.isArray(actual) && actual.length >= 2) {
+          return 'takes one value, but was given several';
         }
       }
       return `must be ${formatTypeList(params.type)}`;

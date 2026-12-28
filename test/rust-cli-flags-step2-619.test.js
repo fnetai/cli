@@ -162,7 +162,24 @@ describe('Rust CLI flags step 2 (#619)', () => {
     // Repeated scalar string stays refused (promoted to array) with unified wording
     const sRep = run(bin, ['--s', 'a', '--s', 'b']);
     expect(sRep.status).toBe(1);
-    expect(sRep.stderr.trim()).toBe('--s: takes one value, but was given more than once');
+    expect(sRep.stderr.trim()).toBe('--s: takes one value, but was given several');
+
+    // Empty / single-entry JSON lists and root lists keep plain type wording
+    const sEmpty = run(bin, ['--json', '{"s":[]}']);
+    expect(sEmpty.status).toBe(1);
+    expect(sEmpty.stderr.trim()).toBe('--s: must be a string');
+
+    const sOne = run(bin, ['--json', '{"s":["a"]}']);
+    expect(sOne.status).toBe(1);
+    expect(sOne.stderr.trim()).toBe('--s: must be a string');
+
+    const rootOne = run(bin, ['--json', '[1]']);
+    expect(rootOne.status).toBe(1);
+    expect(rootOne.stderr.trim()).toBe('input: must be an object');
+
+    const rootTwo = run(bin, ['--json', '[1,2]']);
+    expect(rootTwo.status).toBe(1);
+    expect(rootTwo.stderr.trim()).toBe('input: must be an object');
   }, 240_000);
 
   test.if(HAS_CARGO)('typed numbers (1e3, 3.0, 0x10, 007, +5, exact >2^53), multi-type & nullable, and object merge in both orders', () => {

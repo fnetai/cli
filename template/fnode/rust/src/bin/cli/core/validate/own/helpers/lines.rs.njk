@@ -133,9 +133,13 @@ fn describe_fault(err: &OwnErr, flags_mode: bool, value: Option<&Value>) -> Cow<
         ErrKind::Type { allows_array } => {
             if flags_mode
                 && !allows_array
-                && value_at_pointer(value, &err.instance_path).is_some_and(Value::is_array)
+                && !err.instance_path.is_empty()
+                && err.instance_path != "/"
+                && value_at_pointer(value, &err.instance_path)
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| a.len() >= 2)
             {
-                Cow::Borrowed("takes one value, but was given more than once")
+                Cow::Borrowed("takes one value, but was given several")
             } else {
                 Cow::Borrowed(err.phrase)
             }
