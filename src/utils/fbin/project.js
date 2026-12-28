@@ -22,7 +22,9 @@ export const readProject = (from = process.cwd()) => {
         return {
           name: typeof pkg.name === 'string' ? pkg.name : path.basename(projectDir),
           version: typeof pkg.version === 'string' ? pkg.version : null,
-          dir: projectDir
+          dir: projectDir,
+          workspaceDir: dir,
+          mcpShim: pkg.flownet?.mcpShim === true
         };
       } catch {
         // An unreadable package.json is passed over.
@@ -34,5 +36,5 @@ export const readProject = (from = process.cwd()) => {
   }
   const dir2 = path.resolve(from);
   const projectDir = projectRootOf(dir2) ?? dir2;
-  return { name: path.basename(projectDir), version: null, dir: projectDir };
+  return { name: path.basename(projectDir), version: null, dir: projectDir, workspaceDir: null, mcpShim: false };
 };

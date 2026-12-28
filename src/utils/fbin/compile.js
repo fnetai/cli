@@ -30,6 +30,7 @@ import { runProcess as sharedRunProcess } from '../run-process.js';
 import { BinErrorCode, fail } from './errors.js';
 import { resolveTargets } from './targets.js';
 import { readProject } from './project.js';
+import { assertMcpServerShimsExport, buildMcpCompileConfig, runMcpShimmedBunBuild } from './mcp-shim.js';
 
 /**
  * The Bun that compiles, as { file, env }.
@@ -165,6 +166,16 @@ export const compileBinary = async (options) => {
   const bun = findBun();
   const bunVersion = (await runProcess(bun.file, ['--version'], { env: bun.env })).stdout.trim() || null;
   const project = readProject(cwd);
+  const entryProject = readProject(path.dirname(entry));
+  const useMcpShim = Boolean(
+    entryProject.mcpShim &&
+    entryProject.workspaceDir &&
+    !path.relative(entryProject.workspaceDir, entry).startsWith('..') &&
+    !path.isAbsolute(path.relative(entryProject.workspaceDir, entry))
+  );
+  if (useMcpShim) {
+    assertMcpServerShimsExport(entryProject.workspaceDir);
+  }
   const sourcemap = options.sourcemap !== false;
   const bytecode = options.bytecode === true;
   const trimOption = options.trim === undefined ? true : options.trim;
@@ -202,7 +213,35 @@ export const compileBinary = async (options) => {
     fs.rmSync(file, { force: true });
     fs.rmSync(`${file}.fbin.json`, { force: true });
     const started = Date.now();
-    const result = await runProcess(bun.file, args, { cwd, inherit: options.inherit, env: bun.env });
+    let result;
+    if (useMcpShim) {
+      const mcpConfig = buildMcpCompileConfig({
+        entry,
+        outfile: file,
+        target,
+        sourcemap,
+        bytecode,
+        trimOption,
+        autoloadDotenv: options.autoloadDotenv,
+        autoloadBunfig: options.autoloadBunfig,
+        assets: options.assets,
+        execArgv: options.execArgv,
+        external: options.external,
+        windows: options.windows,
+        cwd,
+      });
+      result = await runMcpShimmedBunBuild({
+        bun,
+        config: mcpConfig,
+        entry,
+        workspaceDir: entryProject.workspaceDir,
+        cwd,
+        inherit: options.inherit,
+        runProcess,
+      });
+    } else {
+      result = await runProcess(bun.file, args, { cwd, inherit: options.inherit, env: bun.env });
+    }
     if (result.code !== 0 || !fs.existsSync(file)) {
       fail(BinErrorCode.COMPILE_FAILED, `Compiling ${entry} for ${target.name} failed (bun exited with ${result.code}${fs.existsSync(file) ? '' : ', and wrote no binary'})${result.stderr.trim() ? `: ${result.stderr.trim()}` : ''}`, { command: [bun.file, ...args], stdout: result.stdout, stderr: result.stderr });
     }

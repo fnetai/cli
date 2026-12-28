@@ -71,7 +71,8 @@
   },
   {% endif %}
   "flownet": {
-    "type": {{ packageView.typeLabel | dump | safe }},
+    "type": {{ packageView.typeLabel | dump | safe }}{% if packageView.mcpShim %},
+    "mcpShim": true{% else %},{% endif %}
   },
   {% if atom.doc.repo.url %}
     "repository": {

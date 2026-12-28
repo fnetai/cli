@@ -255,6 +255,7 @@ The commands, their options and the registry's shape are the same.
 | `~/.fnet/bin-registry.json` was loaded by every command and used by none | not read |
 | `fnode install` ran the `fbin` on the PATH | the same code, in process |
 | Windows: `SETX` | the user's PATH, unexpanded, backed up |
+| compiled MCP SDK v2 servers carried the SDK's unused Ajv validator | `fbin compile` leaves it out via `@modelcontextprotocol/server/_shims` (kept with a warning if Core or a package Core uses imports `@modelcontextprotocol/server`; plain scripts and `@modelcontextprotocol/client` untouched) |
 
 ## Symptoms
 
