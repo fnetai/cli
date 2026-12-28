@@ -350,6 +350,14 @@ export function lowerBunSchemaModel(model) {
             }))),
           }))),
         };
+      case 'dependentSchemas':
+        return {
+          kind: 'dependentSchemas',
+          items: markStrictArray(rule.items.map((item) => ({
+            keyLit: jsDoubleString(item.key),
+            fnName: fnNameFor(item.placeId),
+          }))),
+        };
       default:
         // Forward unknown rule kinds directly so the template's fail-closed `{% else %}` arm
         // catches and throws on `rule.unhandledKind` (Section 8 Guard 1).

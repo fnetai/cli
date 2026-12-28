@@ -17,7 +17,9 @@ export function hasObjectRules(schema) {
     Object.hasOwn(schema, 'properties') ||
     Object.hasOwn(schema, 'patternProperties') ||
     Object.hasOwn(schema, 'propertyNames') ||
-    Object.hasOwn(schema, 'dependentRequired')
+    Object.hasOwn(schema, 'dependentRequired') ||
+    Object.hasOwn(schema, 'dependentSchemas') ||
+    Object.hasOwn(schema, 'dependencies')
   );
 }
 
@@ -124,6 +126,51 @@ export function buildObjectRules(schema, schemaPath, allowDefaults, ctx) {
     }
   }
 
+  if (Object.hasOwn(schema, 'dependencies') && isPlainObject(schema.dependencies)) {
+    const depReqItems = [];
+    const depSchemaItems = [];
+    for (const [key, val] of Object.entries(schema.dependencies)) {
+      if (Array.isArray(val)) {
+        if (val.length === 0) continue;
+        const depsText = val.join(', ');
+        depReqItems.push({
+          key,
+          deps: val.map((missingProperty) => ({
+            missingProperty,
+            schemaPath: `${schemaPath}/dependencies`,
+            params: {
+              property: key,
+              missingProperty,
+              depsCount: val.length,
+              deps: depsText,
+            },
+            message: `must have ${val.length === 1 ? 'property' : 'properties'} ${depsText} when property ${key} is present`,
+          })),
+        });
+      } else if (!ctx.isAlwaysValid(val)) {
+        const placeId = ctx.compilePlace(
+          val,
+          `${schemaPath}/dependencies/${encodeSchemaPathSegment(key)}`,
+          allowDefaults
+        );
+        depSchemaItems.push({ key, placeId });
+      }
+    }
+    if (depReqItems.length > 0) {
+      rules.push({
+        kind: 'dependentRequired',
+        keyword: 'dependencies',
+        items: depReqItems,
+      });
+    }
+    if (depSchemaItems.length > 0) {
+      rules.push({
+        kind: 'dependentSchemas',
+        items: depSchemaItems,
+      });
+    }
+  }
+
   if (hasProps) {
     const items = [];
     for (const key of propKeys) {
@@ -191,6 +238,25 @@ export function buildObjectRules(schema, schemaPath, allowDefaults, ctx) {
       rules.push({
         kind: 'dependentRequired',
         keyword: 'dependentRequired',
+        items,
+      });
+    }
+  }
+
+  if (Object.hasOwn(schema, 'dependentSchemas') && isPlainObject(schema.dependentSchemas)) {
+    const items = [];
+    for (const [key, sub] of Object.entries(schema.dependentSchemas)) {
+      if (ctx.isAlwaysValid(sub)) continue;
+      const placeId = ctx.compilePlace(
+        sub,
+        `${schemaPath}/dependentSchemas/${encodeSchemaPathSegment(key)}`,
+        allowDefaults
+      );
+      items.push({ key, placeId });
+    }
+    if (items.length > 0) {
+      rules.push({
+        kind: 'dependentSchemas',
         items,
       });
     }

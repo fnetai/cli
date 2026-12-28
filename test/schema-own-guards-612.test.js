@@ -28,7 +28,7 @@ const COVERED_KEYWORDS = new Set([
   'maxLength', 'minLength', 'pattern', 'format',
   'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items', 'contains', 'minContains', 'maxContains',
   'maxProperties', 'minProperties', 'required', 'additionalProperties',
-  'properties', 'patternProperties', 'propertyNames', 'dependentRequired',
+  'properties', 'patternProperties', 'propertyNames', 'dependentRequired', 'dependentSchemas', 'dependencies',
   'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
 ]);
 
@@ -95,6 +95,8 @@ function ruleFingerprints(rule) {
       return rule.items.map((it) => `fn_${it.placeId}(`);
     case 'dependentRequired':
       return rule.items.map((it) => JSON.stringify(it.key));
+    case 'dependentSchemas':
+      return rule.items.flatMap((it) => [JSON.stringify(it.key), `fn_${it.placeId}(`]);
     case 'ifThenElse':
       return [
         `fn_${rule.ifPlaceId}(`,
@@ -250,6 +252,7 @@ describe('schema own validator — Section 8 guards (#612)', () => {
       { kind: 'properties', schema: { properties: { a: { type: 'number' } } }, badValue: { a: 'x' } },
       { kind: 'patternProperties', schema: { patternProperties: { '^x': { type: 'number' } } }, badValue: { x1: 'a' } },
       { kind: 'dependentRequired', schema: { dependentRequired: { a: ['b'] } }, badValue: { a: 1 } },
+      { kind: 'dependentSchemas', schema: { dependentSchemas: { a: { required: ['b'] } } }, badValue: { a: 1 } },
     ];
 
     const coveredKinds = new Set();

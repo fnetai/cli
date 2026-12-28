@@ -80,6 +80,22 @@ export function hasUnguardedSameValueCycle(root) {
         return true;
       }
     }
+    if (Object.hasOwn(node, 'dependentSchemas') && isPlainObject(node.dependentSchemas)) {
+      for (const sub of Object.values(node.dependentSchemas)) {
+        if (dfsSameValue(sub, crossedRef)) {
+          active.delete(node);
+          return true;
+        }
+      }
+    }
+    if (Object.hasOwn(node, 'dependencies') && isPlainObject(node.dependencies)) {
+      for (const sub of Object.values(node.dependencies)) {
+        if (!Array.isArray(sub) && dfsSameValue(sub, crossedRef)) {
+          active.delete(node);
+          return true;
+        }
+      }
+    }
 
     active.delete(node);
     safeDone.add(node);
@@ -104,6 +120,16 @@ export function hasUnguardedSameValueCycle(root) {
     }
     for (const singleKey of ['additionalProperties', 'propertyNames', 'not', 'if', 'then', 'else']) {
       if (Object.hasOwn(node, singleKey) && scan(node[singleKey])) return true;
+    }
+    if (Object.hasOwn(node, 'dependentSchemas') && isPlainObject(node.dependentSchemas)) {
+      for (const sub of Object.values(node.dependentSchemas)) {
+        if (scan(sub)) return true;
+      }
+    }
+    if (Object.hasOwn(node, 'dependencies') && isPlainObject(node.dependencies)) {
+      for (const sub of Object.values(node.dependencies)) {
+        if (!Array.isArray(sub) && scan(sub)) return true;
+      }
     }
     if (Object.hasOwn(node, 'items') && !Array.isArray(node.items) && scan(node.items)) return true;
     if (Object.hasOwn(node, 'contains') && scan(node.contains)) return true;
@@ -130,14 +156,13 @@ export const KNOWN_KEYWORDS = new Set([
   'maxLength', 'minLength', 'pattern', 'format',
   'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items', 'contains', 'minContains', 'maxContains',
   'maxProperties', 'minProperties', 'required', 'additionalProperties',
-  'properties', 'patternProperties', 'propertyNames', 'dependentRequired',
+  'properties', 'patternProperties', 'propertyNames', 'dependentRequired', 'dependentSchemas', 'dependencies',
   'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
 ]);
 
 export const UNCOVERED_KEYWORDS = new Set([
   '$dynamicRef', '$dynamicAnchor', '$anchor', '$recursiveRef', '$recursiveAnchor',
   '$async',
-  'dependentSchemas', 'dependencies',
   'unevaluatedItems', 'unevaluatedProperties',
   'nullable', 'discriminator',
   'formatMinimum', 'formatMaximum', 'formatExclusiveMinimum', 'formatExclusiveMaximum',
@@ -383,6 +408,32 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
         for (const [k, deps] of Object.entries(node.dependentRequired)) {
           if (!Array.isArray(deps) || !deps.every((d) => typeof d === 'string')) {
             addReason(`dependentRequired["${k}"] must be an array of strings`, { invalid: true });
+          }
+        }
+      }
+    }
+
+    if (Object.hasOwn(node, 'dependentSchemas')) {
+      if (!isPlainObject(node.dependentSchemas)) {
+        addReason('dependentSchemas must be an object', { invalid: true });
+      } else {
+        for (const sub of Object.values(node.dependentSchemas)) {
+          walk(sub, false);
+        }
+      }
+    }
+
+    if (Object.hasOwn(node, 'dependencies')) {
+      if (!isPlainObject(node.dependencies)) {
+        addReason('dependencies must be an object', { invalid: true });
+      } else {
+        for (const [k, val] of Object.entries(node.dependencies)) {
+          if (Array.isArray(val)) {
+            if (!val.every((d) => typeof d === 'string')) {
+              addReason(`dependencies["${k}"] must be an array of strings`, { invalid: true });
+            }
+          } else {
+            walk(val, false);
           }
         }
       }

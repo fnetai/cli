@@ -41,6 +41,7 @@ export const RULE_KINDS = Object.freeze([
   'properties',
   'patternProperties',
   'dependentRequired',
+  'dependentSchemas',
 ]);
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -260,6 +261,9 @@ function placeEdges(place) {
           if (rule.thenPlaceId !== null) same.push(rule.thenPlaceId);
           if (rule.elsePlaceId !== null) same.push(rule.elsePlaceId);
           break;
+        case 'dependentSchemas':
+          for (const it of rule.items) same.push(it.placeId);
+          break;
         case 'properties':
           for (const it of rule.items) child.push({ label: `prop:${it.key}`, placeId: it.placeId });
           break;
@@ -409,6 +413,11 @@ function markMemoPlaces(places) {
             ways.push({ tag: 'same', reach: collectBranchReach(rule.ifPlaceId) });
             if (rule.thenPlaceId !== null) ways.push({ tag: 'same', reach: collectBranchReach(rule.thenPlaceId) });
             if (rule.elsePlaceId !== null) ways.push({ tag: 'same', reach: collectBranchReach(rule.elsePlaceId) });
+            break;
+          case 'dependentSchemas':
+            for (const it of rule.items) {
+              ways.push({ tag: 'same', reach: collectBranchReach(it.placeId) });
+            }
             break;
           case 'properties':
             for (const it of rule.items) {

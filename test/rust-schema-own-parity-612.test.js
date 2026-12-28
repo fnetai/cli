@@ -204,6 +204,26 @@ function buildDeterministicTable() {
     },
     $ref: '#/$defs/e',
   }, [{ arg: { ok: 1 } }, { a: 1, arg: { b: 2 } }]);
+  add('dependentSchemas-basic', {
+    type: 'object',
+    dependentSchemas: { a: { required: ['b'], properties: { b: { type: 'number', default: 5 } } } },
+  }, [{}, { a: 1 }, { a: 1, b: 'x' }]);
+  add('dependencies-mixed-order', {
+    type: 'object',
+    dependencies: { s1: { required: ['r1'], properties: { d1: { default: 1 } } }, a1: ['m1'], s2: { required: ['r2'] }, a2: ['m2'] },
+  }, [{}, { s1: 1, a1: 1, s2: 1, a2: 1 }]);
+  add('object-all-deps-order', {
+    type: 'object',
+    minProperties: 3,
+    required: ['r'],
+    additionalProperties: false,
+    properties: { a: { type: 'number' } },
+    patternProperties: { '^a': { type: 'string' } },
+    propertyNames: { minLength: 2 },
+    dependentRequired: { a: ['b'] },
+    dependentSchemas: { a: { required: ['c'] } },
+    dependencies: { a: ['d'], x: { required: ['y'] } },
+  }, [{ a: 1, x: 1 }]);
 
   add('object-full', {
     type: 'object',

@@ -284,6 +284,42 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
     }
   });
 
+  test('dependentSchemas and dependencies match Ajv order and defaults', async () => {
+    const cases = [
+      [{ type: 'object', dependentSchemas: { a: { required: ['b'], properties: { b: { type: 'number', default: 5 } } } } }, [{}, { a: 1 }, { a: 1, b: 'x' }]],
+      [{ type: 'object', dependencies: { s1: { required: ['r1'], properties: { d1: { default: 1 } } }, a1: ['m1'], s2: { required: ['r2'] }, a2: ['m2'] } }, [{}, { s1: 1, a1: 1, s2: 1, a2: 1 }]],
+      [{
+        type: 'object',
+        minProperties: 3,
+        required: ['r'],
+        additionalProperties: false,
+        properties: { a: { type: 'number' } },
+        patternProperties: { '^a': { type: 'string' } },
+        propertyNames: { minLength: 2 },
+        dependentRequired: { a: ['b'] },
+        dependentSchemas: { a: { required: ['c'] } },
+        dependencies: { a: ['d'], x: { required: ['y'] } },
+      }, [{ a: 1, x: 1 }]],
+      [{
+        type: 'object',
+        dependentSchemas: { a: { properties: { b: { type: 'integer' } } } },
+        dependencies: { a: { properties: { c: { type: 'string' } } } },
+        properties: { a: { type: 'number' } },
+      }, [{ a: 1, b: 'bad', c: 2 }, { a: 'bad', b: 'bad', c: 2 }]],
+    ];
+    for (const [schema, vals] of cases) {
+      const ajv = compileAjv(schema);
+      const own = await compileOwn(schema);
+      for (const v of vals) {
+        const d1 = structuredClone(v);
+        const d2 = structuredClone(v);
+        expect(own(d2), `${JSON.stringify(schema)} ${JSON.stringify(v)}`).toBe(ajv(d1));
+        expect(JSON.stringify(d2)).toBe(JSON.stringify(d1));
+        expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
+      }
+    }
+  });
+
   test('patternProperties checks pattern by pattern matching Ajv error order', async () => {
     const schema = {
       type: 'object',

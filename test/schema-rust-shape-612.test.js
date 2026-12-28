@@ -43,7 +43,7 @@ describe('Rust own validator shape (#612)', () => {
     expect(code).toContain('use serde_json::Value;');
     expect(code).not.toContain('use super::*;');
     expect(code).toContain('fn validate_input_value(input: &mut Value) -> Result<(), String>');
-    expect(code).toContain('if let Some(obj) = d.as_object_mut()');
+    expect(code).toContain('if d.is_object()');
     expect(code).toContain('if !obj.contains_key("name")');
     expect(code).toContain('if !obj.contains_key("count")');
     // singleGroupType places the object type error in the else branch.

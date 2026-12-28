@@ -77,6 +77,8 @@ function {{ place.fnName }}(d, p, E{% if memo %}, __m{% endif %}) {
 {{- objectRules.patternProperties(rule, memo) -}}
 {%- elif rule.kind == 'dependentRequired' %}
 {{- objectRules.dependentRequired(rule) -}}
+{%- elif rule.kind == 'dependentSchemas' %}
+{{- objectRules.dependentSchemas(rule, memo) -}}
 {%- else -%}
 {{ rule.unhandledKind }}
 {%- endif %}

@@ -60,3 +60,9 @@
     }
 {%- endfor %}
 {%- endmacro -%}
+
+{%- macro dependentSchemas(rule, memo) %}
+{%- for item in rule.items %}
+    if (Object.hasOwn(d, {{ item.keyLit | safe }}) && d[{{ item.keyLit | safe }}] !== undefined) {{ item.fnName }}(d, p, E{% if memo %}, __m{% endif %});
+{%- endfor %}
+{%- endmacro -%}

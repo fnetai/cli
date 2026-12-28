@@ -17,7 +17,7 @@ const GUARD_EXPRS = Object.freeze({
   number: 'd.is_number()',
   string: 'd.is_string()',
   array: 'let Some(arr) = d.as_array_mut()',
-  object: 'let Some(obj) = d.as_object_mut()',
+  object: 'd.is_object()',
 });
 
 const RUST_STRING_FORMATS = new Set([
@@ -464,6 +464,14 @@ export function lowerRustSchemaModel(model) {
               missingKeyLit: rustStringLit(dep.missingProperty),
               ...makeErrFields(dep.schemaPath, rule.keyword, dep.params, dep.message),
             }))),
+          }))),
+        };
+      case 'dependentSchemas':
+        return {
+          kind: 'dependentSchemas',
+          items: markStrictArray(rule.items.map((item) => ({
+            keyLit: rustStringLit(item.key),
+            fnName: fnNameFor(item.placeId),
           }))),
         };
       default:

@@ -77,6 +77,8 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<ErrItem>{% if memo 
 {{- objectRules.patternProperties(rule, memo) -}}
 {%- elif rule.kind == 'dependentRequired' %}
 {{- objectRules.dependentRequired(rule) -}}
+{%- elif rule.kind == 'dependentSchemas' %}
+{{- objectRules.dependentSchemas(rule, memo) -}}
 {%- else -%}
 {{ rule.unhandledKind }}
 {%- endif %}
