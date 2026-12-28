@@ -1,59 +1,160 @@
 {# CLI flag value parsing, nested dot-path insertion, and JSON deep-merge helpers; included by cli/core/args/index.rs.njk #}
 
-fn has_leading_zero(raw: &str) -> bool {
-    let digits = raw.strip_prefix('-').unwrap_or(raw);
-    digits.len() > 1 && digits.starts_with('0') && digits.as_bytes()[1].is_ascii_digit()
+fn is_flag_ctrl_char(c: char) -> bool {
+    if c.is_control() {
+        return true;
+    }
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+            | 0xE000..=0xF8FF
+            | 0xF0000..=0xFFFFD
+            | 0x100000..=0x10FFFD
+    )
 }
 
-fn parse_integer(raw: &str) -> Option<Value> {
-    if has_leading_zero(raw) {
-        return None;
+fn fmt_cli_flag(prefix: &str, key: &str) -> String {
+    let needs_quote = key.is_empty()
+        || key
+            .chars()
+            .any(|c| c.is_whitespace() || c == '"' || c == '\\' || is_flag_ctrl_char(c));
+    if !needs_quote {
+        return format!("{prefix}{key}");
     }
-    if let Ok(i) = raw.parse::<i64>() {
-        return Some(Value::Number(i.into()));
-    }
-    if let Ok(u) = raw.parse::<u64>() {
-        return Some(Value::Number(u.into()));
-    }
-    None
-}
-
-fn parse_float(raw: &str) -> Option<Value> {
-    if !raw.contains('.') && !raw.contains('e') && !raw.contains('E') {
-        return None;
-    }
-    if let Ok(f) = raw.parse::<f64>() {
-        if f.is_finite() {
-            if let Some(num) = serde_json::Number::from_f64(f) {
-                return Some(Value::Number(num));
+    let mut out = String::with_capacity(key.len() + 2);
+    out.push('"');
+    for c in key.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if is_flag_ctrl_char(c) => {
+                let cp = c as u32;
+                if cp <= 0xFFFF {
+                    out.push_str(&format!("\\u{cp:04x}"));
+                } else {
+                    out.push_str(&format!("\\u{{{cp:x}}}"));
+                }
             }
+            _ => out.push(c),
         }
     }
-    None
+    out.push('"');
+    out
+}
+
+fn is_yargs_decimal(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    if i < bytes.len() && bytes[i] == b'-' {
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return false;
+    }
+    if bytes[i] == b'.' {
+        i += 1;
+        let d_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == d_start {
+            return false;
+        }
+    } else if bytes[i].is_ascii_digit() {
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'.' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+        }
+    } else {
+        return false;
+    }
+    if i < bytes.len() && bytes[i] == b'e' {
+        i += 1;
+        if i < bytes.len() && (bytes[i] == b'-' || bytes[i] == b'+') {
+            i += 1;
+        }
+        let e_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == e_start {
+            return false;
+        }
+    }
+    i == bytes.len()
+}
+
+fn parse_yargs_number(raw: &str) -> Option<Value> {
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if let Ok(u) = u64::from_str_radix(hex, 16) {
+                return Some(Value::Number(u.into()));
+            }
+            if let Ok(f) = u128::from_str_radix(hex, 16).map(|v| v as f64) {
+                if f.is_finite() {
+                    return serde_json::Number::from_f64(f).map(Value::Number);
+                }
+            }
+        }
+        return None;
+    }
+    if raw.len() > 1 && raw.starts_with('0') && raw.as_bytes()[1] != b'.' {
+        return None;
+    }
+    if !is_yargs_decimal(raw) {
+        return None;
+    }
+    let f = raw.parse::<f64>().ok()?;
+    if !f.is_finite() {
+        return None;
+    }
+    let fl = f.floor();
+    if !fl.is_finite() || fl < -9_007_199_254_740_991.0 || fl > 9_007_199_254_740_991.0 {
+        return None;
+    }
+    if f == 0.0 {
+        return Some(Value::Number(0.into()));
+    }
+    if f.fract() == 0.0 && f >= (i64::MIN as f64) && f <= (i64::MAX as f64) {
+        return Some(Value::Number((f as i64).into()));
+    }
+    serde_json::Number::from_f64(f).map(Value::Number)
 }
 
 fn parse_untyped(raw: &str) -> Value {
-{%- if rust.isFlow %}
-    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
-        if !hex.is_empty() {
-            if let Ok(i) = i64::from_str_radix(hex, 16) {
-                return Value::Number(i.into());
-            }
-            if let Ok(u) = u64::from_str_radix(hex, 16) {
-                return Value::Number(u.into());
-            }
-        }
-    }
-
-    if let Some(num) = parse_integer(raw) {
-        return num;
-    }
-    if let Some(num) = parse_float(raw) {
-        return num;
-    }
-
-    Value::String(raw.to_string())
-{%- else %}
+{%- if not rust.isFlow %}
     match raw {
         "true" => return Value::Bool(true),
         "false" => return Value::Bool(false),
@@ -66,16 +167,13 @@ fn parse_untyped(raw: &str) -> Value {
             return parsed;
         }
     }
+{%- endif %}
 
-    if let Some(num) = parse_integer(raw) {
-        return num;
-    }
-    if let Some(num) = parse_float(raw) {
+    if let Some(num) = parse_yargs_number(raw) {
         return num;
     }
 
     Value::String(raw.to_string())
-{%- endif %}
 }
 
 fn parse_typed_integer(raw: &str) -> Option<Value> {
@@ -163,7 +261,7 @@ fn takes_next_token(prefix: &str, key: &str, node: Option<&SchemaNode>, next: &s
             } else if next.starts_with('-') {
                 Ok(false)
             } else {
-                Err(format!("{prefix}{key} takes only true or false"))
+                Err(format!("{}: must be true or false", fmt_cli_flag(prefix, key)))
             };
         }
         if n.types.contains(&"boolean") && !n.types.contains(&"string") && next.starts_with('-') {
@@ -237,7 +335,7 @@ fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<(Value, bo
         return match raw {
             "true" => Ok((Value::Bool(true), false)),
             "false" => Ok((Value::Bool(false), false)),
-            _ => Err(format!("--{key} takes only true or false")),
+            _ => Err(format!("{}: must be true or false", fmt_cli_flag("--", key))),
         };
     }
     if types.is_empty() && !node.nullable {
@@ -250,7 +348,7 @@ fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<(Value, bo
         if raw.starts_with('[') {
             return serde_json::from_str::<Value>(raw)
                 .map(|v| (v, false))
-                .map_err(|e| format!("Invalid JSON array for --{key}: {e}"));
+                .map_err(|_| format!("{}: not a valid JSON array", fmt_cli_flag("--", key)));
         }
         if let Some(item_node) = node.items.and_then(|idx| SCHEMA_NODES.get(idx)) {
             if item_node.types.is_empty() && !item_node.nullable {
@@ -259,22 +357,22 @@ fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<(Value, bo
             if let Some(v) = parse_own_types(raw, item_node) {
                 return Ok((v, true));
             }
-            return Err(format!("Invalid value for --{key}: {raw}"));
+            return Err(format!("{}: does not fit the schema", fmt_cli_flag("--", key)));
         }
         return Ok((parse_untyped(raw), true));
     }
     if types.is_empty() && node.nullable {
-        return Err(format!("Invalid null value for --{key}: {raw}"));
+        return Err(format!("{}: does not fit the schema", fmt_cli_flag("--", key)));
     }
     if types.len() == 1 && !node.nullable {
         return match types[0] {
-            "integer" => Err(format!("Invalid integer value for --{key}: {raw}")),
-            "number" => Err(format!("Invalid number value for --{key}: {raw}")),
-            "object" => Err(format!("Invalid JSON object for --{key}: {raw}")),
-            _ => Err(format!("Invalid value for --{key}: {raw}")),
+            "integer" => Err(format!("{}: must be an integer", fmt_cli_flag("--", key))),
+            "number" => Err(format!("{}: must be a number", fmt_cli_flag("--", key))),
+            "object" => Err(format!("{}: must be a JSON object", fmt_cli_flag("--", key))),
+            _ => Err(format!("{}: does not fit the schema", fmt_cli_flag("--", key))),
         };
     }
-    Err(format!("Invalid value for --{key}: {raw}"))
+    Err(format!("{}: does not fit the schema", fmt_cli_flag("--", key)))
 }
 
 fn insert_nested_parts(

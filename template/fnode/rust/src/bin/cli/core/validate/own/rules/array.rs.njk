@@ -67,6 +67,7 @@
                 ("j", Cow::Owned(__j.to_string())),
             ],
             message: Cow::Owned(format!("must NOT have duplicate items (items ## {__j} and {__i} are identical)")),
+            property_name: None,
         }));
     }
 {%- endmacro -%}

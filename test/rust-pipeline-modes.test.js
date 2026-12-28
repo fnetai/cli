@@ -231,7 +231,7 @@ input:
     expect(lines.status).toBe(0);
     const outLines = lines.stdout.trim().split('\n').map(l => JSON.parse(l));
     expect(outLines).toEqual([{ ok: 'Ada' }, { ok: 'Grace' }]);
-    expect(lines.stderr).toContain('Error processing line: Validation Errors:');
+    expect(lines.stderr).toContain('Error processing line: name: is required');
 
     // full + json: schema-invalid input reports "Error processing input:" and exits 1
     const fullBad = spawnSync(binPath, ['--cli-mode', 'pipeline', '--pipeline-mode', 'full'], {
@@ -239,7 +239,7 @@ input:
       encoding: 'utf8',
     });
     expect(fullBad.status).toBe(1);
-    expect(fullBad.stderr).toContain('Error processing input: Validation Errors:');
+    expect(fullBad.stderr).toContain('Error processing input: name: is required');
 
     // lines + text: passes { data } without failing on required: [name]
     const textOk = spawnSync(binPath, ['--cli-mode', 'pipeline', '--pipeline-format', 'text'], {

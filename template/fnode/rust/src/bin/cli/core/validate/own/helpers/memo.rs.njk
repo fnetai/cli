@@ -88,6 +88,7 @@ fn __memo_any_of(
         keyword: "anyOf",
         params: Vec::new(),
         message: Cow::Borrowed("must match a schema in anyOf"),
+        property_name: None,
     }));
 }
 
@@ -130,5 +131,6 @@ fn __memo_one_of(
         keyword: "oneOf",
         params: vec![("passingSchemas", passing)],
         message: Cow::Borrowed("must match exactly one schema in oneOf"),
+        property_name: None,
     }));
 }

@@ -37,7 +37,7 @@ fn main() {
 
     match opts.cli_mode.as_str() {
 {% if rust.validateInput %}        "default" => {
-            if let Err(e) = validate_input_value(&mut opts.input) {
+            if let Err(e) = validate_input_flags(&mut opts.input) {
                 write_cli_validation_error(&e, &cli_error_format);
                 std::process::exit(1);
             }

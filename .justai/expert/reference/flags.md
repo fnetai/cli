@@ -112,15 +112,16 @@ No error line repeats a flag value, because a value may contain a secret and log
 
 | Written | Exit | stderr |
 | --- | --- | --- |
-| `--name` | `1` | `Error: Missing value for --name` |
-| `--name Ada --verbose yes` | `1` | `Error: --verbose takes only true or false` |
-| `--name Ada --no-verbose=false` | `1` | `Error: --no-verbose does not take a value` |
-| `--=x` | `1` | `Error: Empty flag name` |
-| `--__proto__.x 1` | `1` | `Error: Refused flag name: --__proto__.x` |
-| `--name Ada Lovelace` | Bun `0` / Rust `1` | Bun: `Ignored argument 3: it belongs to no flag. A value with spaces needs quotes.` · Rust: `Error: Unexpected positional argument: Lovelace` |
+| `--name` | `1` | `--name: needs a value` |
+| `--name Ada --verbose yes` | `1` | `--verbose: must be true or false` |
+| `--name Ada --no-verbose=false` | `1` | `--no-verbose: takes no value` |
+| `--=x` | `1` | `"": is not allowed as a name` |
+| `--__proto__.x 1` | `1` | `--__proto__.x: is not allowed as a name` |
+| `--name Ada --name Grace` | `1` | `--name: takes one value, but was given more than once` |
+| `--name Ada Lovelace` | Bun `0` / Rust `1` | Bun: `Ignored argument 3: it belongs to no flag. A value with spaces needs quotes.` · Rust: `Unexpected positional argument: Lovelace` |
 
 With `--cli-error-format json`, reader errors are emitted as `{"error":{"message":"...","name":"InputError"}}`.
-On Bun, `--json '{s3cr3t'` prints `Error: --json: not valid JSON`, `--i s3cr3t` prints `Error: --i takes an integer`, `--n s3cr3t` prints `Error: --n takes a number`, `--o '{s3cr3t'` prints `Error: --o takes a JSON object`, and `--l '[s3cr3t'` prints `Error: --l: not a valid JSON array`.
+`--json '{s3cr3t'` prints `--json: not valid JSON`, `--i s3cr3t` prints `--i: must be an integer`, `--n s3cr3t` prints `--n: must be a number`, `--o '{s3cr3t'` prints `--o: must be a JSON object`, and `--l '[s3cr3t'` prints `--l: not a valid JSON array`.
 
 ## 7. Which names are the program's own?
 

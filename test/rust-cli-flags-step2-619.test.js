@@ -89,10 +89,10 @@ describe('Rust CLI flags step 2 (#619)', () => {
     // --stdout-format missing value fails cleanly (including before another --flag)
     const sf1 = run(bin, ['--name', 'Ada', '--stdout-format']);
     expect(sf1.status).toBe(1);
-    expect(sf1.stderr).toContain('Missing value for --stdout-format');
+    expect(sf1.stderr.trim()).toBe('--stdout-format: needs a value');
     const sf2 = run(bin, ['--stdout-format', '--name', 'Ada']);
     expect(sf2.status).toBe(1);
-    expect(sf2.stderr).toContain('Missing value for --stdout-format');
+    expect(sf2.stderr.trim()).toBe('--stdout-format: needs a value');
 
     // Generated find_schema_node uses longest match first for a.b -> c
     const cliRs = fs.readFileSync(path.join(dir, '.workspace', 'rust', 'src', 'bin', 'cli.rs'), 'utf8');
@@ -119,10 +119,10 @@ describe('Rust CLI flags step 2 (#619)', () => {
     // Missing value & empty string & negative text
     const sm = run(bin, ['--s']);
     expect(sm.status).toBe(1);
-    expect(sm.stderr).toContain('Missing value for --s');
+    expect(sm.stderr.trim()).toBe('--s: needs a value');
     const sm2 = run(bin, ['--s', '--b']);
     expect(sm2.status).toBe(1);
-    expect(sm2.stderr).toContain('Missing value for --s');
+    expect(sm2.stderr.trim()).toBe('--s: needs a value');
     expect(JSON.parse(run(bin, ['--s=']).stdout)).toEqual({ s: '' });
     expect(JSON.parse(run(bin, ['--s', '']).stdout)).toEqual({ s: '' });
     expect(JSON.parse(run(bin, ['--s', '-5']).stdout)).toEqual({ s: '-5' });
@@ -131,7 +131,7 @@ describe('Rust CLI flags step 2 (#619)', () => {
     for (const bad of ['yes', 'no', '1', 'x', 's3cr3t']) {
       const r = run(bin, ['--b', bad]);
       expect(r.status, `--b ${bad}`).toBe(1);
-      expect(r.stderr).toContain('--b takes only true or false');
+      expect(r.stderr.trim()).toBe('--b: must be true or false');
       expect(r.stderr).not.toContain(`not "${bad}"`);
       expect(r.stderr).not.toContain('s3cr3t');
     }
@@ -142,7 +142,7 @@ describe('Rust CLI flags step 2 (#619)', () => {
     // --no-b=false refused
     const nob = run(bin, ['--no-b=false']);
     expect(nob.status).toBe(1);
-    expect(nob.stderr).toContain('--no-b does not take a value');
+    expect(nob.stderr.trim()).toBe('--no-b: takes no value');
 
     // Repeated scalar boolean: last wins
     expect(JSON.parse(run(bin, ['--b', '--b']).stdout)).toEqual({ b: true });
@@ -156,11 +156,13 @@ describe('Rust CLI flags step 2 (#619)', () => {
     expect(JSON.parse(run(bin, ['--lb', '[true,false]']).stdout)).toEqual({ lb: [true, false] });
     const lby = run(bin, ['--lb', 'yes']);
     expect(lby.status).toBe(1);
-    expect(lby.stderr).toContain('--lb takes only true or false');
+    expect(lby.stderr.trim()).toBe('--lb: must be true or false');
     expect(lby.stderr).not.toContain('yes');
 
-    // Repeated scalar string stays refused (promoted to array)
-    expect(run(bin, ['--s', 'a', '--s', 'b']).status).toBe(1);
+    // Repeated scalar string stays refused (promoted to array) with unified wording
+    const sRep = run(bin, ['--s', 'a', '--s', 'b']);
+    expect(sRep.status).toBe(1);
+    expect(sRep.stderr.trim()).toBe('--s: takes one value, but was given more than once');
   }, 240_000);
 
   test.if(HAS_CARGO)('typed numbers (1e3, 3.0, 0x10, 007, +5, exact >2^53), multi-type & nullable, and object merge in both orders', () => {
@@ -196,8 +198,15 @@ describe('Rust CLI flags step 2 (#619)', () => {
     expect(JSON.parse(run(bin, ['--multi', '5']).stdout)).toEqual({ multi: 5 });
     expect(JSON.parse(run(bin, ['--multi', 'a']).stdout)).toEqual({ multi: 'a' });
 
-    // Untyped leading zero stays string (Point 6)
+    // Untyped values follow the shared yargs-parser number table (Bun parity)
     expect(JSON.parse(run(bin, ['--lead', '01']).stdout)).toEqual({ lead: '01' });
+    expect(JSON.parse(run(bin, ['--phone', '+4912345678']).stdout)).toEqual({ phone: '+4912345678' });
+    expect(JSON.parse(run(bin, ['--hex', '0x10']).stdout)).toEqual({ hex: 16 });
+    expect(JSON.parse(run(bin, ['--big', '1e20']).stdout)).toEqual({ big: '1e20' });
+    expect(JSON.parse(run(bin, ['--upper', '1E5']).stdout)).toEqual({ upper: '1E5' });
+    expect(JSON.parse(run(bin, ['--dot', '.5']).stdout)).toEqual({ dot: 0.5 });
+    expect(JSON.parse(run(bin, ['--trail', '1.']).stdout)).toEqual({ trail: 1 });
+    expect(run(bin, ['--negz', '-0']).stdout.trim()).toBe('{"negz":0}');
 
     // Object deep-merge in both orders (Point 4)
     expect(JSON.parse(run(bin, ['--o', '{"s":"a"}', '--o.i', '3']).stdout)).toEqual({ o: { s: 'a', i: 3 } });
@@ -251,13 +260,13 @@ describe('Rust CLI flags step 2 (#619)', () => {
 
     // Refused names (empty name and prototype-pollution keys)
     expect(run(bin, ['--=x']).status).toBe(1);
-    expect(run(bin, ['--=x']).stderr).toContain('Empty flag name');
+    expect(run(bin, ['--=x']).stderr.trim()).toBe('"": is not allowed as a name');
     expect(run(bin, ['--no-']).status).toBe(1);
-    expect(run(bin, ['--no-']).stderr).toContain('Empty flag name');
+    expect(run(bin, ['--no-']).stderr.trim()).toBe('"": is not allowed as a name');
     for (const bad of ['--__proto__.x', '--constructor.x', '--prototype.x', '--no-__proto__']) {
       const r = run(bin, [bad, '1']);
       expect(r.status, bad).toBe(1);
-      expect(r.stderr).toContain('Refused flag name');
+      expect(r.stderr.trim()).toBe(`${bad}: is not allowed as a name`);
     }
   }, 240_000);
 
@@ -304,7 +313,7 @@ describe('Rust CLI flags step 2 (#619)', () => {
     for (const bad of ['1', 'yes', '0', 'no', 's3cr3t']) {
       const r = run(bin, [`--b=${bad}`]);
       expect(r.status, `--b=${bad}`).toBe(1);
-      expect(r.stderr).toContain('--b takes only true or false');
+      expect(r.stderr.trim()).toBe('--b: must be true or false');
       expect(r.stderr).not.toContain(`not "${bad}"`);
       expect(r.stderr).not.toContain('s3cr3t');
     }

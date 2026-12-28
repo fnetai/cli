@@ -37,5 +37,6 @@ fn __one_of(
         keyword: "oneOf",
         params: vec![("passingSchemas", passing)],
         message: Cow::Borrowed("must match exactly one schema in oneOf"),
+        property_name: None,
     }));
 }

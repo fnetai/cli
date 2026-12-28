@@ -6,5 +6,6 @@ errs.push(std::rc::Rc::new(OwnErr {
     keyword: {{ rule.keywordLit | safe }},
     params: vec![{% for entry in rule.paramsItems %}({{ entry.keyLit | safe }}, Cow::Borrowed({{ entry.valLit | safe }})){% if not loop.last %}, {% endif %}{% endfor %}],
     message: Cow::Borrowed({{ rule.messageLit | safe }}),
+    property_name: None,
 }));
 {%- endmacro -%}

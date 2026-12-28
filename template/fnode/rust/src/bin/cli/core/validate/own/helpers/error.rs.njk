@@ -1,4 +1,4 @@
-{# Static helper: OwnErr struct and AJV-compatible error formatter matching Bun validate.njk; included by ../index.rs.njk #}
+{# Static helper: OwnErr struct; included by ../index.rs.njk #}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct OwnErr {
     pub(super) instance_path: String,
@@ -6,31 +6,7 @@ pub(super) struct OwnErr {
     pub(super) keyword: &'static str,
     pub(super) params: Vec<(&'static str, Cow<'static, str>)>,
     pub(super) message: Cow<'static, str>,
+    pub(super) property_name: Option<String>,
 }
 
 pub(super) type ErrItem = std::rc::Rc<OwnErr>;
-
-pub(super) fn format_own_errors(errors: &[ErrItem]) -> String {
-    let mut out = String::from("Validation Errors:");
-    for err in errors {
-        out.push_str("\n- instancePath: ");
-        out.push_str(&err.instance_path);
-        out.push_str("\n  schemaPath: ");
-        out.push_str(err.schema_path);
-        out.push_str("\n  keyword: ");
-        out.push_str(err.keyword);
-        if !err.params.is_empty() {
-            out.push_str("\n  params:");
-            for (k, v) in &err.params {
-                out.push_str("\n    ");
-                out.push_str(k);
-                out.push_str(": ");
-                out.push_str(v);
-            }
-        }
-        out.push_str("\n  message: ");
-        let msg = err.message.as_ref();
-        out.push_str(if msg.is_empty() { "invalid" } else { msg });
-    }
-    out
-}

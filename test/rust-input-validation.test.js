@@ -194,39 +194,28 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
       fromAllOf: 7,
     });
 
-    // 2. Missing required field: Ajv params + message on stderr, exit 1
+    // 2. Missing required field: unified single-line error on stderr, exit 1
     const missing = spawnSync(binPath, ['--count', '2'], { encoding: 'utf8' });
     expect(missing.status).toBe(1);
-    expect(missing.stderr).toContain('Validation Errors:');
-    expect(missing.stderr).toContain('keyword: required');
-    expect(missing.stderr).toContain('missingProperty: name');
-    expect(missing.stderr).toContain("message: must have required property 'name'");
+    expect(missing.stderr.trim()).toBe('--name: is required');
 
     // 3. ajv-formats "full" parity: email rejects `a@b` (no dot in domain)
     const shortEmail = spawnSync(binPath, ['--name', 'Ada', '--email', 'a@b'], { encoding: 'utf8' });
     expect(shortEmail.status).toBe(1);
-    expect(shortEmail.stderr).toContain('keyword: format');
-    expect(shortEmail.stderr).toContain('format: email');
-    expect(shortEmail.stderr).toContain('message: must match format "email"');
+    expect(shortEmail.stderr.trim()).toBe('--email: must be a valid email');
 
-    // 4. Coercion failure (--count abc) produces Ajv Validation Errors type error instead of early parse error
+    // 4. Coercion failure (--count abc) produces unified validation error instead of early parse error
     const badType = spawnSync(binPath, ['--name', 'Ada', '--count', 'abc'], { encoding: 'utf8' });
     expect(badType.status).toBe(1);
-    expect(badType.stderr).toContain('Validation Errors:');
-    expect(badType.stderr).toContain('instancePath: /count');
-    expect(badType.stderr).toContain('keyword: type');
-    expect(badType.stderr).toContain('type: integer');
-    expect(badType.stderr).toContain('message: must be integer');
+    expect(badType.stderr.trim()).toBe('--count: must be an integer');
 
-    // 5. Multiple violations with Ajv params + wording
+    // 5. Multiple violations with unified wording
     const multi = spawnSync(binPath, ['--name', 'A', '--count', '0', '--role', 'guest', '--email', 'bad-email'], { encoding: 'utf8' });
     expect(multi.status).toBe(1);
-    expect(multi.stderr).toContain('Validation Errors:');
-    expect(multi.stderr).toContain('message: must NOT have fewer than 2 characters');
-    expect(multi.stderr).toContain('comparison: >=');
-    expect(multi.stderr).toContain('message: must be >= 1');
-    expect(multi.stderr).toContain('message: must be equal to one of the allowed values');
-    expect(multi.stderr).toContain('message: must match format "email"');
+    expect(multi.stderr).toContain('--name: must be at least 2 characters');
+    expect(multi.stderr).toContain('--count: must be >= 1');
+    expect(multi.stderr).toContain('--role: must be one of:');
+    expect(multi.stderr).toContain('--email: must be a valid email');
 
     // 6. Deep recursive defaults (21 nested Node levels all receive default tag)
     let deepTree = {};

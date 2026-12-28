@@ -1,0 +1,588 @@
+{# Static helper: terminal-safe single-line validation error formatter matching template/common/lines.js; included by ../index.rs.njk #}
+const DEFAULT_MAX_LINES: usize = 20;
+const MAX_ENUM_SHOWN: usize = 8;
+
+fn is_unicode_c(c: char) -> bool {
+    if c.is_control() {
+        return true;
+    }
+    let cp = c as u32;
+    // Unicode Cf (Format) + Co (Private Use) ranges matching /\p{C}/u
+    matches!(
+        cp,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+            | 0xE000..=0xF8FF
+            | 0xF0000..=0xFFFFD
+            | 0x100000..=0x10FFFD
+    )
+}
+
+fn push_escaped_control(out: &mut String, c: char) {
+    match c {
+        '\n' => out.push_str("\\n"),
+        '\r' => out.push_str("\\r"),
+        '\t' => out.push_str("\\t"),
+        _ => {
+            let cp = c as u32;
+            if cp <= 0xFFFF {
+                out.push_str(&format!("\\u{cp:04x}"));
+            } else {
+                out.push_str(&format!("\\u{{{cp:x}}}"));
+            }
+        }
+    }
+}
+
+fn escape_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if is_unicode_c(c) => push_escaped_control(&mut out, c),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_control_only(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if is_unicode_c(c) {
+            push_escaped_control(&mut out, c);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn needs_quote_name(s: &str) -> bool {
+    s.is_empty()
+        || s.chars()
+            .any(|c| c.is_whitespace() || c == '"' || c == '\\' || is_unicode_c(c))
+}
+
+fn format_name_token(raw: &str) -> (String, bool) {
+    if needs_quote_name(raw) {
+        (format!("\"{}\"", escape_text(raw)), true)
+    } else {
+        (raw.to_string(), false)
+    }
+}
+
+fn format_schema_value(v: &Value) -> String {
+    match v {
+        Value::String(s) => format!("\"{}\"", escape_text(s)),
+        other => escape_control_only(&serde_json::to_string(other).unwrap_or_else(|_| "null".to_string())),
+    }
+}
+
+fn format_schema_literal_raw(raw: &str) -> String {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(v) => format_schema_value(&v),
+        Err(_) => format!("\"{}\"", escape_text(raw)),
+    }
+}
+
+fn param_of<'a>(err: &'a OwnErr, key: &str) -> Option<&'a str> {
+    err.params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_ref())
+}
+
+fn decode_pointer_seg(seg: &str) -> String {
+    seg.replace("~1", "/").replace("~0", "~")
+}
+
+fn split_pointer(pointer: &str) -> Vec<String> {
+    if pointer.is_empty() || pointer == "/" {
+        return Vec::new();
+    }
+    let raw = pointer.strip_prefix('/').unwrap_or(pointer);
+    raw.split('/').map(decode_pointer_seg).collect()
+}
+
+fn is_numeric_seg(seg: &str) -> bool {
+    if seg.is_empty() {
+        return false;
+    }
+    if seg == "0" {
+        return true;
+    }
+    let bytes = seg.as_bytes();
+    matches!(bytes[0], b'1'..=b'9') && bytes[1..].iter().all(|b| b.is_ascii_digit())
+}
+
+fn type_phrase(t: &str) -> String {
+    match t {
+        "string" => String::from("a string"),
+        "number" => String::from("a number"),
+        "integer" => String::from("an integer"),
+        "boolean" => String::from("true or false"),
+        "null" => String::from("null"),
+        "array" => String::from("a list"),
+        "object" => String::from("an object"),
+        other => escape_text(other),
+    }
+}
+
+fn parse_type_list(raw: &str) -> Vec<String> {
+    if raw.starts_with('[') {
+        if let Ok(arr) = serde_json::from_str::<Vec<String>>(raw) {
+            return arr;
+        }
+    }
+    if raw.is_empty() {
+        Vec::new()
+    } else if raw.contains(',') {
+        raw.split(',').map(|s| s.to_string()).collect()
+    } else {
+        vec![raw.to_string()]
+    }
+}
+
+fn format_type_list(raw: &str) -> String {
+    let phrases: Vec<String> = parse_type_list(raw).into_iter().map(|t| type_phrase(&t)).collect();
+    match phrases.len() {
+        0 => String::new(),
+        1 => phrases[0].clone(),
+        2 => format!("{} or {}", phrases[0], phrases[1]),
+        _ => format!(
+            "{}, or {}",
+            phrases[..phrases.len() - 1].join(", "),
+            phrases[phrases.len() - 1]
+        ),
+    }
+}
+
+fn format_enum_list(raw: &str) -> String {
+    let Ok(Value::Array(vals)) = serde_json::from_str::<Value>(raw) else {
+        return String::new();
+    };
+    if vals.is_empty() {
+        return String::new();
+    }
+    if vals.len() <= MAX_ENUM_SHOWN {
+        return vals.iter().map(format_schema_value).collect::<Vec<_>>().join(", ");
+    }
+    let head = vals[..MAX_ENUM_SHOWN]
+        .iter()
+        .map(format_schema_value)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{head}, … (+{} more)", vals.len() - MAX_ENUM_SHOWN)
+}
+
+fn format_plural(count: &str, singular: &str, plural: &str) -> String {
+    if count == "1" {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
+fn format_prop_path(segs: &[String], flags_mode: bool) -> String {
+    if segs.is_empty() {
+        return String::from("input");
+    }
+    let mut any_quoted = false;
+    let mut parts = Vec::with_capacity(segs.len());
+    for s in segs {
+        let (tok, quoted) = format_name_token(s);
+        if quoted {
+            any_quoted = true;
+        }
+        parts.push(tok);
+    }
+    let joined = parts.join(".");
+    if flags_mode && !any_quoted {
+        format!("--{joined}")
+    } else {
+        joined
+    }
+}
+
+fn resolve_location(
+    instance_path: &str,
+    flags_mode: bool,
+    extra_prop: Option<&str>,
+    value: Option<&Value>,
+) -> (String, String) {
+    let inst_segs = split_pointer(instance_path);
+    let mut cur = value;
+    let mut head: Vec<String> = Vec::new();
+    let mut steps: Vec<String> = Vec::new();
+    let mut in_steps = false;
+
+    for seg in &inst_segs {
+        let is_list_idx = match cur {
+            Some(v) => v.is_array() && is_numeric_seg(seg),
+            None => value.is_none() && is_numeric_seg(seg),
+        };
+        if !in_steps && is_list_idx {
+            in_steps = true;
+            let idx = seg.parse::<usize>().unwrap_or(0) + 1;
+            steps.push(format!("item {idx}"));
+        } else if in_steps {
+            if is_list_idx {
+                let idx = seg.parse::<usize>().unwrap_or(0) + 1;
+                steps.push(format!("item {idx}"));
+            } else {
+                steps.push(format_name_token(seg).0);
+            }
+        } else {
+            head.push(seg.clone());
+        }
+
+        cur = match cur {
+            Some(Value::Object(m)) => m.get(seg),
+            Some(Value::Array(a)) => seg.parse::<usize>().ok().and_then(|i| a.get(i)),
+            _ => None,
+        };
+    }
+
+    if let Some(ep) = extra_prop {
+        if in_steps {
+            steps.push(format_name_token(ep).0);
+        } else {
+            head.push(ep.to_string());
+        }
+    }
+
+    let label = format_prop_path(&head, flags_mode);
+    if steps.is_empty() {
+        (label, String::new())
+    } else if steps.len() == 1 {
+        (label, format!("{} ", steps[0]))
+    } else {
+        (label, format!("{}: ", steps.join(", ")))
+    }
+}
+
+fn value_at_pointer<'a>(root: Option<&'a Value>, pointer: &str) -> Option<&'a Value> {
+    let mut cur = root?;
+    if pointer.is_empty() || pointer == "/" {
+        return Some(cur);
+    }
+    for seg in split_pointer(pointer) {
+        cur = match cur {
+            Value::Object(m) => m.get(&seg)?,
+            Value::Array(a) => a.get(seg.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+fn format_hint(fmt: &str) -> Option<&'static str> {
+    match fmt {
+        "date" => Some("must be a date like 2024-01-31"),
+        "time" => Some("must be a time like 10:30:00Z"),
+        "date-time" => Some("must be a date and time like 2024-01-31T10:30:00Z"),
+        "duration" => Some("must be a duration like PT1H30M"),
+        "uri" => Some("must be a full URL like https://example.com"),
+        "int32" => Some("must be a whole number that fits in 32 bits"),
+        "int64" => Some("must be a whole number that fits in 64 bits"),
+        _ => None,
+    }
+}
+
+fn describe_fault(err: &OwnErr, flags_mode: bool, value: Option<&Value>) -> String {
+    match err.keyword {
+        "false schema" => String::from("is not allowed"),
+        "type" => {
+            let raw_t = param_of(err, "type").unwrap_or("");
+            if flags_mode && value.is_some() {
+                let raw_types = parse_type_list(raw_t);
+                if !raw_types.iter().any(|t| t == "array")
+                    && value_at_pointer(value, &err.instance_path).is_some_and(Value::is_array)
+                {
+                    return String::from("takes one value, but was given more than once");
+                }
+            }
+            format!("must be {}", format_type_list(raw_t))
+        }
+        "const" => format!("must be {}", format_schema_literal_raw(param_of(err, "allowedValue").unwrap_or("null"))),
+        "enum" => format!("must be one of: {}", format_enum_list(param_of(err, "allowedValues").unwrap_or("[]"))),
+        "maximum" | "minimum" | "exclusiveMaximum" | "exclusiveMinimum" => {
+            let cmp = param_of(err, "comparison").unwrap_or("");
+            let limit = param_of(err, "limit").unwrap_or("");
+            format!("must be {cmp} {limit}")
+        }
+        "multipleOf" => format!("must be a multiple of {}", param_of(err, "multipleOf").unwrap_or("")),
+        "minLength" => format!("must be at least {}", format_plural(param_of(err, "limit").unwrap_or("0"), "character", "characters")),
+        "maxLength" => format!("must be at most {}", format_plural(param_of(err, "limit").unwrap_or("0"), "character", "characters")),
+        "pattern" => format!("must match pattern \"{}\"", escape_text(param_of(err, "pattern").unwrap_or(""))),
+        "format" => {
+            let f = param_of(err, "format").unwrap_or("");
+            match format_hint(f) {
+                Some(h) => String::from(h),
+                None => format!("must be a valid {}", escape_text(f)),
+            }
+        }
+        "minItems" => format!("must have at least {}", format_plural(param_of(err, "limit").unwrap_or("0"), "item", "items")),
+        "maxItems" | "items" => format!("must have at most {}", format_plural(param_of(err, "limit").unwrap_or("0"), "item", "items")),
+        "contains" => {
+            let min_c = param_of(err, "minContains").unwrap_or("1");
+            if let Some(max_c) = param_of(err, "maxContains").filter(|s| !s.is_empty() && *s != "null") {
+                format!("must contain {min_c} to {max_c} matching items")
+            } else {
+                format!("must contain at least {}", format_plural(min_c, "matching item", "matching items"))
+            }
+        }
+        "uniqueItems" => {
+            if let (Some(i_s), Some(j_s)) = (param_of(err, "i"), param_of(err, "j")) {
+                if let (Ok(i), Ok(j)) = (i_s.parse::<usize>(), j_s.parse::<usize>()) {
+                    let a = i.min(j) + 1;
+                    let b = i.max(j) + 1;
+                    return format!("must not have duplicate items (items {a} and {b} match)");
+                }
+            }
+            String::from("must not have duplicate items")
+        }
+        "minProperties" => format!("must have at least {}", format_plural(param_of(err, "limit").unwrap_or("0"), "property", "properties")),
+        "maxProperties" => format!("must have at most {}", format_plural(param_of(err, "limit").unwrap_or("0"), "property", "properties")),
+        "required" => String::from("is required"),
+        "additionalProperties" => String::from("is not known here"),
+        "propertyNames" => String::from("has an invalid property name"),
+        "dependentRequired" | "dependencies" => {
+            let prop = param_of(err, "property");
+            let (label, step_prefix) = resolve_location(&err.instance_path, flags_mode, prop, value);
+            let trigger = if !step_prefix.is_empty() {
+                format_name_token(prop.unwrap_or("")).0
+            } else {
+                label
+            };
+            format!("is required when {trigger} is set")
+        }
+        "not" => String::from("must not match the forbidden form"),
+        "anyOf" => String::from("does not fit any of the allowed forms"),
+        "oneOf" => {
+            if let Some(ps) = param_of(err, "passingSchemas") {
+                if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(ps) {
+                    if arr.len() > 1 {
+                        return String::from("matches more than one allowed form");
+                    }
+                }
+            }
+            String::from("does not fit any of the allowed forms")
+        }
+        _ => {
+            let m = err.message.as_ref();
+            if m.is_empty() {
+                String::from("is invalid")
+            } else {
+                escape_text(m)
+            }
+        }
+    }
+}
+
+fn format_fault_line(err: &OwnErr, flags_mode: bool, value: Option<&Value>) -> String {
+    let extra_prop = match err.keyword {
+        "required" | "dependentRequired" | "dependencies" => param_of(err, "missingProperty"),
+        "additionalProperties" => param_of(err, "additionalProperty"),
+        _ => None,
+    };
+    let (label, step_prefix) = resolve_location(&err.instance_path, flags_mode, extra_prop, value);
+    if let Some(pn) = err.property_name.as_deref() {
+        if err.keyword != "propertyNames" {
+            let desc = describe_fault(err, flags_mode, value);
+            return format!("{label}: {step_prefix}property \"{}\" {desc}", escape_text(pn));
+        }
+    }
+    let desc = describe_fault(err, flags_mode, value);
+    format!("{label}: {step_prefix}{desc}")
+}
+
+fn branch_prefix_for(comb_path: &str, fault_schema_path: &str) -> Option<usize> {
+    let rest = fault_schema_path.strip_prefix(comb_path)?.strip_prefix('/')?;
+    let idx_text = rest.split('/').next()?;
+    if idx_text.is_empty() || !idx_text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    idx_text.parse::<usize>().ok()
+}
+
+fn collapse_faults(faults: &[ErrItem]) -> Vec<ErrItem> {
+    let mut out: Vec<ErrItem> = Vec::new();
+    for f in faults {
+        if f.keyword == "if" {
+            continue;
+        }
+        if (f.keyword == "anyOf" || f.keyword == "oneOf") && !f.schema_path.is_empty() {
+            let comb_path = f.schema_path;
+            let comb_inst = f.instance_path.as_str();
+            let prefix = format!("{comb_path}/");
+            let mut collected: Vec<ErrItem> = Vec::new();
+            while let Some(prev) = out.last() {
+                if prev.schema_path.starts_with(&prefix) {
+                    collected.push(out.pop().unwrap());
+                } else {
+                    break;
+                }
+            }
+            collected.reverse();
+
+            if f.keyword == "oneOf" {
+                if let Some(ps) = param_of(f, "passingSchemas") {
+                    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(ps) {
+                        if arr.len() > 1 {
+                            out.push(std::rc::Rc::clone(f));
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            let mut branch_order: Vec<usize> = Vec::new();
+            let mut by_branch: std::collections::HashMap<usize, Vec<ErrItem>> = std::collections::HashMap::new();
+            for sub in &collected {
+                if let Some(b) = branch_prefix_for(comb_path, sub.schema_path) {
+                    if !by_branch.contains_key(&b) {
+                        branch_order.push(b);
+                    }
+                    by_branch.entry(b).or_default().push(std::rc::Rc::clone(sub));
+                }
+            }
+
+            if !by_branch.is_empty() {
+                let all_const_or_enum = branch_order.iter().all(|b| {
+                    let list = &by_branch[b];
+                    let has_choice = list.iter().any(|sub| {
+                        sub.instance_path == comb_inst
+                            && (sub.keyword == "const" || sub.keyword == "enum")
+                    });
+                    let only_choice_or_type = list.iter().all(|sub| {
+                        sub.instance_path == comb_inst
+                            && (sub.keyword == "const" || sub.keyword == "enum" || sub.keyword == "type")
+                    });
+                    has_choice && only_choice_or_type
+                });
+                if all_const_or_enum {
+                    let mut seen_keys = std::collections::HashSet::new();
+                    let mut allowed_vals: Vec<Value> = Vec::new();
+                    for b in &branch_order {
+                        for sub in &by_branch[b] {
+                            if sub.keyword == "const" {
+                                if let Some(raw) = param_of(sub, "allowedValue") {
+                                    if let Ok(v) = serde_json::from_str::<Value>(raw) {
+                                        let key = serde_json::to_string(&v).unwrap_or_default();
+                                        if seen_keys.insert(key) {
+                                            allowed_vals.push(v);
+                                        }
+                                    }
+                                }
+                            } else if sub.keyword == "enum" {
+                                if let Some(raw) = param_of(sub, "allowedValues") {
+                                    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw) {
+                                        for v in arr {
+                                            let key = serde_json::to_string(&v).unwrap_or_default();
+                                            if seen_keys.insert(key) {
+                                                allowed_vals.push(v);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let json = serde_json::to_string(&Value::Array(allowed_vals)).unwrap_or_else(|_| "[]".to_string());
+                    out.push(std::rc::Rc::new(OwnErr {
+                        instance_path: comb_inst.to_string(),
+                        schema_path: comb_path,
+                        keyword: "enum",
+                        params: vec![("allowedValues", Cow::Owned(json))],
+                        message: Cow::Borrowed("must be equal to one of the allowed values"),
+                        property_name: None,
+                    }));
+                    continue;
+                }
+            }
+
+            let mut right_type: Vec<&Vec<ErrItem>> = Vec::new();
+            for b in &branch_order {
+                let list = &by_branch[b];
+                let wrong_type = list
+                    .iter()
+                    .any(|s| s.keyword == "type" && s.instance_path == comb_inst);
+                if !wrong_type {
+                    right_type.push(list);
+                }
+            }
+            if right_type.len() == 1 && !right_type[0].is_empty() {
+                out.push(std::rc::Rc::clone(&right_type[0][0]));
+            } else {
+                out.push(std::rc::Rc::clone(f));
+            }
+            continue;
+        }
+
+        if f.keyword == "propertyNames" && !f.schema_path.is_empty() {
+            let prop_name = param_of(f, "propertyName");
+            let has_detail = out
+                .last()
+                .is_some_and(|prev| prev.property_name.as_deref() == prop_name && prop_name.is_some());
+            if !has_detail {
+                out.push(std::rc::Rc::clone(f));
+            }
+            continue;
+        }
+
+        if f.keyword == "contains" && !f.schema_path.is_empty() {
+            let prefix = format!("{}/", f.schema_path);
+            while let Some(prev) = out.last() {
+                if prev.schema_path.starts_with(&prefix) {
+                    out.pop();
+                } else {
+                    break;
+                }
+            }
+            out.push(std::rc::Rc::clone(f));
+            continue;
+        }
+
+        out.push(std::rc::Rc::clone(f));
+    }
+    out
+}
+
+pub(super) fn format_own_errors(errors: &[ErrItem], flags_mode: bool, value: Option<&Value>) -> String {
+    let collapsed = collapse_faults(errors);
+    let mut unique: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for err in &collapsed {
+        let line = format_fault_line(err, flags_mode, value);
+        if seen.insert(line.clone()) {
+            unique.push(line);
+        }
+    }
+    if unique.len() <= DEFAULT_MAX_LINES {
+        unique.join("\n")
+    } else {
+        let extra = unique.len() - DEFAULT_MAX_LINES;
+        let mut lines = unique[..DEFAULT_MAX_LINES].to_vec();
+        lines.push(format!("… and {extra} more"));
+        lines.join("\n")
+    }
+}

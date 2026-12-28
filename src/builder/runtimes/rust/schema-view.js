@@ -141,7 +141,7 @@ function lowerRustParams(params) {
     entries.map(([k, v]) => ({
       keyLit: rustStringLit(k),
       valLit: rustStringLit(
-        v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)
+        k === 'allowedValue' || (v !== null && typeof v === 'object') ? JSON.stringify(v) : String(v)
       ),
     }))
   );
