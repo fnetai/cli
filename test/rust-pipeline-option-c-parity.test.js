@@ -413,7 +413,7 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
           label: t.label,
           bareFlag,
           status: 1,
-          stderr: `Error: Missing value for --${bareFlag}\n`,
+          stderr: `--${bareFlag}: needs a value\n`,
         });
       }
 

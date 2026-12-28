@@ -165,13 +165,13 @@ describe.skipIf(!hasCargo)('Structured CLI error format (--cli-error-format, #27
     expect(badJson.status).toBe(1);
     const badJsonParsed = JSON.parse(badJson.stderr.trim());
     expect(badJsonParsed.error.name).toBe('InputError');
-    expect(badJsonParsed.error.message).toContain('Invalid JSON for --json');
+    expect(badJsonParsed.error.message).toBe('--json: not valid JSON');
 
     const badVal = runBin(bin, ['--cli-error-format', 'json']);
     expect(badVal.status).toBe(1);
     const badValParsed = JSON.parse(badVal.stderr.trim());
     expect(badValParsed.error.name).toBe('ValidationError');
-    expect(badValParsed.error.message).toContain('Validation');
+    expect(badValParsed.error.message).toBe('--kind: is required');
 
     const badMode = runBin(bin, ['--cli-mode', 'nope', '--cli-error-format', 'json']);
     expect(badMode.status).toBe(1);

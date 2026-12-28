@@ -141,7 +141,7 @@ describe('Bun server flag strictness (#571)', () => {
 
     const rMiss = runExpectExit(entry, ['--cli-mode', 'http', '--cli-port']);
     expect(rMiss.status).toBe(1);
-    expect(rMiss.stderr).toContain('Missing value for --cli-port');
+    expect(rMiss.stderr.trim()).toBe('--cli-port: needs a value');
   }, 90_000);
 
   test('validates --cli-port in Bun A2A flow mode', async () => {

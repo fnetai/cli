@@ -118,7 +118,7 @@ No error line repeats a flag value, because a value may contain a secret and log
 | `--=x` | `1` | `"": is not allowed as a name` |
 | `--__proto__.x 1` | `1` | `--__proto__.x: is not allowed as a name` |
 | `--name Ada --name Grace` | `1` | `--name: takes one value, but was given more than once` |
-| `--name Ada Lovelace` | Bun `0` / Rust `1` | Bun: `Ignored argument 3: it belongs to no flag. A value with spaces needs quotes.` · Rust: `Unexpected positional argument: Lovelace` |
+| `--name Ada Lovelace` | Bun `0` / Rust `1` | Bun: `Ignored argument 3: it belongs to no flag. A value with spaces needs quotes.` · Rust: `Unexpected argument 3` |
 
 With `--cli-error-format json`, reader errors are emitted as `{"error":{"message":"...","name":"InputError"}}`.
 `--json '{s3cr3t'` prints `--json: not valid JSON`, `--i s3cr3t` prints `--i: must be an integer`, `--n s3cr3t` prints `--n: must be a number`, `--o '{s3cr3t'` prints `--o: must be a JSON object`, and `--l '[s3cr3t'` prints `--l: not a valid JSON array`.

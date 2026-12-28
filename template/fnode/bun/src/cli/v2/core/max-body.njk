@@ -23,7 +23,7 @@ const parseMaxBody = (args, configuredMaxBody, defaultBytes) => {
     if (a === '--') break;
     if (a === '--cli-max-body' || a === '--cli_max_body') {
       if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
-        console.error(`Error: Missing value for ${a}`);
+        console.error(`${a}: needs a value`);
         process.exit(1);
       }
       rawArg = argv[++i];
@@ -36,7 +36,7 @@ const parseMaxBody = (args, configuredMaxBody, defaultBytes) => {
   if (argFound) {
     const parsed = parseByteSizeText(rawArg);
     if (parsed === null) {
-      console.error(`Error: Invalid value for --cli-max-body: ${rawArg}`);
+      console.error('--cli-max-body: must be a byte size like 1mb');
       process.exit(1);
     }
     return parsed;

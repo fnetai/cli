@@ -43,7 +43,7 @@ fn resolve_cli_error_format(args: &[String], default_format: &str) -> String {
         };
     }
     if let Some(flag) = missing_flag {
-        eprintln!("Error: Missing value for {flag}");
+        eprintln!("{flag}: needs a value");
         std::process::exit(1);
     }
     match raw {
@@ -54,7 +54,7 @@ fn resolve_cli_error_format(args: &[String], default_format: &str) -> String {
             std::process::exit(1);
         }
         None => {
-            eprintln!("Error: Missing value for --cli-error-format");
+            eprintln!("--cli-error-format: needs a value");
             std::process::exit(1);
         }
     }

@@ -3,34 +3,34 @@
 fn parse_cli_max_body_bytes(raw: &str) -> Result<usize, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(format!("Invalid value for --cli-max-body: {raw}"));
+        return Err("--cli-max-body: must be a byte size like 1mb".to_string());
     }
     let digit_end = trimmed
         .bytes()
         .take_while(|b| b.is_ascii_digit())
         .count();
     if digit_end == 0 {
-        return Err(format!("Invalid value for --cli-max-body: {raw}"));
+        return Err("--cli-max-body: must be a byte size like 1mb".to_string());
     }
     let num_str = &trimmed[..digit_end];
     let unit = trimmed[digit_end..].trim().to_ascii_lowercase();
     let num: u64 = num_str
         .parse()
-        .map_err(|_| format!("Invalid value for --cli-max-body: {raw}"))?;
+        .map_err(|_| "--cli-max-body: must be a byte size like 1mb".to_string())?;
     if num == 0 {
-        return Err(format!("Invalid value for --cli-max-body: {raw}"));
+        return Err("--cli-max-body: must be a byte size like 1mb".to_string());
     }
     let scale: u64 = match unit.as_str() {
         "" | "b" => 1,
         "kb" | "kib" => 1024,
         "mb" | "mib" => 1024 * 1024,
         "gb" | "gib" => 1024 * 1024 * 1024,
-        _ => return Err(format!("Invalid value for --cli-max-body: {raw}")),
+        _ => return Err("--cli-max-body: must be a byte size like 1mb".to_string()),
     };
     let total = num
         .checked_mul(scale)
-        .ok_or_else(|| format!("Invalid value for --cli-max-body: {raw}"))?;
-    usize::try_from(total).map_err(|_| format!("Invalid value for --cli-max-body: {raw}"))
+        .ok_or_else(|| "--cli-max-body: must be a byte size like 1mb".to_string())?;
+    usize::try_from(total).map_err(|_| "--cli-max-body: must be a byte size like 1mb".to_string())
 }
 
 fn extract_cli_max_body_opt(raw_map: &Map<String, Value>) -> Result<Option<usize>, String> {
@@ -38,10 +38,10 @@ fn extract_cli_max_body_opt(raw_map: &Map<String, Value>) -> Result<Option<usize
         if let Some(val) = raw_map.get(key) {
             match val {
                 Value::String(s) if s.is_empty() => {
-                    return Err("Invalid value for --cli-max-body: ".to_string());
+                    return Err("--cli-max-body: must be a byte size like 1mb".to_string());
                 }
                 Value::Array(arr) if matches!(arr.last(), Some(Value::String(s)) if s.is_empty()) => {
-                    return Err("Invalid value for --cli-max-body: ".to_string());
+                    return Err("--cli-max-body: must be a byte size like 1mb".to_string());
                 }
                 _ => {}
             }

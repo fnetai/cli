@@ -25,7 +25,7 @@ const resolveCliErrorFormat = (argv, defaultFormat) => {
   }
   if (!found) return defaultFormat === 'json' ? 'json' : 'text';
   if (missingFlag) {
-    console.error(`Error: Missing value for ${missingFlag}`);
+    console.error(`${missingFlag}: needs a value`);
     process.exit(1);
   }
   if (raw === 'text' || raw === 'json') return raw;
