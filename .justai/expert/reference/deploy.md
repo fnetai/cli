@@ -118,7 +118,7 @@ npm-default:
 | `type` | what kind of place: `npm`, and the others below |
 | `enabled` | only `true` runs. A new project has `false`, so a deploy builds and publishes nothing |
 | `version` | the version published last. The deploy publishes the next patch and writes it here |
-| `params` | what this type needs. For `npm`: `name`, the name of the package, and `bin`, the name of its command |
+| `params` | what this type needs. For `npm`: `name`, the name of the package, and `bin`, one command name, `{ name, enabled }`, or a list of unique non-empty command names all pointing to the same program |
 | `config` | the name of the file that holds the credentials (default for `npm`: `npm`) |
 | `token` | `secret:<name>` — read the registry token from the Flownet secret lookup chain instead of `config:` (supported on `npm`, `crates`, `atom`) |
 | `dryRun` | `true`: do everything but the publishing |
@@ -128,8 +128,8 @@ npm-default:
 With the target above, in `.workspace/`, in this order:
 
 1. `package.json` gets the name of the target (`@fnet/hello`, not the name of the project),
-   the next patch of its version (`0.1.1`), and `bin` (`{ "hello": "dist/cli/esm/index.js" }`).
-   Its scripts are replaced.
+   the next patch of its version (`0.1.1`), and `bin` (`{ "hello": "dist/cli/esm/index.js" }`, or
+   every name when `params.bin` is a list). Its scripts are replaced.
 2. On a live deploy, the credentials are read (see below) and `.npmrc` is written with a
    host-bound environment placeholder (`//registry.npmjs.org/:_authToken=${FNET_DEPLOY_NPM_TOKEN}`),
    while the token value is passed only in the child process environment. Neither step runs on

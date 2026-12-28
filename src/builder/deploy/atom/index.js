@@ -23,6 +23,7 @@ import semver from 'semver';
 import { runProcess } from '../../../utils/run-process.js';
 import fnetConfig from '@fnet/config';
 import fnetYaml from '@fnet/yaml';
+import { assertSingleDeployBin } from '../../common/deploy-bin.js';
 import Registry from '@fnet/atom-registry';
 
 import needBun from '../../common/need-bun.js';
@@ -259,6 +260,7 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   const runtimeType = atom.doc.features?.runtime?.type;
   if (runtimeType === 'rust') throw new Error(`The target '${target.name}' (atom) cannot publish a ${runtimeType} node yet: the archive of a version is the JavaScript build, as it goes to npm.`);
   validateTargetTokenConfig(target.name || 'atom', target);
+  assertSingleDeployBin(target.params?.bin, target.name || 'atom', 'atom');
   // What it is: said by the target, or from the kind of project.
   const kind = target.params.kind || (atom.type === 'workflow' ? 'fnet.flow' : 'fnet.node');
   // What the target asks beyond publishing, and what of the build it takes: found here, before

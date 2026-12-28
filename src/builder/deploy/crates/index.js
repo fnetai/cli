@@ -12,6 +12,7 @@ import {
   resolveDeploySecret,
   validateTargetTokenConfig,
 } from '../../common/deploy-secret.js';
+import { assertSingleDeployBin } from '../../common/deploy-bin.js';
 import { findProjectReadme } from '../../../utils/readme-file.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
@@ -811,6 +812,7 @@ export function stageCrate({
   const cliRequested = params.bin !== false && atom?.doc?.features?.cli?.enabled !== false && fs.existsSync(wsCliRsPath);
   let binName = null;
   if (cliRequested) {
+    assertSingleDeployBin(params.bin, targetName, 'crates');
     binName = (typeof params.bin === 'string' && params.bin.trim())
       ? params.bin.trim()
       : (params.bin && typeof params.bin === 'object' && typeof params.bin.name === 'string' && params.bin.name.trim())
