@@ -281,8 +281,8 @@ fn insert_nested_parts(
     root: &mut Map<String, Value>,
     parts: &[&str],
     value: Value,
-    force_array: bool,
-    replace_scalar: bool,
+    is_item: bool,
+    first_flag_for_path: bool,
 ) {
     if parts.is_empty() {
         return;
@@ -300,16 +300,7 @@ fn insert_nested_parts(
     }
 
     let leaf = parts[parts.len() - 1].to_string();
-    if replace_scalar {
-        current.insert(leaf, value);
-        return;
-    }
     match current.get_mut(&leaf) {
-        Some(Value::Object(existing_obj)) if value.is_object() => {
-            if let Value::Object(new_obj) = value {
-                deep_merge_object(existing_obj, new_obj);
-            }
-        }
         Some(Value::Array(arr)) => {
             if let Value::Array(mut extra) = value {
                 arr.append(&mut extra);
@@ -317,12 +308,27 @@ fn insert_nested_parts(
                 arr.push(value);
             }
         }
+        Some(Value::Object(existing_obj)) if value.is_object() => {
+            if let Value::Object(new_obj) = value {
+                deep_merge_object(existing_obj, new_obj);
+            }
+        }
+        Some(Value::Bool(_)) if value.is_boolean() => {
+            current.insert(leaf, value);
+        }
+        Some(_) if first_flag_for_path => {
+            if is_item && !value.is_array() {
+                current.insert(leaf, Value::Array(vec![value]));
+            } else {
+                current.insert(leaf, value);
+            }
+        }
         Some(existing) => {
             let prev = std::mem::replace(existing, Value::Null);
             *existing = Value::Array(vec![prev, value]);
         }
         None => {
-            if force_array && !value.is_array() {
+            if is_item && !value.is_array() {
                 current.insert(leaf, Value::Array(vec![value]));
             } else {
                 current.insert(leaf, value);
@@ -337,11 +343,11 @@ fn record_flag(
     parts: &[&str],
     typed_val: Value,
     raw_val: Value,
-    is_arr: bool,
-    replace_scalar: bool,
+    is_item: bool,
+    first_flag_for_path: bool,
 ) {
-    insert_nested_parts(flag_map, parts, typed_val, is_arr, replace_scalar);
-    insert_nested_parts(raw_flag_map, parts, raw_val, is_arr, replace_scalar);
+    insert_nested_parts(flag_map, parts, typed_val, is_item, first_flag_for_path);
+    insert_nested_parts(raw_flag_map, parts, raw_val, is_item, first_flag_for_path);
 }
 
 fn deep_merge_object(target: &mut Map<String, Value>, source: Map<String, Value>) {

@@ -127,8 +127,8 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                     return Err(format!("Refused flag name: --{rest}"));
                 }
                 let is_item = is_bool_item_flag(neg_node);
-                let replace_scalar = neg_node.is_some_and(|n| n.types.contains(&"boolean"));
-                record_flag(&mut flag_map, &mut raw_flag_map, &neg_parts, Value::Bool(false), Value::Bool(false), is_item, replace_scalar);
+                let first_flag_for_path = seen_scalar_keys.insert(neg_parts.join("\0"));
+                record_flag(&mut flag_map, &mut raw_flag_map, &neg_parts, Value::Bool(false), Value::Bool(false), is_item, first_flag_for_path);
                 i += 1;
                 continue;
             } else {
@@ -147,7 +147,6 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                 return Err(format!("Refused flag name: --{key}"));
             }
 
-            let replace_bool = snode.is_some_and(|n| n.types.contains(&"boolean"));
             let canonical_key = parts.join("\0");
 
             match explicit_val {
@@ -158,7 +157,15 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                             if is_strict_bool_node(node) {
                                 parsed?
                             } else {
-                                parsed.unwrap_or_else(|_| (Value::String(raw.clone()), false))
+                                parsed.unwrap_or_else(|_| {
+                                    let wrap_item = node.types == ["array"]
+                                        && !raw.starts_with('[')
+                                        && !node
+                                            .items
+                                            .and_then(|idx| SCHEMA_NODES.get(idx))
+                                            .is_some_and(|item| item.types.contains(&"array"));
+                                    (Value::String(raw.clone()), wrap_item)
+                                })
                             }
                         }
 {% else %}                        Some(node) => parse_with_node(key, &raw, node)?,
@@ -174,15 +181,16 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                         Some(_) => typed_val.clone(),
                         None => Value::String(raw),
                     };
-                    let replace_scalar = replace_bool || (!is_item && !typed_val.is_object() && seen_scalar_keys.insert(canonical_key));
-                    record_flag(&mut flag_map, &mut raw_flag_map, &parts, typed_val, raw_val, is_item, replace_scalar);
+                    let first_flag_for_path = seen_scalar_keys.insert(canonical_key);
+                    record_flag(&mut flag_map, &mut raw_flag_map, &parts, typed_val, raw_val, is_item, first_flag_for_path);
                 }
                 None => {
                     if !allows_bare_flag(snode) {
                         return Err(format!("Missing value for --{key}"));
                     }
                     let is_item = is_bool_item_flag(snode);
-                    record_flag(&mut flag_map, &mut raw_flag_map, &parts, Value::Bool(true), Value::Bool(true), is_item, replace_bool);
+                    let first_flag_for_path = seen_scalar_keys.insert(canonical_key);
+                    record_flag(&mut flag_map, &mut raw_flag_map, &parts, Value::Bool(true), Value::Bool(true), is_item, first_flag_for_path);
                 }
             }
             i += 1;

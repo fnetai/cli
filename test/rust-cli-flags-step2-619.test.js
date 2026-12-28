@@ -258,7 +258,7 @@ describe('Rust CLI flags step 2 (#619)', () => {
     }
   }, 240_000);
 
-  test.if(HAS_CARGO)('fixes #2519 items 2-6: --no-x precedence, partial respelling, union bool bare/-, list item nodes, strict --b=', () => {
+  test.if(HAS_CARGO)('--no-x precedence, partial respelling, union bool bare/-, list item nodes, strict --b=', () => {
     const schema = {
       type: 'object',
       properties: {
@@ -275,7 +275,7 @@ describe('Rust CLI flags step 2 (#619)', () => {
         noCache: { type: 'boolean' },
       },
     };
-    const { bin } = buildRustNode('r2519', schema);
+    const { bin } = buildRustNode('respelled_opts', schema);
 
     // 2: --no-cache prefers exact `cache` over alternate `noCache`
     expect(JSON.parse(run(bin, ['--no-cache']).stdout)).toEqual({ cache: false });
@@ -307,7 +307,7 @@ describe('Rust CLI flags step 2 (#619)', () => {
     expect(JSON.parse(run(bin, ['--b=false']).stdout)).toEqual({ b: false });
   }, 240_000);
 
-  test.if(HAS_CARGO)('security (#2519 item 1): declared webhookSecret or webhook-secret never disables webhook HMAC verification', async () => {
+  test.if(HAS_CARGO)('security: declared webhookSecret or webhook-secret never disables webhook HMAC verification', async () => {
     for (const [label, propName] of [
       ['camel', 'webhookSecret'],
       ['kebab', 'webhook-secret'],
@@ -352,7 +352,7 @@ describe('Rust CLI flags step 2 (#619)', () => {
     }
   }, 240_000);
 
-  test.if(HAS_CARGO)('fixes #2521 a-d: (value, is_item) rule, no hang on mutual list-of-lists, order-independent array unions', () => {
+  test.if(HAS_CARGO)('(value, is_item) rule, no hang on mutual list-of-lists, order-independent array unions', () => {
     const schema = {
       type: 'object',
       properties: {
@@ -373,7 +373,7 @@ describe('Rust CLI flags step 2 (#619)', () => {
         B: { type: 'array', items: { $ref: '#/$defs/A' } },
       },
     };
-    const { bin } = buildRustNode('u2521', schema);
+    const { bin } = buildRustNode('array_union', schema);
 
     // (a) Mutual list-of-lists cycle and plain list-of-lists terminate immediately (5s timeout)
     const rx = spawnSync(bin, ['--x', '5'], { encoding: 'utf8', timeout: 5_000 });
@@ -413,5 +413,51 @@ describe('Rust CLI flags step 2 (#619)', () => {
 
     // Bare --lb and --no-lb remain list items
     expect(JSON.parse(run(bin, ['--lb', '--no-lb']).stdout)).toEqual({ lb: [true, false] });
+  }, 240_000);
+
+  test.if(HAS_CARGO)('value-based repeat merge without silent loss and --li x item error path', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        ba: { type: ['boolean', 'array'], items: { type: 'string' } },
+        bs: { type: ['boolean', 'string'] },
+        b: { type: 'boolean' },
+        lb: { type: 'array', items: { type: 'boolean' } },
+        li: { type: 'array', items: { type: 'integer' } },
+        o: { type: 'object', properties: { ba: { type: ['array', 'boolean'], items: { type: 'string' } } } },
+      },
+    };
+    const { bin } = buildRustNode('repeat_merge', schema);
+
+    // (a) [boolean, array<string>] repeated strings combine into list (root & nested)
+    expect(JSON.parse(run(bin, ['--ba', 'a', '--ba', 'b']).stdout)).toEqual({ ba: ['a', 'b'] });
+    expect(JSON.parse(run(bin, ['--o.ba', 'a', '--o.ba', 'b']).stdout)).toEqual({ o: { ba: ['a', 'b'] } });
+
+    // (b) [boolean, string] repeated values do NOT silently drop the first value
+    expect(run(bin, ['--bs', 'a', '--bs', 'b']).status).toBe(1);
+    expect(run(bin, ['--bs', 'a', '--bs']).status).toBe(1);
+
+    // (c) [boolean, array<string>] string followed by --no-ba does NOT silently drop `a`
+    expect(run(bin, ['--ba', 'a', '--no-ba']).status).toBe(1);
+
+    // Both booleans: last wins
+    expect(JSON.parse(run(bin, ['--ba', '--no-ba']).stdout)).toEqual({ ba: false });
+    expect(JSON.parse(run(bin, ['--b', '--no-b', '--b']).stdout)).toEqual({ b: true });
+
+    // (d) array item followed by JSON array appends instead of dropping 2
+    expect(JSON.parse(run(bin, ['--li', '2', '--li', '[1]']).stdout)).toEqual({ li: [2, 1] });
+    expect(JSON.parse(run(bin, ['--li', '[1]', '--li', '2']).stdout)).toEqual({ li: [1, 2] });
+    expect(JSON.parse(run(bin, ['--lb', '[true]', '--lb', 'false']).stdout)).toEqual({ lb: [true, false] });
+
+    // (e) --li x reports item error at /li/0
+    const rli = run(bin, ['--li', 'x']);
+    expect(rli.status).toBe(1);
+    expect(rli.stderr).toContain('instancePath: /li/0');
+    expect(rli.stderr).toContain('must be integer');
+
+    // Object followed by scalar on the same path must NOT silently drop the object
+    expect(run(bin, ['--o', '{"ba":["a"]}', '--o', '5']).status).toBe(1);
+    // Object followed by nested flag for a different path still overrides the leaf (wrapping list items)
+    expect(JSON.parse(run(bin, ['--o', '{"ba":"a"}', '--o.ba', 'b']).stdout)).toEqual({ o: { ba: ['b'] } });
   }, 240_000);
 });
