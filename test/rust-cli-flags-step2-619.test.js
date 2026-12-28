@@ -202,4 +202,56 @@ describe('Rust CLI flags step 2 (#619)', () => {
     expect(JSON.parse(run(bin, ['--o.i', '3', '--o', '{"s":"a","i":9}']).stdout)).toEqual({ o: { s: 'a', i: 9 } });
     expect(JSON.parse(run(bin, ['--o', '{"s":"a","i":9}', '--o.i', '3']).stdout)).toEqual({ o: { s: 'a', i: 3 } });
   }, 240_000);
+
+  test.if(HAS_CARGO)('kebab/camel spelling, exact match wins, nested spelling, dot.ted key, short flags, and refused names', () => {
+    const schema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        s: { type: 'string' },
+        b: { type: 'boolean' },
+        dryRun: { type: 'boolean' },
+        'kebab-case': { type: 'integer' },
+        bothOne: { type: 'string' },
+        'both-one': { type: 'string' },
+        'dot.ted': { type: 'string' },
+        server: {
+          type: 'object',
+          properties: { maxRetries: { type: 'integer' } },
+        },
+        'a.b': {
+          type: 'object',
+          properties: { c: { type: 'string' } },
+        },
+      },
+    };
+    const { bin } = buildRustNode('names', schema);
+
+    // Kebab <-> camel resolves to declared spelling (including --no- and nested segments)
+    expect(JSON.parse(run(bin, ['--dry-run']).stdout)).toEqual({ dryRun: true });
+    expect(JSON.parse(run(bin, ['--no-dry-run']).stdout)).toEqual({ dryRun: false });
+    expect(JSON.parse(run(bin, ['--kebabCase', '5']).stdout)).toEqual({ 'kebab-case': 5 });
+    expect(JSON.parse(run(bin, ['--server.max-retries', '3']).stdout)).toEqual({ server: { maxRetries: 3 } });
+
+    // When both spellings are declared, exact match wins
+    expect(JSON.parse(run(bin, ['--bothOne', 'a', '--both-one', 'b']).stdout)).toEqual({ bothOne: 'a', 'both-one': 'b' });
+
+    // Literal dotted keys stay intact
+    expect(JSON.parse(run(bin, ['--dot.ted', 'x']).stdout)).toEqual({ 'dot.ted': 'x' });
+    expect(JSON.parse(run(bin, ['--a.b.c', '5']).stdout)).toEqual({ 'a.b': { c: '5' } });
+
+    // Declared single-letter short flags work, including after bare boolean (--b -s a)
+    expect(JSON.parse(run(bin, ['-s', 'ada']).stdout)).toEqual({ s: 'ada' });
+    expect(JSON.parse(run(bin, ['--b', '-s', 'ada']).stdout)).toEqual({ b: true, s: 'ada' });
+    expect(run(bin, ['-x', '1']).status).toBe(1);
+
+    // Refused names (empty name and prototype-pollution keys)
+    expect(run(bin, ['--=x']).status).toBe(1);
+    expect(run(bin, ['--=x']).stderr).toContain('Empty flag name');
+    for (const bad of ['--__proto__.x', '--constructor.x', '--prototype.x', '--no-__proto__']) {
+      const r = run(bin, [bad, '1']);
+      expect(r.status, bad).toBe(1);
+      expect(r.stderr).toContain('Refused flag name');
+    }
+  }, 240_000);
 });

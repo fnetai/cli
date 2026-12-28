@@ -230,14 +230,13 @@ fn parse_with_node(key: &str, raw: &str, node: &SchemaNode) -> Result<Value, Str
     Err(format!("Invalid value for --{key}: {raw}"))
 }
 
-fn insert_nested(
+fn insert_nested_parts(
     root: &mut Map<String, Value>,
-    key: &str,
+    parts: &[&str],
     value: Value,
     force_array: bool,
     replace_scalar: bool,
 ) {
-    let parts: Vec<&str> = key.split('.').filter(|p| !p.is_empty()).collect();
     if parts.is_empty() {
         return;
     }
@@ -283,6 +282,17 @@ fn insert_nested(
             }
         }
     }
+}
+
+fn insert_nested(
+    root: &mut Map<String, Value>,
+    key: &str,
+    value: Value,
+    force_array: bool,
+    replace_scalar: bool,
+) {
+    let parts: Vec<&str> = key.split('.').filter(|p| !p.is_empty()).collect();
+    insert_nested_parts(root, &parts, value, force_array, replace_scalar);
 }
 
 fn deep_merge_object(target: &mut Map<String, Value>, source: Map<String, Value>) {

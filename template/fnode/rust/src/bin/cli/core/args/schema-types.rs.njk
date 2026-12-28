@@ -24,27 +24,100 @@ const SCHEMA_NODES: &[SchemaNode] = &[
     },
 {% endfor %}];
 
-fn find_schema_node(key: &str) -> Option<&'static SchemaNode> {
+fn kebab_to_camel(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut upper_next = false;
+    for ch in s.chars() {
+        if ch == '-' {
+            upper_next = true;
+        } else if upper_next {
+            for u in ch.to_uppercase() {
+                out.push(u);
+            }
+            upper_next = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn camel_to_kebab(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 4);
+    let mut prev_lower_or_digit = false;
+    for ch in s.chars() {
+        if ch.is_ascii_uppercase() {
+            if prev_lower_or_digit {
+                out.push('-');
+            }
+            out.push(ch.to_ascii_lowercase());
+            prev_lower_or_digit = false;
+        } else {
+            prev_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn match_prop_at(node: &'static SchemaNode, segment: &str, exact_only: bool) -> Option<&'static SchemaProp> {
+    if let Some(p) = node.props.iter().find(|p| p.name == segment) {
+        return Some(p);
+    }
+    if exact_only {
+        return None;
+    }
+    let alt = if segment.contains('-') {
+        kebab_to_camel(segment)
+    } else {
+        camel_to_kebab(segment)
+    };
+    if alt == segment {
+        return None;
+    }
+    node.props.iter().find(|p| p.name == alt)
+}
+
+fn resolve_schema_path(key: &str) -> Option<(&'static SchemaNode, Vec<&'static str>)> {
     let mut node = SCHEMA_NODES.first()?;
     let mut rest = key;
+    let mut parts = Vec::new();
     loop {
-        if let Some(prop) = node.props.iter().find(|p| p.name == rest) {
-            return SCHEMA_NODES.get(prop.node);
-        }
-        let mut end = rest.len();
-        let mut matched = None;
-        while let Some(dot) = rest[..end].rfind('.') {
-            let head = &rest[..dot];
-            if let Some(prop) = node.props.iter().find(|p| p.name == head) {
-                matched = Some((prop.node, &rest[dot + 1..]));
+        // Exact match wins over alternate spelling at each node; longest name wins over shorter prefix.
+        let mut chosen: Option<(&'static SchemaProp, Option<&str>)> = None;
+        for exact_only in [true, false] {
+            if let Some(p) = match_prop_at(node, rest, exact_only) {
+                chosen = Some((p, None));
                 break;
             }
-            end = dot;
+            let mut end = rest.len();
+            while let Some(dot) = rest[..end].rfind('.') {
+                let head = &rest[..dot];
+                if let Some(p) = match_prop_at(node, head, exact_only) {
+                    chosen = Some((p, Some(&rest[dot + 1..])));
+                    break;
+                }
+                end = dot;
+            }
+            if chosen.is_some() {
+                break;
+            }
         }
-        let (next_idx, next_rest) = matched?;
-        node = SCHEMA_NODES.get(next_idx)?;
-        rest = next_rest;
+        let (prop, next_rest) = chosen?;
+        parts.push(prop.name);
+        let next_node = SCHEMA_NODES.get(prop.node)?;
+        match next_rest {
+            None => return Some((next_node, parts)),
+            Some(rem) => {
+                node = next_node;
+                rest = rem;
+            }
+        }
     }
+}
+
+fn find_schema_node(key: &str) -> Option<&'static SchemaNode> {
+    resolve_schema_path(key).map(|(n, _)| n)
 }
 
 fn schema_type(key: &str) -> Option<&'static str> {
@@ -56,8 +129,14 @@ fn schema_item_type(key: &str) -> Option<&'static str> {
 }
 {%- else %}
 struct SchemaNode {
+    primary_type: Option<&'static str>,
     types: &'static [&'static str],
     nullable: bool,
+    item_type: Option<&'static str>,
+}
+
+fn resolve_schema_path(_key: &str) -> Option<(&'static SchemaNode, Vec<&'static str>)> {
+    None
 }
 
 fn find_schema_node(_key: &str) -> Option<&'static SchemaNode> {
