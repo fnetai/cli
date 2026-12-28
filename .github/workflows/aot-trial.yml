@@ -1,0 +1,39 @@
+name: AOT trial
+
+# Compiles the five CLIs ahead of time (`bun build --compile --aot`) on a machine of each
+# release target and compares them with the binaries of today (fnetai/cli#611).
+# Started by hand only. It publishes nothing, uploads nothing and reads no secret.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: ${{ matrix.target }}
+    timeout-minutes: 25
+    strategy:
+      # The result of every system counts, also when another one fails.
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-latest
+          - target: darwin-x64
+            runner: macos-15-intel
+          - target: linux-x64
+            runner: ubuntu-latest
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: windows-x64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run build
+      - run: bun scripts/release/try-aot.mjs

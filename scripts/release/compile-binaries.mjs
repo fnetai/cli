@@ -6,6 +6,9 @@
  * Flipping `RELEASE_TRIM` to `false` (or passing `--no-trim` / setting
  * `FNET_RELEASE_TRIM=0`) is the one-line switch back to untrimmed release binaries
  * while Bun's `--trim` remains experimental (fnetai/cli#478).
+ *
+ * `RELEASE_AOT` is the same switch for `--aot` (machine code at build time, no JIT in the
+ * binary; fnetai/cli#611). Bun compiles it only for the system it runs on: no `--target`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +19,10 @@ export const RELEASE_CLIS = ['frun', 'fbin', 'fservice', 'fnode', 'fnet'];
 
 // One-line switch back to untrimmed release binaries (#478).
 export const RELEASE_TRIM = true;
+
+// One-line switch for ahead-of-time compiled release binaries (#611). Off: the release
+// workflow still cross-compiles four of its five targets on one Linux machine.
+export const RELEASE_AOT = false;
 
 // Explicit compile.trim.allow list (verified via `bun check --aot --explain=trim`).
 // Empty because none of the five CLIs call the trimmed APIs (sqlite, sql, worker,
@@ -31,9 +38,11 @@ export function buildReleaseCompileOptions({
   target = null,
   trim = RELEASE_TRIM,
   allow = RELEASE_TRIM_ALLOW,
+  aot = RELEASE_AOT,
 }) {
   const compile = { outfile };
   if (target) compile.target = target;
+  if (aot) compile.aot = true;
   if (trim) compile.trim = { allow: [...allow] };
   return {
     entrypoints: [entry],
@@ -51,6 +60,7 @@ export function parseCompileArgs(argv = [], env = process.env) {
     target: null,
     clis: [...RELEASE_CLIS],
     trim: env.FNET_RELEASE_TRIM === '0' ? false : RELEASE_TRIM,
+    aot: RELEASE_AOT,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -75,6 +85,10 @@ export function parseCompileArgs(argv = [], env = process.env) {
       opts.trim = false;
     } else if (a === '--trim') {
       opts.trim = true;
+    } else if (a === '--aot') {
+      opts.aot = true;
+    } else if (a === '--no-aot') {
+      opts.aot = false;
     } else {
       throw new Error(`Unknown compile-binaries argument: ${a}`);
     }
@@ -82,6 +96,9 @@ export function parseCompileArgs(argv = [], env = process.env) {
 
   if (opts.clis.length === 0) {
     throw new Error('Expected at least one CLI name in --clis.');
+  }
+  if (opts.aot && opts.target) {
+    throw new Error('--aot compiles only for the system it runs on; leave out --target.');
   }
   return opts;
 }
@@ -97,6 +114,7 @@ export async function compileReleaseBinaries({
   clis = RELEASE_CLIS,
   trim = RELEASE_TRIM,
   allow = RELEASE_TRIM_ALLOW,
+  aot = RELEASE_AOT,
 } = {}) {
   const isWindowsTarget = target ? target.includes('windows') : process.platform === 'win32';
   const ext = isWindowsTarget ? '.exe' : '';
@@ -113,7 +131,7 @@ export async function compileReleaseBinaries({
     const outfile = path.join(absOutdir, `${cli}${ext}`);
     fs.rmSync(outfile, { force: true });
 
-    const buildOpts = buildReleaseCompileOptions({ entry, outfile, target, trim, allow });
+    const buildOpts = buildReleaseCompileOptions({ entry, outfile, target, trim, allow, aot });
     const res = await Bun.build(buildOpts);
     if (!res.success) {
       const detail = (res.logs || []).map((l) => l.message || String(l)).join('\n');
@@ -128,6 +146,7 @@ export async function compileReleaseBinaries({
       outfile,
       size: fs.statSync(outfile).size,
       trim,
+      aot,
     });
   }
   return results;
@@ -142,11 +161,12 @@ if (import.meta.main) {
     target: opts.target,
     clis: opts.clis,
     trim: opts.trim,
+    aot: opts.aot,
   });
   for (const r of results) {
     const mb = (r.size / (1024 * 1024)).toFixed(1);
     console.log(
-      `✓ ${r.cli} (${opts.target || 'host'}, trim=${r.trim ? 'on' : 'off'}) -> ${path.relative(process.cwd(), r.outfile)} (${mb} MB)`
+      `✓ ${r.cli} (${opts.target || 'host'}, trim=${r.trim ? 'on' : 'off'}, aot=${r.aot ? 'on' : 'off'}) -> ${path.relative(process.cwd(), r.outfile)} (${mb} MB)`
     );
   }
 }
