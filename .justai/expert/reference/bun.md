@@ -927,9 +927,10 @@ replaces `npx`. A `workspaces` field, `workspace:*` versions, catalogs, and `bun
 
 When a Bun project declares an `input:` JSON Schema 2020-12 schema, Flownet generates a standalone validator (`src/default/validate_input.js`) at build time from Flownet's own schema model (`src/builder/schema/`). It requires **no Ajv compiler**, **no `ajv-formats` package dependency**, and **no runtime `eval`**, so generated projects and single-file executables stay small and self-contained.
 
-### What Flownet's own check covers
+### Which JSON Schema keywords does `input:` support?
 
 - `type` (single or list), `nullable`, `enum`, `const`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, `minLength`, `maxLength`, `pattern`, `format` (all `ajv-formats` `"full"` formats are built in; unknown formats are ignored), `items`, `prefixItems`, `contains`, `minContains`, `maxContains`, `minItems`, `maxItems`, `uniqueItems`, `properties`, `required`, `additionalProperties`, `patternProperties`, `propertyNames`, `minProperties`, `maxProperties`, `dependentRequired`, `dependentSchemas`, `dependencies`, `allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`, local JSON Pointer `$ref` and `$anchor` (including recursive schemas), boolean schemas (`input: true` and `input: false`, both exporting `schema`), and `default`.
+- MCP SDK v2 tool input/output schemas, prompt argument schemas, and flat elicitation forms are also validated with Flownet's own validator (`src/cli/mcp_validators.js`, with `useDefaults: false` and raw schemas preserved verbatim for `tools/list` and `prompts/list`). (Note: `@modelcontextprotocol/server` 2.5.0's `McpServer` constructor still statically references `DefaultJsonSchemaValidator` as a fallback, so `bun build` bundles it even though Flownet never calls it at runtime.)
 
 ### How it differs from Ajv
 
@@ -940,9 +941,9 @@ When a Bun project declares an `input:` JSON Schema 2020-12 schema, Flownet gene
 - **1,000-error cap:** `anyOf` and `oneOf` collect at most `1,000` errors from failing branches before appending the combinator summary line (`1,001` errors total). Memoized places also stop appending into the caller's error list once it reaches `1,000` errors (so in `then`/`else` on an already-full list, the extra `if` summary line may be omitted). This is an intentional difference from Ajv above `1,000` errors to prevent exponential error growth on servers.
 - Unguarded self-recursive cycles that re-enter the root schema on the same value (for example `not: { anyOf: [{ $ref: '#' }] }`) are undefined in JSON Schema and can overflow the stack; Ajv overflows on the same values, though it may sometimes stop at an earlier failing rule inside `if` or `not`.
 
-### Uncovered keywords and invalid schemas
+### What happens with a keyword Flownet does not support?
 
-Flownet no longer falls back to Ajv for `input:`. If a reachable schema uses a keyword Flownet's check does not cover (`unevaluatedItems`, `unevaluatedProperties`, `$dynamicRef`, `$dynamicAnchor`, `$recursiveRef`, `$recursiveAnchor`, `$async`, `discriminator`, `formatMinimum`, `formatMaximum`, `formatExclusiveMinimum`, `formatExclusiveMaximum`, subschema `$id`, or external/non-pointer `$ref`), the build fails with an error naming the JSON Pointer path, the keyword, and `features.runtime.validate_input: false`. Invalid schemas also fail the build naming every fault and its JSON Pointer path. Unused `$defs`/`definitions` entries skip uncovered-keyword, pattern, and `$ref` resolution checks while still enforcing meta-schema shape rules.
+Flownet no longer falls back to Ajv for `input:` or MCP SDK v2 schemas. If a reachable schema uses a keyword Flownet's check does not cover (`unevaluatedItems`, `unevaluatedProperties`, `$dynamicRef`, `$dynamicAnchor`, `$recursiveRef`, `$recursiveAnchor`, `$async`, `discriminator`, `formatMinimum`, `formatMaximum`, `formatExclusiveMinimum`, `formatExclusiveMaximum`, subschema `$id`, or external/non-pointer `$ref`), the build fails with an error naming the JSON Pointer path, the keyword, and `features.runtime.validate_input: false`. Invalid schemas also fail the build naming every fault and its JSON Pointer path. Unused `$defs`/`definitions` entries skip uncovered-keyword, pattern, and `$ref` resolution checks while still enforcing meta-schema shape rules.
 
 ### How to turn input validation off
 

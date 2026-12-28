@@ -109,8 +109,8 @@ features:
     feature: "`input:` JSON Schema keyword validation (`required`, `minimum`, ...)"
     probe: input-schema-validation
     cells:
-      bun:    { level: run, note: "Flownet's own standalone validator with built-in `ajv-formats` full parity (no `ajv-formats` dep; automatic Ajv 2020-12 fallback for uncovered/invalid schemas; default ON across default/call/pipeline-JSON/http/webhook/websocket, opt out via features.runtime.validate_input: false)" }
-      rust:   { level: run, note: "Flownet's own standalone Rust validator from the shared schema model (Bun/Ajv message, params, and default parity; no jsonschema crate; regex crate only for patterns/regex formats; automatic jsonschema fallback requiring rustc 1.88+ for uncovered/invalid schemas, format: regex, unsupported patterns, oversized multipleOf divisors, or unguarded recursive $ref cycles)" }
+      bun:    { level: run, note: "Flownet's own standalone validator with built-in `ajv-formats` full parity (no `ajv-formats` dep, no Ajv compiler for `input:` or MCP SDK v2 tool/prompt/elicitation schemas; uncovered/invalid schemas fail build naming path, keyword, and features.runtime.validate_input: false; default ON across default/call/pipeline-JSON/http/webhook/websocket)" }
+      rust:   { level: run, note: "Flownet's own standalone Rust validator from the shared schema model for both `input:` and MCP tool schemas (Bun/Ajv message, params, and default parity; no jsonschema crate; `regex` crate only for translated patterns/regex formats, `regress` only for lookaround/backref patterns and `format: regex`; uncovered/invalid schemas, oversized `multipleOf` divisors, or unguarded recursive `$ref` cycles fail build naming path, keyword, and features.runtime.validate_input: false)" }
 
   - id: output-schema
     group: Schema, Validation & Output

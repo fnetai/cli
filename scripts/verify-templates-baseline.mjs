@@ -2566,7 +2566,7 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     ].join('\n'),
   }, { expectedRuntime: 'bun', expectedExit: 0, mustExist: ['src/default/index.js'] });
 
-  // Coverage fixtures for Flownet's own Bun schema validator + Ajv fallback (#612)
+  // Coverage fixtures for Flownet's own Bun schema validator (#612)
   addSynth('bn-cov-612-own-full', 'fnode', {
     'fnode.yml': [
       `name: bn-cov-612-own-full`,
