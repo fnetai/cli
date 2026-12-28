@@ -248,6 +248,14 @@ export function lowerBunSchemaModel(model) {
           startIndex: rule.startIndex,
           fnName: fnNameFor(rule.placeId),
         };
+      case 'contains':
+        return {
+          kind: 'contains',
+          fnName: fnNameFor(rule.placeId),
+          minContains: rule.minContains,
+          maxContains: rule.maxContains,
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+        };
       case 'uniqueItems':
         return {
           kind: 'uniqueItems',

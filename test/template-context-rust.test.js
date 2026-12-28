@@ -207,7 +207,7 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
       }
     }
     const fallbackAtom = {
-      doc: { input: { type: 'array', contains: { const: 1 } }, features: { rust: { validateInput: true, mcpEnabled: false } } },
+      doc: { input: { type: 'object', unevaluatedProperties: false }, features: { rust: { validateInput: true, mcpEnabled: false } } },
     };
     await initDependenciesRust({ atom: fallbackAtom, setProgress: async () => {} });
     const fbLines = fallbackAtom.rustDependencies.map((d) => d.tomlLine);
@@ -263,9 +263,9 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     const fallbackAtom = {
       doc: {
         name: 'demo',
-        input: { type: 'array', contains: { const: 1 } },
+        input: { type: 'object', unevaluatedProperties: false },
         features: {
-          rust: { crateName: 'demo', validateInput: true, inputSchemaJson: '{"type":"array","contains":{"const":1}}' },
+          rust: { crateName: 'demo', validateInput: true, inputSchemaJson: '{"type":"object","unevaluatedProperties":false}' },
         },
       },
     };
@@ -273,7 +273,7 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
     expect(fallbackCtx.schemaView).toEqual({
       mode: 'library',
       needsFormats: true,
-      library: { inputSchemaJson: '{"type":"array","contains":{"const":1}}' },
+      library: { inputSchemaJson: '{"type":"object","unevaluatedProperties":false}' },
       own: null,
     });
   });

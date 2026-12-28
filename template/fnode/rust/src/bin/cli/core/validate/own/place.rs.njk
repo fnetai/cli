@@ -55,6 +55,8 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<ErrItem>{% if memo 
 {{- arrayRules.itemsMax(rule) -}}
 {%- elif rule.kind == 'items' %}
 {{- arrayRules.items(rule, memo) -}}
+{%- elif rule.kind == 'contains' %}
+{{- arrayRules.contains(rule, memo) -}}
 {%- elif rule.kind == 'uniqueItems' %}
 {{- arrayRules.uniqueItems(rule) -}}
 {%- elif rule.kind == 'defaults' %}

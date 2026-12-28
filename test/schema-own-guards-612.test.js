@@ -26,7 +26,7 @@ const COVERED_KEYWORDS = new Set([
   'type', 'enum', 'const',
   'maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum', 'multipleOf',
   'maxLength', 'minLength', 'pattern', 'format',
-  'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items',
+  'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items', 'contains', 'minContains', 'maxContains',
   'maxProperties', 'minProperties', 'required', 'additionalProperties',
   'properties', 'patternProperties', 'dependentRequired',
   'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
@@ -79,6 +79,8 @@ function ruleFingerprints(rule) {
       return rule.items.map((it) => `fn_${it.placeId}(`);
     case 'items':
       return [`fn_${rule.placeId}(`];
+    case 'contains':
+      return [`fn_${rule.placeId}(`, JSON.stringify(rule.schemaPath)];
     case 'defaults':
       return rule.items.map((it) => JSON.stringify(it.key));
     case 'required':
@@ -235,6 +237,7 @@ describe('schema own validator — Section 8 guards (#612)', () => {
       { kind: 'prefixItems', schema: { prefixItems: [{ type: 'string' }] }, badValue: [1] },
       { kind: 'itemsMax', schema: { prefixItems: [{ type: 'number' }], items: false }, badValue: [1, 2] },
       { kind: 'items', schema: { items: { type: 'number' } }, badValue: ['a'] },
+      { kind: 'contains', schema: { contains: { type: 'number' } }, badValue: ['a'] },
       { kind: 'uniqueItems', schema: { uniqueItems: true }, badValue: [1, 1] },
       { kind: 'defaults', schema: { type: 'object', properties: { a: { default: 7 } } }, badValue: {}, isDefault: true },
       { kind: 'propertyCount', schema: { minProperties: 2 }, badValue: { a: 1 } },
@@ -354,8 +357,8 @@ describe('schema reader & Rust regex detection (#612)', () => {
     expect(inspectSchema({ $schema: 'http://json-schema.org/draft-07/schema#', type: 'string' }).ok).toBe(false);
     expect(inspectSchema({ pattern: '(' }).ok).toBe(false);
     expect(inspectSchema({ items: [{ type: 'string' }] }).ok).toBe(false);
-    expect(inspectSchema({ properties: { x: { contains: { const: 1 } } } }).ok).toBe(false);
-    expect(inspectSchema({ components: { X: { contains: { const: 1 } } }, $ref: '#/components/X' }).ok).toBe(false);
+    expect(inspectSchema({ properties: { x: { unevaluatedProperties: false } } }).ok).toBe(false);
+    expect(inspectSchema({ components: { X: { unevaluatedProperties: false } }, $ref: '#/components/X' }).ok).toBe(false);
     expect(inspectSchema({ pattern: '(?=a)' }, { runtime: 'bun' }).ok).toBe(true);
     expect(inspectSchema({ pattern: '(?=a)' }, { runtime: 'rust' }).ok).toBe(false);
     expect(inspectSchema({ $ref: '#/$defs/missing' }).ok).toBe(false);

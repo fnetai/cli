@@ -106,6 +106,7 @@ export function hasUnguardedSameValueCycle(root) {
       if (Object.hasOwn(node, singleKey) && scan(node[singleKey])) return true;
     }
     if (Object.hasOwn(node, 'items') && !Array.isArray(node.items) && scan(node.items)) return true;
+    if (Object.hasOwn(node, 'contains') && scan(node.contains)) return true;
     for (const arrKey of ['prefixItems', 'allOf', 'anyOf', 'oneOf']) {
       if (Object.hasOwn(node, arrKey) && Array.isArray(node[arrKey])) {
         for (const sub of node[arrKey]) {
@@ -127,7 +128,7 @@ export const KNOWN_KEYWORDS = new Set([
   'type', 'enum', 'const',
   'maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum', 'multipleOf',
   'maxLength', 'minLength', 'pattern', 'format',
-  'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items',
+  'maxItems', 'minItems', 'uniqueItems', 'prefixItems', 'items', 'contains', 'minContains', 'maxContains',
   'maxProperties', 'minProperties', 'required', 'additionalProperties',
   'properties', 'patternProperties', 'dependentRequired',
   'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', '$ref',
@@ -136,7 +137,6 @@ export const KNOWN_KEYWORDS = new Set([
 export const UNCOVERED_KEYWORDS = new Set([
   '$dynamicRef', '$dynamicAnchor', '$anchor', '$recursiveRef', '$recursiveAnchor',
   '$async',
-  'contains', 'minContains', 'maxContains',
   'propertyNames', 'dependentSchemas', 'dependencies',
   'unevaluatedItems', 'unevaluatedProperties',
   'nullable', 'discriminator',
@@ -329,6 +329,17 @@ export function inspectSchema(root, { runtime = 'bun' } = {}) {
           addReason(`${nonNegKey} must be a finite non-negative number`, { invalid: true });
         }
       }
+    }
+    for (const cKey of ['minContains', 'maxContains']) {
+      if (Object.hasOwn(node, cKey)) {
+        const v = node[cKey];
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
+          addReason(`${cKey} must be a non-negative integer`, { invalid: true });
+        }
+      }
+    }
+    if (Object.hasOwn(node, 'contains')) {
+      walk(node.contains, false);
     }
     if (Object.hasOwn(node, 'uniqueItems') && typeof node.uniqueItems !== 'boolean') {
       addReason('uniqueItems must be a boolean', { invalid: true });

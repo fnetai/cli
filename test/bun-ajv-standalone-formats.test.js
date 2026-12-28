@@ -161,9 +161,9 @@ features:
   app: false
 input:
   type: object
+  unevaluatedProperties: false
   properties:
     d: { type: string, format: date }
-    tags: { type: array, contains: { type: string } }
 `,
       'src/index.js': 'export default async (args) => args;\n',
     });

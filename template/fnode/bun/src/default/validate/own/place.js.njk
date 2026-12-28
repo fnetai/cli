@@ -55,6 +55,8 @@ function {{ place.fnName }}(d, p, E{% if memo %}, __m{% endif %}) {
 {{- arrayRules.itemsMax(rule) -}}
 {%- elif rule.kind == 'items' %}
 {{- arrayRules.items(rule, memo) -}}
+{%- elif rule.kind == 'contains' %}
+{{- arrayRules.contains(rule, memo) -}}
 {%- elif rule.kind == 'uniqueItems' %}
 {{- arrayRules.uniqueItems(rule) -}}
 {%- elif rule.kind == 'defaults' %}

@@ -11,7 +11,8 @@ export function hasArrayRules(schema) {
     Object.hasOwn(schema, 'minItems') ||
     Object.hasOwn(schema, 'uniqueItems') ||
     Object.hasOwn(schema, 'prefixItems') ||
-    Object.hasOwn(schema, 'items')
+    Object.hasOwn(schema, 'items') ||
+    Object.hasOwn(schema, 'contains')
   );
 }
 
@@ -70,6 +71,26 @@ export function buildArrayRules(schema, schemaPath, allowDefaults, ctx) {
     } else {
       const placeId = ctx.compilePlace(schema.items, `${schemaPath}/items`, allowDefaults);
       rules.push({ kind: 'items', startIndex: preLen, placeId });
+    }
+  }
+
+  if (Object.hasOwn(schema, 'contains')) {
+    const minContains = Object.hasOwn(schema, 'minContains') ? schema.minContains : 1;
+    const maxContains = Object.hasOwn(schema, 'maxContains') ? schema.maxContains : null;
+    if (minContains > 0 || maxContains !== null) {
+      const placeId = ctx.compileQueryPlace(schema.contains, `${schemaPath}/contains`);
+      rules.push({
+        kind: 'contains',
+        keyword: 'contains',
+        placeId,
+        minContains,
+        maxContains,
+        schemaPath: `${schemaPath}/contains`,
+        params: maxContains !== null ? { minContains, maxContains } : { minContains },
+        message: maxContains !== null
+          ? `must contain at least ${minContains} and no more than ${maxContains} valid item(s)`
+          : `must contain at least ${minContains} valid item(s)`,
+      });
     }
   }
 

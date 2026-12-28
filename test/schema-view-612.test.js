@@ -74,13 +74,13 @@ describe('schemaView contract (#612 commit 1)', () => {
     expect(decide({ schema: true, runtime: 'bun' })).toEqual({ mode: 'own', reasons: [] });
     expect(decide({ schema: false, runtime: 'bun' })).toEqual({ mode: 'own', reasons: [] });
 
-    const uncoveredBun = decide({ schema: { contains: { const: 1 } }, runtime: 'bun' });
+    const uncoveredBun = decide({ schema: { unevaluatedProperties: false }, runtime: 'bun' });
     expect(uncoveredBun.mode).toBe('library');
-    expect(uncoveredBun.reasons.some((r) => r.includes('contains'))).toBe(true);
+    expect(uncoveredBun.reasons.some((r) => r.includes('unevaluatedProperties'))).toBe(true);
 
-    const refUncovered = decide({ schema: { components: { X: { contains: { const: 1 } } }, $ref: '#/components/X' }, runtime: 'bun' });
+    const refUncovered = decide({ schema: { components: { X: { unevaluatedProperties: false } }, $ref: '#/components/X' }, runtime: 'bun' });
     expect(refUncovered.mode).toBe('library');
-    expect(refUncovered.reasons.some((r) => r.includes('contains'))).toBe(true);
+    expect(refUncovered.reasons.some((r) => r.includes('unevaluatedProperties'))).toBe(true);
 
     expect(decide({ schema: { formatMinimum: '2020-01-01', format: 'date' }, runtime: 'bun' }).mode).toBe('library');
     expect(decide({ schema: { $async: true, type: 'string' }, runtime: 'bun' }).mode).toBe('library');
@@ -100,7 +100,7 @@ describe('schemaView contract (#612 commit 1)', () => {
       mode: 'own',
       reasons: [],
     });
-    const rustContains = decide({ schema: { contains: { const: 1 } }, runtime: 'rust' });
+    const rustContains = decide({ schema: { unevaluatedProperties: false }, runtime: 'rust' });
     expect(rustContains.mode).toBe('library');
     expect(rustContains.notice).toContain('input: is checked with jsonschema');
   });
@@ -137,7 +137,7 @@ describe('schemaView contract (#612 commit 1)', () => {
   test('Bun schemaView has fixed keys, no undefined values, does not mutate schema, and seals strictly', () => {
     const libSchema = {
       type: 'object',
-      contains: { const: 1 },
+      unevaluatedProperties: false,
       properties: { name: { type: 'string', minLength: 1 } },
       required: ['name'],
     };

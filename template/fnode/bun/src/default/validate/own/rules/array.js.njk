@@ -19,6 +19,26 @@
     for (let __i = {{ rule.startIndex }}; __i < d.length; __i++) {{ rule.fnName }}(d[__i], p + "/" + __i, E{% if memo %}, __m{% endif %});
 {%- endmacro -%}
 
+{%- macro contains(rule, memo) %}
+    {
+      let __h = 0;
+      const __ce = [];
+      for (let __i = 0; __i < d.length; __i++) {
+        const __e = [];
+        {{ rule.fnName }}(d[__i], p + "/" + __i, __e{% if memo %}, __m{% endif %});
+        if (!__e.length) __h++;
+        else if (__ce.length < 1000) {
+          const __t = Math.min(__e.length, 1000 - __ce.length);
+          for (let __j = 0; __j < __t; __j++) __ce.push(__e[__j]);
+        }
+      }
+      if (__h < {{ rule.minContains }}{% if rule.maxContains !== null %} || __h > {{ rule.maxContains }}{% endif %}) {
+        for (let __j = 0; __j < __ce.length; __j++) E.push(__ce[__j]);
+        {{ fail(rule) }}
+      }
+    }
+{%- endmacro -%}
+
 {%- macro uniqueItems(rule) %}
     { const __d = __dup(d, {{ rule.scalarFnExpr | safe }}); if (__d) E.push({ instancePath: p, schemaPath: {{ rule.schemaPathLit | safe }}, keyword: {{ rule.keywordLit | safe }}, params: { i: __d[0], j: __d[1] }, message: `must NOT have duplicate items (items ## ${__d[1]} and ${__d[0]} are identical)` }); }
 {%- endmacro -%}

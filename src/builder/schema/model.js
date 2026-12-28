@@ -30,6 +30,7 @@ export const RULE_KINDS = Object.freeze([
   'prefixItems',
   'itemsMax',
   'items',
+  'contains',
   'uniqueItems',
   'defaults',
   'propertyCount',
@@ -271,6 +272,7 @@ function placeEdges(place) {
           for (const it of rule.items) child.push({ label: `idx:${it.index}`, placeId: it.placeId });
           break;
         case 'items':
+        case 'contains':
           child.push({ label: 'anyItem', placeId: rule.placeId });
           break;
         default:
@@ -435,6 +437,12 @@ function markMemoPlaces(places) {
             const reach = new Map();
             collectUnderLabel(rule.placeId, 'anyItem', reach);
             if (reach.size > 0) ways.push({ tag: 'items', reach });
+            break;
+          }
+          case 'contains': {
+            const reach = new Map();
+            collectUnderLabel(rule.placeId, 'anyItem', reach);
+            if (reach.size > 0) ways.push({ tag: 'contains', reach });
             break;
           }
           default:

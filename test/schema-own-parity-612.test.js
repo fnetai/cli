@@ -49,14 +49,14 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         atom: {
           doc: {
             features: { cli: { enabled: true } },
-            input: { type: 'array', contains: { const: 5 } },
+            input: { type: 'object', unevaluatedProperties: false },
           },
         },
         setProgress: async () => {},
         context: { kind: 'fnode', templateDirs: [BUN_TPL_DIR], projectDir: tmpDir },
       });
       expect(warns).toEqual([
-        `input: is checked with Ajv, because Flownet's own check does not cover "contains" yet.`,
+        `input: is checked with Ajv, because Flownet's own check does not cover "unevaluatedProperties" yet.`,
       ]);
 
       warns.length = 0;
@@ -224,6 +224,32 @@ describe('schema own validator — compound Ajv parity (#612)', () => {
         own(v);
         expect(performance.now() - t0, `${name} bad=${bad}`).toBeLessThan(1000);
         expect(own.errors?.length ?? 0, `${name} bad=${bad} errs`).toBeLessThanOrEqual(1_001);
+      }
+    }
+  });
+
+  test('contains, minContains, and maxContains match Ajv exactly', async () => {
+    const cases = [
+      [{ type: 'array', contains: { type: 'number' } }, [[], ['a'], [1], ['a', 2]]],
+      [{ type: 'array', contains: { type: 'number' }, minContains: 2, maxContains: 3 }, [[1], ['a', 1], [1, 2], [1, 2, 3], ['a', 1, 2, 3, 4], ['a', 'b']]],
+      [{ type: 'array', contains: { type: 'number' }, maxContains: 2 }, [[], ['a'], [1, 2, 3], ['a', 1, 2, 3]]],
+      [{ type: 'array', contains: { type: 'number' }, minContains: 0 }, [[], ['a'], [1]]],
+      [{ type: 'array', contains: { type: 'number' }, minContains: 0, maxContains: 1 }, [[], [1], [1, 2]]],
+      [{ type: 'array', contains: false }, [[], [1]]],
+      [{ type: 'array', contains: false, minContains: 0 }, [[], [1]]],
+      [{ type: 'array', contains: { type: 'object', properties: { a: { default: 1 } } } }, [[{}, {}]]],
+      [{ type: 'array', minItems: 2, contains: { type: 'number' }, uniqueItems: true }, [['a', 'a']]],
+      [{ type: 'array', minContains: 2 }, [[], [1]]],
+    ];
+    for (const [schema, vals] of cases) {
+      const ajv = compileAjv(schema);
+      const own = await compileOwn(schema);
+      for (const v of vals) {
+        const d1 = structuredClone(v);
+        const d2 = structuredClone(v);
+        expect(own(d2), `${JSON.stringify(schema)} ${JSON.stringify(v)}`).toBe(ajv(d1));
+        expect(JSON.stringify(d2)).toBe(JSON.stringify(d1));
+        expect(JSON.stringify(own.errors)).toBe(JSON.stringify(ajv.errors));
       }
     }
   });

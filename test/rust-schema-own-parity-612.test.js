@@ -184,6 +184,12 @@ function buildDeterministicTable() {
   add('items-false', { type: 'array', prefixItems: [{ type: 'number' }], items: false }, [[1], [1, 2], []]);
   add('unique-scalar-1-vs-1.0', { type: 'array', items: { type: 'number' }, uniqueItems: true }, [[1, 2, 1.0], [1, 2, 3], [0, -0]]);
   add('unique-deep', { type: 'array', uniqueItems: true }, [[{ a: 1, b: 2 }, { b: 2, a: 1 }], [{ a: 1 }, { a: 2 }], [1, '1']]);
+  add('contains-basic', { type: 'array', contains: { type: 'number' } }, [[], ['a'], [1], ['a', 2]]);
+  add('contains-min-max', { type: 'array', contains: { type: 'number' }, minContains: 2, maxContains: 3 }, [[1], ['a', 1], [1, 2], [1, 2, 3], ['a', 1, 2, 3, 4], ['a', 'b']]);
+  add('contains-min-0', { type: 'array', contains: { type: 'number' }, minContains: 0, maxContains: 1 }, [[], [1], [1, 2]]);
+  add('contains-false', { type: 'array', contains: false }, [[], [1]]);
+  add('contains-order', { type: 'array', minItems: 2, contains: { type: 'number' }, uniqueItems: true }, [['a', 'a']]);
+  add('contains-no-defaults', { type: 'array', contains: { type: 'object', properties: { a: { default: 1 } } } }, [[{}, {}]]);
 
   add('object-full', {
     type: 'object',
