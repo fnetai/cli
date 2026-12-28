@@ -143,7 +143,7 @@ features:
       { encoding: 'utf8', timeout: 10_000 }
     );
     expect(bareHbRes.status).toBe(1);
-    expect(bareHbRes.stderr).toContain('Missing value for --ws-heartbeat');
+    expect(bareHbRes.stderr.trim()).toBe('--ws-heartbeat: needs a value');
 
     const wsDefault = await startServer(
       cli,
@@ -166,7 +166,7 @@ features:
       { env: cleanEnv, encoding: 'utf8', timeout: 10_000 }
     );
     expect(bareRes.status).toBe(1);
-    expect(bareRes.stderr).toContain('Missing value for --webhook-secret');
+    expect(bareRes.stderr.trim()).toBe('--webhook-secret: needs a value');
 
     const whZero = await startServer(
       cli,

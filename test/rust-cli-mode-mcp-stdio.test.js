@@ -353,7 +353,7 @@ pub fn default(input: Value) -> Result<Value, FlowError> {
     // Bare --mcp-transport fails cleanly.
     const bareTransport = spawnSync(syncBin, ['--cli-mode', 'mcp', '--mcp-transport'], { encoding: 'utf8' });
     expect(bareTransport.status).toBe(1);
-    expect(bareTransport.stderr).toContain('Missing value for --mcp-transport');
+    expect(bareTransport.stderr.trim()).toBe('--mcp-transport: needs a value');
 
     // Empty stdin EOF exits 0 cleanly.
     const eof = runMcpBatch(syncBin, []);

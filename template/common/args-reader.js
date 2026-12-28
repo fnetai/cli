@@ -13,6 +13,12 @@ import {
   setUndeclaredPath,
   stripYargsQuotes,
 } from './args-yargs.js';
+import { formatNameToken } from './lines.js';
+
+function fmtFlag(prefix, key) {
+  const tok = formatNameToken(key);
+  return tok.quoted ? tok.text : `${prefix}${tok.text}`;
+}
 
 const MAX_SAFE_INT_BIG = 9007199254740991n;
 const INT_DEC_RE = /^[+-]?\d+$/;
@@ -187,7 +193,7 @@ function takesNextToken(nodes, prefix, key, node, next) {
     if (boolScalar || boolArr) {
       if (next === 'true' || next === 'false' || (boolArr && next.startsWith('['))) return true;
       if (next.startsWith('-')) return false;
-      throw new InputError(`${prefix}${key} takes only true or false`);
+      throw new InputError(`${fmtFlag(prefix, key)}: must be true or false`);
     }
     if (node.types.includes('boolean') && !node.types.includes('string') && next.startsWith('-')) {
       return (node.types.includes('integer') && parseTypedInteger(next).ok) ||
@@ -238,7 +244,7 @@ function parseWithNode(nodes, key, raw, node) {
   if (isStrictBoolNode(node)) {
     if (raw === 'true') return { ok: true, value: true, isItem: false };
     if (raw === 'false') return { ok: true, value: false, isItem: false };
-    return { ok: false, error: `--${key} takes only true or false` };
+    return { ok: false, error: `${fmtFlag('--', key)}: must be true or false` };
   }
   if (types.length === 0 && !nullable) {
     return { ok: true, value: parseUntypedNode(raw), isItem: false };
@@ -250,7 +256,7 @@ function parseWithNode(nodes, key, raw, node) {
       try {
         return { ok: true, value: cloneSafe(JSON.parse(raw)), isItem: false };
       } catch {
-        return { ok: false, error: `--${key}: not a valid JSON array` };
+        return { ok: false, error: `${fmtFlag('--', key)}: not a valid JSON array` };
       }
     }
     const itemNode = node.items !== null ? nodes[node.items] : null;
@@ -260,19 +266,19 @@ function parseWithNode(nodes, key, raw, node) {
       }
       const iv = parseOwnTypes(raw, itemNode);
       if (iv.ok) return { ok: true, value: iv.value, isItem: true };
-      return { ok: false, error: `--${key}: the value does not fit the schema` };
+      return { ok: false, error: `${fmtFlag('--', key)}: does not fit the schema` };
     }
     return { ok: true, value: parseUntypedNode(raw), isItem: true };
   }
   if (types.length === 0 && nullable) {
-    return { ok: false, error: `--${key}: the value does not fit the schema` };
+    return { ok: false, error: `${fmtFlag('--', key)}: does not fit the schema` };
   }
   if (types.length === 1 && !nullable) {
-    if (types[0] === 'integer') return { ok: false, error: `--${key} takes an integer` };
-    if (types[0] === 'number') return { ok: false, error: `--${key} takes a number` };
-    if (types[0] === 'object') return { ok: false, error: `--${key} takes a JSON object` };
+    if (types[0] === 'integer') return { ok: false, error: `${fmtFlag('--', key)}: must be an integer` };
+    if (types[0] === 'number') return { ok: false, error: `${fmtFlag('--', key)}: must be a number` };
+    if (types[0] === 'object') return { ok: false, error: `${fmtFlag('--', key)}: must be a JSON object` };
   }
-  return { ok: false, error: `--${key}: the value does not fit the schema` };
+  return { ok: false, error: `${fmtFlag('--', key)}: does not fit the schema` };
 }
 
 function insertDeclared(root, parts, value, isItem, firstFlagForPath) {
@@ -324,7 +330,7 @@ function parseJsonFlagValue(raw) {
     return { error: '--json: not valid JSON' };
   }
   if (!isPlainObject(parsed)) {
-    return { error: 'Invalid JSON for --json: expected a JSON object' };
+    return { error: '--json: must be a JSON object' };
   }
   return { value: cloneSafe(parsed) };
 }
@@ -338,8 +344,10 @@ export function readCliArgs(words, opts = {}) {
   const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
   const rootNode = nodes.length > 0 ? (nodes[graph.root || 0] || null) : null;
   const ownOptSet = new Set(opts.ownOpts || []);
+  const reservedValueSet = new Set(opts.reservedValueOpts || []);
+  const reservedOptionalSet = new Set(opts.reservedOptionalOpts || []);
   const enableJsonFlag = Boolean(opts.enableJsonFlag);
-  const fargsEnabled = Boolean(opts.fargsEnabled);
+  const shortHelpOnlyWhenBare = opts.shortHelpOnlyWhenBare !== false;
   const validateInput = opts.validateInput !== false;
   const strictInput = opts.strictInput !== false;
 
@@ -451,9 +459,17 @@ export function readCliArgs(words, opts = {}) {
       }
       break;
     }
-    if (arg === '-h' || arg === '--help') {
+    if (arg === '--help') {
       help = 'text';
       break;
+    }
+    if (arg === '-h') {
+      const next = i + 1 < words.length ? words[i + 1] : null;
+      const isBare = next === null || next.startsWith('-');
+      if (!shortHelpOnlyWhenBare || isBare) {
+        help = 'text';
+        break;
+      }
     }
     if (arg === '--help=schema') {
       help = 'schema';
@@ -464,43 +480,35 @@ export function readCliArgs(words, opts = {}) {
       break;
     }
 
-    // Top-level reserved flags (always kept in `own`, never in `input`).
-    if (arg === '--cli-mode' || arg === '--cli_mode' || arg === '--stdout-format' || arg === '--stdout_format') {
-      if (i + 1 >= words.length || words[i + 1].startsWith('--')) {
-        if (!fatalOwnError) fatalOwnError = new InputError(`Missing value for ${arg}`);
+    // Opt-in top-level reserved flags (empty by default; passed by callers such as the CLI wrapper).
+    if (arg.startsWith('--')) {
+      const eq = arg.indexOf('=');
+      const name = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
+      if (reservedValueSet.has(name)) {
+        if (eq >= 0) {
+          recordOwn(own, name, arg.slice(eq + 1));
+          continue;
+        }
+        if (i + 1 >= words.length || words[i + 1].startsWith('--')) {
+          if (!fatalOwnError) fatalOwnError = new InputError(`${fmtFlag('--', name)}: needs a value`);
+          continue;
+        }
+        recordOwn(own, name, words[++i]);
         continue;
       }
-      recordOwn(own, arg.slice(2), words[++i]);
-      continue;
-    }
-    if (arg.startsWith('--cli-mode=') || arg.startsWith('--cli_mode=') || arg.startsWith('--stdout-format=') || arg.startsWith('--stdout_format=')) {
-      const eq = arg.indexOf('=');
-      recordOwn(own, arg.slice(2, eq), arg.slice(eq + 1));
-      continue;
-    }
-    if (arg === '--cli-error-format' || arg === '--cli_error_format') {
-      const val = i + 1 < words.length && !words[i + 1].startsWith('--') ? words[++i] : true;
-      recordOwn(own, arg.slice(2), val);
-      continue;
-    }
-    if (arg.startsWith('--cli-error-format=') || arg.startsWith('--cli_error_format=')) {
-      const eq = arg.indexOf('=');
-      recordOwn(own, arg.slice(2, eq), arg.slice(eq + 1));
-      continue;
-    }
-    if (fargsEnabled && (arg === '--fargs' || arg === '--ftag')) {
-      const val = i + 1 < words.length && !words[i + 1].startsWith('--') ? words[++i] : true;
-      recordOwn(own, arg.slice(2), val);
-      continue;
-    }
-    if (fargsEnabled && (arg.startsWith('--fargs=') || arg.startsWith('--ftag='))) {
-      const eq = arg.indexOf('=');
-      recordOwn(own, arg.slice(2, eq), arg.slice(eq + 1));
-      continue;
+      if (reservedOptionalSet.has(name)) {
+        if (eq >= 0) {
+          recordOwn(own, name, arg.slice(eq + 1));
+          continue;
+        }
+        const val = i + 1 < words.length && !words[i + 1].startsWith('--') ? words[++i] : true;
+        recordOwn(own, name, val);
+        continue;
+      }
     }
     if (enableJsonFlag && arg === '--json') {
       if (i + 1 >= words.length) {
-        if (!deferredError) deferredError = new InputError('Missing value for --json');
+        if (!deferredError) deferredError = new InputError('--json: needs a value');
         continue;
       }
       const res = parseJsonFlagValue(words[++i]);
@@ -532,7 +540,7 @@ export function readCliArgs(words, opts = {}) {
     if (arg.startsWith('--')) {
       const rest = arg.slice(2);
       if (rest.length === 0 || rest.startsWith('=')) {
-        if (!deferredError) deferredError = new InputError('Empty flag name');
+        if (!deferredError) deferredError = new InputError('"": is not allowed as a name');
         continue;
       }
       const eqIdx = rest.indexOf('=');
@@ -540,17 +548,17 @@ export function readCliArgs(words, opts = {}) {
         const key = rest.slice(0, eqIdx);
         const val = rest.slice(eqIdx + 1);
         if (key.length === 0) {
-          if (!deferredError) deferredError = new InputError('Empty flag name');
+          if (!deferredError) deferredError = new InputError('"": is not allowed as a name');
           continue;
         }
         if (hasRefusedSegment(key)) {
-          if (!deferredError) deferredError = new InputError(`Refused flag name: --${key}`);
+          if (!deferredError) deferredError = new InputError(`${fmtFlag('--', key)}: is not allowed as a name`);
           continue;
         }
         if (key.startsWith('no-')) {
           const negRes = resolveNegated(key);
           if (negRes && negRes.node) {
-            if (!deferredError) deferredError = new InputError(`--${key} does not take a value`);
+            if (!deferredError) deferredError = new InputError(`${fmtFlag('--', key)}: takes no value`);
             continue;
           }
         }
@@ -568,11 +576,11 @@ export function readCliArgs(words, opts = {}) {
       if (negRes) {
         const negKey = rest.slice(3);
         if (negKey.length === 0) {
-          if (!deferredError) deferredError = new InputError('Empty flag name');
+          if (!deferredError) deferredError = new InputError('"": is not allowed as a name');
           continue;
         }
         if (hasRefusedSegment(negKey)) {
-          if (!deferredError) deferredError = new InputError(`Refused flag name: --${rest}`);
+          if (!deferredError) deferredError = new InputError(`${fmtFlag('--', rest)}: is not allowed as a name`);
           continue;
         }
         if (negRes.node) {
@@ -584,7 +592,7 @@ export function readCliArgs(words, opts = {}) {
       }
 
       if (hasRefusedSegment(rest)) {
-        if (!deferredError) deferredError = new InputError(`Refused flag name: --${rest}`);
+        if (!deferredError) deferredError = new InputError(`${fmtFlag('--', rest)}: is not allowed as a name`);
         continue;
       }
       const resolved = resolveFlag(rest);
@@ -608,7 +616,7 @@ export function readCliArgs(words, opts = {}) {
           if (isOwn) recordOwn(own, rest, true);
           if (!allowsBareFlag(nodes, resolved.node)) {
             if (strictInput) {
-              if (!deferredError) deferredError = new InputError(`Missing value for --${rest}`);
+              if (!deferredError) deferredError = new InputError(`${fmtFlag('--', rest)}: needs a value`);
             }
           } else {
             insertDeclared(flagMap, resolved.parts, true, isBoolItemFlag(nodes, resolved.node), markFirstScalar(resolved.parts));
@@ -647,7 +655,7 @@ export function readCliArgs(words, opts = {}) {
           if (takes) {
             handleDeclaredValue(rest, resolved.node, resolved.parts, words[++i]);
           } else if (!allowsBareFlag(nodes, resolved.node)) {
-            if (strictInput && !deferredError) deferredError = new InputError(`Missing value for --${rest}`);
+            if (strictInput && !deferredError) deferredError = new InputError(`${fmtFlag('--', rest)}: needs a value`);
           } else {
             insertDeclared(flagMap, resolved.parts, true, isBoolItemFlag(nodes, resolved.node), markFirstScalar(resolved.parts));
           }

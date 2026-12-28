@@ -168,7 +168,7 @@ cat orders.jsonl | fnet cli --cli-mode pipeline | jq .price
 | `--pipeline-concurrency <n>` (default `256`) | bounds concurrent in-flight lines (and the reorder window) with stdin backpressure (strict positive decimal integer `1..=65536`). With `n > 1`, side-effect order across lines is not deterministic; use `--pipeline-concurrency 1` for deterministic side effects. Sync Rust nodes accept and validate the flag and run sequentially (`1`) |
 
 - In `lines`, `\n` is the only line delimiter (a lone `\r` stays part of the line; `\r\n` strips `\r` before `\n`). In JSON format, lines containing only ASCII space/tab (after stripping `\r\n`/`\n`) are skipped; every other line is parsed as-is (so BOM-only or NBSP-prefixed lines error on both Bun and Rust). A line that is not JSON, or whose run fails or panics, is said on the standard error (`Error processing line: <message>`); the other lines go on, and the program ends with `0`.
-- Passing a bare `--pipeline-mode`, `--pipeline-format`, `--pipeline-order`, or `--pipeline-concurrency` with no value exits `1` with `Error: Missing value for --<flag>` on both Bun and Rust.
+- Passing a bare `--pipeline-mode`, `--pipeline-format`, `--pipeline-order`, or `--pipeline-concurrency` with no value exits `1` with `--<flag>: needs a value` on both Bun and Rust (see `reference/flags.md`).
 - Standard output carries only pipeline results; flow `print:` steps, `print_steps`, Core logs, and inherited child stdout are diverted to standard error on Bun and Rust. Downstream `EPIPE` (`| head -1`) exits `0`.
 - The program ends when the input has ended and the last run is done. Up to 1.37.0 it ended
   as soon as the input ended, and a run that was still going then printed nothing: always

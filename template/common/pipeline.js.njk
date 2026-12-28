@@ -6,7 +6,7 @@ function readFlag(args, hyphenKey, underscoreKey, writeErr) {
     let val = args[key];
     if (Array.isArray(val)) val = val[val.length - 1];
     if (val === true) {
-      writeErr(`Missing value for --${key}`, `Error: Missing value for --${key}`);
+      writeErr(`--${key}: needs a value`, `--${key}: needs a value`);
       process.exit(1);
     }
     return { present: true, key, value: val };
@@ -57,7 +57,7 @@ function readPipelineOption(args, argv, hyphenKey, underscoreKey, writeErr) {
   const rawFlag = readRawArgvFlag(argv, hyphenKey, underscoreKey);
   if (rawFlag.present) {
     if (rawFlag.missing) {
-      writeErr(`Missing value for --${rawFlag.key}`, `Error: Missing value for --${rawFlag.key}`);
+      writeErr(`--${rawFlag.key}: needs a value`, `--${rawFlag.key}: needs a value`);
       process.exit(1);
     }
     return { present: true, key: rawFlag.key, value: rawFlag.value };

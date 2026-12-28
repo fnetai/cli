@@ -23,7 +23,7 @@ No input, flags, or secrets are passed in `argv` (keeping process listings clean
   - any integer literal exceeds **4300 digits**,
   - nesting depth reaches **128** (`127` nested containers + leaf accepted; `128` nested containers refused with `"Input JSON exceeds maximum nesting depth of 128"`),
   - the top-level JSON value is not an object (`null`, array, primitive).
-- If the project declares `input:` validation, schema validation runs on the parsed object before Core executes. Failures return exit `1` with `name: "ValidationError"` and the same YAML-shaped `Validation Errors:` text as default mode across Bun and Rust.
+- If the project declares `input:` validation, schema validation runs on the parsed object before Core executes. Failures return exit `1` with `name: "ValidationError"` and single-line messages using bare property names (e.g. `qty: must be a number`, without the `--` prefix used by flags in `default` mode; see `reference/flags.md`) across Bun and Rust.
 
 ### Response (stdout)
 - **Exit `0`:** one compact JSON value followed by `\n`. `undefined` (Bun) encodes as `null`. Non-finite floats (`NaN`, `Infinity`, `-Infinity`) encode as `null`. Output has no artificial protocol depth limit, though runtime serializer/stack limits still apply in every mode (Rust sync can overflow the stack at extreme depths such as ~100,000 nested containers; Bun is bounded by JS call-stack and memory limits).

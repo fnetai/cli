@@ -1,24 +1,24 @@
 {# String and format rule macros for Rust own schema validator; imported by ../place.rs.njk #}
 {%- from "./fail.rs.njk" import fail -%}
 
-{%- macro stringLength(rule) %}
+{%- macro stringLength(rule, emitInputFn=true) %}
     if let Some(__s) = d.as_str() {
         if __s.chars().count() {{ rule.failOp | safe }} {{ rule.limitExpr | safe }} {
-            {{ fail(rule) }}
+            {{ fail(rule, emitInputFn) }}
         }
     }
 {%- endmacro -%}
 
-{%- macro pattern(rule) %}
+{%- macro pattern(rule, emitInputFn=true) %}
     if let Some(__s) = d.as_str() {
         if !{% if rule.useRegress %}__regress_at({{ rule.regexIdx }}).find(__s).is_some(){% else %}__regex_at({{ rule.regexIdx }}).is_match(__s){% endif %} {
-            {{ fail(rule) }}
+            {{ fail(rule, emitInputFn) }}
         }
     }
 {%- endmacro -%}
 
-{%- macro format(rule) %}
+{%- macro format(rule, emitInputFn=true) %}
     if !({{ rule.testExpr | safe }}) {
-        {{ fail(rule) }}
+        {{ fail(rule, emitInputFn) }}
     }
 {%- endmacro -%}

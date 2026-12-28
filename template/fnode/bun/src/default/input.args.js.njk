@@ -1,5 +1,6 @@
 {# Shared flag reader wrapper (zero @fnet/args / yargs-parser / Ajv dependency). #}
 import { readCliArgs, InputError } from './args-reader.js';
+import { formatFaultLines } from './lines.js';
 import validate from {{ inputArgsView.validateImportPath | jsDoubleString }};
 
 const BUILT_PACKAGE = {{ inputArgsView.builtPackage | dump | safe }};
@@ -8,52 +9,17 @@ const SCHEMA_JSON = {{ inputArgsView.schemaJson | dump | safe }};
 const READER_DATA = {
   graph: {{ inputArgsView.flagGraphLiteral | safe }},
   ownOpts: {{ inputArgsView.ownOptNames | dump | safe }},
+  reservedValueOpts: ['cli-mode', 'cli_mode', 'stdout-format', 'stdout_format'],
+  reservedOptionalOpts: ['cli-error-format', 'cli_error_format'{% if inputArgsView.cliFargs.enabled %}, 'fargs', 'ftag'{% endif %}],
   enableJsonFlag: {% if inputArgsView.enableJsonFlag %}true{% else %}false{% endif %},
-  fargsEnabled: {% if inputArgsView.cliFargs.enabled %}true{% else %}false{% endif %},
+  shortHelpOnlyWhenBare: false,
   validateInput: {% if inputArgsView.validateInput %}true{% else %}false{% endif %},
 };
 
-const colorsEnabled = (stream) => {
-  const env = process.env || {};
-  if (env.FORCE_COLOR !== undefined) {
-    const v = String(env.FORCE_COLOR).trim().toLowerCase();
-    return v !== '0' && v !== 'false';
+const printValidationErrors = (errors, value) => {
+  for (const line of formatFaultLines(errors, { mode: 'flags', value })) {
+    console.error(line);
   }
-  if (env.NO_COLOR !== undefined && env.NO_COLOR !== '') return false;
-  if (env.NODE_DISABLE_COLORS !== undefined && env.NODE_DISABLE_COLORS !== '') return false;
-  if (!stream || !stream.isTTY) return false;
-  if (env.TERM === 'dumb') return false;
-  if (typeof stream.hasColors === 'function') return stream.hasColors();
-  return true;
-};
-
-const printValidationErrors = (errors) => {
-  const useColors = colorsEnabled(process.stderr);
-  const kCol = useColors ? '\x1b[33m' : '';
-  const vCol = useColors ? '\x1b[36m' : '';
-  const rst = useColors ? '\x1b[0m' : '';
-  const toYaml = (obj, indent = 0) => {
-    const pad = '  '.repeat(indent);
-    if (Array.isArray(obj)) {
-      return obj.map((item) => `${pad}- ${toYaml(item, indent + 1).trimStart()}`).join('\n');
-    }
-    if (obj !== null && typeof obj === 'object') {
-      return Object.keys(obj)
-        .filter((k) => typeof obj[k] !== 'function')
-        .map((k) => {
-          const val = obj[k];
-          if (val !== null && typeof val === 'object') {
-            return `${pad}${kCol}${k}:${rst}\n${toYaml(val, indent + 1)}`;
-          }
-          return `${pad}${kCol}${k}:${rst} ${vCol}${val}${rst}`;
-        })
-        .join('\n');
-    }
-    if (typeof obj !== 'function') return `${pad}${vCol}${obj}${rst}`;
-    return '';
-  };
-  console.error('Validation Errors:');
-  console.error(toYaml(errors));
 };
 
 const readPackageMeta = async () => {
@@ -116,7 +82,7 @@ export default async ({ skipValidate = false, throwOnError = false, throwOnJsonE
   } catch (err) {
     if (err instanceof InputError && (throwOnError || throwOnJsonError)) throw err;
     if (err instanceof InputError) {
-      console.error(`Error: ${err.message}`);
+      console.error(err.message);
       process.exit(1);
     }
     throw err;
@@ -128,7 +94,7 @@ export default async ({ skipValidate = false, throwOnError = false, throwOnJsonE
 
   {% if inputArgsView.validateInput %}
   if (!skipValidate && !validate(res.input)) {
-    printValidationErrors(validate.errors);
+    printValidationErrors(validate.errors, res.input);
     process.exit(1);
   }
   {% endif %}

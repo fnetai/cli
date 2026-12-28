@@ -320,8 +320,8 @@ export const PROBES = {
     assert(rBadDate.status !== 0 && rBadUri.status !== 0, `expected invalid date (${rBadDate.status}) and uri (${rBadUri.status}) to fail`);
     const fmtErrs = `${rMin.stderr}\n${rMin.stdout}\n${rBadDate.stderr}\n${rBadUri.stderr}`;
     assert(!/TypeError|is not a function|is not an object/i.test(fmtErrs), `format validation crashed instead of reporting schema error: ${fmtErrs}`);
-    assert(`${rMin.stderr}\n${rMin.stdout}`.includes('Validation Errors:'), `expected Validation Errors: shape on stderr/stdout`);
-    assert(`${rBadDate.stderr}\n${rBadDate.stdout}`.includes('Validation Errors:') && `${rBadUri.stderr}\n${rBadUri.stdout}`.includes('Validation Errors:'), `expected Validation Errors: for invalid date/uri`);
+    assert(`${rMin.stderr}\n${rMin.stdout}`.includes('--count: must be >= 1'), `expected --count: must be >= 1 on stderr/stdout`);
+    assert(`${rBadDate.stderr}\n${rBadDate.stdout}`.includes('--date: must be a date like') && `${rBadUri.stderr}\n${rBadUri.stdout}`.includes('--uri: must be a full URL like'), `expected unified date/uri validation lines`);
     assert(rRefFormatOk.status === 0 && JSON.parse(rRefFormatOk.stdout).name === 'Ada', `expected valid $ref + format:email/date/uri input to succeed: ${rRefFormatOk.stderr || rRefFormatOk.stdout}`);
   },
 

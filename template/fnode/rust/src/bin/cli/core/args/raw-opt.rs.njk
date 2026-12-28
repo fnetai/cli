@@ -12,10 +12,10 @@ fn extract_raw_opt(
                 Value::Array(arr) => match arr.last() {
                     Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
                     Some(Value::String(_)) | Some(Value::Bool(false)) | Some(Value::Null) | None => None,
-                    Some(Value::Bool(true)) => return Err(format!("Missing value for --{key}")),
+                    Some(Value::Bool(true)) => return Err(format!("--{key}: needs a value")),
                     Some(other) => Some(other.to_string()),
                 },
-                Value::Bool(true) => return Err(format!("Missing value for --{key}")),
+                Value::Bool(true) => return Err(format!("--{key}: needs a value")),
                 other => Some(other.to_string()),
             };
             if resolved.is_some() {

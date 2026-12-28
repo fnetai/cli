@@ -25,7 +25,7 @@ fn extract_pipeline_argv_opt(
                     i += 1;
                     found = Some(Ok(args[i].clone()));
                 } else {
-                    found = Some(Err(format!("Missing value for --{rest}")));
+                    found = Some(Err(format!("--{rest}: needs a value")));
                 }
             }
         }

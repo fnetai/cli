@@ -7,7 +7,7 @@
 {%- import "./rules/object.rs.njk" as objectRules -%}
 {%- import "./rules/combinators.rs.njk" as combinatorRules -%}
 
-{%- macro renderPlace(place, memo) -%}
+{%- macro renderPlace(place, memo, emitInputFn=true) -%}
 fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<ErrItem>{% if memo %}, __m: &mut __Memo{% endif %}) {
 {%- if memo and place.memo %}
     __memo_run(__m, {{ place.memoId }}, d, p, errs, |d, p, errs, __m| {
@@ -18,17 +18,17 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<ErrItem>{% if memo 
 {%- endif %}
 {%- for rule in group.rules %}
 {%- if rule.kind == 'falseSchema' %}
-{{- scalarRules.falseSchema(rule) -}}
+{{- scalarRules.falseSchema(rule, emitInputFn) -}}
 {%- elif rule.kind == 'type' %}
-{{- scalarRules.typeRule(rule) -}}
+{{- scalarRules.typeRule(rule, emitInputFn) -}}
 {%- elif rule.kind == 'ref' %}
 {{- combinatorRules.ref(rule, memo) -}}
 {%- elif rule.kind == 'const' %}
-{{- scalarRules.constVal(rule) -}}
+{{- scalarRules.constVal(rule, emitInputFn) -}}
 {%- elif rule.kind == 'enum' %}
-{{- scalarRules.enumVal(rule) -}}
+{{- scalarRules.enumVal(rule, emitInputFn) -}}
 {%- elif rule.kind == 'not' %}
-{{- combinatorRules.notRule(rule, memo) -}}
+{{- combinatorRules.notRule(rule, memo, emitInputFn) -}}
 {%- elif rule.kind == 'anyOf' %}
 {{- combinatorRules.anyOf(rule, memo) -}}
 {%- elif rule.kind == 'oneOf' %}
@@ -36,39 +36,39 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<ErrItem>{% if memo 
 {%- elif rule.kind == 'allOf' %}
 {{- combinatorRules.allOf(rule, memo) -}}
 {%- elif rule.kind == 'ifThenElse' %}
-{{- combinatorRules.ifThenElse(rule, memo) -}}
+{{- combinatorRules.ifThenElse(rule, memo, emitInputFn) -}}
 {%- elif rule.kind == 'numberBound' %}
-{{- numberRules.numberBound(rule) -}}
+{{- numberRules.numberBound(rule, emitInputFn) -}}
 {%- elif rule.kind == 'multipleOf' %}
-{{- numberRules.multipleOf(rule) -}}
+{{- numberRules.multipleOf(rule, emitInputFn) -}}
 {%- elif rule.kind == 'stringLength' %}
-{{- stringRules.stringLength(rule) -}}
+{{- stringRules.stringLength(rule, emitInputFn) -}}
 {%- elif rule.kind == 'pattern' %}
-{{- stringRules.pattern(rule) -}}
+{{- stringRules.pattern(rule, emitInputFn) -}}
 {%- elif rule.kind == 'format' %}
-{{- stringRules.format(rule) -}}
+{{- stringRules.format(rule, emitInputFn) -}}
 {%- elif rule.kind == 'arrayLength' %}
-{{- arrayRules.arrayLength(rule) -}}
+{{- arrayRules.arrayLength(rule, emitInputFn) -}}
 {%- elif rule.kind == 'prefixItems' %}
 {{- arrayRules.prefixItems(rule, memo) -}}
 {%- elif rule.kind == 'itemsMax' %}
-{{- arrayRules.itemsMax(rule) -}}
+{{- arrayRules.itemsMax(rule, emitInputFn) -}}
 {%- elif rule.kind == 'items' %}
 {{- arrayRules.items(rule, memo) -}}
 {%- elif rule.kind == 'contains' %}
-{{- arrayRules.contains(rule, memo) -}}
+{{- arrayRules.contains(rule, memo, emitInputFn) -}}
 {%- elif rule.kind == 'uniqueItems' %}
-{{- arrayRules.uniqueItems(rule) -}}
+{{- arrayRules.uniqueItems(rule, emitInputFn) -}}
 {%- elif rule.kind == 'defaults' %}
 {{- objectRules.defaults(rule, memo) -}}
 {%- elif rule.kind == 'propertyCount' %}
-{{- objectRules.propertyCount(rule) -}}
+{{- objectRules.propertyCount(rule, emitInputFn) -}}
 {%- elif rule.kind == 'required' %}
-{{- objectRules.required(rule) -}}
+{{- objectRules.required(rule, emitInputFn) -}}
 {%- elif rule.kind == 'propertyNames' %}
-{{- objectRules.propertyNames(rule, memo) -}}
+{{- objectRules.propertyNames(rule, memo, emitInputFn) -}}
 {%- elif rule.kind == 'additionalPropertiesFalse' %}
-{{- objectRules.additionalPropertiesFalse(rule) -}}
+{{- objectRules.additionalPropertiesFalse(rule, emitInputFn) -}}
 {%- elif rule.kind == 'additionalPropertiesSchema' %}
 {{- objectRules.additionalPropertiesSchema(rule, memo) -}}
 {%- elif rule.kind == 'properties' %}
@@ -76,7 +76,7 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<ErrItem>{% if memo 
 {%- elif rule.kind == 'patternProperties' %}
 {{- objectRules.patternProperties(rule, memo) -}}
 {%- elif rule.kind == 'dependentRequired' %}
-{{- objectRules.dependentRequired(rule) -}}
+{{- objectRules.dependentRequired(rule, emitInputFn) -}}
 {%- elif rule.kind == 'dependentSchemas' %}
 {{- objectRules.dependentSchemas(rule, memo) -}}
 {%- else -%}
@@ -85,7 +85,7 @@ fn {{ place.fnName }}(d: &mut Value, p: &str, errs: &mut Vec<ErrItem>{% if memo 
 {%- endfor %}
 {%- if group.guardExpr %}
     }{% if group.elseErr %} else {
-        {{ fail(group.elseErr) }}
+        {{ fail(group.elseErr, emitInputFn) }}
     }{% endif %}
 {%- endif %}
 {%- endfor %}

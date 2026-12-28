@@ -18,6 +18,7 @@ import {
   buildIsolatedSuiteEnv,
   compareFoundDifferences,
   computeTimeoutWarnings,
+  createSleepMonitor,
   encodePowerShellCommand,
   extractFbinLifecycleCommands,
   extractFnodeReferenceCommands,
@@ -31,6 +32,7 @@ import {
   formatOsSummaryLine,
   computeSlowestFiles,
   formatPrPreflightLine,
+  parsePmsetBatteryOutput,
   parsePreflightArgs,
   parseWorkflowJobTimeouts,
   requiredDockerFreeSpaceMb,
@@ -189,6 +191,8 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(parsed.keepCache).toBe(false);
 
     expect(parsePreflightArgs(['--keep-cache']).keepCache).toBe(true);
+    expect(parsePreflightArgs(['--on-battery']).onBattery).toBe(true);
+    expect(parsePreflightArgs([]).onBattery).toBe(false);
     expect(parsePreflightArgs(['--suites', 'install-no-node']).suites).toEqual(['install-no-node']);
 
     expect(requiredDockerFreeSpaceMb(['fast', 'rust-e2e'])).toBe(6144);
@@ -239,7 +243,7 @@ describe('preflight harness helpers & repo wiring', () => {
 
       const rClean = spawnSync(
         process.execPath,
-        [runScript, '--os', 'windows', '--suites', 'fast', '--vm', 'nonexistent-preflight-test-vm'],
+        [runScript, '--os', 'windows', '--suites', 'fast', '--vm', 'nonexistent-preflight-test-vm', '--on-battery'],
         { cwd: REPO_ROOT, env, encoding: 'utf8', timeout: 30_000 }
       );
       expect(rClean.status).toBe(1);
@@ -250,7 +254,7 @@ describe('preflight harness helpers & repo wiring', () => {
 
       const rKeep = spawnSync(
         process.execPath,
-        [runScript, '--os', 'windows', '--suites', 'fast', '--vm', 'nonexistent-preflight-test-vm', '--keep-temp'],
+        [runScript, '--os', 'windows', '--suites', 'fast', '--vm', 'nonexistent-preflight-test-vm', '--on-battery', '--keep-temp'],
         { cwd: REPO_ROOT, env, encoding: 'utf8', timeout: 30_000 }
       );
       expect(rKeep.status).toBe(1);
@@ -541,5 +545,68 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(shouldClearCargoCache(DEFAULT_CARGO_CACHE_CAP_BYTES + 1)).toBe(true);
     expect(shouldClearCargoCache(1024)).toBe(false);
     expect(shouldClearCargoCache(NaN)).toBe(false);
+  });
+
+  test('macOS power guard, caffeinate wiring, and injected-clock sleep monitor', () => {
+    expect(parsePmsetBatteryOutput("Now drawing from 'Battery Power'\n -InternalBattery-0 77%; discharging")).toEqual({
+      onBattery: true,
+      source: 'Battery Power',
+    });
+    expect(parsePmsetBatteryOutput("Now drawing from 'AC Power'\n -InternalBattery-0 100%; charged")).toEqual({
+      onBattery: false,
+      source: 'AC Power',
+    });
+    expect(parsePmsetBatteryOutput('')).toEqual({ onBattery: false, source: null });
+
+    // Normal run (diff = 0) and small drift (diff = 50s <= 60s) stay clean.
+    let wall = 1_000_000;
+    let mono = 0;
+    const clean = createSleepMonitor({ wallNow: () => wall, monoNow: () => mono });
+    wall += 120_000;
+    mono += 120_000;
+    expect(clean.measure()).toBe(0);
+    expect(clean.formatVoidMessage()).toBeNull();
+    wall += 50_000; // cumulative diff = 50s
+    expect(clean.measure()).toBe(0);
+    expect(clean.formatVoidMessage()).toBeNull();
+
+    // Exact 60s diff stays clean; strictly >60s triggers void message rounded to >= 1 min.
+    wall += 10_000; // cumulative diff = 60s
+    expect(clean.measure()).toBe(0);
+    expect(clean.formatVoidMessage()).toBeNull();
+    wall += 1_000; // cumulative diff = 61s
+    expect(clean.measure()).toBe(61_000);
+    expect(clean.sleptMinutes()).toBe(1);
+    expect(clean.formatVoidMessage()).toBe('the machine slept 1 min: this run is void');
+
+    // Short naps accumulate (8s + 27s + 75s = 110s -> 2 min).
+    let napWall = 0;
+    let napMono = 0;
+    const naps = createSleepMonitor({ wallNow: () => napWall, monoNow: () => napMono });
+    for (const [workSec, sleepSec] of [[100, 8], [200, 27], [300, 75]]) {
+      napMono += workSec * 1_000;
+      napWall += (workSec + sleepSec) * 1_000;
+    }
+    expect(naps.measure()).toBe(110_000);
+    expect(naps.sleptMinutes()).toBe(2);
+    expect(naps.formatVoidMessage()).toBe('the machine slept 2 min: this run is void');
+
+    // Void-run profile (wall = 3614s, mono = 1910s -> 1704s ≈ 28 min).
+    let voidWall = 0;
+    let voidMono = 0;
+    const voidRun = createSleepMonitor({ wallNow: () => voidWall, monoNow: () => voidMono });
+    voidWall += 3_614_000;
+    voidMono += 1_910_000;
+    expect(voidRun.measure()).toBe(1_704_000);
+    expect(voidRun.sleptMinutes()).toBe(28);
+    expect(voidRun.formatVoidMessage()).toBe('the machine slept 28 min: this run is void');
+
+    // Static wiring check in run.mjs.
+    const runSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/run.mjs'), 'utf8');
+    expect(runSrc).toContain("spawn('caffeinate', ['-i', '-w', String(process.pid)]");
+    expect(runSrc).toContain("spawnSync('pmset', ['-g', 'batt']");
+    expect(runSrc).toContain('!opts.onBattery');
+    expect(runSrc).toContain('sleepMonitor?.measure()');
+    expect(runSrc).toContain('formatVoidMessage()');
   });
 });

@@ -908,7 +908,7 @@ fact:
     // Non-object --json is refused
     const badJson = runTwin('rust', recurRust, ['--json', '[1,2,3]', '--stdout-format', 'json']);
     expect(badJson.status).toBe(1);
-    expect(badJson.stderr).toContain('expected a JSON object');
+    expect(badJson.stderr).toContain('--json: must be a JSON object');
 
     // print_steps: true logs step indexKeys to stdout in default mode (matching Bun)
     // and diverts them to stderr in protocol modes like --cli-mode call (#437)

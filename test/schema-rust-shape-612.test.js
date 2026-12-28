@@ -44,17 +44,17 @@ describe('Rust own validator shape (#612)', () => {
     expect(code).toContain('if d.is_object()');
     expect(code).toContain('if !obj.contains_key("name")');
     expect(code).toContain('if !obj.contains_key("count")');
-    // singleGroupType places the object type error in the else branch.
+    // singleGroupType places the object type error in the else branch using pre-rendered phrase + ErrKind.
     expect(code).toContain('} else {');
-    expect(code).toContain('keyword: "type"');
-    expect(code).toContain('message: Cow::Borrowed("must be object")');
-    expect(code).toContain('keyword: "required"');
-    expect(code).toContain('("missingProperty", Cow::Borrowed("name"))');
+    expect(code).toContain('kind: ErrKind::Type { allows_array: false }');
+    expect(code).toContain('phrase: "must be an object"');
+    expect(code).toContain('phrase: "is required"');
+    expect(code).toContain('extra_prop: Some(Cow::Borrowed("name"))');
 
     const intCode = await renderRustOwn({ type: ['integer', 'null'] });
     expect(intCode).toContain('f.is_finite() && f.fract() == 0.0');
     expect(intCode).toContain('d.is_null()');
-    expect(intCode).toContain('("type", Cow::Borrowed("[\\"integer\\",\\"null\\"]"))');
+    expect(intCode).toContain('phrase: "must be an integer or null"');
   });
 
   test('renders all 28 rule kinds with OnceLock constants/regexes and Cow errors', async () => {
@@ -100,7 +100,8 @@ describe('Rust own validator shape (#612)', () => {
     expect(code).toContain('__fmt_email');
     expect(code).toContain('matches!(d, Value::Number(n) if __fmt_int32(n))');
     expect(code).toContain('__eq(');
-    expect(code).toContain('boolean schema is false');
+    expect(code).toContain('phrase: "is not allowed"');
+    expect(code).not.toContain('params: vec![');
 
     const intDefCode = await renderRustOwn({ type: 'object', properties: { n: { type: 'integer', default: 2 } } });
     expect(intDefCode).toContain('Value::from(2_i64)');

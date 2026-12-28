@@ -1,0 +1,350 @@
+{
+  "cases": [
+    {
+      "name": "type (single)",
+      "faults": [{ "instancePath": "/count", "schemaPath": "#/properties/count/type", "keyword": "type", "params": { "type": "integer" }, "message": "must be integer" }],
+      "flags": ["--count: must be an integer"],
+      "pipeline": ["count: must be an integer"]
+    },
+    {
+      "name": "type (boolean)",
+      "faults": [{ "instancePath": "/verbose", "schemaPath": "#/properties/verbose/type", "keyword": "type", "params": { "type": "boolean" }, "message": "must be boolean" }],
+      "flags": ["--verbose: must be true or false"],
+      "pipeline": ["verbose: must be true or false"]
+    },
+    {
+      "name": "type (array)",
+      "faults": [{ "instancePath": "/tags", "schemaPath": "#/properties/tags/type", "keyword": "type", "params": { "type": "array" }, "message": "must be array" }],
+      "flags": ["--tags: must be a list"],
+      "pipeline": ["tags: must be a list"]
+    },
+    {
+      "name": "type (nullable)",
+      "faults": [{ "instancePath": "/score", "schemaPath": "#/properties/score/type", "keyword": "type", "params": { "type": ["number", "null"] }, "message": "must be number,null" }],
+      "flags": ["--score: must be a number or null"],
+      "pipeline": ["score: must be a number or null"]
+    },
+    {
+      "name": "type (3 types)",
+      "faults": [{ "instancePath": "/v", "schemaPath": "#/properties/v/type", "keyword": "type", "params": { "type": ["string", "integer", "null"] }, "message": "must be string,integer,null" }],
+      "flags": ["--v: must be a string, an integer, or null"],
+      "pipeline": ["v: must be a string, an integer, or null"]
+    },
+    {
+      "name": "list item",
+      "value": { "items": ["x"] },
+      "faults": [{ "instancePath": "/items/0", "schemaPath": "#/properties/items/items/type", "keyword": "type", "params": { "type": "integer" }, "message": "must be integer" }],
+      "flags": ["--items: item 1 must be an integer"],
+      "pipeline": ["items: item 1 must be an integer"]
+    },
+    {
+      "name": "numeric object key (not a list)",
+      "value": { "c~d": { "0": "s" } },
+      "faults": [{ "instancePath": "/c~0d/0", "schemaPath": "#/properties/c~0d/properties/0/type", "keyword": "type", "params": { "type": "integer" }, "message": "must be integer" }],
+      "flags": ["--c~d.0: must be an integer"],
+      "pipeline": ["c~d.0: must be an integer"]
+    },
+    {
+      "name": "object inside list",
+      "value": { "users": [{}, { "age": 12 }] },
+      "faults": [{ "instancePath": "/users/1/age", "schemaPath": "#/properties/users/items/properties/age/maximum", "keyword": "maximum", "params": { "comparison": "<=", "limit": 9 }, "message": "must be <= 9" }],
+      "flags": ["--users: item 2, age: must be <= 9"],
+      "pipeline": ["users: item 2, age: must be <= 9"]
+    },
+    {
+      "name": "nested list required",
+      "value": { "m": [[{}]] },
+      "faults": [{ "instancePath": "/m/0/0", "schemaPath": "#/properties/m/items/items/required", "keyword": "required", "params": { "missingProperty": "z" }, "message": "must have required property 'z'" }],
+      "flags": ["--m: item 1, item 1, z: is required"],
+      "pipeline": ["m: item 1, item 1, z: is required"]
+    },
+    {
+      "name": "nested dot path",
+      "faults": [{ "instancePath": "/user/age", "schemaPath": "#/properties/user/properties/age/maximum", "keyword": "maximum", "params": { "comparison": "<=", "limit": 9 }, "message": "must be <= 9" }],
+      "flags": ["--user.age: must be <= 9"],
+      "pipeline": ["user.age: must be <= 9"]
+    },
+    {
+      "name": "required",
+      "faults": [{ "instancePath": "", "schemaPath": "#/required", "keyword": "required", "params": { "missingProperty": "name" }, "message": "must have required property 'name'" }],
+      "flags": ["--name: is required"],
+      "pipeline": ["name: is required"]
+    },
+    {
+      "name": "additionalProperties",
+      "faults": [{ "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "nmae" }, "message": "must NOT have additional properties" }],
+      "flags": ["--nmae: is not known here"],
+      "pipeline": ["nmae: is not known here"]
+    },
+    {
+      "name": "control char & ANSI name",
+      "faults": [{ "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "a\n\u001b[31mb" }, "message": "must NOT have additional properties" }],
+      "flags": ["\"a\\n\\u001b[31mb\": is not known here"],
+      "pipeline": ["\"a\\n\\u001b[31mb\": is not known here"]
+    },
+    {
+      "name": "empty and space and bidi names",
+      "faults": [
+        { "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "" }, "message": "must NOT have additional properties" },
+        { "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "x y" }, "message": "must NOT have additional properties" },
+        { "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "a\u007f\u009b\u202eb" }, "message": "must NOT have additional properties" }
+      ],
+      "flags": ["\"\": is not known here", "\"x y\": is not known here", "\"a\\u007f\\u009b\\u202eb\": is not known here"],
+      "pipeline": ["\"\": is not known here", "\"x y\": is not known here", "\"a\\u007f\\u009b\\u202eb\": is not known here"]
+    },
+    {
+      "name": "false schema",
+      "faults": [{ "instancePath": "/nope", "schemaPath": "#/properties/nope/false schema", "keyword": "false schema", "params": {}, "message": "boolean schema is false" }],
+      "flags": ["--nope: is not allowed"],
+      "pipeline": ["nope: is not allowed"]
+    },
+    {
+      "name": "const with control chars",
+      "faults": [{ "instancePath": "/mode", "schemaPath": "#/properties/mode/const", "keyword": "const", "params": { "allowedValue": "fast\n\u001b[1m" }, "message": "must be equal to constant" }],
+      "flags": ["--mode: must be \"fast\\n\\u001b[1m\""],
+      "pipeline": ["mode: must be \"fast\\n\\u001b[1m\""]
+    },
+    {
+      "name": "const object value (no double escaping)",
+      "faults": [{ "instancePath": "/cfg", "schemaPath": "#/properties/cfg/const", "keyword": "const", "params": { "allowedValue": { "a": "x\ny\u007f" } }, "message": "must be equal to constant" }],
+      "flags": ["--cfg: must be {\"a\":\"x\\ny\\u007f\"}"],
+      "pipeline": ["cfg: must be {\"a\":\"x\\ny\\u007f\"}"]
+    },
+    {
+      "name": "enum (60 values capped)",
+      "faults": [{ "instancePath": "/code", "schemaPath": "#/properties/code/enum", "keyword": "enum", "params": { "allowedValues": ["v0","v1","v2","v3","v4","v5","v6","v7","v8","v9","v10","v11","v12","v13","v14","v15","v16","v17","v18","v19","v20","v21","v22","v23","v24","v25","v26","v27","v28","v29","v30","v31","v32","v33","v34","v35","v36","v37","v38","v39","v40","v41","v42","v43","v44","v45","v46","v47","v48","v49","v50","v51","v52","v53","v54","v55","v56","v57","v58","v59"] }, "message": "must be equal to one of the allowed values" }],
+      "flags": ["--code: must be one of: \"v0\", \"v1\", \"v2\", \"v3\", \"v4\", \"v5\", \"v6\", \"v7\", … (+52 more)"],
+      "pipeline": ["code: must be one of: \"v0\", \"v1\", \"v2\", \"v3\", \"v4\", \"v5\", \"v6\", \"v7\", … (+52 more)"]
+    },
+    {
+      "name": "minimum & exclusiveMaximum",
+      "faults": [
+        { "instancePath": "/age", "schemaPath": "#/properties/age/minimum", "keyword": "minimum", "params": { "comparison": ">=", "limit": 0 }, "message": "must be >= 0" },
+        { "instancePath": "/rate", "schemaPath": "#/properties/rate/exclusiveMaximum", "keyword": "exclusiveMaximum", "params": { "comparison": "<", "limit": 1 }, "message": "must be < 1" }
+      ],
+      "flags": ["--age: must be >= 0", "--rate: must be < 1"],
+      "pipeline": ["age: must be >= 0", "rate: must be < 1"]
+    },
+    {
+      "name": "multipleOf",
+      "faults": [{ "instancePath": "/step", "schemaPath": "#/properties/step/multipleOf", "keyword": "multipleOf", "params": { "multipleOf": 0.5 }, "message": "must be multiple of 0.5" }],
+      "flags": ["--step: must be a multiple of 0.5"],
+      "pipeline": ["step: must be a multiple of 0.5"]
+    },
+    {
+      "name": "minLength & maxLength",
+      "faults": [
+        { "instancePath": "/name", "schemaPath": "#/properties/name/minLength", "keyword": "minLength", "params": { "limit": 3 }, "message": "must NOT have fewer than 3 characters" },
+        { "instancePath": "/code", "schemaPath": "#/properties/code/maxLength", "keyword": "maxLength", "params": { "limit": 1 }, "message": "must NOT have more than 1 characters" }
+      ],
+      "flags": ["--name: must be at least 3 characters", "--code: must be at most 1 character"],
+      "pipeline": ["name: must be at least 3 characters", "code: must be at most 1 character"]
+    },
+    {
+      "name": "pattern with control char",
+      "faults": [{ "instancePath": "/id", "schemaPath": "#/properties/id/pattern", "keyword": "pattern", "params": { "pattern": "^[a-z]+\n$" }, "message": "must match pattern" }],
+      "flags": ["--id: must match pattern \"^[a-z]+\\n$\""],
+      "pipeline": ["id: must match pattern \"^[a-z]+\\n$\""]
+    },
+    {
+      "name": "formats with hand-typed hints",
+      "faults": [
+        { "instancePath": "/d", "schemaPath": "#/properties/d/format", "keyword": "format", "params": { "format": "date" }, "message": "must match format" },
+        { "instancePath": "/t", "schemaPath": "#/properties/t/format", "keyword": "format", "params": { "format": "time" }, "message": "must match format" },
+        { "instancePath": "/dt", "schemaPath": "#/properties/dt/format", "keyword": "format", "params": { "format": "date-time" }, "message": "must match format" },
+        { "instancePath": "/dur", "schemaPath": "#/properties/dur/format", "keyword": "format", "params": { "format": "duration" }, "message": "must match format" },
+        { "instancePath": "/u", "schemaPath": "#/properties/u/format", "keyword": "format", "params": { "format": "uri" }, "message": "must match format" },
+        { "instancePath": "/i32", "schemaPath": "#/properties/i32/format", "keyword": "format", "params": { "format": "int32" }, "message": "must match format" },
+        { "instancePath": "/i64", "schemaPath": "#/properties/i64/format", "keyword": "format", "params": { "format": "int64" }, "message": "must match format" },
+        { "instancePath": "/em", "schemaPath": "#/properties/em/format", "keyword": "format", "params": { "format": "email" }, "message": "must match format" }
+      ],
+      "flags": [
+        "--d: must be a date like 2024-01-31",
+        "--t: must be a time like 10:30:00Z",
+        "--dt: must be a date and time like 2024-01-31T10:30:00Z",
+        "--dur: must be a duration like PT1H30M",
+        "--u: must be a full URL like https://example.com",
+        "--i32: must be a whole number that fits in 32 bits",
+        "--i64: must be a whole number that fits in 64 bits",
+        "--em: must be a valid email"
+      ],
+      "pipeline": [
+        "d: must be a date like 2024-01-31",
+        "t: must be a time like 10:30:00Z",
+        "dt: must be a date and time like 2024-01-31T10:30:00Z",
+        "dur: must be a duration like PT1H30M",
+        "u: must be a full URL like https://example.com",
+        "i32: must be a whole number that fits in 32 bits",
+        "i64: must be a whole number that fits in 64 bits",
+        "em: must be a valid email"
+      ]
+    },
+    {
+      "name": "minItems & maxItems",
+      "faults": [
+        { "instancePath": "/tags", "schemaPath": "#/properties/tags/minItems", "keyword": "minItems", "params": { "limit": 1 }, "message": "must NOT have fewer than 1 items" },
+        { "instancePath": "/pair", "schemaPath": "#/properties/pair/items", "keyword": "items", "params": { "limit": 2 }, "message": "must NOT have more than 2 items" }
+      ],
+      "flags": ["--tags: must have at least 1 item", "--pair: must have at most 2 items"],
+      "pipeline": ["tags: must have at least 1 item", "pair: must have at most 2 items"]
+    },
+    {
+      "name": "contains",
+      "faults": [{ "instancePath": "/nums", "schemaPath": "#/properties/nums/contains", "keyword": "contains", "params": { "minContains": 2, "maxContains": 4 }, "message": "must contain" }],
+      "flags": ["--nums: must contain 2 to 4 matching items"],
+      "pipeline": ["nums: must contain 2 to 4 matching items"]
+    },
+    {
+      "name": "uniqueItems",
+      "faults": [{ "instancePath": "/tags", "schemaPath": "#/properties/tags/uniqueItems", "keyword": "uniqueItems", "params": { "i": 2, "j": 0 }, "message": "must NOT have duplicate items" }],
+      "flags": ["--tags: must not have duplicate items (items 1 and 3 match)"],
+      "pipeline": ["tags: must not have duplicate items (items 1 and 3 match)"]
+    },
+    {
+      "name": "minProperties & maxProperties",
+      "faults": [
+        { "instancePath": "/meta", "schemaPath": "#/properties/meta/minProperties", "keyword": "minProperties", "params": { "limit": 1 }, "message": "must NOT have fewer than 1 properties" },
+        { "instancePath": "/meta", "schemaPath": "#/properties/meta/maxProperties", "keyword": "maxProperties", "params": { "limit": 3 }, "message": "must NOT have more than 3 properties" }
+      ],
+      "flags": ["--meta: must have at least 1 property", "--meta: must have at most 3 properties"],
+      "pipeline": ["meta: must have at least 1 property", "meta: must have at most 3 properties"]
+    },
+    {
+      "name": "propertyNames with newline",
+      "faults": [
+        { "instancePath": "/env", "schemaPath": "#/properties/env/propertyNames/pattern", "keyword": "pattern", "params": { "pattern": "^[A-Z]+$" }, "propertyName": "b\n", "message": "must match pattern" },
+        { "instancePath": "/env", "schemaPath": "#/properties/env/propertyNames", "keyword": "propertyNames", "params": { "propertyName": "b\n" }, "message": "property name must be valid" }
+      ],
+      "flags": ["--env: property \"b\\n\" must match pattern \"^[A-Z]+$\""],
+      "pipeline": ["env: property \"b\\n\" must match pattern \"^[A-Z]+$\""]
+    },
+    {
+      "name": "dependentRequired (two missing names)",
+      "faults": [
+        { "instancePath": "", "schemaPath": "#/dependentRequired", "keyword": "dependentRequired", "params": { "property": "a", "missingProperty": "b", "depsCount": 2, "deps": "b, c" }, "message": "must have properties b, c when property a is present" },
+        { "instancePath": "", "schemaPath": "#/dependentRequired", "keyword": "dependentRequired", "params": { "property": "a", "missingProperty": "c", "depsCount": 2, "deps": "b, c" }, "message": "must have properties b, c when property a is present" }
+      ],
+      "flags": ["--b: is required when --a is set", "--c: is required when --a is set"],
+      "pipeline": ["b: is required when a is set", "c: is required when a is set"]
+    },
+    {
+      "name": "dependentRequired inside list item",
+      "value": { "users": [{ "a": 1 }] },
+      "faults": [
+        { "instancePath": "/users/0", "schemaPath": "#/properties/users/items/dependentRequired", "keyword": "dependentRequired", "params": { "property": "a", "missingProperty": "b", "depsCount": 1, "deps": "b" }, "message": "must have property b when property a is present" }
+      ],
+      "flags": ["--users: item 1, b: is required when a is set"],
+      "pipeline": ["users: item 1, b: is required when a is set"]
+    },
+    {
+      "name": "not",
+      "faults": [{ "instancePath": "/token", "schemaPath": "#/properties/token/not", "keyword": "not", "params": {}, "message": "must NOT be valid" }],
+      "flags": ["--token: must not match the forbidden form"],
+      "pipeline": ["token: must not match the forbidden form"]
+    },
+    {
+      "name": "if/then drops summary line",
+      "faults": [
+        { "instancePath": "", "schemaPath": "#/if/then/required", "keyword": "required", "params": { "missingProperty": "b" }, "message": "must have required property 'b'" },
+        { "instancePath": "", "schemaPath": "#/if", "keyword": "if", "params": { "failingKeyword": "then" }, "message": "must match \"then\" schema" }
+      ],
+      "flags": ["--b: is required"],
+      "pipeline": ["b: is required"]
+    },
+    {
+      "name": "duplicate lines from allOf collapsed before cap",
+      "faults": [
+        { "instancePath": "/n", "schemaPath": "#/allOf/0/properties/n/minimum", "keyword": "minimum", "params": { "comparison": ">=", "limit": 5 }, "message": "must be >= 5" },
+        { "instancePath": "/n", "schemaPath": "#/allOf/1/properties/n/minimum", "keyword": "minimum", "params": { "comparison": ">=", "limit": 5 }, "message": "must be >= 5" }
+      ],
+      "flags": ["--n: must be >= 5"],
+      "pipeline": ["n: must be >= 5"]
+    },
+    {
+      "name": "anyOf over const/enum branches",
+      "faults": [
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf/0/const", "keyword": "const", "params": { "allowedValue": "a" }, "message": "must be equal to constant" },
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf/1/const", "keyword": "const", "params": { "allowedValue": "b" }, "message": "must be equal to constant" },
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf", "keyword": "anyOf", "params": {}, "message": "must match a schema in anyOf" }
+      ],
+      "flags": ["--x: must be one of: \"a\", \"b\""],
+      "pipeline": ["x: must be one of: \"a\", \"b\""]
+    },
+    {
+      "name": "anyOf over typed const branches with wrong type",
+      "faults": [
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf/0/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" },
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf/0/const", "keyword": "const", "params": { "allowedValue": "a" }, "message": "must be equal to constant" },
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf/1/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" },
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf/1/const", "keyword": "const", "params": { "allowedValue": "b" }, "message": "must be equal to constant" },
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf", "keyword": "anyOf", "params": {}, "message": "must match a schema in anyOf" }
+      ],
+      "flags": ["--x: must be one of: \"a\", \"b\""],
+      "pipeline": ["x: must be one of: \"a\", \"b\""]
+    },
+    {
+      "name": "anyOf (1 right-type branch)",
+      "faults": [
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf/0/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" },
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf/1/minimum", "keyword": "minimum", "params": { "comparison": ">=", "limit": 10 }, "message": "must be >= 10" },
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf", "keyword": "anyOf", "params": {}, "message": "must match a schema in anyOf" }
+      ],
+      "flags": ["--x: must be >= 10"],
+      "pipeline": ["x: must be >= 10"]
+    },
+    {
+      "name": "anyOf (no unique branch)",
+      "faults": [
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf/0/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" },
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf/1/type", "keyword": "type", "params": { "type": "integer" }, "message": "must be integer" },
+        { "instancePath": "/x", "schemaPath": "#/properties/x/anyOf", "keyword": "anyOf", "params": {}, "message": "must match a schema in anyOf" }
+      ],
+      "flags": ["--x: does not fit any of the allowed forms"],
+      "pipeline": ["x: does not fit any of the allowed forms"]
+    },
+    {
+      "name": "oneOf (2 matching branches)",
+      "faults": [{ "instancePath": "/x", "schemaPath": "#/properties/x/oneOf", "keyword": "oneOf", "params": { "passingSchemas": [0, 1] }, "message": "must match exactly one schema in oneOf" }],
+      "flags": ["--x: matches more than one allowed form"],
+      "pipeline": ["x: matches more than one allowed form"]
+    },
+    {
+      "name": "repeated scalar flag in flags mode",
+      "value": { "name": ["a", "b"] },
+      "faults": [{ "instancePath": "/name", "schemaPath": "#/properties/name/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" }],
+      "flags": ["--name: takes one value, but was given several"],
+      "pipeline": ["name: must be a string"]
+    },
+    {
+      "name": "empty array for scalar flag in flags mode",
+      "value": { "name": [] },
+      "faults": [{ "instancePath": "/name", "schemaPath": "#/properties/name/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" }],
+      "flags": ["--name: must be a string"],
+      "pipeline": ["name: must be a string"]
+    },
+    {
+      "name": "single-element array for scalar flag in flags mode",
+      "value": { "name": ["a"] },
+      "faults": [{ "instancePath": "/name", "schemaPath": "#/properties/name/type", "keyword": "type", "params": { "type": "string" }, "message": "must be string" }],
+      "flags": ["--name: must be a string"],
+      "pipeline": ["name: must be a string"]
+    },
+    {
+      "name": "root array in flags mode",
+      "value": [1, 2],
+      "faults": [{ "instancePath": "", "schemaPath": "#/type", "keyword": "type", "params": { "type": "object" }, "message": "must be object" }],
+      "flags": ["input: must be an object"],
+      "pipeline": ["input: must be an object"]
+    },
+    {
+      "name": "unicode categories (Cf, Co, unassigned Cn)",
+      "faults": [
+        { "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "a\u200bb" }, "message": "must NOT have additional properties" },
+        { "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "a\ue000b" }, "message": "must NOT have additional properties" },
+        { "instancePath": "", "schemaPath": "#/additionalProperties", "keyword": "additionalProperties", "params": { "additionalProperty": "a\u0378b" }, "message": "must NOT have additional properties" }
+      ],
+      "flags": ["\"a\\u200bb\": is not known here", "\"a\\ue000b\": is not known here", "--a\u0378b: is not known here"],
+      "pipeline": ["\"a\\u200bb\": is not known here", "\"a\\ue000b\": is not known here", "a\u0378b: is not known here"]
+    }
+  ]
+}

@@ -1,17 +1,17 @@
 {# Numeric rule macros for Rust own schema validator; imported by ../place.rs.njk #}
 {%- from "./fail.rs.njk" import fail -%}
 
-{%- macro numberBound(rule) %}
+{%- macro numberBound(rule, emitInputFn=true) %}
     {
         let __n = d.as_f64().unwrap_or(f64::NAN);
         if __n {{ rule.failOp | safe }} {{ rule.limitExpr | safe }} || __n.is_nan() {
-            {{ fail(rule) }}
+            {{ fail(rule, emitInputFn) }}
         }
     }
 {%- endmacro -%}
 
-{%- macro multipleOf(rule) %}
+{%- macro multipleOf(rule, emitInputFn=true) %}
     if !__mul_of(d, {{ rule.mFloatLit | safe }}, {{ rule.mDigitsLit | safe }}, {{ rule.mExpLit | safe }}) {
-        {{ fail(rule) }}
+        {{ fail(rule, emitInputFn) }}
     }
 {%- endmacro -%}

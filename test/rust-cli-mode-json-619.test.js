@@ -84,11 +84,11 @@ input:
     // 2. --cli-mode followed by another --flag reports missing value instead of taking --name as the mode
     const missingMode = spawnSync(binPath, ['--cli-mode', '--name', 'ab'], { encoding: 'utf8' });
     expect(missingMode.status).toBe(1);
-    expect(missingMode.stderr).toContain('Missing value for --cli-mode');
+    expect(missingMode.stderr.trim()).toBe('--cli-mode: needs a value');
 
     const missingUnderMode = spawnSync(binPath, ['--cli_mode', '--name', 'ab'], { encoding: 'utf8' });
     expect(missingUnderMode.status).toBe(1);
-    expect(missingUnderMode.stderr).toContain('Missing value for --cli_mode');
+    expect(missingUnderMode.stderr.trim()).toBe('--cli_mode: needs a value');
 
     // 3. A Rust node declaring `json` in input.properties disables the --json override flag and receives it
     const nodeJson = spawnSync(binPath, ['--json', '--stdout-format', 'json'], { encoding: 'utf8' });

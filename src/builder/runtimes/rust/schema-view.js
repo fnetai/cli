@@ -1,4 +1,5 @@
 import { markStrictArray } from '../../common/render-template.js';
+import { describeFault, formatSchemaLiteral } from '../../../../template/common/lines.js';
 import { buildSchemaModel } from '../../schema/model.js';
 import { normalizeToDraft2020_12 } from '../../schema/normalize.js';
 import { inspectSchema, parseRustMultipleOfDivisor } from '../../schema/read.js';
@@ -98,7 +99,14 @@ export function rustStringLit(value) {
     else if (code === 0x0d) out += '\\r';
     else if (code === 0x09) out += '\\t';
     else if (code === 0x00) out += '\\0';
-    else if (code < 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029) {
+    else if (
+      code < 0x20 ||
+      code === 0x7f ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    ) {
       out += `\\u{${code.toString(16)}}`;
     } else {
       out += s[i];
@@ -135,23 +143,51 @@ export function rustJsonExpr(value) {
   return `serde_json::from_str::<Value>(${rustStringLit(JSON.stringify(value))}).unwrap()`;
 }
 
-function lowerRustParams(params) {
-  const entries = params && typeof params === 'object' ? Object.entries(params) : [];
-  return markStrictArray(
-    entries.map(([k, v]) => ({
-      keyLit: rustStringLit(k),
-      valLit: rustStringLit(
-        v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)
-      ),
-    }))
-  );
-}
-
-function makeErrFields(schemaPath, keyword, params, message) {
+function makeErrFields(schemaPath, keyword, params, message, emitInputFn = true) {
+  if (!emitInputFn) {
+    return {
+      schemaPathLit: rustStringLit(schemaPath),
+      kindExpr: 'ErrKind::Other',
+      phraseLit: '""',
+      extraPropExpr: 'None',
+      messageLit: rustStringLit(message),
+    };
+  }
+  const p = params && typeof params === 'object' ? params : {};
+  let kindExpr = 'ErrKind::Other';
+  let phraseLit = '""';
+  let extraPropExpr = 'None';
+  if (keyword === 'if') {
+    kindExpr = 'ErrKind::If';
+  } else if (keyword === 'contains') {
+    kindExpr = 'ErrKind::Contains';
+    phraseLit = rustStringLit(describeFault({ keyword, params: p, message, instancePath: '' }, 'pipeline'));
+  } else if (keyword === 'propertyNames') {
+    kindExpr = 'ErrKind::PropertyNames';
+    phraseLit = '"has an invalid property name"';
+  } else if (keyword === 'type') {
+    const rawTypes = Array.isArray(p.type) ? p.type : [p.type];
+    kindExpr = `ErrKind::Type { allows_array: ${rawTypes.includes('array') ? 'true' : 'false'} }`;
+    phraseLit = rustStringLit(describeFault({ keyword, params: p, message, instancePath: '' }, 'pipeline'));
+  } else if (keyword === 'const') {
+    kindExpr = `ErrKind::Const(${rustStringLit(formatSchemaLiteral(p.allowedValue))})`;
+  } else if (keyword === 'enum') {
+    const vals = Array.isArray(p.allowedValues) ? p.allowedValues : [];
+    kindExpr = `ErrKind::Enum(Cow::Borrowed(&[${vals.map((v) => rustStringLit(formatSchemaLiteral(v))).join(', ')}]))`;
+  } else if (keyword === 'dependentRequired' || keyword === 'dependencies') {
+    kindExpr = `ErrKind::DependentRequired { trigger: ${rustStringLit(p.property ?? '')} }`;
+    extraPropExpr = `Some(Cow::Borrowed(${rustStringLit(p.missingProperty ?? '')}))`;
+  } else if (keyword === 'required') {
+    phraseLit = '"is required"';
+    extraPropExpr = `Some(Cow::Borrowed(${rustStringLit(p.missingProperty ?? '')}))`;
+  } else {
+    phraseLit = rustStringLit(describeFault({ keyword, params: p, message, instancePath: '' }, 'pipeline'));
+  }
   return {
     schemaPathLit: rustStringLit(schemaPath),
-    keywordLit: rustStringLit(keyword),
-    paramsItems: lowerRustParams(params),
+    kindExpr,
+    phraseLit,
+    extraPropExpr,
     messageLit: rustStringLit(message),
   };
 }
@@ -186,7 +222,7 @@ function lowerFormatExpr(fmt) {
  *
  * @param {object} model
  */
-export function lowerRustSchemaModel(model) {
+export function lowerRustSchemaModel(model, { emitInputFn = true } = {}) {
   const regexes = [];
   const regexIdxByKey = new Map();
   const regressRegexes = [];
@@ -248,13 +284,13 @@ export function lowerRustSchemaModel(model) {
       case 'falseSchema':
         return {
           kind: 'falseSchema',
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'type':
         return {
           kind: 'type',
           testExpr: lowerTypeExpr(rule.testTypes ?? rule.types),
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'ref':
         return {
@@ -265,19 +301,19 @@ export function lowerRustSchemaModel(model) {
         return {
           kind: 'const',
           matchExpr: valueEqExpr(rule.value),
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'enum':
         return {
           kind: 'enum',
           matchExpr: rule.values.length > 0 ? rule.values.map(valueEqExpr).join(' || ') : 'false',
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'not':
         return {
           kind: 'not',
           fnName: rule.placeId !== null ? fnNameFor(rule.placeId) : null,
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'anyOf':
         return {
@@ -303,10 +339,10 @@ export function lowerRustSchemaModel(model) {
           thenFnName: rule.thenPlaceId !== null ? fnNameFor(rule.thenPlaceId) : null,
           elseFnName: rule.elsePlaceId !== null ? fnNameFor(rule.elsePlaceId) : null,
           thenErr: rule.thenPlaceId !== null
-            ? makeErrFields(rule.schemaPath, rule.keyword, rule.thenParams, rule.thenMessage)
+            ? makeErrFields(rule.schemaPath, rule.keyword, rule.thenParams, rule.thenMessage, emitInputFn)
             : null,
           elseErr: rule.elsePlaceId !== null
-            ? makeErrFields(rule.schemaPath, rule.keyword, rule.elseParams, rule.elseMessage)
+            ? makeErrFields(rule.schemaPath, rule.keyword, rule.elseParams, rule.elseMessage, emitInputFn)
             : null,
         };
       case 'numberBound':
@@ -314,7 +350,7 @@ export function lowerRustSchemaModel(model) {
           kind: 'numberBound',
           failOp: rule.failOp,
           limitExpr: rustFloatLit(rule.limit),
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'multipleOf': {
         const parsed = parseRustMultipleOfDivisor(rule.multipleOf);
@@ -326,7 +362,7 @@ export function lowerRustSchemaModel(model) {
           mFloatLit: rustFloatLit(rule.multipleOf),
           mDigitsLit: `${parsed.digits}u64`,
           mExpLit: `${parsed.exp}i32`,
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       }
       case 'stringLength':
@@ -334,7 +370,7 @@ export function lowerRustSchemaModel(model) {
           kind: 'stringLength',
           failOp: rule.failOp,
           limitExpr: rustUsizeLit(rule.limit),
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'pattern': {
         const p = addPattern(rule.pattern);
@@ -342,21 +378,21 @@ export function lowerRustSchemaModel(model) {
           kind: 'pattern',
           regexIdx: p.idx,
           useRegress: p.useRegress,
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       }
       case 'format':
         return {
           kind: 'format',
           testExpr: lowerFormatExpr(rule.format),
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'arrayLength':
         return {
           kind: 'arrayLength',
           failOp: rule.failOp,
           limitExpr: rustUsizeLit(rule.limit),
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'prefixItems':
         return {
@@ -370,7 +406,7 @@ export function lowerRustSchemaModel(model) {
         return {
           kind: 'itemsMax',
           limitExpr: rustUsizeLit(rule.limit),
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'items':
         return {
@@ -385,7 +421,7 @@ export function lowerRustSchemaModel(model) {
           impossible: Boolean(rule.impossible),
           minContains: rule.minContains,
           maxContains: rule.maxContains,
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'uniqueItems':
         return {
@@ -394,7 +430,6 @@ export function lowerRustSchemaModel(model) {
             ? `Some(|x| ${lowerTypeExpr(rule.scalarTypes, 'x')})`
             : 'None',
           schemaPathLit: rustStringLit(rule.schemaPath),
-          keywordLit: rustStringLit(rule.keyword),
         };
       case 'defaults':
         return {
@@ -419,14 +454,14 @@ export function lowerRustSchemaModel(model) {
           kind: 'propertyCount',
           failOp: rule.failOp,
           limitExpr: rustUsizeLit(rule.limit),
-          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message),
+          ...makeErrFields(rule.schemaPath, rule.keyword, rule.params, rule.message, emitInputFn),
         };
       case 'required':
         return {
           kind: 'required',
           items: markStrictArray(rule.items.map((item) => ({
             keyLit: rustStringLit(item.key),
-            ...makeErrFields(item.schemaPath, rule.keyword, item.params, item.message),
+            ...makeErrFields(item.schemaPath, rule.keyword, item.params, item.message, emitInputFn),
           }))),
         };
       case 'propertyNames':
@@ -434,7 +469,6 @@ export function lowerRustSchemaModel(model) {
           kind: 'propertyNames',
           fnName: fnNameFor(rule.placeId),
           schemaPathLit: rustStringLit(rule.schemaPath),
-          keywordLit: rustStringLit(rule.keyword),
           messageLit: rustStringLit(rule.message),
         };
       case 'additionalPropertiesFalse': {
@@ -444,7 +478,6 @@ export function lowerRustSchemaModel(model) {
           knownExpr,
           patMatchExpr,
           schemaPathLit: rustStringLit(rule.schemaPath),
-          keywordLit: rustStringLit(rule.keyword),
           messageLit: rustStringLit(rule.message),
         };
       }
@@ -485,7 +518,7 @@ export function lowerRustSchemaModel(model) {
             keyLit: rustStringLit(item.key),
             deps: markStrictArray(item.deps.map((dep) => ({
               missingKeyLit: rustStringLit(dep.missingProperty),
-              ...makeErrFields(dep.schemaPath, rule.keyword, dep.params, dep.message),
+              ...makeErrFields(dep.schemaPath, rule.keyword, dep.params, dep.message, emitInputFn),
             }))),
           }))),
         };
@@ -516,7 +549,8 @@ export function lowerRustSchemaModel(model) {
                 group.elseTypeError.schemaPath,
                 group.elseTypeError.keyword,
                 group.elseTypeError.params,
-                group.elseTypeError.message
+                group.elseTypeError.message,
+                emitInputFn
               )
             : null,
           rules: markStrictArray(group.rules.map(lowerRule)),
@@ -612,7 +646,7 @@ export function buildRustMcpSchemaViews(base = {}) {
         : '';
       throw new Error(`${label} cannot be compiled, so its MCP server could not start: ${detail}${hint}`);
     }
-    const own = lowerRustSchemaModel(buildSchemaModel(norm.schema, { useDefaults: false }));
+    const own = lowerRustSchemaModel(buildSchemaModel(norm.schema, { useDefaults: false }), { emitInputFn: false });
     if (own.needsRegex) needsRegex = true;
     if (own.needsRegress) needsRegress = true;
     validators.push({ modName, own });

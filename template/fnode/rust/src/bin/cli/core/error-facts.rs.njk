@@ -96,7 +96,7 @@ fn write_cli_error_message(message: &str, error_format: &str) {
     if error_format == "json" {
         write_cli_error_json(message, Some("InputError"), None, None);
     } else {
-        eprintln!("Error: {message}");
+        eprintln!("{message}");
     }
 }
 

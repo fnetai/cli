@@ -194,39 +194,28 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
       fromAllOf: 7,
     });
 
-    // 2. Missing required field: Ajv params + message on stderr, exit 1
+    // 2. Missing required field: unified single-line error on stderr, exit 1
     const missing = spawnSync(binPath, ['--count', '2'], { encoding: 'utf8' });
     expect(missing.status).toBe(1);
-    expect(missing.stderr).toContain('Validation Errors:');
-    expect(missing.stderr).toContain('keyword: required');
-    expect(missing.stderr).toContain('missingProperty: name');
-    expect(missing.stderr).toContain("message: must have required property 'name'");
+    expect(missing.stderr.trim()).toBe('--name: is required');
 
     // 3. ajv-formats "full" parity: email rejects `a@b` (no dot in domain)
     const shortEmail = spawnSync(binPath, ['--name', 'Ada', '--email', 'a@b'], { encoding: 'utf8' });
     expect(shortEmail.status).toBe(1);
-    expect(shortEmail.stderr).toContain('keyword: format');
-    expect(shortEmail.stderr).toContain('format: email');
-    expect(shortEmail.stderr).toContain('message: must match format "email"');
+    expect(shortEmail.stderr.trim()).toBe('--email: must be a valid email');
 
-    // 4. Coercion failure (--count abc) produces Ajv Validation Errors type error instead of early parse error
+    // 4. Coercion failure (--count abc) produces unified validation error instead of early parse error
     const badType = spawnSync(binPath, ['--name', 'Ada', '--count', 'abc'], { encoding: 'utf8' });
     expect(badType.status).toBe(1);
-    expect(badType.stderr).toContain('Validation Errors:');
-    expect(badType.stderr).toContain('instancePath: /count');
-    expect(badType.stderr).toContain('keyword: type');
-    expect(badType.stderr).toContain('type: integer');
-    expect(badType.stderr).toContain('message: must be integer');
+    expect(badType.stderr.trim()).toBe('--count: must be an integer');
 
-    // 5. Multiple violations with Ajv params + wording
+    // 5. Multiple violations with unified wording
     const multi = spawnSync(binPath, ['--name', 'A', '--count', '0', '--role', 'guest', '--email', 'bad-email'], { encoding: 'utf8' });
     expect(multi.status).toBe(1);
-    expect(multi.stderr).toContain('Validation Errors:');
-    expect(multi.stderr).toContain('message: must NOT have fewer than 2 characters');
-    expect(multi.stderr).toContain('comparison: >=');
-    expect(multi.stderr).toContain('message: must be >= 1');
-    expect(multi.stderr).toContain('message: must be equal to one of the allowed values');
-    expect(multi.stderr).toContain('message: must match format "email"');
+    expect(multi.stderr).toContain('--name: must be at least 2 characters');
+    expect(multi.stderr).toContain('--count: must be >= 1');
+    expect(multi.stderr).toContain('--role: must be one of:');
+    expect(multi.stderr).toContain('--email: must be a valid email');
 
     // 6. Deep recursive defaults (21 nested Node levels all receive default tag)
     let deepTree = {};
@@ -267,23 +256,23 @@ describe('Rust JSON Schema input validation (fnetai/cli#253 Phase 2.1)', () => {
 
     const badUrl = spawnSync(binPath, ['--name', 'Ada', '--homepage', 'notaurl'], { encoding: 'utf8' });
     expect(badUrl.status).toBe(1);
-    expect(badUrl.stderr).toContain('format: url');
+    expect(badUrl.stderr.trim()).toBe('--homepage: must be a valid url');
 
     const loopbackUrl = spawnSync(binPath, ['--name', 'Ada', '--homepage', 'http://127.0.0.1'], { encoding: 'utf8' });
     expect(loopbackUrl.status).toBe(1);
-    expect(loopbackUrl.stderr).toContain('format: url');
+    expect(loopbackUrl.stderr.trim()).toBe('--homepage: must be a valid url');
 
     const badByte = spawnSync(binPath, ['--name', 'Ada', '--payload', 'not base64!'], { encoding: 'utf8' });
     expect(badByte.status).toBe(1);
-    expect(badByte.stderr).toContain('format: byte');
+    expect(badByte.stderr.trim()).toBe('--payload: must be a valid byte');
 
     const badInt32 = spawnSync(binPath, ['--json', '{"name":"Ada","smallInt":2147483648}'], { encoding: 'utf8' });
     expect(badInt32.status).toBe(1);
-    expect(badInt32.stderr).toContain('format: int32');
+    expect(badInt32.stderr.trim()).toBe('--smallInt: must be a whole number that fits in 32 bits');
 
     const badInt64 = spawnSync(binPath, ['--json', '{"name":"Ada","bigInt":1.5}'], { encoding: 'utf8' });
     expect(badInt64.status).toBe(1);
-    expect(badInt64.stderr).toContain('format: int64');
+    expect(badInt64.stderr.trim()).toBe('--bigInt: must be a whole number that fits in 64 bits');
   }, 180_000);
 
   test('uncovered keyword (unevaluatedProperties) fails build naming keyword and opt-out', () => {

@@ -161,7 +161,7 @@ describe('Compiled Bun executables with Ajv runtime helpers (#610)', () => {
 
       const invalidRun = spawnSync(binPath, c.invalidArgs, { cwd: runDir, encoding: 'utf8', timeout: 30_000 });
       expect(invalidRun.status).toBe(1);
-      expect(`${invalidRun.stdout}\n${invalidRun.stderr}`).toContain('Validation Errors:');
+      expect(`${invalidRun.stdout}\n${invalidRun.stderr}`.trim()).toMatch(/^--[\w.-]+: /);
 
       const generatedValidator = fs.readFileSync(path.join(wsDir, 'src', 'default', 'validate_input.js'), 'utf8');
       expect(generatedValidator).not.toContain('require("ajv/dist/runtime/');

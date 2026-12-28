@@ -9,6 +9,7 @@
 import './arm-root.js';
 import { divertStdoutToStderr, writeStderrLineSync } from './divert.js';
 import argv, { parseCliEntry, InputError } from '../default/input.args.js';
+import { formatFaultLines } from '../default/lines.js';
 import validateInput, { schema as inputSchema } from '../default/validate_input.js';
 {% if cliView.secretsEnabled %}
 {# secrets: in the project file (fnetai/cli#215): every mode of the program calls the function

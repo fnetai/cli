@@ -71,12 +71,13 @@ At each segment, the exact property name wins; if there is no exact match, `two-
 | `["string", "integer"]` | `--multi 5` | `5` |
 | `["string", "integer"]` | `--multi null` | `"null"` |
 | `["integer", "null"]` | `--inn null` | `null` |
-| *(no type)* | `--any 0x10` | Bun: `16` · Rust: `"0x10"` |
-| *(no type)* | `--any +5` | Bun: `"+5"` · Rust: `5` |
+| *(no type)* | `--any 0x10` | `16` |
+| *(no type)* | `--any +5` | `"+5"` |
 
 - When `string` is in a type list, numeric values parse if a numeric type is also present, and everything else (`null`, `true`, `false`, `["a","b"]`, `{"a":1}`) stays text regardless of type order.
 - Without `string`, types are tried in order: `null`, `boolean`, `integer`, `number`, JSON object, array.
 - Whole integers above JavaScript's safe range (`> 2^53 - 1`, e.g. `9007199254740993`) are refused on Bun and kept exact on Rust.
+- Long hex numbers: up to 16 hex digits Rust keeps the whole number exact (e.g. `0x1000000000000001` → `1152921504606846977`, `0x123456789abcdef1` → `1311768467463790321`) while Bun gives a double (matching the declared-integer rule), and above 16 digits Rust rounds accurately to IEEE-754 while Bun's `Number("0x…")` can differ in the last digit.
 
 ## 4. What happens when a flag is repeated?
 
@@ -112,15 +113,16 @@ No error line repeats a flag value, because a value may contain a secret and log
 
 | Written | Exit | stderr |
 | --- | --- | --- |
-| `--name` | `1` | `Error: Missing value for --name` |
-| `--name Ada --verbose yes` | `1` | `Error: --verbose takes only true or false` |
-| `--name Ada --no-verbose=false` | `1` | `Error: --no-verbose does not take a value` |
-| `--=x` | `1` | `Error: Empty flag name` |
-| `--__proto__.x 1` | `1` | `Error: Refused flag name: --__proto__.x` |
-| `--name Ada Lovelace` | Bun `0` / Rust `1` | Bun: `Ignored argument 3: it belongs to no flag. A value with spaces needs quotes.` · Rust: `Error: Unexpected positional argument: Lovelace` |
+| `--name` | `1` | `--name: needs a value` |
+| `--name Ada --verbose yes` | `1` | `--verbose: must be true or false` |
+| `--name Ada --no-verbose=false` | `1` | `--no-verbose: takes no value` |
+| `--=x` | `1` | `"": is not allowed as a name` |
+| `--__proto__.x 1` | `1` | `--__proto__.x: is not allowed as a name` |
+| `--name Ada --name Grace` | `1` | `--name: takes one value, but was given several` |
+| `--name Ada Lovelace` | Bun `0` / Rust `1` | Bun: `Ignored argument 3: it belongs to no flag. A value with spaces needs quotes.` · Rust: `Unexpected argument 3` |
 
 With `--cli-error-format json`, reader errors are emitted as `{"error":{"message":"...","name":"InputError"}}`.
-On Bun, `--json '{s3cr3t'` prints `Error: --json: not valid JSON`, `--i s3cr3t` prints `Error: --i takes an integer`, `--n s3cr3t` prints `Error: --n takes a number`, `--o '{s3cr3t'` prints `Error: --o takes a JSON object`, and `--l '[s3cr3t'` prints `Error: --l: not a valid JSON array`.
+`--json '{s3cr3t'` prints `--json: not valid JSON`, `--i s3cr3t` prints `--i: must be an integer`, `--n s3cr3t` prints `--n: must be a number`, `--o '{s3cr3t'` prints `--o: must be a JSON object`, and `--l '[s3cr3t'` prints `--l: not a valid JSON array`.
 
 ## 7. Which names are the program's own?
 
@@ -175,6 +177,9 @@ Options:
 | --- | --- | --- |
 | `--name Ada --extra-flag 5` | `{"name":"Ada","extra-flag":5,"extraFlag":5,"count":1}` | `{"name":"Ada","extra-flag":5,"count":1}` |
 | `--bad-key 1` *(closed schema)* | `{"bad-key":1}` only *(1 fault, not 2)* | `{"bad-key":1}` |
+| `--u1 true --u2 false --u3 null` | `"true"`, `"false"`, `"null"` | Rust `fnode`: `true`, `false`, `null` · Rust flow: `"true"`, `"false"`, `"null"` |
+| `--u4 '{"a":1}' --u5 '[1,2]'` | `"{\"a\":1}"`, `"[1,2]"` | Rust `fnode`: `{"a":1}`, `[1,2]` · Rust flow: `"{\"a\":1}"`, `"[1,2]"` |
+| `--x='"1"'` | `1` | Rust `fnode`: `"1"` · Rust flow: `"\"1\""` |
 | Programs without `input:` | matches `yargs-parser` 22.0.1 (no `@fnet/args` dep) | raw-string fallback when untyped coercion fails |
 
 ## 10. What changed in this version?
@@ -183,7 +188,7 @@ Options:
 | --- | --- | --- |
 | Bun flag reader | `@fnet/args` + `yargs-parser` + `ajv` (`~3 MB` in `node_modules`) | Built-in reader (`0 KB` in `node_modules`) |
 | Bun `--help` | Raw YAML schema (unresolved `$ref`) | Curated `Input:` + `Options:` (same as Rust; `--help=schema` prints JSON) |
-| Missing value (`--s`, `--i`, `--stdout-format`) | Bun: `""` or type error | `Missing value for --<flag>` (`--s=` and `--s ""` stay `""`) |
+| Missing value (`--s`, `--i`, `--stdout-format`) | Bun: `""` or type error | `--<flag>: needs a value` (`--s=` and `--s ""` stay `""`) |
 | Booleans (`--b yes`, `--b=1`, `--no-b=false`) | Bun: `true`; `--no-b=false` set `no-b` | Refused (strict `true`/`false` only; `--no-b=` refused) |
 | Unions with `string` | Rust depended on type order | `["a","b"]`, `{"a":1}`, `true` stay text regardless of order |
 | Repeated flags | Rust could drop first value or depend on type order | Decided by the two values (`--ba a --ba b` → `["a","b"]`, `--li 2 --li '[1]'` → `[2,1]`, `--b --no-b --b` → `true`) |

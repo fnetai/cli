@@ -30,7 +30,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         if arg == "--cli-mode" || arg == "--cli_mode" {
             i += 1;
             if i >= args.len() || args[i].starts_with("--") {
-                return Err(format!("Missing value for {arg}"));
+                return Err(format!("{}: needs a value", fmt_cli_flag("--", arg.strip_prefix("--").unwrap_or(arg))));
             }
             cli_mode = args[i].clone();
             i += 1;
@@ -47,7 +47,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         if arg == "--stdout-format" {
             i += 1;
             if i >= args.len() || args[i].starts_with("--") {
-                return Err("Missing value for --stdout-format".to_string());
+                return Err("--stdout-format: needs a value".to_string());
             }
             stdout_format = args[i].clone();
             i += 1;
@@ -73,13 +73,13 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         if arg == "--json" {
             i += 1;
             if i >= args.len() {
-                return Err("Missing value for --json".to_string());
+                return Err("--json: needs a value".to_string());
             }
             let parsed: Value = serde_json::from_str(&args[i])
-                .map_err(|e| format!("Invalid JSON for --json: {e}"))?;
+                .map_err(|_| "--json: not valid JSON".to_string())?;
 {%- if rust.isFlow %}
             if !parsed.is_object() {
-                return Err("Invalid JSON for --json: expected a JSON object".to_string());
+                return Err("--json: must be a JSON object".to_string());
             }
 {%- endif %}
             json_override = Some(parsed);
@@ -88,10 +88,10 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         }
         if let Some(val) = arg.strip_prefix("--json=") {
             let parsed: Value = serde_json::from_str(val)
-                .map_err(|e| format!("Invalid JSON for --json: {e}"))?;
+                .map_err(|_| "--json: not valid JSON".to_string())?;
 {%- if rust.isFlow %}
             if !parsed.is_object() {
-                return Err("Invalid JSON for --json: expected a JSON object".to_string());
+                return Err("--json: must be a JSON object".to_string());
             }
 {%- endif %}
             json_override = Some(parsed);
@@ -106,25 +106,25 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         if let Some(rest) = arg.strip_prefix("--").or(short_flag) {
             let is_short = short_flag.is_some();
             if rest.is_empty() || rest.starts_with('=') {
-                return Err("Empty flag name".to_string());
+                return Err(format!("{}: is not allowed as a name", fmt_cli_flag("--", "")));
             }
 
             let (key, snode, parts, explicit_val) = if let Some((k, v)) = rest.split_once('=').filter(|_| !is_short) {
                 if k.is_empty() {
-                    return Err("Empty flag name".to_string());
+                    return Err(format!("{}: is not allowed as a name", fmt_cli_flag("--", "")));
                 }
                 if k.starts_with("no-") && resolve_negated(k).is_some() {
-                    return Err(format!("--{k} does not take a value"));
+                    return Err(format!("{}: takes no value", fmt_cli_flag("--", k)));
                 }
                 let (node, resolved_parts) = resolve_flag(k);
                 (k, node, resolved_parts, Some(v.to_string()))
             } else if let Some((neg_node, neg_parts)) = if !is_short { resolve_negated(rest) } else { None } {
                 let neg = &rest[3..];
                 if neg.is_empty() {
-                    return Err("Empty flag name".to_string());
+                    return Err(format!("{}: is not allowed as a name", fmt_cli_flag("--", "")));
                 }
                 if is_refused_key(neg) {
-                    return Err(format!("Refused flag name: --{rest}"));
+                    return Err(format!("{}: is not allowed as a name", fmt_cli_flag("--", rest)));
                 }
                 let is_item = is_bool_item_flag(neg_node);
                 let first_flag_for_path = seen_scalar_keys.insert(neg_parts.join("\0"));
@@ -144,7 +144,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
             };
 
             if is_refused_key(key) {
-                return Err(format!("Refused flag name: --{key}"));
+                return Err(format!("{}: is not allowed as a name", fmt_cli_flag("--", key)));
             }
 
             let canonical_key = parts.join("\0");
@@ -186,7 +186,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
                 }
                 None => {
                     if !allows_bare_flag(snode) {
-                        return Err(format!("Missing value for --{key}"));
+                        return Err(format!("{}: needs a value", fmt_cli_flag("--", key)));
                     }
                     let is_item = is_bool_item_flag(snode);
                     let first_flag_for_path = seen_scalar_keys.insert(canonical_key);
@@ -197,7 +197,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
             continue;
         }
 
-        return Err(format!("Unexpected positional argument: {arg}"));
+        return Err(format!("Unexpected argument {}", i + 1));
     }
 {%- if rust.pipelineEnabled %}
 

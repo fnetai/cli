@@ -1,0 +1,348 @@
+{# Static helper: compact single-line validation error formatter using builder-rendered phrases; included by ../index.rs.njk when emitInputFn #}
+use super::{escape_text, format_name_token};
+
+const DEFAULT_MAX_LINES: usize = 20;
+const MAX_ENUM_SHOWN: usize = 8;
+
+fn decode_pointer_seg(seg: &str) -> String {
+    seg.replace("~1", "/").replace("~0", "~")
+}
+
+fn split_pointer(pointer: &str) -> Vec<String> {
+    if pointer.is_empty() || pointer == "/" {
+        return Vec::new();
+    }
+    let raw = pointer.strip_prefix('/').unwrap_or(pointer);
+    raw.split('/').map(decode_pointer_seg).collect()
+}
+
+fn is_numeric_seg(seg: &str) -> bool {
+    if seg.is_empty() {
+        return false;
+    }
+    if seg == "0" {
+        return true;
+    }
+    let bytes = seg.as_bytes();
+    matches!(bytes[0], b'1'..=b'9') && bytes[1..].iter().all(|b| b.is_ascii_digit())
+}
+
+fn format_prop_path(segs: &[String], flags_mode: bool) -> String {
+    if segs.is_empty() {
+        return String::from("input");
+    }
+    let mut any_quoted = false;
+    let mut parts = Vec::with_capacity(segs.len());
+    for s in segs {
+        let (tok, quoted) = format_name_token(s);
+        if quoted {
+            any_quoted = true;
+        }
+        parts.push(tok);
+    }
+    let joined = parts.join(".");
+    if flags_mode && !any_quoted {
+        format!("--{joined}")
+    } else {
+        joined
+    }
+}
+
+fn resolve_location(
+    instance_path: &str,
+    flags_mode: bool,
+    extra_prop: Option<&str>,
+    value: Option<&Value>,
+) -> (String, String) {
+    let inst_segs = split_pointer(instance_path);
+    let mut cur = value;
+    let mut head: Vec<String> = Vec::new();
+    let mut steps: Vec<String> = Vec::new();
+    let mut in_steps = false;
+
+    for seg in &inst_segs {
+        let is_list_idx = match cur {
+            Some(v) => v.is_array() && is_numeric_seg(seg),
+            None => value.is_none() && is_numeric_seg(seg),
+        };
+        if !in_steps && is_list_idx {
+            in_steps = true;
+            let idx = seg.parse::<usize>().unwrap_or(0) + 1;
+            steps.push(format!("item {idx}"));
+        } else if in_steps {
+            if is_list_idx {
+                let idx = seg.parse::<usize>().unwrap_or(0) + 1;
+                steps.push(format!("item {idx}"));
+            } else {
+                steps.push(format_name_token(seg).0);
+            }
+        } else {
+            head.push(seg.clone());
+        }
+
+        cur = match cur {
+            Some(Value::Object(m)) => m.get(seg),
+            Some(Value::Array(a)) => seg.parse::<usize>().ok().and_then(|i| a.get(i)),
+            _ => None,
+        };
+    }
+
+    if let Some(ep) = extra_prop {
+        if in_steps {
+            steps.push(format_name_token(ep).0);
+        } else {
+            head.push(ep.to_string());
+        }
+    }
+
+    let label = format_prop_path(&head, flags_mode);
+    if steps.is_empty() {
+        (label, String::new())
+    } else if steps.len() == 1 {
+        (label, format!("{} ", steps[0]))
+    } else {
+        (label, format!("{}: ", steps.join(", ")))
+    }
+}
+
+fn value_at_pointer<'a>(root: Option<&'a Value>, pointer: &str) -> Option<&'a Value> {
+    let mut cur = root?;
+    if pointer.is_empty() || pointer == "/" {
+        return Some(cur);
+    }
+    for seg in split_pointer(pointer) {
+        cur = match cur {
+            Value::Object(m) => m.get(&seg)?,
+            Value::Array(a) => a.get(seg.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+fn format_choice_list(values: &[&'static str]) -> String {
+    if values.len() <= MAX_ENUM_SHOWN {
+        return values.join(", ");
+    }
+    let head = values[..MAX_ENUM_SHOWN].join(", ");
+    format!("{head}, … (+{} more)", values.len() - MAX_ENUM_SHOWN)
+}
+
+fn describe_fault(err: &OwnErr, flags_mode: bool, value: Option<&Value>) -> Cow<'static, str> {
+    match &err.kind {
+        ErrKind::Type { allows_array } => {
+            if flags_mode
+                && !allows_array
+                && !err.instance_path.is_empty()
+                && err.instance_path != "/"
+                && value_at_pointer(value, &err.instance_path)
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| a.len() >= 2)
+            {
+                Cow::Borrowed("takes one value, but was given several")
+            } else {
+                Cow::Borrowed(err.phrase)
+            }
+        }
+        ErrKind::Const(lit) => Cow::Owned(format!("must be {lit}")),
+        ErrKind::Enum(vals) => Cow::Owned(format!("must be one of: {}", format_choice_list(vals))),
+        ErrKind::UniqueItems(Some((i, j))) => {
+            let a = (*i).min(*j) + 1;
+            let b = (*i).max(*j) + 1;
+            Cow::Owned(format!("must not have duplicate items (items {a} and {b} match)"))
+        }
+        ErrKind::DependentRequired { trigger } => {
+            let (label, step_prefix) =
+                resolve_location(&err.instance_path, flags_mode, Some(*trigger), value);
+            let trig = if !step_prefix.is_empty() {
+                format_name_token(trigger).0
+            } else {
+                label
+            };
+            Cow::Owned(format!("is required when {trig} is set"))
+        }
+        ErrKind::OneOf { multi_match: true } => Cow::Borrowed("matches more than one allowed form"),
+        ErrKind::OneOf { multi_match: false } => Cow::Borrowed("does not fit any of the allowed forms"),
+        _ => Cow::Borrowed(err.phrase),
+    }
+}
+
+fn format_fault_line(err: &OwnErr, flags_mode: bool, value: Option<&Value>) -> String {
+    let (label, step_prefix) = resolve_location(
+        &err.instance_path,
+        flags_mode,
+        err.extra_prop.as_deref(),
+        value,
+    );
+    let desc = describe_fault(err, flags_mode, value);
+    if let Some(pn) = err.property_name.as_deref() {
+        if !matches!(err.kind, ErrKind::PropertyNames) {
+            return format!("{label}: {step_prefix}property \"{}\" {desc}", escape_text(pn));
+        }
+    }
+    format!("{label}: {step_prefix}{desc}")
+}
+
+fn branch_prefix_for(comb_path: &str, fault_schema_path: &str) -> Option<usize> {
+    let rest = fault_schema_path.strip_prefix(comb_path)?.strip_prefix('/')?;
+    let idx_text = rest.split('/').next()?;
+    if idx_text.is_empty() || !idx_text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    idx_text.parse::<usize>().ok()
+}
+
+fn collapse_faults(faults: &[ErrItem]) -> Vec<ErrItem> {
+    let mut out: Vec<ErrItem> = Vec::new();
+    for f in faults {
+        if matches!(f.kind, ErrKind::If) {
+            continue;
+        }
+        if matches!(f.kind, ErrKind::AnyOf | ErrKind::OneOf { .. }) && !f.schema_path.is_empty() {
+            let comb_path = f.schema_path;
+            let comb_inst = f.instance_path.as_str();
+            let prefix = format!("{comb_path}/");
+            let mut collected: Vec<ErrItem> = Vec::new();
+            while let Some(prev) = out.last() {
+                if prev.schema_path.starts_with(&prefix) {
+                    collected.push(out.pop().unwrap());
+                } else {
+                    break;
+                }
+            }
+            collected.reverse();
+
+            if matches!(f.kind, ErrKind::OneOf { multi_match: true }) {
+                out.push(std::rc::Rc::clone(f));
+                continue;
+            }
+
+            let mut branch_order: Vec<usize> = Vec::new();
+            let mut by_branch: std::collections::HashMap<usize, Vec<ErrItem>> =
+                std::collections::HashMap::new();
+            for sub in &collected {
+                if let Some(b) = branch_prefix_for(comb_path, sub.schema_path) {
+                    if !by_branch.contains_key(&b) {
+                        branch_order.push(b);
+                    }
+                    by_branch.entry(b).or_default().push(std::rc::Rc::clone(sub));
+                }
+            }
+
+            if !by_branch.is_empty() {
+                let all_choice = branch_order.iter().all(|b| {
+                    let list = &by_branch[b];
+                    let has_choice = list.iter().any(|sub| {
+                        sub.instance_path == comb_inst
+                            && matches!(sub.kind, ErrKind::Const(_) | ErrKind::Enum(_))
+                    });
+                    let only_choice_or_type = list.iter().all(|sub| {
+                        sub.instance_path == comb_inst
+                            && matches!(
+                                sub.kind,
+                                ErrKind::Const(_) | ErrKind::Enum(_) | ErrKind::Type { .. }
+                            )
+                    });
+                    has_choice && only_choice_or_type
+                });
+                if all_choice {
+                    let mut seen_lits: std::collections::HashSet<&'static str> =
+                        std::collections::HashSet::new();
+                    let mut allowed: Vec<&'static str> = Vec::new();
+                    for b in &branch_order {
+                        for sub in &by_branch[b] {
+                            match &sub.kind {
+                                ErrKind::Const(lit) => {
+                                    if seen_lits.insert(*lit) {
+                                        allowed.push(*lit);
+                                    }
+                                }
+                                ErrKind::Enum(vals) => {
+                                    for lit in vals.iter() {
+                                        if seen_lits.insert(*lit) {
+                                            allowed.push(*lit);
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    out.push(std::rc::Rc::new(OwnErr {
+                        instance_path: comb_inst.to_string(),
+                        schema_path: comb_path,
+                        kind: ErrKind::Enum(Cow::Owned(allowed)),
+                        phrase: "",
+                        extra_prop: None,
+                        property_name: None,
+                    }));
+                    continue;
+                }
+            }
+
+            let mut right_type: Vec<&Vec<ErrItem>> = Vec::new();
+            for b in &branch_order {
+                let list = &by_branch[b];
+                let wrong_type = list
+                    .iter()
+                    .any(|s| matches!(s.kind, ErrKind::Type { .. }) && s.instance_path == comb_inst);
+                if !wrong_type {
+                    right_type.push(list);
+                }
+            }
+            if right_type.len() == 1 && !right_type[0].is_empty() {
+                out.push(std::rc::Rc::clone(&right_type[0][0]));
+            } else {
+                out.push(std::rc::Rc::clone(f));
+            }
+            continue;
+        }
+
+        if matches!(f.kind, ErrKind::PropertyNames) && !f.schema_path.is_empty() {
+            let has_detail = out.last().is_some_and(|prev| {
+                prev.property_name.is_some() && prev.property_name == f.property_name
+            });
+            if !has_detail {
+                out.push(std::rc::Rc::clone(f));
+            }
+            continue;
+        }
+
+        if matches!(f.kind, ErrKind::Contains) && !f.schema_path.is_empty() {
+            let prefix = format!("{}/", f.schema_path);
+            while let Some(prev) = out.last() {
+                if prev.schema_path.starts_with(&prefix) {
+                    out.pop();
+                } else {
+                    break;
+                }
+            }
+            out.push(std::rc::Rc::clone(f));
+            continue;
+        }
+
+        out.push(std::rc::Rc::clone(f));
+    }
+    out
+}
+
+pub(super) fn format_own_errors(errors: &[ErrItem], flags_mode: bool, value: Option<&Value>) -> String {
+    let collapsed = collapse_faults(errors);
+    let mut unique: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for err in &collapsed {
+        let line = format_fault_line(err, flags_mode, value);
+        if !seen.contains(&line) {
+            seen.insert(line.clone());
+            unique.push(line);
+        }
+    }
+    if unique.len() <= DEFAULT_MAX_LINES {
+        unique.join("\n")
+    } else {
+        let extra = unique.len() - DEFAULT_MAX_LINES;
+        let mut lines = unique[..DEFAULT_MAX_LINES].to_vec();
+        lines.push(format!("… and {extra} more"));
+        lines.join("\n")
+    }
+}

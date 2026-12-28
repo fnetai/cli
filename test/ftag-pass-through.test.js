@@ -239,7 +239,7 @@ describe('pass-through commands', () => {
       expect(rb.status).toBe(0);
       const argsJs = fs.readFileSync(path.join(bunDir, '.workspace', 'bun', 'src', 'default', 'input.args.js'), 'utf8');
       expect(argsJs).toContain('loadFargsInitial');
-      expect(argsJs).toContain('fargsEnabled: true');
+      expect(argsJs).toMatch(/reservedOptionalOpts:\s*\[[^\]]*["']fargs["'][^\]]*["']ftag["']/);
 
       // Rust with fargs: true -> refused
       const rustTrue = path.join(tmp, 'rust-true');

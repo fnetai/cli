@@ -919,6 +919,56 @@ export function formatPrPreflightLine(results, { headSha = 'HEAD', baseSha = 'ma
   return `Preflight: ${status} — ${osSummaries.join(' | ')} [${headSha} vs ${baseSha}]`;
 }
 
+export const SLEEP_JUMP_THRESHOLD_MS = 60_000;
+
+/**
+ * Parses `pmset -g batt` stdout on macOS to determine whether the machine is on battery power.
+ */
+export function parsePmsetBatteryOutput(text) {
+  const s = String(text || '');
+  const m = /Now drawing from '([^']+)'/.exec(s);
+  if (!m) return { onBattery: false, source: null };
+  const source = m[1];
+  return { onBattery: source === 'Battery Power', source };
+}
+
+/**
+ * Detects machine sleep during a preflight run by comparing wall-clock elapsed time
+ * against monotonic elapsed time. No timer is used, so blocked synchronous calls never
+ * trigger false positives and short naps accumulate naturally.
+ */
+export function createSleepMonitor({
+  wallNow = () => Date.now(),
+  monoNow = () => performance.now(),
+  thresholdMs = SLEEP_JUMP_THRESHOLD_MS,
+} = {}) {
+  const startWall = wallNow();
+  const startMono = monoNow();
+  let sleptMs = 0;
+
+  const measure = () => {
+    const diff = (wallNow() - startWall) - (monoNow() - startMono);
+    sleptMs = diff > thresholdMs ? Math.round(diff) : 0;
+    return sleptMs;
+  };
+
+  const sleptMinutes = () => (sleptMs > 0 ? Math.max(1, Math.round(sleptMs / 60_000)) : 0);
+
+  const formatVoidMessage = () => {
+    if (sleptMs <= 0) return null;
+    return `the machine slept ${sleptMinutes()} min: this run is void`;
+  };
+
+  return {
+    get totalSleepMs() {
+      return sleptMs;
+    },
+    measure,
+    sleptMinutes,
+    formatVoidMessage,
+  };
+}
+
 /**
  * Parses CLI flags for `scripts/preflight/run.mjs`.
  */
@@ -934,6 +984,7 @@ export function parsePreflightArgs(argv) {
     keepCache: false,
     keepTemp: false,
     skipWindows: false,
+    onBattery: false,
     json: false,
     help: false,
   };
@@ -972,6 +1023,8 @@ export function parsePreflightArgs(argv) {
       opts.keepTemp = true;
     } else if (a === '--skip-windows') {
       opts.skipWindows = true;
+    } else if (a === '--on-battery') {
+      opts.onBattery = true;
     } else if (a === '--json') {
       opts.json = true;
     } else {

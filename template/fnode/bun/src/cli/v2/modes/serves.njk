@@ -9,7 +9,7 @@
     if (a === '--') break;
     if (a === '--cli-port' || a === '--cli_port') {
       if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
-        console.error(`Error: Missing value for ${a}`);
+        console.error(`${a}: needs a value`);
         process.exit(1);
       }
       rawArg = argv[++i];
@@ -38,7 +38,7 @@
     let val = args[key];
     if (Array.isArray(val)) val = val[val.length - 1];
     if (val === true) {
-      console.error(`Error: Missing value for --${key}`);
+      console.error(`--${key}: needs a value`);
       process.exit(1);
     }
     if (val !== undefined && val !== null && val !== false && val !== '') {
@@ -67,7 +67,7 @@
     if (a === '--') break;
     if (a === '--ws-heartbeat' || a === '--ws_heartbeat') {
       if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
-        console.error(`Error: Missing value for ${a}`);
+        console.error(`${a}: needs a value`);
         process.exit(1);
       }
       rawArg = argv[++i];
@@ -96,7 +96,7 @@
     let val = args[key];
     if (Array.isArray(val)) val = val[val.length - 1];
     if (val === true) {
-      console.error(`Error: Missing value for --${key}`);
+      console.error(`--${key}: needs a value`);
       process.exit(1);
     }
     if (val !== undefined && val !== null && val !== false && val !== '') {

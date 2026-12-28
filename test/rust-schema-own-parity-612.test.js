@@ -21,31 +21,29 @@ import { buildBunSchemaView } from '../src/builder/runtimes/bun/schema-view.js';
 import { buildRustSchemaView, rustStringLit } from '../src/builder/runtimes/rust/schema-view.js';
 import { translateJsRegexToRust } from '../src/builder/runtimes/rust/regex-translate.js';
 import { createPartialEnv, compilePartialFile, renderPartialFile, renderTemplate } from '../src/builder/common/render-template.js';
+import { describeFault, formatFaultLines, formatSchemaLiteral } from '../template/common/lines.js';
+import { parseYargsNumber } from '../template/common/args-yargs.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
 const BUN_TPL_DIR = path.join(ROOT, 'template', 'fnode', 'bun');
 const RUST_TPL_DIR = path.join(ROOT, 'template', 'fnode', 'rust');
 const RUST_VALIDATE_INDEX = path.join(RUST_TPL_DIR, 'src/bin/cli/core/validate/index.rs.njk');
+const RUST_TEXT_SAFE = fs.readFileSync(path.join(RUST_TPL_DIR, 'src/bin/cli/core/text-safe.rs.njk'), 'utf8').replace(/\{#[\s\S]*?#\}\s*/, '');
+const RUST_PARSE_VALUE = fs.readFileSync(path.join(RUST_TPL_DIR, 'src/bin/cli/core/args/parse-value.rs.njk'), 'utf8');
+const RUST_YARGS_NUM_FN = (() => {
+  const start = RUST_PARSE_VALUE.indexOf('fn is_yargs_decimal(');
+  const end = RUST_PARSE_VALUE.indexOf('fn parse_untyped(');
+  if (start === -1 || end === -1) throw new Error('Could not slice parse_yargs_number from parse-value.rs.njk');
+  return RUST_PARSE_VALUE.slice(start, end);
+})();
+const LINES_FIXTURE = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/fixtures/schema-lines-fixture.json'), 'utf8'));
 
 const _bunEnv = createPartialEnv([BUN_TPL_DIR]);
 const _bunTpl = compilePartialFile(path.join(BUN_TPL_DIR, 'src/default/validate_input.js.njk'), _bunEnv);
 const _rustEnv = createPartialEnv(RUST_TPL_DIR);
 
-function formatBunErrors(errors) {
-  let out = 'Validation Errors:';
-  for (const err of errors || []) {
-    out += `\n- instancePath: ${err.instancePath || ''}\n  schemaPath: ${err.schemaPath || ''}\n  keyword: ${err.keyword || ''}`;
-    const entries = err.params && typeof err.params === 'object' ? Object.entries(err.params) : [];
-    if (entries.length > 0) {
-      out += '\n  params:';
-      for (const [k, v] of entries) {
-        const rendered = (v !== null && typeof v === 'object') ? JSON.stringify(v) : String(v);
-        out += `\n    ${k}: ${rendered}`;
-      }
-    }
-    out += `\n  message: ${err.message || 'invalid'}`;
-  }
-  return out;
+function formatBunErrors(errors, value) {
+  return formatFaultLines(errors, { mode: 'pipeline', value }).join('\n');
 }
 
 async function compileBunOwn(schema) {
@@ -500,13 +498,13 @@ regress = "0.12"
         const c = allCases[idx];
         const bunFn = await compileBunOwn(c.schema);
         const rustMod = await renderRustOwnModule(c.schema);
-        modLines.push(`mod case_${idx} {\n    use serde_json::Value;\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
+        modLines.push(`mod case_${idx} {\n    use serde_json::Value;\n    use super::{escape_text, format_name_token};\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
 
         for (let vi = 0; vi < c.values.length; vi++) {
           const input = c.values[vi];
           const bunCopy = structuredClone(input);
           const ok = bunFn(bunCopy);
-          const errText = ok ? '' : formatBunErrors(bunFn.errors);
+          const errText = ok ? '' : formatBunErrors(bunFn.errors, bunCopy);
           const filledJson = JSON.stringify(bunCopy);
           callLines.push(`    check_case(${rustStringLit(`${c.name}[${vi}]`)}, ${rustStringLit(JSON.stringify(input))}, ${ok}, ${rustStringLit(errText)}, ${rustStringLit(filledJson)}, case_${idx}::run, &mut failures);`);
         }
@@ -515,7 +513,7 @@ regress = "0.12"
             const raw = c.rawInputs[ri];
             const parsed = JSON.parse(raw);
             const ok = bunFn(parsed);
-            const errText = ok ? '' : formatBunErrors(bunFn.errors);
+            const errText = ok ? '' : formatBunErrors(bunFn.errors, parsed);
             const filledJson = JSON.stringify(parsed);
             callLines.push(`    check_case(${rustStringLit(`${c.name}[raw:${ri}]`)}, ${rustStringLit(raw)}, ${ok}, ${rustStringLit(errText)}, ${rustStringLit(filledJson)}, case_${idx}::run, &mut failures);`);
           }
@@ -555,11 +553,11 @@ regress = "0.12"
         const schema = makeExprSchema(mode);
         const modIdx = `memo_${mode}`;
         const rustMod = await renderRustOwnModule(schema);
-        modLines.push(`mod ${modIdx} {\n    use serde_json::Value;\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
+        modLines.push(`mod ${modIdx} {\n    use serde_json::Value;\n    use super::{escape_text, format_name_token};\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n    pub fn raw_count(v: &mut Value) -> usize { __fnet_validate_own::validate_input_errors(v).len() }\n}`);
         const okJson = JSON.stringify(buildChain(100, { op: 'neg' }));
         const badJson = JSON.stringify(buildChain(100, { op: 'bad' }));
-        memoCalls.push(`    check_memo(${rustStringLit(`memo-${mode}-ok`)}, ${rustStringLit(okJson)}, true, ${mode !== 'none'}, ${modIdx}::run, &mut failures);`);
-        memoCalls.push(`    check_memo(${rustStringLit(`memo-${mode}-bad`)}, ${rustStringLit(badJson)}, false, ${mode !== 'none'}, ${modIdx}::run, &mut failures);`);
+        memoCalls.push(`    check_memo(${rustStringLit(`memo-${mode}-ok`)}, ${rustStringLit(okJson)}, true, ${mode !== 'none'}, ${modIdx}::run, ${modIdx}::raw_count, &mut failures);`);
+        memoCalls.push(`    check_memo(${rustStringLit(`memo-${mode}-bad`)}, ${rustStringLit(badJson)}, false, ${mode !== 'none'}, ${modIdx}::run, ${modIdx}::raw_count, &mut failures);`);
       }
 
       // Full zz-deep shape table: 100 deep, good and bad, comparing verdict and exact error count vs Bun.
@@ -591,13 +589,13 @@ regress = "0.12"
         const bunFn = await compileBunOwn(s);
         const rustMod = await renderRustOwnModule(s);
         const modName = `deep_${name.toLowerCase()}`;
-        modLines.push(`mod ${modName} {\n    use serde_json::Value;\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
+        modLines.push(`mod ${modName} {\n    use serde_json::Value;\n    use super::{escape_text, format_name_token};\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n    pub fn raw_count(v: &mut Value) -> usize { __fnet_validate_own::validate_input_errors(v).len() }\n}`);
         for (const bad of [false, true]) {
           let v = bad ? 5 : { op: 1 };
           for (let i = 0; i < 100; i++) v = how === 'kids' ? { kids: [v] } : { op: 1, arg: v };
           const ok = bunFn(structuredClone(v));
           const errCount = ok ? 0 : bunFn.errors.length;
-          memoCalls.push(`    check_deep(${rustStringLit(`${name}-${bad ? 'bad' : 'ok'}`)}, ${rustStringLit(JSON.stringify(v))}, ${ok}, ${errCount}, ${modName}::run, &mut failures);`);
+          memoCalls.push(`    check_deep(${rustStringLit(`${name}-${bad ? 'bad' : 'ok'}`)}, ${rustStringLit(JSON.stringify(v))}, ${ok}, ${errCount}, ${modName}::run, ${modName}::raw_count, &mut failures);`);
         }
       }
 
@@ -614,20 +612,88 @@ regress = "0.12"
       {
         const bunFn = await compileBunOwn(ifFullSchema);
         const rustMod = await renderRustOwnModule(ifFullSchema);
-        modLines.push(`mod deep_if_full {\n    use serde_json::Value;\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
+        modLines.push(`mod deep_if_full {\n    use serde_json::Value;\n    use super::{escape_text, format_name_token};\n${rustMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n    pub fn raw_count(v: &mut Value) -> usize { __fnet_validate_own::validate_input_errors(v).len() }\n}`);
         let v = 5;
         for (let i = 0; i < 20; i++) v = { arg: v };
         const ok = bunFn(structuredClone(v));
         const errCount = ok ? 0 : bunFn.errors.length;
-        memoCalls.push(`    check_deep("if-full-list", ${rustStringLit(JSON.stringify(v))}, ${ok}, ${errCount}, deep_if_full::run, &mut failures);`);
+        memoCalls.push(`    check_deep("if-full-list", ${rustStringLit(JSON.stringify(v))}, ${ok}, ${errCount}, deep_if_full::run, deep_if_full::raw_count, &mut failures);`);
       }
 
       // 1,000 branch-error cap check (1,500 wrong items -> 1,001 errors).
       const capSchema = { anyOf: [{ type: 'array', items: { type: 'string' } }] };
       const capMod = await renderRustOwnModule(capSchema);
-      modLines.push(`mod cap_any {\n    use serde_json::Value;\n${capMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n}`);
+      modLines.push(`mod cap_any {\n    use serde_json::Value;\n    use super::{escape_text, format_name_token};\n${capMod}\n    pub fn run(v: &mut Value) -> Result<(), String> { validate_input_value(v) }\n    pub fn raw_count(v: &mut Value) -> usize { __fnet_validate_own::validate_input_errors(v).len() }\n}`);
       const capInput = JSON.stringify(new Array(1500).fill(1));
-      memoCalls.push(`    check_err_cap("cap-any-1500", ${rustStringLit(capInput)}, 1001, cap_any::run, &mut failures);`);
+      memoCalls.push(`    check_err_cap("cap-any-1500", ${rustStringLit(capInput)}, 1001, cap_any::raw_count, &mut failures);`);
+
+      // Shared lines fixture (both flags and pipeline modes) against rendered Rust format_own_errors.
+      const linesMod = await renderRustOwnModule({ type: 'object' });
+      modLines.push(`mod lines_fixture_mod {\n    use serde_json::Value;\n    use std::borrow::Cow;\n    use super::{escape_text, format_name_token};\n${linesMod.replace('pub(super) enum ErrKind', 'pub enum ErrKind').replace('pub(super) struct OwnErr', 'pub struct OwnErr')}\n    pub use __fnet_validate_own::ErrKind;\n    pub fn fmt(errs: Vec<__fnet_validate_own::OwnErr>, flags_mode: bool, value_json: Option<&str>) -> String {\n        let items: Vec<__fnet_validate_own::ErrItem> = errs.into_iter().map(std::rc::Rc::new).collect();\n        let val = value_json.map(|s| serde_json::from_str::<Value>(s).unwrap());\n        __fnet_validate_own::format_own_errors(&items, flags_mode, val.as_ref())\n    }\n    pub fn make_err(ip: &str, sp: &'static str, kind: __fnet_validate_own::ErrKind, phrase: &'static str, extra_prop: Option<String>, pn: Option<String>) -> __fnet_validate_own::OwnErr {\n        __fnet_validate_own::OwnErr {\n            instance_path: ip.to_string(),\n            schema_path: sp,\n            kind,\n            phrase,\n            extra_prop: extra_prop.map(Cow::Owned),\n            property_name: pn,\n        }\n    }\n}`);
+      const makeRustErrKind = (f) => {
+        const p = f.params || {};
+        if (f.keyword === 'if') return { kind: 'lines_fixture_mod::ErrKind::If', phrase: '""', extraProp: null };
+        if (f.keyword === 'contains') return { kind: 'lines_fixture_mod::ErrKind::Contains', phrase: rustStringLit(describeFault(f, 'pipeline')), extraProp: null };
+        if (f.keyword === 'propertyNames') return { kind: 'lines_fixture_mod::ErrKind::PropertyNames', phrase: '"has an invalid property name"', extraProp: p.propertyName ?? null, isPropNameSummary: true };
+        if (f.keyword === 'type') {
+          const rawTypes = Array.isArray(p.type) ? p.type : [p.type];
+          return { kind: `lines_fixture_mod::ErrKind::Type { allows_array: ${rawTypes.includes('array')} }`, phrase: rustStringLit(describeFault(f, 'pipeline')), extraProp: null };
+        }
+        if (f.keyword === 'const') return { kind: `lines_fixture_mod::ErrKind::Const(${rustStringLit(formatSchemaLiteral(p.allowedValue))})`, phrase: '""', extraProp: null };
+        if (f.keyword === 'enum') {
+          const vals = Array.isArray(p.allowedValues) ? p.allowedValues : [];
+          return { kind: `lines_fixture_mod::ErrKind::Enum(std::borrow::Cow::Borrowed(&[${vals.map((v) => rustStringLit(formatSchemaLiteral(v))).join(', ')}]))`, phrase: '""', extraProp: null };
+        }
+        if (f.keyword === 'anyOf') return { kind: 'lines_fixture_mod::ErrKind::AnyOf', phrase: '"does not fit any of the allowed forms"', extraProp: null };
+        if (f.keyword === 'oneOf') {
+          const multi = Array.isArray(p.passingSchemas) && p.passingSchemas.length > 1;
+          return { kind: `lines_fixture_mod::ErrKind::OneOf { multi_match: ${multi} }`, phrase: '""', extraProp: null };
+        }
+        if (f.keyword === 'uniqueItems') {
+          const pair = typeof p.i === 'number' && typeof p.j === 'number' ? `Some((${p.i}, ${p.j}))` : 'None';
+          return { kind: `lines_fixture_mod::ErrKind::UniqueItems(${pair})`, phrase: '"must not have duplicate items"', extraProp: null };
+        }
+        if (f.keyword === 'dependentRequired' || f.keyword === 'dependencies') {
+          return { kind: `lines_fixture_mod::ErrKind::DependentRequired { trigger: ${rustStringLit(p.property ?? '')} }`, phrase: '""', extraProp: p.missingProperty ?? null };
+        }
+        if (f.keyword === 'required') return { kind: 'lines_fixture_mod::ErrKind::Other', phrase: '"is required"', extraProp: p.missingProperty ?? null };
+        if (f.keyword === 'additionalProperties') return { kind: 'lines_fixture_mod::ErrKind::Other', phrase: '"is not known here"', extraProp: p.additionalProperty ?? null };
+        return { kind: 'lines_fixture_mod::ErrKind::Other', phrase: rustStringLit(describeFault(f, 'pipeline')), extraProp: null };
+      };
+      const fixtureCalls = [];
+      for (const c of LINES_FIXTURE.cases) {
+        const valExpr = c.value !== undefined ? `Some(${rustStringLit(JSON.stringify(c.value))})` : 'None';
+        const errsExpr = c.faults.map((f) => {
+          const meta = makeRustErrKind(f);
+          const epExpr = !meta.isPropNameSummary && meta.extraProp !== null && meta.extraProp !== undefined
+            ? `Some(${rustStringLit(meta.extraProp)}.to_string())`
+            : 'None';
+          const pnVal = meta.isPropNameSummary ? meta.extraProp : f.propertyName;
+          const pnExpr = pnVal !== undefined && pnVal !== null ? `Some(${rustStringLit(pnVal)}.to_string())` : 'None';
+          return `lines_fixture_mod::make_err(${rustStringLit(f.instancePath || '')}, ${rustStringLit(f.schemaPath || '')}, ${meta.kind}, ${meta.phrase}, ${epExpr}, ${pnExpr})`;
+        }).join(', ');
+        const expFlags = c.flags.join('\n');
+        const expPipe = c.pipeline.join('\n');
+        fixtureCalls.push(`    { let got = lines_fixture_mod::fmt(vec![${errsExpr}], true, ${valExpr}); if got != ${rustStringLit(expFlags)} { failures.push(format!("LINES_FIXTURE_FLAGS {}: expected {:?}, got {:?}", ${rustStringLit(c.name)}, ${rustStringLit(expFlags)}, got)); } }`);
+        fixtureCalls.push(`    { let got = lines_fixture_mod::fmt(vec![${errsExpr}], false, ${valExpr}); if got != ${rustStringLit(expPipe)} { failures.push(format!("LINES_FIXTURE_PIPE {}: expected {:?}, got {:?}", ${rustStringLit(c.name)}, ${rustStringLit(expPipe)}, got)); } }`);
+      }
+
+      // Untyped number table parity: Rust parse_yargs_number vs template/common/args-yargs.js parseYargsNumber.
+      const numEdges = [
+        '0', '-0', '1', '-5', '-012', '00', '007', '08', '0.5', '-0.5', '0e5',
+        '.5', '-.5', '1.', '-1.', '5.', '+5', '+4912345678', '1e5', '1E5', '1e-5', '1e+5',
+        '1e15', '1e16', '1e20', '1e30', '1e309', '0x0', '0x10', '0XFF',
+        '0x' + '1'.repeat(40), '0x' + 'f'.repeat(20), '0x20000000000000',
+        '9007199254740991', '-9007199254740991', '9007199254740992', '-9007199254740992', '9007199254740993',
+        '1 ', ' 1', '1\t', 'NaN', 'Infinity', '-Infinity', '1_000', '', 'hello', '0x', '-0x10',
+      ];
+      const numCalls = numEdges.map((raw) => {
+        const exp = parseYargsNumber(raw);
+        const expExpr = typeof exp === 'number'
+          ? `serde_json::from_str::<Value>(${rustStringLit(JSON.stringify(exp))}).unwrap()`
+          : `Value::String(${rustStringLit(raw)}.to_string())`;
+        return `    { let got = parse_yargs_number(${rustStringLit(raw)}).unwrap_or_else(|| Value::String(${rustStringLit(raw)}.to_string())); let exp = ${expExpr}; if !json_eq(&got, &exp) { failures.push(format!("YARGS_NUM {:?}: expected {exp}, got {got}", ${rustStringLit(raw)})); } }`;
+      });
 
       const rxLines = rxCases.map((rc, i) => {
         const expBool = rc.expected.map((b) => (b ? 'true' : 'false')).join(',');
@@ -640,6 +706,9 @@ regress = "0.12"
 
       const mainRs = `use serde_json::Value;
 use std::borrow::Cow;
+
+${RUST_TEXT_SAFE}
+${RUST_YARGS_NUM_FN}
 
 ${modLines.join('\n\n')}
 
@@ -736,6 +805,7 @@ fn check_memo(
     expected_ok: bool,
     expect_tag: bool,
     run: fn(&mut Value) -> Result<(), String>,
+    raw_count: fn(&mut Value) -> usize,
     failures: &mut Vec<String>,
 ) {
     let mut de = serde_json::Deserializer::from_str(input_json);
@@ -754,7 +824,8 @@ fn check_memo(
         failures.push(format!("MEMO_DEFAULT {name}: missing root tag=x"));
     }
     if !expected_ok {
-        let count = res.unwrap_err().matches("\n- instancePath: ").count();
+        let mut cval: Value = serde_json::from_str(input_json).unwrap();
+        let count = raw_count(&mut cval);
         if count > 1001 {
             failures.push(format!("MEMO_CAP {name}: got {count} errors > 1001"));
         }
@@ -767,6 +838,7 @@ fn check_deep(
     expected_ok: bool,
     expected_count: usize,
     run: fn(&mut Value) -> Result<(), String>,
+    raw_count: fn(&mut Value) -> usize,
     failures: &mut Vec<String>,
 ) {
     let mut de = serde_json::Deserializer::from_str(input_json);
@@ -782,10 +854,10 @@ fn check_deep(
         failures.push(format!("DEEP_VERDICT {name}: expected {expected_ok}, got {}", res.is_ok()));
         return;
     }
-    let count = match &res {
-        Ok(_) => 0,
-        Err(e) => e.matches("\n- instancePath: ").count(),
-    };
+    let mut cde = serde_json::Deserializer::from_str(input_json);
+    cde.disable_recursion_limit();
+    let mut cval: Value = serde::Deserialize::deserialize(&mut cde).unwrap();
+    let count = if expected_ok { 0 } else { raw_count(&mut cval) };
     if count != expected_count {
         failures.push(format!("DEEP_COUNT {name}: expected {expected_count}, got {count}"));
     }
@@ -798,14 +870,13 @@ fn check_err_cap(
     name: &str,
     input_json: &str,
     expected_count: usize,
-    run: fn(&mut Value) -> Result<(), String>,
+    raw_count: fn(&mut Value) -> usize,
     failures: &mut Vec<String>,
 ) {
     let mut de = serde_json::Deserializer::from_str(input_json);
     de.disable_recursion_limit();
     let mut val: Value = serde::Deserialize::deserialize(&mut de).unwrap();
-    let err = run(&mut val).expect_err("expected validation failure");
-    let count = err.matches("\n- instancePath: ").count();
+    let count = raw_count(&mut val);
     if count != expected_count {
         failures.push(format!("ERR_CAP {name}: expected {expected_count}, got {count}"));
     }
@@ -816,6 +887,8 @@ fn main() {
     let _unused: Cow<'static, str> = Cow::Borrowed("");
 ${callLines.join('\n')}
 ${memoCalls.join('\n')}
+${fixtureCalls.join('\n')}
+${numCalls.join('\n')}
     let rx_strings: Vec<&str> = vec![${rxStrings.map(rustStringLit).join(', ')}];
 ${rxLines.join('\n')}
     let rg_strings: Vec<&str> = vec![${rgStrings.map(rustStringLit).join(', ')}];
