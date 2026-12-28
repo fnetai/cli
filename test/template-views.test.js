@@ -834,7 +834,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     const ALLOWED_FREE_BY_TREE = {
       'bun/app': new Set(['appView', 'atom']),
       'bun/build': new Set(['atom', 'buildView']),
-      'bun/cli': new Set(['atom', 'cliView', 'mcpView']),
+      'bun/cli': new Set(['atom', 'cliView', 'mcpSchemaView', 'mcpView']),
       'bun/play': new Set(['playView']),
       'common/call-bin': new Set(['secretsEnabled']),
       'common/readme': new Set(['content', 'howto', 'input', 'output']),
@@ -856,7 +856,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       'fnode/bun/tsconfig': new Set(['atom']),
       'fnode/project': new Set(['name', 'npm', 'runtime']),
       'fnode/rust/validate': new Set(['schemaView']),
-      'fnode/rust': new Set(['atom', 'cliCompileDevScript', 'cliCompileScript', 'content', 'exeExt', 'howto', 'input', 'output', 'rust']),
+      'fnode/rust': new Set(['atom', 'cliCompileDevScript', 'cliCompileScript', 'content', 'exeExt', 'howto', 'input', 'mcpSchemaView', 'output', 'rust']),
     };
 
     const collectFreeSymbols = (src) => {

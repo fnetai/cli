@@ -25,7 +25,6 @@ import {
   UriTemplate,
   ProtocolError,
   ProtocolErrorCode,
-  fromJsonSchema,
   inputRequired,
   createMcpHandler,
   isLegacyRequest,
@@ -35,6 +34,11 @@ import {
   localhostAllowedHostnames,
   localhostAllowedOrigins,
 } from "@modelcontextprotocol/server";
+import {
+  mcpToolSchemas,
+  mcpFlatValidator,
+  mcpValidateFlatSchema,
+} from "./mcp_validators.js";
 
 import {
   serveStdio,
@@ -1657,21 +1661,9 @@ const run = async () => {
       again: "A tool runs its flow again with each answer",
     };
 
-    // The checks of the answers, by their fields (not their texts), and not without end.
-    const answerChecks = new Map();
-    const checkAnswer = (schema, content) => {
-      const key = JSON.stringify(schema, (name, value) =>
-        name === "title" || name === "description" ? undefined : value,
-      );
-      if (!answerChecks.has(key)) {
-        if (answerChecks.size >= 256) answerChecks.clear();
-        answerChecks.set(key, fromJsonSchema(schema));
-      }
-      const checked = answerChecks.get(key)["~standard"].validate(content);
-      return checked.issues
-        ? checked.issues.map((issue) => issue.message).join("; ")
-        : null;
-    };
+    // The answers to flat elicitation forms are validated with Flownet's own flat-form checker.
+    const checkAnswer = (schema, content) =>
+      mcpValidateFlatSchema(schema, content);
 
     // Runs the flow of a tool: gives `run` what the engine takes from the one who runs it (the
     // asker of its questions, the signal that stops it, the hearer of its steps), and gives back
@@ -1776,30 +1768,13 @@ const run = async () => {
       };
     };
 
-    // The schemas are compiled once, when the server starts, and every server the factory makes
-    // shares them (createMcpHandler makes one for each HTTP request). A schema that cannot be
-    // compiled stops the program with its name, instead of failing every request.
-    const compileSchema = (schema, what) => {
-      try {
-        return fromJsonSchema(schema);
-      } catch (error) {
-        console.error(
-          `The ${what} cannot be compiled: ${error?.message ?? error}`,
-        );
-        process.exit(1);
-      }
-    };
-
     // The one tool of the project: its main (or cli) flow, with the input: of the project file,
     // and what cli.mcp.tool says of it (title, annotations, output).
     const mcpToolName = "completer-order";
     const mcpToolStructured = false;
     const mcpToolConfig = {
       description: "",
-      inputSchema: compileSchema(
-        inputSchema,
-        `input schema of the project (input:)`,
-      ),
+      inputSchema: mcpToolSchemas.project_in,
     };
 
     // The resources: the flows of the project that say resource:, in the order of the flows file.
@@ -1992,10 +1967,13 @@ const run = async () => {
     };
 
     const createMcpServer = () => {
-      const server = new McpServer({
-        name: "completer-order",
-        version: "0.0.1",
-      });
+      const server = new McpServer(
+        {
+          name: "completer-order",
+          version: "0.0.1",
+        },
+        { jsonSchemaValidator: mcpFlatValidator },
+      );
 
       installMcpToolStateGuard(server, mcpStateCodec, mcpToolRawArgs);
 
