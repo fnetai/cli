@@ -136,19 +136,13 @@ fnet cli --name Ada --stdout-format json  # the result as JSON, for a program th
   project that declares `input:` without a `json` property, whose Core reads an undeclared
   `args.json`, now gets `--json` treated as JSON input; declaring `json` in `input:` keeps the
   old behavior.
-- A flag is read by the type the schema gives it (`@fnet/args` 0.1.35, at a project's next
-  build). A boolean is `--flag`, `--no-flag`, `--flag false` or `--flag=true`. A string keeps
-  digits as text (`--port 8080` is `"8080"`). A nested property is named with dots
-  (`--server.port`). A flag written twice is a list. The reference of `@fnet/args`
-  (`fnetai/args`, `reference/args.md`) has every case.
-- `--help` prints the name, the version and the input schema. `--version` prints the version:
-  the one in the `package.json` beside the program, as the build wrote it
-  (`npm::version`, else `0.1.0`), or a deploy, for a published package. A program compiled into
-  one executable (an ES module program: every bun project) has no package.json beside it and
-  says the same, built in (since 1.45.0; it said `Unknown` before).
+- **How a Flownet program reads a flag:** Generated Bun programs use Flownet's built-in shared flag reader (`template/common/args-reader.js` + `template/common/args-yargs.js`) with **no `@fnet/args`, `yargs-parser`, or Ajv dependency**. Declared flags follow the same layered node-graph rules as Rust (`src/builder/schema/flags.js`): exact match wins then `two-words` ↔ `twoWords` per segment (`--http-port` does **not** match `HTTPPort`); program-own options are never respelled; missing values error (`--s=` and `--s ""` stay `""`); booleans accept only `true`/`false` (errors print `--b takes only true or false` without echoing the value); numbers accept `1e3`, `3.0`, `0x10`, `007`, `+5`, while whole integers outside JavaScript's safe range (`> 2^53 - 1`) are refused; nested properties use dots (`--server.port`); repeated flags merge by value (arrays append, objects deep-merge, booleans take the last value, else both into a list); `--no-flag` negates; empty flag names (`--=x`, `--no-`) and `__proto__`/`constructor`/`prototype` are refused; `--` stops flag parsing. Undeclared flags and programs without `input:` match `yargs-parser` 22.0.1 byte-for-byte (with closed schemas storing only the written spelling so one fault is reported, not two). `--json` input is isolated from mode/server selection (`parseCliEntry` and `argsParser` return only written flags). Stray words before `--` warn on stderr in default mode by position only (`Ignored argument 3: it belongs to no flag. A value with spaces needs quotes.`) without echoing the value. Reader errors never repeat values and obey `--cli-error-format json`.
+- **What `--help` and `--version` print:** Both Bun and Rust share one builder-generated `--help` text (`src/builder/common/cli-help.js`) across all modes (default and server modes): `<name> <version>`, optional description, `Usage:`, `Input:` (when `input:` is defined — curated `--<flag>`, types, `(required)`, descriptions, defaults, enums, nested dotted keys, resolved local `$ref`, capped at 500 lines), and `Options:` (listing only options active on that runtime). `-h` and `--help` always win before `--`, and `--help=schema` prints the raw `input:` schema as JSON even when `validate_input: false`. `-V` / `--version` prints the version (`npm::version`, else `0.1.0`; compiled single-file Bun executables keep the built-in version).
 - **Config-file arguments (`features.cli.fargs`):** on the `bun` runtime, `features.cli.fargs: true`
   (shorthand for `{ enabled: true }`) or `{ enabled: true, default: <name>, tags: [...] }` loads
-  initial input from `@fnet/config` when `--fargs <name>` is passed (with optional `--ftag`).
+  initial input from `@fnet/config` when `--fargs <name>` or `--fargs=<name>` is passed (with
+  optional `--ftag <tag>` or `--ftag=<tag>`). `--fargs` and `--ftag` are stripped before schema
+  validation and never appear in the node/flow input (so closed schemas work cleanly).
   `features.cli.fargs` is not supported on the Rust runtime yet and is refused at build time;
   for a dual-runtime project, turn it off for Rust with `t::rust::s::features.cli.fargs: false`.
 - **Two dashes on CLI flags:** Flownet's own flags are `--ftag`, `--fargs`, and `--fworkspace`.

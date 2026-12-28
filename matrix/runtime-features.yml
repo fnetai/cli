@@ -101,7 +101,7 @@ features:
     feature: "`input:` schema -> typed CLI flags (`string`/`integer`/`boolean`)"
     probe: input-schema-flags
     cells:
-      bun:    { level: run, note: "@fnet/args keeps --name 007 as string, parses int/bool/dots/repeats" }
+      bun:    { level: run, note: "Shared built-in flag reader (no @fnet/args) keeps --name 007 as string, parses int/bool/dots/repeats, matches yargs-parser 22.0.1 for undeclared flags" }
       rust:   { level: run, note: "cli.rs types flags from input: schema (string/i64/bool/dots/repeats)" }
 
   - id: input-schema-validation
@@ -149,7 +149,7 @@ features:
     feature: "`fnode cli --help` generated from `input:` schema (names, types, descriptions, defaults, required)"
     probe: cli-help-from-schema
     cells:
-      bun:    { level: run, note: "@fnet/args prints raw input: schema as YAML (names, types, descriptions, defaults, enums, required)" }
+      bun:    { level: run, note: "Shared builder-generated --help lists curated --<flag> lines with types, (required), descriptions, defaults, enums, and resolved $ref (--help=schema prints JSON)" }
       rust:   { level: run, note: "print_help() lists curated --<flag> lines with types, (required), descriptions, defaults, enums, and resolved $ref" }
 
   # =========================================================================
