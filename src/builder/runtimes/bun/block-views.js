@@ -18,15 +18,9 @@
  */
 
 import { markStrictArray } from '../../common/render-template.js';
+import { need } from '../../flow-frontend/ir.js';
 
 const hasOwn = (obj, key) => obj !== null && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key);
-
-function need(obj, key, node, label = key) {
-  if (!hasOwn(obj, key) || obj[key] === undefined || obj[key] === null) {
-    throw new Error(`Step ${node.indexKey} (${node.type}) has no ${label}`);
-  }
-  return obj[key];
-}
 
 const SIMPLE_CAP = Object.freeze({
   hasResult: false,
@@ -407,7 +401,7 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, libra
       const forwardsModule = Boolean(flowView?.parallelEnabled && isPlainCall);
       const racesStop = Boolean(flowView?.parallelCancelEnabled && isPlainCall);
       const runQueueNames = [];
-      if (flowView?.parallelCancelEnabled && asks) runQueueNames.push('raceSignal');
+      if (asks) runQueueNames.push('raceSignal');
       if (forwardsModule) runQueueNames.push('forCaller');
       if (racesStop) runQueueNames.push('raceCall');
       const runQueueImports = runQueueNames.join(', ');
