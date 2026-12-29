@@ -364,7 +364,7 @@ The action is the key that says what the step is. A step has one action.
 | `steps` | a group of steps | `steps/` |
 | `parallel` | runs its branches on one deterministic FIFO queue per run on both Bun and Rust (one leaf step per turn, written order at start; `all`, `race`, `any`, `allsettled` — any other name runs as `all` unless `cancel: true` is set, which stops the build). Use `unordered: true` to take branches out of the queue (on Rust, this also lets them run across cores) and `cancel: true` to opt into cancelling and awaiting losing branches. See "`parallel` ordering and sibling lifecycle" below | `parallel/` |
 | `next` | jumps to another step | `next/` |
-| `try`, `except` | runs `except` when a step in `try` fails | `try/` |
+| `try`, `except` | runs `except` when a step in `try` fails (both Bun and Rust refuse `except: null` at build time with `has no except child`) | `try/` |
 | `raise` | throws an error: a text is its message; an object gives `message` and what the error is called and carries (`name`, `code`, `status`) | `try/`, `try/11.yml` |
 | `retry` | runs the rest of the step again when it fails | `retry/` |
 | `schedule` | makes the rest of the step a task that runs by a cron; the flow goes on at once | `schedule/01.yml` |

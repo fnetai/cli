@@ -275,6 +275,15 @@ export function need(obj, key, node, label = key) {
   return obj[key];
 }
 
+// For expression-valued fields (`for.in`, `raise`), a written YAML `null` is a valid value
+// (evaluated at runtime, matching Bun on main), while absent/`undefined` is missing.
+function needDefined(obj, key, node, label = key) {
+  if (!hasOwn(obj, key) || obj[key] === undefined) {
+    throw new Error(`Step ${node.indexKey} (${node.type}) has no ${label}`);
+  }
+  return obj[key];
+}
+
 /**
  * Shared required-field validation matching Bun's `block-views.js` `need()` checks.
  * Runs after block defaults are filled in and before any runtime backend is chosen,
@@ -307,7 +316,7 @@ export function validateRequiredStepFields(node) {
     case 'for': {
       const f = need(t, 'for', node);
       need(f, 'as', node, 'for.as');
-      need(f, 'in', node, 'for.in');
+      needDefined(f, 'in', node, 'for.in');
       break;
     }
 
@@ -341,7 +350,7 @@ export function validateRequiredStepFields(node) {
     }
 
     case 'raise': {
-      need(t, 'raise', node);
+      needDefined(t, 'raise', node);
       break;
     }
 
