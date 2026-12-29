@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Compiles the five Flownet CLIs twice on this machine, as they are released today and ahead
- * of time (`--aot`), and compares the two: size, what they print, the files `fnet build`
+ * Compiles the five Flownet CLIs twice on this machine, with a JIT (`--no-aot`) and ahead of
+ * time (`--aot`, as they are released), and compares the two: size, what they print, the files `fnet build`
  * writes, and time (fnetai/cli#611). It publishes nothing and leaves nothing behind.
  *
  *   bun run build && bun scripts/release/try-aot.mjs
@@ -14,11 +14,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { gzipSync } from 'node:zlib';
 import { RELEASE_CLIS } from './compile-binaries.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..', '..');
 const EXT = process.platform === 'win32' ? '.exe' : '';
-const KINDS = ['today', 'aot'];
+const KINDS = ['jit', 'aot'];
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-try-aot-'));
 const faults = [];
 const lines = [];
@@ -77,16 +78,22 @@ try {
   }
 
   say();
-  say('| | today | aot |');
+  say('| | jit | aot |');
   say('| --- | --- | --- |');
-  for (const cli of RELEASE_CLIS) say(`| size of \`${cli}\` | ${mb(bin('today', cli))} | ${mb(bin('aot', cli))} |`);
+  // What a user downloads; `check-archive-sizes.mjs` stops a release that grows by more than 10%.
+  const zipped = (file) => (fs.existsSync(file) ? gzipSync(fs.readFileSync(file)).length : 0);
+  for (const cli of RELEASE_CLIS) {
+    const [jit, aot] = KINDS.map((kind) => zipped(bin(kind, cli)));
+    say(`| download of \`${cli}\` | ${(jit / 1e6).toFixed(1)} MB | ${(aot / 1e6).toFixed(1)} MB (${((aot / jit - 1) * 100).toFixed(1)}%) |`);
+  }
+  for (const cli of RELEASE_CLIS) say(`| size of \`${cli}\` | ${mb(bin('jit', cli))} | ${mb(bin('aot', cli))} |`);
 
   if (KINDS.every((kind) => compiled[kind])) {
     for (const cli of RELEASE_CLIS) {
       for (const flag of ['--version', '--help']) {
-        const [today, aot] = KINDS.map((kind) => run(bin(kind, cli), [flag]));
-        check(today, `today ${cli} ${flag}`);
-        if (check(aot, `aot ${cli} ${flag}`) && today.out !== aot.out) faults.push(`${cli} ${flag} prints something else with --aot`);
+        const [jit, aot] = KINDS.map((kind) => run(bin(kind, cli), [flag]));
+        check(jit, `jit ${cli} ${flag}`);
+        if (check(aot, `aot ${cli} ${flag}`) && jit.out !== aot.out) faults.push(`${cli} ${flag} prints something else with --aot`);
       }
     }
 
@@ -102,7 +109,7 @@ try {
         fs.mkdirSync(dir, { recursive: true });
         if (steps) fs.writeFileSync(path.join(dir, 'fnet.yml'), flow(steps));
       }
-      const times = { today: [], aot: [] };
+      const times = { jit: [], aot: [] };
       for (let i = 0; i < count; i++) {
         for (const kind of i % 2 ? KINDS : KINDS.toReversed()) {
           const r = run(bin(kind, cli), args, { cwd: dirs[kind] });
@@ -111,11 +118,11 @@ try {
       }
       say(`| ${name} | ${KINDS.map((kind) => (times[kind].length ? `${median(times[kind]).toFixed(0)} ms` : 'FAILED')).join(' | ')} |`);
       if (steps) {
-        const [today, aot] = KINDS.map((kind) => filesOf(dirs[kind]));
-        const other = [...new Set([...today.keys(), ...aot.keys()])].filter((f) => today.get(f) !== aot.get(f));
-        if (today.size === 0) faults.push(`${name}: no files were written`);
+        const [jit, aot] = KINDS.map((kind) => filesOf(dirs[kind]));
+        const other = [...new Set([...jit.keys(), ...aot.keys()])].filter((f) => jit.get(f) !== aot.get(f));
+        if (jit.size === 0) faults.push(`${name}: no files were written`);
         if (other.length) faults.push(`${name}: ${other.length} files differ: ${other.slice(0, 5).join(', ')}`);
-        else say(`| files written | ${today.size} | the same |`);
+        else say(`| files written | ${jit.size} | the same |`);
       }
     }
   }

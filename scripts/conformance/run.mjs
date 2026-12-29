@@ -21,6 +21,7 @@ import { loadDeviations, evaluateStream } from './deviations.mjs';
 import { formatBufferDiff } from './diff.mjs';
 import { startLocalRegistry } from '../process-corpus/local-registry.mjs';
 import { assertBuiltFlowLocalPackages, assertNotNpmCache } from '../process-corpus/assert-local-packages.mjs';
+import { cliCommand, getCliBinDir } from '../../test/helpers/cli-bin.js';
 
 const ROOT = path.resolve(import.meta.dir, '..', '..');
 const CONFORMANCE_DIR = path.join(ROOT, 'conformance');
@@ -417,7 +418,8 @@ function writeStagedFiles(baseDir, filesMap) {
 async function runBuildCheck({ kind, buildDir, env, runSpec }) {
   const cli = kind === 'fnode' ? FNODE_CLI : FNET_CLI;
   const buildMode = String(runSpec.build_mode || 'file');
-  const res = await runCommandAsync('bun', [cli, 'build', '--mode', buildMode], {
+  const { cmd, args } = cliCommand(kind, cli, ['build', '--mode', buildMode], { bunPath: 'bun' });
+  const res = await runCommandAsync(cmd, args, {
     cwd: buildDir,
     env,
     timeoutMs: Number(runSpec.timeout_ms || 60_000),
@@ -537,10 +539,13 @@ const RUNTIMES = {
   bun: {
     build({ kind, buildDir, env, localRegistry, slug }) {
       const cli = kind === 'fnode' ? FNODE_CLI : FNET_CLI;
-      const args = localRegistry
-        ? ['--preload', localRegistry.preloadPath, cli, 'build']
-        : [cli, 'build'];
-      const res = spawnSync('bun', args, {
+      if (localRegistry && getCliBinDir()) {
+        throw new Error('FNET_TEST_CLI_BIN_DIR cannot be combined with localRegistry (--preload).');
+      }
+      const { cmd, args } = localRegistry
+        ? { cmd: 'bun', args: ['--preload', localRegistry.preloadPath, cli, 'build'] }
+        : cliCommand(kind, cli, ['build'], { bunPath: 'bun' });
+      const res = spawnSync(cmd, args, {
         cwd: buildDir,
         env,
         encoding: 'utf8',
@@ -586,7 +591,8 @@ const RUNTIMES = {
   rust: {
     build({ kind, projectName, buildDir, env }) {
       const cli = kind === 'fnode' ? FNODE_CLI : FNET_CLI;
-      const res = spawnSync('bun', [cli, 'build', '--dev'], {
+      const { cmd, args } = cliCommand(kind, cli, ['build', '--dev'], { bunPath: 'bun' });
+      const res = spawnSync(cmd, args, {
         cwd: buildDir,
         env: { ...env, RUSTFLAGS: '-D warnings' },
         encoding: 'utf8',

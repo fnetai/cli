@@ -354,7 +354,11 @@ Linux images; everything else is per the release notes:
   into a native executable. A type error fails the build. Probed: a hello world came to 53.3 MB,
   and 19.5 MB with `--trim`. Unlike `bun build --compile`, it does not read `.env` or
   `bunfig.toml`. In the probe, a `.env` in the working folder set `FOO` for a
-  `bun build --compile` binary but not for a `bun compile` binary. `--explain` lists slow lines,
+  `bun build --compile` binary but not for a `bun compile` binary;
+  `--compile-autoload-dotenv` (`compile.autoloadDotenv: true`) makes it read `.env` again, with
+  the same variables. The file does not depend on the processor of the build machine: the same
+  program was byte for byte the same from six x64 processors, with and without AVX-512, and ran on
+  an emulated Haswell. `--explain` lists slow lines,
   and `--no-compile-runtime` writes only the compiled code (it needs the same Bun to run).
 - `bun check`, `bun fmt`, `bun lint` and `bun compile` now run Bun's own commands. A
   `package.json` script with one of those names runs only through `bun run <name>`. The CLI has
@@ -689,8 +693,8 @@ embedded assets. Replaces `esbuild`, `rollup`, `webpack`, `tsup`, `pkg` and `nex
   compiles ahead of time: 53.3 MB, or 19.5 MB with `--trim`.
 - Per the Bun docs, a `bun build --compile` program loads a `.env` (and `bunfig.toml`) from its
   working folder unless built with `--no-compile-autoload-dotenv`. A `bun compile` (AOT) program
-  does not. Probed: the same `.env` set `FOO` for the first and left it `undefined` for the
-  second.
+  does not, unless built with `--compile-autoload-dotenv`. Probed: the same `.env` set `FOO` for
+  the first and left it `undefined` for the second.
 
 <https://bun.com/docs/bundler> · <https://bun.com/docs/compiler/executables>
 
