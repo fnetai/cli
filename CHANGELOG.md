@@ -2,6 +2,38 @@
 
 ## [1.76.0](https://github.com/fnetai/cli/compare/v1.75.0...v1.76.0) (2026-12-29)
 
+This release makes the Flownet commands start fast, and gives a program an input check of its own. The five commands are compiled ahead of time for each system. A program reads its flags, prints its help and checks its input with code that Flownet writes, the same on Bun and on Rust. Ajv, `jsonschema` and `@fnet/args` are no longer part of a generated program.
+
+### Before you upgrade
+
+- **The text of an input error is new.** It is one line per fault, such as `--port: must be an integer` or `--name: is required`, instead of a block with `instancePath` and `schemaPath`. `--cli-error-format json`, the servers (`http`, `webhook`, `websocket`) and a `ValidationError` in `except:` give the same lines; where the input is not a command line, the name stands without dashes (`port: must be an integer`). The JSON shape, the error name and the exit codes stay. Change a program that reads the old text. MCP messages stay as they were on Bun; 14 of them on Rust now have the words of Bun. (`fnetai/cli#619`)
+- **`--help` of a Bun program prints a page** with usage, input and options, as Rust did. The schema that it printed before is under `--help=schema`, as JSON. (`fnetai/cli#619`)
+- **Flags are read more strictly on Bun.** `--verbose yes` is refused, only `true` and `false` are taken; a flag without its value says so instead of giving an empty text; `--two-words` for a declared `twoWords` gives the program only `twoWords`, not both spellings. `flags.md` has every rule with an example. (`fnetai/cli#619`)
+- **A schema keyword that Flownet cannot check stops the build,** with its place and its name. These are `unevaluatedItems`, `unevaluatedProperties`, `$dynamicRef`, `$dynamicAnchor`, `$recursiveRef`, `$recursiveAnchor`, `$async`, `discriminator`, `formatMinimum`, `formatMaximum`, their `formatExclusive…` forms, an `$id` inside the schema, the old `id` of draft-04, and a `$ref` to another document. On Rust also a `multipleOf` above the 64-bit range. For `input:` without MCP, `features.runtime.validate_input: false` builds as before, without the check. (`fnetai/cli#612`)
+- **`require()` of a package with only a default function gives the function itself.** `require('pkg').default` works as before. (`fnetai/cli#630`)
+- **A Rust flow refuses a `for:` without `in:` and a `try:` with an empty `except:`** when it is built, as a Bun flow does. The first failed when it ran; the second swallowed the error and skipped the steps after it. (`fnetai/cli#599`)
+
+### New
+
+- **The commands from Homebrew and the GitHub release are compiled ahead of time,** each on a machine of its own system. They start 2.5 to 5 times faster, and a small `fnet build` takes about half the time. A build with hundreds of steps takes about as long as before. `fnet` and `fnode` are 4 to 10 percent larger to download, `frun`, `fbin` and `fservice` a little smaller. `.env` is read as before. (`fnetai/cli#611`)
+- **The input check covers more on both runtimes:** `contains`, `propertyNames`, `dependentSchemas`, `nullable`, `$anchor` and others, and on Rust every pattern that JavaScript takes. A Rust MCP server is smaller: 9.4 MB instead of 14.2 for a small node. (`fnetai/cli#612`)
+- **An unknown `strategy:` of `parallel:` gets a warning.** `allSettled` and `all-settled` are told the right name, `allsettled`. The step still runs as `all`. `reference/flows.md` has a table of the four strategies. (`fnetai/cli#600`)
+- **An `npm` target can give a package more than one command name:** `params.bin` takes a list. (`fnetai/cli#630`)
+- **A compiled Bun program with an MCP server leaves out the Ajv copy of the MCP SDK.** When the project uses the SDK itself, the copy stays and `fbin compile` says so. (`fnetai/cli#624`)
+
+### Fixed in this release
+
+- **A large constant list or object in a Rust flow no longer makes the release build take minutes.** 540 KB of constants build in 3 seconds. (`fnetai/cli#598`)
+- **A `prompt:` in a terminal on Bun ends when the run is stopped from outside,** and leaves the terminal as it was. (`fnetai/cli#605`)
+- **The steps after a `parallel:` in a called flow keep their turn on Bun.** They lost the shared queue after the first `parallel:` there. (`fnetai/cli#601`)
+- **A compiled Bun program could stop at its start** because the generated input check asked for a package with `require()`. (`fnetai/cli#610`)
+- **A value refused by `not` names what is forbidden:** `--name: must not be one of: "admin", "root"`. (`fnetai/cli#629`)
+
+### Known limits
+
+- A function of your own that is running cannot always be stopped. On Bun it goes on unless it listens to the signal; on Rust only an `async` one stops, at its next `.await`. Its result is thrown away.
+- `require()` of a package inside an ES module Core works from the project folder, but not in a compiled Bun program. Use `import`.
+- Every known difference between the two runtimes is listed in `reference/rust.md`, and those of flags in `flags.md`.
 
 ### Features
 
