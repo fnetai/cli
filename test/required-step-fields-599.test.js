@@ -60,6 +60,28 @@ describe('shared required step field validation (#599)', () => {
     expect(() => validateRequiredStepFields({ indexKey: '/main/c', type: 'call', context: { transform: { from: 'a', import: 'b' }, lib: { atom: { protocol: 'npm:' } } } })).not.toThrow();
   });
 
+  test('every need() call in Bun block-views.js has a matching need() call in shared ir.js', () => {
+    const bunSrc = fs.readFileSync(path.join(ROOT, 'src', 'builder', 'runtimes', 'bun', 'block-views.js'), 'utf8');
+    const irSrc = fs.readFileSync(path.join(ROOT, 'src', 'builder', 'flow-frontend', 'ir.js'), 'utf8');
+    expect(bunSrc).toMatch(/import\s*\{\s*need\s*\}\s*from\s*['"]\.\.\/\.\.\/flow-frontend\/ir\.js['"]/);
+    expect(bunSrc).not.toMatch(/function\s+need\s*\(/);
+
+    const extractNeedPairs = (src) => {
+      const pairs = new Set();
+      const re = /\bneed\(\s*[^,]+,\s*'([^']+)'\s*,\s*[^,)]+(?:,\s*'([^']+)')?\s*\)/g;
+      for (const m of src.matchAll(re)) {
+        pairs.add(`${m[1]}|${m[2] || m[1]}`);
+      }
+      return pairs;
+    };
+
+    const bunPairs = extractNeedPairs(bunSrc);
+    const irPairs = extractNeedPairs(irSrc);
+    expect(bunPairs.size).toBeGreaterThanOrEqual(15);
+    const missing = [...bunPairs].filter((p) => !irPairs.has(p)).sort();
+    expect(missing).toEqual([]);
+  });
+
   test('Bun and Rust both refuse for: without for.in with the exact same message', () => {
     const flowsYaml = `main:
   steps:
@@ -68,7 +90,8 @@ describe('shared required step field validation (#599)', () => {
           as: i
           steps:
             - s:
-                print: v::i
+                assign:
+                  - x: v::i
 `;
     const outputs = {};
     for (const runtime of ['bun', 'rust']) {

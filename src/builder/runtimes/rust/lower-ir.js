@@ -480,7 +480,7 @@ function serializeRustConstantJson(expr) {
     if (Number.isInteger(expr) && !/[.eE]/.test(s)) return `${s}.0`;
     return s;
   }
-  if (typeof expr === 'string') return JSON.stringify(expr);
+  if (typeof expr === 'string') return JSON.stringify(expr.toWellFormed());
   if (Array.isArray(expr)) {
     return `[${expr.map((item) => serializeRustConstantJson(item)).join(',')}]`;
   }
@@ -488,7 +488,7 @@ function serializeRustConstantJson(expr) {
   const parts = [];
   for (const [k, v] of entries) {
     if (v === undefined) continue;
-    parts.push(`${JSON.stringify(String(k))}:${serializeRustConstantJson(v)}`);
+    parts.push(`${JSON.stringify(String(k).toWellFormed())}:${serializeRustConstantJson(v)}`);
   }
   return `{${parts.join(',')}}`;
 }

@@ -268,7 +268,7 @@ function serializeStepNode(node) {
 
 const hasOwn = (obj, key) => obj !== null && typeof obj === 'object' && Object.prototype.hasOwnProperty.call(obj, key);
 
-function needField(obj, key, node, label = key) {
+export function need(obj, key, node, label = key) {
   if (!hasOwn(obj, key) || obj[key] === undefined || obj[key] === null) {
     throw new Error(`Step ${node.indexKey} (${node.type}) has no ${label}`);
   }
@@ -288,66 +288,66 @@ export function validateRequiredStepFields(node) {
 
   switch (node.type) {
     case 'http': {
-      const h = needField(t, 'http', node);
-      needField(h, 'url', node, 'http.url');
-      needField(h, 'method', node, 'http.method');
-      needField(h, 'headers', node, 'http.headers');
-      needField(h, 'timeout', node, 'http.timeout');
+      const h = need(t, 'http', node);
+      need(h, 'url', node, 'http.url');
+      need(h, 'method', node, 'http.method');
+      need(h, 'headers', node, 'http.headers');
+      need(h, 'timeout', node, 'http.timeout');
       break;
     }
 
     case 'pipeline': {
       if (!ctx.pipelineDynamicError) {
-        needField(ctx, 'binaryName', node);
-        needField(ctx, 'pipelineFormat', node);
+        need(ctx, 'binaryName', node);
+        need(ctx, 'pipelineFormat', node);
       }
       break;
     }
 
     case 'for': {
-      const f = needField(t, 'for', node);
-      needField(f, 'as', node, 'for.as');
-      needField(f, 'in', node, 'for.in');
+      const f = need(t, 'for', node);
+      need(f, 'as', node, 'for.as');
+      need(f, 'in', node, 'for.in');
       break;
     }
 
     case 'parallel': {
-      needField(t, 'strategy', node);
+      need(t, 'strategy', node);
       break;
     }
 
     case 'retry': {
-      const r = needField(t, 'retry', node);
+      const r = need(t, 'retry', node);
       if (!childs[0]) {
         throw new Error(`Step ${node.indexKey} (retry) has no child`);
       }
-      needField(r, 'attempts', node, 'retry.attempts');
-      needField(r, 'delay', node, 'retry.delay');
-      needField(r, 'backoff', node, 'retry.backoff');
+      need(r, 'attempts', node, 'retry.attempts');
+      need(r, 'delay', node, 'retry.delay');
+      need(r, 'backoff', node, 'retry.backoff');
       if (hasOwn(r, 'maxDelay') && Boolean(r.maxDelay)) {
-        needField(r, 'maxDelay', node, 'retry.maxDelay');
+        need(r, 'maxDelay', node, 'retry.maxDelay');
       }
       break;
     }
 
     case 'schedule': {
-      const s = needField(t, 'schedule', node);
+      const s = need(t, 'schedule', node);
       if (!childs[0]) {
         throw new Error(`Step ${node.indexKey} (schedule) has no child`);
       }
-      needField(s, 'cron', node, 'schedule.cron');
-      needField(s, 'enabled', node, 'schedule.enabled');
+      need(s, 'cron', node, 'schedule.cron');
+      need(s, 'enabled', node, 'schedule.enabled');
       break;
     }
 
     case 'raise': {
-      needField(t, 'raise', node);
+      need(t, 'raise', node);
       break;
     }
 
     case 'tryexcept': {
-      needField(ctx, 'try', node, 'try child');
-      needField(ctx, 'except', node, 'except child');
+      need(ctx, 'try', node, 'try child');
+      need(ctx, 'except', node, 'except child');
       break;
     }
 
@@ -366,7 +366,7 @@ export function validateRequiredStepFields(node) {
         !hasLibExp &&
         !hasNew
       ) {
-        needField(t, 'call', node, 'call export name');
+        need(t, 'call', node, 'call export name');
       }
       break;
     }

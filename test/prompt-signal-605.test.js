@@ -217,7 +217,7 @@ print(json.dumps({"rc1": rc1, "out1": out1, "sameTermios": same_termios, "rc2": 
       const m2 = data.out2.match(/RESULT=(\{[^\r\n]+\})/);
       expect(m2, data.out2).toBeTruthy();
       const r2 = JSON.parse(m2[1]);
-      expect(r2.val).toBe('Ada');
+      expect(r2.val).toEqual({ input: 'Ada' });
       expect(r2.removed).toBe(r2.added);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
