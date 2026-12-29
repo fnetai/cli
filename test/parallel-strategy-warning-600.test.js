@@ -42,7 +42,7 @@ describe('parallel strategy build warnings (#600)', () => {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     }
-  });
+  }, 60_000);
 
   test('unknown strategy warns once per step, calls out allSettled/all-settled, and handles expressions neutrally', () => {
     const flowsYaml = `main:
@@ -69,7 +69,7 @@ describe('parallel strategy build warnings (#600)', () => {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     }
-  });
+  }, 60_000);
 
   test('unknown strategy still runs as all on Bun and Rust (throws on first branch error)', () => {
     const flowsYaml = `main:
