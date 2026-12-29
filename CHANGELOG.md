@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.76.0](https://github.com/fnetai/cli/compare/v1.75.0...v1.76.0) (2026-12-29)
+
+
+### Features
+
+* **bun:** read flags and print --help from the shared table, without @fnet/args and Ajv ([#619](https://github.com/fnetai/cli/issues/619)) ([#627](https://github.com/fnetai/cli/issues/627)) ([3795cd6](https://github.com/fnetai/cli/commit/3795cd667bb569054ffda8375a370445c3955344))
+* **cli:** no @fnet/args and no Ajv at runtime, and lines that name a forbidden value ([#619](https://github.com/fnetai/cli/issues/619), [#629](https://github.com/fnetai/cli/issues/629), [#630](https://github.com/fnetai/cli/issues/630)) ([#631](https://github.com/fnetai/cli/issues/631)) ([21bd913](https://github.com/fnetai/cli/commit/21bd9134f29b5c4afe62b7f99fe9ecb86b13f7b2))
+* **cli:** one line per fault, the same on Bun and Rust ([#619](https://github.com/fnetai/cli/issues/619)) ([#628](https://github.com/fnetai/cli/issues/628)) ([f7fa969](https://github.com/fnetai/cli/commit/f7fa9694199d3bf9fed184bd92b57d8522929ffc))
+* **fbin:** leave the MCP SDK's unused Ajv out of compiled programs ([#624](https://github.com/fnetai/cli/issues/624)) ([#634](https://github.com/fnetai/cli/issues/634)) ([4e7008f](https://github.com/fnetai/cli/commit/4e7008fbe9bad3148d4547823fa26d447e5b6318))
+* **release:** a switch for ahead-of-time compiled binaries, and a trial on every release target ([#611](https://github.com/fnetai/cli/issues/611)) ([#633](https://github.com/fnetai/cli/issues/633)) ([b474ba4](https://github.com/fnetai/cli/commit/b474ba4b9c3737b540c5b0a46de70059a910dcf5))
+* **release:** compile the release binaries ahead of time ([#611](https://github.com/fnetai/cli/issues/611)) ([#635](https://github.com/fnetai/cli/issues/635)) ([f95a3fe](https://github.com/fnetai/cli/commit/f95a3fed0558a36b54a995476c21d1536f51f02a))
+* **rust:** check input: with Flownet's own templates, and bound deep schemas on both runtimes ([#612](https://github.com/fnetai/cli/issues/612)) ([#618](https://github.com/fnetai/cli/issues/618)) ([ac9002f](https://github.com/fnetai/cli/commit/ac9002fa973b05dd490603e67a09608ef8df1a9e))
+* **schema:** check input: with Flownet's own templates on Bun ([#612](https://github.com/fnetai/cli/issues/612)) ([#617](https://github.com/fnetai/cli/issues/617)) ([66387f0](https://github.com/fnetai/cli/commit/66387f07d29a04700d464eee899dcad23ab2a743))
+* **schema:** one check of our own for input: and MCP, Ajv and jsonschema are gone ([#612](https://github.com/fnetai/cli/issues/612)) ([#623](https://github.com/fnetai/cli/issues/623)) ([a92a98a](https://github.com/fnetai/cli/commit/a92a98a43d912a706eae57137efbfaeffb49570e))
+* **schema:** one table for flags and --help, and one set of rules for reading them on Rust ([#619](https://github.com/fnetai/cli/issues/619)) ([#626](https://github.com/fnetai/cli/issues/626)) ([6291a1d](https://github.com/fnetai/cli/commit/6291a1df5dce08231b77dc4a2b860b047f68c8a5))
+
+
+### Bug Fixes
+
+* **bun:** rewrite Ajv runtime require() helpers to static ESM imports ([#610](https://github.com/fnetai/cli/issues/610)) ([#615](https://github.com/fnetai/cli/issues/615)) ([2d31fc4](https://github.com/fnetai/cli/commit/2d31fc4579850571759b3402296299f317ad7f9e))
+* **cli:** fast builds of large Rust constants, the same refusals on both runtimes, and prompts that hear the stop signal ([#598](https://github.com/fnetai/cli/issues/598), [#599](https://github.com/fnetai/cli/issues/599), [#600](https://github.com/fnetai/cli/issues/600), [#605](https://github.com/fnetai/cli/issues/605)) ([#636](https://github.com/fnetai/cli/issues/636)) ([b3bc9ef](https://github.com/fnetai/cli/commit/b3bc9efd9e1e021ba310e9f2706ffe557e38cd1d))
+* **flows:** reuse the run queue across called flows on Bun ([#601](https://github.com/fnetai/cli/issues/601)) ([#614](https://github.com/fnetai/cli/issues/614)) ([26568f3](https://github.com/fnetai/cli/commit/26568f39fd015670c2d4ca4cc344725df865487f))
+
+
+### Documentation
+
+* **changelog:** add upgrade, fixed-issue and limit notes to 1.75.0 ([#609](https://github.com/fnetai/cli/issues/609)) ([d490d36](https://github.com/fnetai/cli/commit/d490d36b01dbdd4b86b86e4d1dc637fb07633c39))
+* **expert:** what a wrong value prints, and what require() of a package gives ([#619](https://github.com/fnetai/cli/issues/619), [#630](https://github.com/fnetai/cli/issues/630)) ([#632](https://github.com/fnetai/cli/issues/632)) ([d3ddd1d](https://github.com/fnetai/cli/commit/d3ddd1dccd200abc605b93ecadacdc5ecfac33f2))
+
+
+### Code Refactoring
+
+* **schema:** route Bun and Rust input validation behind schemaView switch ([#612](https://github.com/fnetai/cli/issues/612)) ([#616](https://github.com/fnetai/cli/issues/616)) ([7e7582d](https://github.com/fnetai/cli/commit/7e7582d282e392a932ee3174324d52ab7f1468c6))
+
 ## [1.75.0](https://github.com/fnetai/cli/compare/v1.74.0...v1.75.0) (2026-12-27)
 
 This release makes a Flownet program safe to host. A server has a limit on what it takes, a stopped run ends at once, `parallel:` can cancel the branches nobody needs any more, a secret stays out of questions and crash texts, and a host can read an error without matching words. All of it works in Bun and in Rust flows.
