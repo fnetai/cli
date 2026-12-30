@@ -530,10 +530,10 @@ pub async fn end_what_is_left() {
 {%- if rust.appEnabled %}
 
 /// Ends every program below immediately (repeatable during app shutdown drain, P15).
+/// Does NOT set `leaving`, so `Followed::settle()` / `may_go_on()` finish instead of hanging
+/// while active runs drain and answer their callers.
 pub async fn end_below_now(grace: Duration) {
-    let program = program();
-    let _ = program.leaving.compare_exchange(0, -1, Ordering::SeqCst, Ordering::SeqCst);
-    program.end_all_with_grace(false, Some(grace)).await;
+    program().end_all_with_grace(false, Some(grace)).await;
 }
 
 /// Marks the program as already cleaned up so `atexit(on_exit)` skips redundant work.

@@ -108,6 +108,8 @@ app:
   steps:
     - ask:
         call: api:slow
+    - ask_shell:
+        call: api:shellsleep
 slow:
   steps:
     - run:
@@ -115,6 +117,10 @@ slow:
         result: out
     - done:
         return: v::out
+shellsleep:
+  steps:
+    - run:
+        shell: 'echo SHELL_PID=$$ >&2; exec sleep 60'
 `,
     'utf8'
   );
@@ -177,6 +183,49 @@ describe('type: image real Docker suite (plain tini --, zero pushes)', () => {
 
         const insp = runCmd('docker', ['inspect', '--format', '{{.State.ExitCode}}', containerName], proj, 10_000);
         expect(insp.stdout.trim()).toBe('0');
+
+        // Second container run: verify a `shell:` step child also stops cleanly < 2 s with exit 0 and HTTP response.
+        const shellContainer = `${containerName}-shell`;
+        const shellPort = await getFreePort();
+        try {
+          const sRun = runCmd('docker', ['run', '-d', '--name', shellContainer, '-p', `${shellPort}:8080`, `${imageName}:0.1.0`], proj, 30_000);
+          expect(sRun.status, sRun.stderr).toBe(0);
+          let sReady = false;
+          for (let i = 0; i < 40; i++) {
+            try {
+              const res = await fetch(`http://127.0.0.1:${shellPort}/`);
+              if (res.status === 200) { sReady = true; break; }
+            } catch {}
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          expect(sReady).toBe(true);
+          const sPromise = fetch(`http://127.0.0.1:${shellPort}/api/shellsleep`, {
+            method: 'POST',
+            headers: { origin: `http://127.0.0.1:${shellPort}`, 'content-type': 'application/json' },
+            body: '{}',
+          }).then((r) => r.status, () => null);
+          let sSpawned = false;
+          for (let i = 0; i < 40; i++) {
+            const logs = runCmd('docker', ['logs', shellContainer], proj, 10_000);
+            if ((logs.stdout + logs.stderr).includes('SHELL_PID=')) {
+              sSpawned = true;
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          expect(sSpawned).toBe(true);
+          const st0 = Date.now();
+          const sStop = runCmd('docker', ['stop', '-t', '10', shellContainer], proj, 30_000);
+          const sElapsed = Date.now() - st0;
+          const sStatus = await sPromise;
+          expect(sStop.status, sStop.stderr).toBe(0);
+          expect(sElapsed).toBeLessThan(2_000);
+          expect([200, 502, 503]).toContain(sStatus);
+          const sInsp = runCmd('docker', ['inspect', '--format', '{{.State.ExitCode}}', shellContainer], proj, 10_000);
+          expect(sInsp.stdout.trim()).toBe('0');
+        } finally {
+          runCmd('docker', ['rm', '-f', shellContainer], proj, 15_000);
+        }
       } finally {
         runCmd('docker', ['rm', '-f', containerName], proj, 15_000);
         runCmd('docker', ['rmi', '-f', `${imageName}:0.1.0`, `${imageName}:latest`], proj, 15_000);

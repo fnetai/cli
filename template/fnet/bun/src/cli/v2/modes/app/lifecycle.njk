@@ -64,35 +64,53 @@
     const me = process.pid;
     const pids = [];
     if (process.platform === 'linux') {
+      const readStat = (pidStr) => {
+        try {
+          const stat = fs.readFileSync(`/proc/${pidStr}/stat`, 'utf8');
+          const close = stat.lastIndexOf(')');
+          if (close < 0) return null;
+          const fields = stat.slice(close + 2).split(' ');
+          return { ppid: Number(fields[1]), pgid: Number(fields[2]) };
+        } catch {
+          return null;
+        }
+      };
+      const selfStat = readStat('self');
+      if (!selfStat) return [];
+      const myPgid = selfStat.pgid;
       try {
         for (const name of fs.readdirSync('/proc')) {
           if (!/^\d+$/.test(name)) continue;
           const pid = Number(name);
           if (pid === me) continue;
-          try {
-            const stat = fs.readFileSync(`/proc/${name}/stat`, 'utf8');
-            const close = stat.lastIndexOf(')');
-            if (close < 0) continue;
-            const fields = stat.slice(close + 2).split(' ');
-            if (Number(fields[1]) === me) pids.push(pid);
-          } catch {}
+          const st = readStat(name);
+          // Match @fnet/end-tree near(): skip detached / own-session children in another group.
+          if (st && st.ppid === me && st.pgid === myPgid) pids.push(pid);
         }
       } catch {}
       return pids;
     }
     try {
-      const res = Bun.spawnSync(['ps', '-A', '-o', 'pid=,ppid='], {
+      const res = Bun.spawnSync(['ps', '-A', '-o', 'pid=,ppid=,pgid='], {
         stdout: 'pipe',
         stderr: 'ignore',
       });
       if (res.exitCode !== 0) return [];
       const selfPs = res.pid || -1;
+      const rows = [];
+      let myPgid = null;
       for (const line of new TextDecoder().decode(res.stdout).split('\n')) {
-        const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+        const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
         if (!m) continue;
         const pid = Number(m[1]);
         const ppid = Number(m[2]);
-        if (pid !== me && pid !== selfPs && ppid === me) pids.push(pid);
+        const pgid = Number(m[3]);
+        if (pid === me) myPgid = pgid;
+        rows.push([pid, ppid, pgid]);
+      }
+      if (myPgid === null) return [];
+      for (const [pid, ppid, pgid] of rows) {
+        if (pid !== me && pid !== selfPs && ppid === me && pgid === myPgid) pids.push(pid);
       }
     } catch {}
     return pids;

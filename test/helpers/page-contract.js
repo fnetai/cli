@@ -437,6 +437,50 @@ export const PROGRAM_CHECKS = [
     } finally {
       try { process.kill(childPid, 'SIGKILL'); } catch {}
     }
+  }],
+  ['P15', 'SIGTERM in the middle of a shell: step: gone, exit 0 under 2 s, and page gets answer', async (s) => {
+    const p = await start(s.command, ['--cli-port', '0'], { cwd: s.cwd });
+    const at = path.join(s.tmp, `shell-term-${p.port}`);
+    const running = call({ port: p.port }, 'shellsleep', { mark: at }).then((a) => a.status, (e) => `no answer: ${e.message}`);
+    await until(() => fs.existsSync(at) && /^\d+$/.test(fs.readFileSync(at, 'utf8').trim()), 5000, 'the shell child did not start');
+    const childPid = Number(fs.readFileSync(at, 'utf8').trim());
+    const alive = () => { try { process.kill(childPid, 0); return true; } catch { return false; } };
+    try {
+      const t = Date.now();
+      p.child.kill('SIGTERM');
+      const got = await running;
+      const e = await Promise.race([p.ended, sleep(8000)]);
+      if (!e) await stop(p);
+      const elapsed = Date.now() - t;
+      yes([200, 502, 503].includes(got), `expected HTTP answer on shell: SIGTERM, got ${String(got)}`);
+      is(e, { code: 0, signal: null }, 'exit');
+      yes(elapsed < 2000, `took ${elapsed} ms, expected < 2000 ms`);
+      await until(() => !alive(), 1000, `shell child pid ${childPid} is still alive after SIGTERM`);
+      return `answered ${got}, ended after ${elapsed} ms`;
+    } finally {
+      try { process.kill(childPid, 'SIGKILL'); } catch {}
+    }
+  }],
+  ['P15', 'SIGTERM with a detached child: child lives on after program exits', async (s) => {
+    const p = await start(s.command, ['--cli-port', '0'], { cwd: s.cwd });
+    const at = path.join(s.tmp, `child-det-${p.port}`);
+    const running = call({ port: p.port }, 'spawn', { mark: at, detached: true }).catch(() => null);
+    await until(() => fs.existsSync(at) && /^\d+$/.test(fs.readFileSync(at, 'utf8').trim()), 5000, 'the detached child did not start');
+    const childPid = Number(fs.readFileSync(at, 'utf8').trim());
+    const alive = () => { try { process.kill(childPid, 0); return true; } catch { return false; } };
+    try {
+      p.child.kill('SIGTERM');
+      const e = await Promise.race([p.ended, sleep(8000)]);
+      if (!e) await stop(p);
+      await running;
+      is(e, { code: 0, signal: null }, 'exit');
+      await sleep(200);
+      yes(alive(), `detached child pid ${childPid} was killed on SIGTERM`);
+      return `detached pid ${childPid} survived`;
+    } finally {
+      try { process.kill(childPid, 'SIGKILL'); } catch {}
+      try { process.kill(-childPid, 'SIGKILL'); } catch {}
+    }
   }]]),
   ...(process.platform === 'win32' ? [] : [['P9', 'open to the network: any host, and still only its own page', async (s) => {
     const p = await start(s.command, ['--cli-port', '0', '--cli-host', '0.0.0.0'], { cwd: s.cwd });

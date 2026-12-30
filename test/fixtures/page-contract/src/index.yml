@@ -74,15 +74,28 @@ spawn:
   params:
     - mark
     - ignoreTerm
+    - detached
   steps:
     - work:
         call: spawn-child
         args:
           mark: v::mark
           ignoreTerm: v::ignoreTerm
+          detached: v::detached
         result: out
     - done:
         return: v::out
+
+shellsleep:
+  params:
+    - mark
+  steps:
+    - run:
+        shell:
+          env:
+            FNET_MARK: v::mark
+          commands:
+            - 'echo $$ > "$FNET_MARK.tmp" && mv "$FNET_MARK.tmp" "$FNET_MARK"; exec sleep 60'
 
 file:
   params:
