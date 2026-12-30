@@ -67,7 +67,8 @@ describe('#650 PR 1: --aot (X5-X8)', () => {
     try {
       fs.writeFileSync(path.join(dir, 'index.js'), 'console.log(process.env.AOT_DOTENV_KEY || "MISSING");\n');
       fs.writeFileSync(path.join(dir, '.env'), 'AOT_DOTENV_KEY=loaded-from-env\n');
-      const out = path.join(dir, 'aot-tool');
+      const exeExt = process.platform === 'win32' ? '.exe' : '';
+      const out = path.join(dir, `aot-tool${exeExt}`);
       const res = runCli(FBIN_BIN, ['compile', './index.js', '-o', out, '--aot', '--no-trim', '-y'], dir);
       expect(res.status, res.stdout + res.stderr).toBe(0);
 
@@ -92,7 +93,8 @@ describe('#650 PR 1: --aot (X5-X8)', () => {
       fs.writeFileSync(path.join(buildDir, 'index.js'), 'console.log("ran");\n');
       fs.writeFileSync(path.join(badBunfigDir, 'bunfig.toml'), '[[[ invalid toml\n');
 
-      const outNoTrim = path.join(buildDir, 'aot-notrim');
+      const exeExt = process.platform === 'win32' ? '.exe' : '';
+      const outNoTrim = path.join(buildDir, `aot-notrim${exeExt}`);
       const resNoTrim = runCli(FBIN_BIN, ['compile', './index.js', '-o', outNoTrim, '--aot', '--no-trim', '-y'], buildDir);
       expect(resNoTrim.status, resNoTrim.stdout + resNoTrim.stderr).toBe(0);
       expect(resNoTrim.stderr + resNoTrim.stdout).not.toMatch(/sourcemap.*no effect/i);
@@ -109,7 +111,7 @@ describe('#650 PR 1: --aot (X5-X8)', () => {
       expect(badRunNoTrim.status).not.toBe(0);
       expect(badRunNoTrim.stderr + badRunNoTrim.stdout).toMatch(/bunfig\.toml/i);
 
-      const outTrim = path.join(buildDir, 'aot-trim');
+      const outTrim = path.join(buildDir, `aot-trim${exeExt}`);
       const resTrim = runCli(FBIN_BIN, ['compile', './index.js', '-o', outTrim, '--aot', '-y'], buildDir);
       expect(resTrim.status, resTrim.stdout + resTrim.stderr).toBe(0);
 
