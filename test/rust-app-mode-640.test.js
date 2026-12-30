@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -217,4 +218,149 @@ features:
       fs.rmSync(proj, { recursive: true, force: true });
     }
   }, 180_000);
+
+  test('root signal delegation, bounded deaf exit, and fast half-sent shutdown on standalone root_process', async () => {
+    if (process.platform === 'win32') return;
+    const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-signals-640-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-sigmarks-640-'));
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'fnet.yml'), `name: sig-coreonly
+features:
+  runtime:
+    type: rust
+  cli:
+    app:
+      enabled: true
+`, 'utf8');
+      fs.writeFileSync(path.join(proj, 'src', 'index.yml'), `main:
+  steps:
+    - done:
+        return: ok
+app:
+  steps:
+    - a:
+        call: api:core-long
+    - b:
+        call: api:deaf
+core-long:
+  params:
+    - mark
+  steps:
+    - run:
+        call: child
+        args:
+          mark: v::mark
+deaf:
+  params:
+    - mark
+  steps:
+    - run:
+        call: deaf-core
+        args:
+          mark: v::mark
+`, 'utf8');
+      fs.writeFileSync(path.join(proj, 'src', 'child.rs'), `use serde_json::Value;
+use std::process::Command;
+pub fn default(input: Value) -> Result<Value, String> {
+    let mark = input.get("mark").and_then(|v| v.as_str()).unwrap_or("");
+    let kid = Command::new("sleep").arg("60").spawn().map_err(|e| e.to_string())?;
+    let _ = std::fs::write(mark, kid.id().to_string());
+    Ok(Value::Null)
+}
+`, 'utf8');
+      fs.writeFileSync(path.join(proj, 'src', 'deaf-core.rs'), `use serde_json::Value;
+use std::time::Duration;
+pub fn default(input: Value) -> Result<Value, String> {
+    let mark = input.get("mark").and_then(|v| v.as_str()).unwrap_or("");
+    let _ = std::fs::write(mark, "1");
+    std::thread::sleep(Duration::from_secs(40));
+    Ok(Value::Null)
+}
+`, 'utf8');
+
+      const build = runFnet(['build', '--ftag', 'rust'], proj, 240_000);
+      expect({ status: build.status, stderr: build.stderr.slice(-2000) }).toMatchObject({ status: 0 });
+      const wsDir = findWorkspaceDir(proj);
+      const binPath = findRustBinary(wsDir, 'sig-coreonly');
+
+      const waitMark = async (file) => {
+        const until = Date.now() + 5000;
+        while (Date.now() < until) {
+          if (fs.existsSync(file) && fs.readFileSync(file, 'utf8').trim()) return fs.readFileSync(file, 'utf8').trim();
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        throw new Error(`mark file did not appear: ${file}`);
+      };
+
+      // 1. SIGHUP and SIGQUIT kill bare own-Rust child via standalone root_process.
+      for (const sig of ['SIGHUP', 'SIGQUIT']) {
+        const mark = path.join(tmp, `kid-${sig}`);
+        const p = await start([binPath], ['--cli-port', '0']);
+        try {
+          ask(p.port, { method: 'POST', target: '/api/core-long', headers: { 'Content-Type': 'application/json' }, body: Buffer.from(JSON.stringify({ mark })) }).catch(() => null);
+          const pid = Number(await waitMark(mark));
+          const t0 = Date.now();
+          p.child.kill(sig);
+          const ex = await Promise.race([p.ended, new Promise((r) => setTimeout(() => r(null), 5000))]);
+          const elapsed = Date.now() - t0;
+          expect(ex).toEqual({ code: null, signal: sig });
+          expect(elapsed).toBeLessThan(3000);
+          await new Promise((r) => setTimeout(r, 300));
+          const stillAlive = alive(pid);
+          if (stillAlive) { try { process.kill(pid, 'SIGTERM'); } catch {} }
+          expect(stillAlive).toBe(false);
+        } finally {
+          await stop(p);
+        }
+      }
+
+      // 2. Half-sent header and half-sent body exit promptly on SIGTERM (< 1.5 s).
+      for (const [label, payload] of [
+        ['half-header', (port) => `POST /api/deaf HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`],
+        ['half-body', (port) => `POST /api/deaf HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n{"no`],
+      ]) {
+        const p = await start([binPath], ['--cli-port', '0']);
+        const sock = net.connect(p.port, '127.0.0.1');
+        sock.on('error', () => {});
+        try {
+          await new Promise((r) => sock.once('connect', r));
+          sock.write(payload(p.port));
+          await new Promise((r) => setTimeout(r, 150));
+          const t0 = Date.now();
+          p.child.kill('SIGTERM');
+          const ex = await Promise.race([p.ended, new Promise((r) => setTimeout(() => r(null), 3000))]);
+          const elapsed = Date.now() - t0;
+          expect(ex, `${label} exit`).toEqual({ code: 0, signal: null });
+          expect(elapsed, `${label} took ${elapsed}ms`).toBeLessThan(1500);
+        } finally {
+          sock.destroy();
+          await stop(p);
+        }
+      }
+
+      // 3. SIGTERM with deaf blocking Core exits 0 after ~10 s drain (never hangs 20 s).
+      {
+        const mark = path.join(tmp, 'deaf-SIGTERM');
+        const p = await start([binPath], ['--cli-port', '0']);
+        try {
+          ask(p.port, { method: 'POST', target: '/api/deaf', headers: { 'Content-Type': 'application/json' }, body: Buffer.from(JSON.stringify({ mark })) }).catch(() => null);
+          await waitMark(mark);
+          const t0 = Date.now();
+          p.child.kill('SIGTERM');
+          const ex = await Promise.race([p.ended, new Promise((r) => setTimeout(() => r(null), 13_000))]);
+          const elapsed = Date.now() - t0;
+          expect(ex).toEqual({ code: 0, signal: null });
+          expect(elapsed).toBeGreaterThanOrEqual(9500);
+          expect(elapsed).toBeLessThan(12_500);
+        } finally {
+          await stop(p);
+        }
+      }
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 300_000);
 });

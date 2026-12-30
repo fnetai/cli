@@ -306,4 +306,102 @@ echo:
       fs.rmSync(proj, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test('Bun malformed Host returns 421 with security headers, trailing-slash Origin returns 403, and SIGHUP kills child', async () => {
+    const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-bun-guards-sighup-640-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-bun-sigmarks-640-'));
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'fnet.yml'), `name: bun-guards-640
+features:
+  runtime:
+    type: bun
+  cli:
+    app:
+      enabled: true
+`, 'utf8');
+      fs.writeFileSync(path.join(proj, 'src', 'index.yml'), `main:
+  steps:
+    - done:
+        return: ok
+app:
+  steps:
+    - a:
+        call: api:echo
+    - b:
+        call: api:spawn-kid
+echo:
+  steps:
+    - done:
+        return: ok
+spawn-kid:
+  params:
+    - mark
+  steps:
+    - run:
+        call: kid
+        args:
+          mark: v::mark
+`, 'utf8');
+      fs.writeFileSync(path.join(proj, 'src', 'kid.js'), `import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+export default async function ({ mark }) {
+  const child = spawn('sleep', ['60'], { stdio: 'ignore' });
+  fs.writeFileSync(mark, String(child.pid));
+  await new Promise((r) => child.once('exit', r));
+  return null;
+}
+`, 'utf8');
+      const build = runFnet(['build', '--ftag', 'bun'], proj, 60_000);
+      expect({ status: build.status, stderr: build.stderr }).toMatchObject({ status: 0 });
+      const wsDir = findWorkspaceDir(proj);
+      const entry = path.join(wsDir, 'dist', 'cli', 'esm', 'index.js');
+
+      const p = await start([process.execPath, entry], ['--cli-port', '0']);
+      try {
+        for (const badHost of ['a@127.0.0.1:3000', '127.0.0.1:x']) {
+          const r = await ask(p.port, { method: 'POST', target: '/api/echo', host: badHost, headers: { 'Content-Type': 'application/json' }, body: Buffer.from('{}') });
+          expect(r.status).toBe(421);
+          expect(JSON.parse(r.text)).toEqual({ error: 'host.unknown' });
+          expect(r.headers['cache-control']).toBe('no-store');
+          expect(r.headers['x-content-type-options']).toBe('nosniff');
+        }
+        const slashOrigin = await ask(p.port, {
+          method: 'POST',
+          target: '/api/echo',
+          headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${p.port}/` },
+          body: Buffer.from('{}'),
+        });
+        expect(slashOrigin.status).toBe(403);
+        expect(JSON.parse(slashOrigin.text)).toEqual({ error: 'request.forged' });
+      } finally {
+        await stop(p);
+      }
+
+      if (process.platform !== 'win32') {
+        const mark = path.join(tmp, 'bun-kid-SIGHUP');
+        const p2 = await start([process.execPath, entry], ['--cli-port', '0']);
+        try {
+          ask(p2.port, { method: 'POST', target: '/api/spawn-kid', headers: { 'Content-Type': 'application/json' }, body: Buffer.from(JSON.stringify({ mark })) }).catch(() => null);
+          const until = Date.now() + 5000;
+          while (Date.now() < until && !(fs.existsSync(mark) && fs.readFileSync(mark, 'utf8').trim())) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          const pid = Number(fs.readFileSync(mark, 'utf8').trim());
+          p2.child.kill('SIGHUP');
+          await Promise.race([p2.ended, new Promise((r) => setTimeout(r, 5000))]);
+          await new Promise((r) => setTimeout(r, 300));
+          const stillAlive = alive(pid);
+          if (stillAlive) { try { process.kill(pid, 'SIGTERM'); } catch {} }
+          expect(stillAlive).toBe(false);
+        } finally {
+          await stop(p2);
+        }
+      }
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

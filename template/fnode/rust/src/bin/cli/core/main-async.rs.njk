@@ -32,9 +32,9 @@ async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<V
 {%- endif %}
 {%- if rust.appEnabled %}
     let _root_guard = if is_cli_app_mode_argv() {
-        None
+        root_process::arm_root_sync_delegating_term_int()
     } else {
-        Some(root_process::arm_root_sync())
+        root_process::arm_root_sync()
     };
 {%- else %}
     let _root_guard = root_process::arm_root_sync();
@@ -68,7 +68,7 @@ async fn run_flow_main() {
 {%- if rust.flowNeedsProcess %}
 {%- if rust.appEnabled %}
     if is_cli_app_mode_argv() {
-        {{ rust.libIdent }}::core::call_bin::arm_root_without_signals();
+        {{ rust.libIdent }}::core::call_bin::arm_root_delegating_term_int();
     } else {
         {{ rust.libIdent }}::core::call_bin::arm_root();
     }
@@ -81,15 +81,7 @@ async fn run_flow_main() {
 {%- if rust.mcpEnabled %}
     take_mcp_state_key_before_threads();
 {%- endif %}
-{%- if rust.appEnabled %}
-    let _root_guard = if is_cli_app_mode_argv() {
-        None
-    } else {
-        Some(root_process::arm_root_sync())
-    };
-{%- else %}
     let _root_guard = root_process::arm_root_sync();
-{%- endif %}
     let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {

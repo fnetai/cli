@@ -375,6 +375,63 @@ impl Drop for RootSyncGuard {
         finish_non_signal_exit();
     }
 }
+{%- if rust.appEnabled %}
+
+#[derive(Default)]
+struct DelegatedState {
+    enabled: bool,
+    pending: bool,
+    cb: Option<Box<dyn FnOnce() + Send>>,
+}
+
+static DELEGATED: OnceLock<Mutex<DelegatedState>> = OnceLock::new();
+
+fn delegated() -> &'static Mutex<DelegatedState> {
+    DELEGATED.get_or_init(|| Mutex::new(DelegatedState::default()))
+}
+
+#[cfg(unix)]
+fn take_delegated(sig: i32) -> (bool, Option<Box<dyn FnOnce() + Send>>) {
+    if sig != SIG_INT && sig != SIG_TERM {
+        return (false, None);
+    }
+    let mut st = delegated().lock().unwrap_or_else(|e| e.into_inner());
+    if !st.enabled {
+        return (false, None);
+    }
+    st.pending = true;
+    (true, st.cb.take())
+}
+
+/// Arms zero-crate root ownership, delegating `SIGTERM`/`SIGINT` to the active mode.
+pub fn arm_root_sync_delegating_term_int() -> RootSyncGuard {
+    delegated().lock().unwrap_or_else(|e| e.into_inner()).enabled = true;
+    arm_root_sync()
+}
+
+/// Registers the one-shot callback invoked on the first delegated `SIGTERM`/`SIGINT`.
+pub fn on_delegated_signal(cb: impl FnOnce() + Send + 'static) {
+    let fire = {
+        let mut st = delegated().lock().unwrap_or_else(|e| e.into_inner());
+        if st.pending {
+            Some(cb)
+        } else {
+            st.cb = Some(Box::new(cb));
+            None
+        }
+    };
+    if let Some(cb) = fire {
+        cb();
+    }
+}
+
+/// Ends leftover children started by own code (matching `call_bin::end_what_is_left`).
+/// Sync (no async wrapper); returns only if no root signal (`SIGHUP`/`SIGQUIT`) took over.
+pub fn end_what_is_left() {
+    #[cfg(unix)]
+    finish_non_signal_exit();
+}
+{%- endif %}
 
 /// Arms zero-crate synchronous G2 root ownership (`leaves: false`).
 /// Spawns the watcher thread BEFORE installing signal handlers (if spawning fails, leaves default handlers).
@@ -405,6 +462,17 @@ pub fn arm_root_sync() -> RootSyncGuard {
                     let n = unsafe { read(rd, (&mut byte as *mut u8).cast(), 1) };
                     if n == 1 {
                         let sig = byte as i32;
+{%- if rust.appEnabled %}
+                        if ROOT_EXIT_SIG.load(Ordering::SeqCst) == 0 {
+                            let (is_delegated, cb) = take_delegated(sig);
+                            if is_delegated {
+                                if let Some(cb) = cb {
+                                    cb();
+                                }
+                                continue;
+                            }
+                        }
+{%- endif %}
                         record_sig_press(sig);
                         if ROOT_EXIT_SIG.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
                             // Run cleanup on a dedicated thread so this watcher keeps reading a 2nd SIGINT during grace.

@@ -2,13 +2,21 @@
   const parseAppHostname = (hostHeader) => {
     if (typeof hostHeader !== 'string' || !hostHeader.trim()) return null;
     const raw = hostHeader.trim();
+    if (/[\s/\\@?#]/.test(raw)) return null;
     if (raw.startsWith('[')) {
       const end = raw.indexOf(']');
       if (end < 0) return null;
+      const after = raw.slice(end + 1);
+      if (after && !/^:\d+$/.test(after)) return null;
       return raw.slice(1, end).toLowerCase();
     }
     const colon = raw.indexOf(':');
-    return (colon >= 0 ? raw.slice(0, colon) : raw).toLowerCase();
+    if (colon >= 0) {
+      const port = raw.slice(colon + 1);
+      if (!/^\d+$/.test(port)) return null;
+      return raw.slice(0, colon).toLowerCase();
+    }
+    return raw.toLowerCase();
   };
 
   const isAppLoopbackHostname = (name) => {
@@ -18,9 +26,11 @@
 
   const isAppOriginAllowed = (origin, hostHeader, namedOrigins) => {
     if (typeof origin !== 'string' || origin === '' || origin === 'null') return false;
+    const trimmed = origin.trim();
     let parsed;
-    try { parsed = new URL(origin); } catch { return false; }
+    try { parsed = new URL(trimmed); } catch { return false; }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (trimmed.toLowerCase() !== parsed.origin.toLowerCase()) return false;
     const originHost = parsed.host.toLowerCase();
     const expectedHost = String(hostHeader || '').trim().toLowerCase();
     if (originHost === expectedHost) return true;

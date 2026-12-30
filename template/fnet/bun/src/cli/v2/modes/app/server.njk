@@ -93,7 +93,8 @@
         }
         let url;
         try { url = new URL(request.url); } catch {
-          return new Response(JSON.stringify({ error: 'input.invalid' }), { status: 400, headers: { 'content-type': 'application/json' } });
+          const hostErr = appErrorResponse(421, 'host.unknown');
+          return new Response(hostErr.body, { status: hostErr.status, headers: hostErr.headers });
         }
         // Keep raw pathname (before URL dot-segment normalization) for traversal checks.
         const rawTarget = request.url;
@@ -124,9 +125,6 @@
     process.exit(1);
   }
 
-  const displayHost = appHost.includes(':') && !appHost.startsWith('[') ? `[${appHost}]` : appHost;
-  process.stdout.write(`App ready at http://${displayHost}:${appServer.port}/\n`);
-
   const shutdownApp = async () => {
     if (appShuttingDown) return;
     appShuttingDown = true;
@@ -150,4 +148,6 @@
 
   process.on('SIGTERM', shutdownApp);
   process.on('SIGINT', shutdownApp);
+  const displayHost = appHost.includes(':') && !appHost.startsWith('[') ? `[${appHost}]` : appHost;
+  process.stdout.write(`App ready at http://${displayHost}:${appServer.port}/\n`);
   await new Promise(() => {});
