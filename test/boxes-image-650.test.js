@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   validateImageName,
+  escapeDockerfileEnvValue,
   normalizeImagePlatforms,
   resolveImageBase,
   resolveImageServerCmd,
@@ -149,17 +150,21 @@ describe('#650 PR 2: type: image unit tests & fake docker/podman', () => {
       baseInfo: resolveImageBase({ base: 'debian' }),
       binName: 'demo',
       hasExtraFiles: true,
-      envEntries: [['FOO', 'bar "baz"']],
+      envEntries: [['FOO', 'bar "baz"'], ['PRICE', '5$each'], ['DIR', 'a\\b']],
       port: 8080,
       cmd: ['--cli-mode', 'app', '--cli-host', '0.0.0.0', '--cli-port', '8080'],
     });
     expect(bunDeb).toContain('FROM debian:trixie-slim');
     expect(bunDeb).toContain('DEBIAN_FRONTEND=noninteractive');
+    expect(bunDeb).toContain('mkdir -p /app && chown app:app /app');
     expect(bunDeb).toContain('WORKDIR /app');
     expect(bunDeb).toContain('COPY --chown=app:app demo /app/demo');
     expect(bunDeb).toContain('COPY --chown=app:app extra/ /app/');
     expect(bunDeb).toContain('USER app');
     expect(bunDeb).toContain('ENV FOO="bar \\"baz\\""');
+    expect(bunDeb).toContain('ENV PRICE="5\\$each"');
+    expect(bunDeb).toContain('ENV DIR="a\\\\b"');
+    expect(escapeDockerfileEnvValue('5$each')).toBe('5\\$each');
     expect(bunDeb).toContain('EXPOSE 8080');
     expect(bunDeb).toContain('ENTRYPOINT ["/usr/bin/tini","--","/app/demo"]');
     expect(bunDeb).not.toContain('"-g"');
@@ -191,15 +196,28 @@ describe('#650 PR 2: type: image unit tests & fake docker/podman', () => {
       binName: 'demo',
     });
     expect(customDf).toContain('FROM myorg/base:1');
+    expect(customDf).toContain('command -v tini');
     expect(customDf).toContain('ENTRYPOINT ["tini","--","/app/demo"]');
 
     const srvCmd = resolveImageServerCmd({
-      atom: { doc: { name: 'svc', features: { cli: { enabled: true, mcp: { enabled: true } } } } },
+      atom: { doc: { name: 'svc', features: { cli: { enabled: true, port: 9090, mcp: { enabled: true } } } } },
       kind: 'node',
-      params: { port: 9090 },
+      params: {},
     });
     expect(srvCmd.port).toBe(9090);
     expect(srvCmd.cmd).toEqual(['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '0.0.0.0', '--cli-port', '9090']);
+
+    const argsCmd = resolveImageServerCmd({
+      atom: { doc: { name: 'svc', features: { cli: { enabled: true } } } },
+      kind: 'node',
+      params: { args: ['--name', 'two words'] },
+    });
+    expect(argsCmd.cmd).toEqual(['--name', 'two words']);
+    expect(() => resolveImageServerCmd({
+      atom: { doc: { name: 'svc', features: { cli: { enabled: true } } } },
+      kind: 'node',
+      params: { args: '--name "two words"' },
+    })).toThrow(/list \(array\)/i);
   });
 
   test('fake docker: Rust flow dryRun builds <name>:<ver> and :latest without pushing, warns on config:, cleans stage dir', async () => {
@@ -239,10 +257,10 @@ describe('#650 PR 2: type: image unit tests & fake docker/podman', () => {
             name: 'rel',
             type: 'image',
             enabled: true,
-            dryRun: true,
+            dry_run: true,
             version: '1.2.3',
             config: 'my-secret-cfg',
-            params: { name: 'ghcr.io/acme/img-rust', push: true, env: { LOG_LEVEL: 'info' } },
+            params: { name: 'ghcr.io/acme/img-rust', platforms: 'linux/amd64', push: true, env: { LOG_LEVEL: 'info', PRICE: '5$each' } },
           };
           const dpDry = { isDirty: false };
           const ytCalls = [];
@@ -265,8 +283,10 @@ describe('#650 PR 2: type: image unit tests & fake docker/podman', () => {
           const callsDry = fake.readCalls();
           expect(callsDry).toHaveLength(1);
           expect(callsDry[0].args[0]).toBe('build');
+          expect(callsDry[0].args.slice(1, 3)).toEqual(['--platform', 'linux/amd64']);
           expect(callsDry[0].args).toContain('ghcr.io/acme/img-rust:1.2.4');
           expect(callsDry[0].args).toContain('ghcr.io/acme/img-rust:latest');
+          expect(callsDry[0].dockerfile).toContain('ENV PRICE="5\\$each"');
           expect(callsDry[0].dockerfile).toContain('ENTRYPOINT ["/usr/bin/tini","--","/app/img-rust"]');
           expect(callsDry[0].dockerfile).toContain('COPY --chown=app:app extra/ /app/');
           expect(callsDry[0].stageFiles).toContain('extra/data/cfg.txt');
@@ -295,7 +315,7 @@ describe('#650 PR 2: type: image unit tests & fake docker/podman', () => {
           });
           const callsLive = fake.readCalls();
           expect(callsLive.map((c) => c.args.slice(0, 2))).toEqual([
-            ['build', '-t'],
+            ['build', '--platform'],
             ['push', 'ghcr.io/acme/img-rust:1.2.4'],
             ['push', 'ghcr.io/acme/img-rust:latest'],
           ]);
@@ -368,6 +388,40 @@ describe('#650 PR 2: type: image unit tests & fake docker/podman', () => {
             context: { kind: 'flow', project: { projectDir: root } },
           })
         ).rejects.toThrow(/\.env/);
+        expect(fake.readCalls()).toEqual([]);
+
+        // Line break in params.env refused by key before calling docker.
+        await expect(
+          deployToImage({
+            atom: { doc: { name: 'img-ref', features: { runtime: { type: 'rust' }, cli: { enabled: true } } } },
+            target: {
+              name: 'nl',
+              type: 'image',
+              enabled: true,
+              dryRun: true,
+              params: { name: 'img-ref', env: { MULTI: 'a\nb' } },
+            },
+            projectDir: ws,
+            context: { kind: 'flow', project: { projectDir: root } },
+          })
+        ).rejects.toThrow(/MULTI/);
+        expect(fake.readCalls()).toEqual([]);
+
+        // Version containing '+' (from project version) refused as invalid OCI tag before calling docker.
+        await expect(
+          deployToImage({
+            atom: { doc: { name: 'img-ref', version: '1.0.0+meta', features: { runtime: { type: 'rust' }, cli: { enabled: true } } } },
+            target: {
+              name: 'plus',
+              type: 'image',
+              enabled: true,
+              dryRun: true,
+              params: { name: 'img-ref' },
+            },
+            projectDir: ws,
+            context: { kind: 'flow', project: { projectDir: root } },
+          })
+        ).rejects.toThrow(/1\.0\.0\+meta.*no '\+'/i);
         expect(fake.readCalls()).toEqual([]);
       });
     } finally {

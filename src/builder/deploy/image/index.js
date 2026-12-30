@@ -12,6 +12,7 @@ import { projectRootOf } from '../../../utils/workspace.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { resolveBinaryVersion } from '../binary/index.js';
 import { stageCopiedFiles } from '../copied-files.js';
+import { isTargetDryRun } from '../deploy-to/index.js';
 import { stageRustBoxCrate } from '../rust-stage.js';
 
 const DEFAULT_DEBIAN_BASE = 'debian:trixie-slim';
@@ -43,7 +44,6 @@ function isHostPlatformMatch(platform, musl) {
   if (process.platform !== 'linux') return false;
   if (platform !== `linux/${hostLinuxArch()}`) return false;
   if (musl) {
-    // Host libc check for Alpine/musl targets.
     return fs.existsSync('/lib/ld-musl-x86_64.so.1') || fs.existsSync('/lib/ld-musl-aarch64.so.1');
   }
   return true;
@@ -62,7 +62,7 @@ export function validateImageName(raw, targetName = 'image') {
   if (afterSlash.includes(':')) {
     throw new Error(
       `The target '${targetName}' (image) refuses tag in params.name ('${name}'). ` +
-      `Use the repository name only; tags come from target version (:<version>, :latest) or params.tags.`
+      `Use the repository name only; tags come from target version (:<version>, :latest).`
     );
   }
   if (!IMAGE_REPO_RE.test(name)) {
@@ -72,6 +72,16 @@ export function validateImageName(raw, targetName = 'image') {
     );
   }
   return name;
+}
+
+/**
+ * Escape a value for a double-quoted Dockerfile `ENV` directive (`\`, `"`, and `$`).
+ */
+export function escapeDockerfileEnvValue(val) {
+  return String(val)
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\$/g, '\\$');
 }
 
 /**
@@ -158,15 +168,22 @@ function validateEnvMap(rawEnv, targetName = 'image') {
     if (v === null || v === undefined || (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean')) {
       throw new Error(`The target '${targetName}' (image) requires params.env.${k} to be a string, number, or boolean.`);
     }
-    entries.push([k, String(v)]);
+    const text = String(v);
+    if (/[\r\n]/.test(text)) {
+      throw new Error(
+        `The target '${targetName}' (image) refuses a line break in params.env.${k}. Pass multi-line values at container start (docker run -e / --env-file).`
+      );
+    }
+    entries.push([k, text]);
   }
   return entries;
 }
 
 /**
  * Determine default container `EXPOSE` port and `CMD` arguments for the project's server mode.
+ * `params.args` must be a list of strings (never split on spaces).
  */
-export function resolveImageServerCmd({ atom, kind = 'node', params = {} }) {
+export function resolveImageServerCmd({ atom, kind = 'node', params = {}, targetName = 'image' }) {
   const cliView = buildCliView(atom, { kind });
   let mode = null;
   if (cliView.appEnabled) mode = 'app';
@@ -176,21 +193,24 @@ export function resolveImageServerCmd({ atom, kind = 'node', params = {} }) {
   else if (cliView.webhookEnabled) mode = 'webhook';
   else if (cliView.websocketEnabled) mode = 'websocket';
 
-  const rawPort = params.port ?? cliView.app?.port ?? cliView.serves?.port ?? (mode ? 8080 : null);
+  const rawPort = cliView.app?.port ?? cliView.serves?.port ?? (mode ? 8080 : null);
   let port = null;
   if (rawPort !== null && rawPort !== undefined && rawPort !== '') {
     const n = Number(rawPort);
     if (!Number.isInteger(n) || n < 1 || n > 65535) {
-      throw new Error(`Invalid params.port '${rawPort}' on image target (expected integer 1..65535).`);
+      throw new Error(`Invalid cli.port '${rawPort}' on target '${targetName}' (expected integer 1..65535).`);
     }
     port = n;
   }
 
   let cmd = null;
-  if (Array.isArray(params.cmd)) {
-    cmd = params.cmd.map(String);
-  } else if (typeof params.cmd === 'string' && params.cmd.trim()) {
-    cmd = params.cmd.trim().split(/\s+/);
+  if (params.args !== undefined && params.args !== null) {
+    if (!Array.isArray(params.args)) {
+      throw new Error(
+        `The target '${targetName}' (image) requires params.args to be a list (array) of arguments.`
+      );
+    }
+    cmd = params.args.map(String);
   } else if (mode === 'mcp') {
     cmd = ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '0.0.0.0', '--cli-port', String(port)];
   } else if (mode) {
@@ -216,7 +236,6 @@ export function renderImageDockerfile({
   envEntries = [],
   port = null,
   cmd = null,
-  useTini = true,
 }) {
   const lines = [];
 
@@ -244,13 +263,15 @@ export function renderImageDockerfile({
       'RUN DEBIAN_FRONTEND=noninteractive apt-get update && ' +
       'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tini ca-certificates && ' +
       'rm -rf /var/lib/apt/lists/* && ' +
-      'groupadd -r app && useradd -r -g app -d /app -s /usr/sbin/nologin app'
+      'groupadd -r app && useradd -r -g app -d /app -s /usr/sbin/nologin app && ' +
+      'mkdir -p /app && chown app:app /app'
     );
   } else if (baseInfo.family === 'alpine') {
     const pkgs = runtimeType === 'bun' ? 'tini ca-certificates libstdc++ libgcc' : 'tini ca-certificates';
     lines.push(
       `RUN apk add --no-cache ${pkgs} && ` +
-      'addgroup -S app && adduser -S -G app -h /app -s /sbin/nologin app'
+      'addgroup -S app && adduser -S -G app -h /app -s /sbin/nologin app && ' +
+      'mkdir -p /app && chown app:app /app'
     );
   } else {
     const apkPkgs = runtimeType === 'bun' ? 'tini ca-certificates libstdc++ libgcc' : 'tini ca-certificates';
@@ -260,9 +281,11 @@ export function renderImageDockerfile({
       'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tini ca-certificates && ' +
       'rm -rf /var/lib/apt/lists/*; ' +
       `elif command -v apk >/dev/null 2>&1; then apk add --no-cache ${apkPkgs}; fi) && ` +
+      '(command -v tini >/dev/null 2>&1 || { echo "tini is required in custom base image" >&2; exit 1; }) && ' +
       '(id -u app >/dev/null 2>&1 || ' +
       '(if command -v useradd >/dev/null 2>&1; then groupadd -r app && useradd -r -g app -d /app -s /usr/sbin/nologin app; ' +
-      'else addgroup -S app && adduser -S -G app -h /app -s /sbin/nologin app; fi))'
+      'else addgroup -S app && adduser -S -G app -h /app -s /sbin/nologin app; fi)) && ' +
+      'mkdir -p /app && chown app:app /app'
     );
   }
 
@@ -286,17 +309,14 @@ export function renderImageDockerfile({
   lines.push('USER app');
 
   for (const [k, v] of envEntries) {
-    lines.push(`ENV ${k}=${JSON.stringify(v)}`);
+    lines.push(`ENV ${k}="${escapeDockerfileEnvValue(v)}"`);
   }
 
   if (port !== null) {
     lines.push(`EXPOSE ${port}`);
   }
 
-  const entrypoint = useTini
-    ? [baseInfo.tiniPath, '--', `/app/${binName}`]
-    : [`/app/${binName}`];
-  lines.push(`ENTRYPOINT ${JSON.stringify(entrypoint)}`);
+  lines.push(`ENTRYPOINT ${JSON.stringify([baseInfo.tiniPath, '--', `/app/${binName}`])}`);
 
   if (Array.isArray(cmd) && cmd.length > 0) {
     lines.push(`CMD ${JSON.stringify(cmd)}`);
@@ -322,35 +342,6 @@ function resolveContainerTool(requestedTool, targetName) {
   throw new Error(
     `The target '${targetName}' (image) requires 'docker' or 'podman' on the PATH. Install Docker or Podman, or set params.tool.`
   );
-}
-
-function resolveTags({ imageName, version, params = {}, targetName = 'image' }) {
-  const tags = [`${imageName}:${version}`];
-  if (params.latest !== false) {
-    tags.push(`${imageName}:latest`);
-  }
-  if (Array.isArray(params.tags)) {
-    for (const raw of params.tags) {
-      const text = String(raw ?? '').trim();
-      if (!text) continue;
-      if (text.includes('/')) {
-        const lastSlash = text.lastIndexOf('/');
-        const colon = text.indexOf(':', lastSlash + 1);
-        const repoPart = colon >= 0 ? text.slice(0, colon) : text;
-        validateImageName(repoPart, targetName);
-        if (colon >= 0 && !TAG_RE.test(text.slice(colon + 1))) {
-          throw new Error(`The target '${targetName}' (image) has invalid tag '${text}'.`);
-        }
-        tags.push(text);
-      } else {
-        if (!TAG_RE.test(text)) {
-          throw new Error(`The target '${targetName}' (image) has invalid tag '${text}'.`);
-        }
-        tags.push(`${imageName}:${text}`);
-      }
-    }
-  }
-  return [...new Set(tags)];
 }
 
 async function checkMultiPlatformSupport({ tool, platforms, shouldPush, targetName, cwd }) {
@@ -453,13 +444,18 @@ export default async function deployToImage({
   const platforms = normalizeImagePlatforms(params.platforms, targetName);
   const baseInfo = resolveImageBase({ base: params.base, musl: params.musl, targetName });
   const envEntries = validateEnvMap(params.env, targetName);
-  const { port, cmd } = resolveImageServerCmd({ atom, kind: context?.kind || 'node', params });
+  const { port, cmd } = resolveImageServerCmd({ atom, kind: context?.kind || 'node', params, targetName });
 
-  const dryRun = target?.dryRun === true;
+  const dryRun = isTargetDryRun(target);
   const wantsPush = params.push === true;
   const shouldPush = wantsPush && !dryRun;
   const { version, tracksTargetVersion } = resolveBinaryVersion({ target, atom });
-  const tags = resolveTags({ imageName, version, params, targetName });
+  if (!TAG_RE.test(version)) {
+    throw new Error(
+      `The target '${targetName}' (image) cannot use version '${version}' as an image tag (OCI tags allow letters, digits, '_', '.', and '-' only — no '+').`
+    );
+  }
+  const tags = [`${imageName}:${version}`, `${imageName}:latest`];
 
   const aot = runtimeType === 'bun' && atom?.doc?.features?.cli?.aot === true && params.aot !== false;
   if (aot) {
@@ -566,7 +562,6 @@ export default async function deployToImage({
       envEntries,
       port,
       cmd,
-      useTini: params.tini !== false,
     });
     fs.writeFileSync(path.join(stageDir, 'Dockerfile'), dockerfile, 'utf8');
 
@@ -614,12 +609,12 @@ export default async function deployToImage({
         }
       }
     } else {
+      // Always pass --platform even for single-platform builds so remote daemons and
+      // DOCKER_DEFAULT_PLATFORM never disagree with the compiled binary.
       const buildArgs = [
         'build',
+        '--platform', platforms[0],
         ...tags.flatMap((t) => ['-t', t]),
-        ...(params.platform || (Array.isArray(params.platforms) && params.platforms.length === 1)
-          ? ['--platform', platforms[0]]
-          : []),
         stageDir,
       ];
       const res = await runProcess(tool, buildArgs, { cwd: projectDir, streamStderr: true });

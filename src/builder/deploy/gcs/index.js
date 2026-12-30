@@ -6,6 +6,7 @@ import fnetConfig from '@fnet/config';
 import { splitCopyTargetsForApp } from '../../common/copy-targets.js';
 import { projectRootOf } from '../../../utils/workspace.js';
 import { copyTreeDereferenced, listFilesRecursive, stageCopiedFiles } from '../copied-files.js';
+import { isTargetDryRun } from '../deploy-to/index.js';
 
 export default async function deployToGcs({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget }) {
   await setProgress({ message: "Deploying it as gcs package." });
@@ -14,12 +15,7 @@ export default async function deployToGcs({ atom, setProgress, context, deployme
   const projectRootDir = context?.project?.projectDir || projectRootOf(projectDir) || projectDir;
   const targetName = target?.name || 'gcs';
   const runtimeType = atom?.doc?.features?.runtime?.type || 'bun';
-  const dryRun = (
-    target?.dryRun === true ||
-    target?.dry_run === true ||
-    target?.params?.dryRun === true ||
-    target?.params?.dry_run === true
-  );
+  const dryRun = isTargetDryRun(target);
   const pkgName = target.params.name;
   const nextVersion = semver.inc(target.version, "patch");
 

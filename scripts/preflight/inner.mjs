@@ -626,7 +626,8 @@ async function runImageSuite(opts, repoDir, collector) {
     const files = IMAGE_SUITE_FILES.filter((rel) => fs.existsSync(path.join(repoDir, rel)));
     log(opts.quiet, opts.os, `running real Docker image suite (${files.join(', ')})...`);
     for (const rel of files) {
-      const r = await execCheck(opts, collector, 'image', rel, process.execPath, ['test', rel], {
+      const target = rel.startsWith('./') ? rel : `./${rel}`;
+      const r = await execCheck(opts, collector, 'image', rel, process.execPath, ['test', target], {
         cwd: repoDir,
         env,
         timeoutMs: 900_000,

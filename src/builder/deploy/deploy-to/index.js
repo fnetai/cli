@@ -32,6 +32,19 @@ const SUPPORTED_TYPES = ['atom', 'npm', 'crates', 'binary', 'image', 'docker', '
 const SUPPORTED_TYPES_LABEL = 'atom, npm, crates, binary, image, docker, gcs, rust-warp';
 
 /**
+ * Single dry-run check shared across deploy targets so `dryRun` and `dry_run`
+ * (on either the target or `target.params`) always behave identically.
+ */
+export function isTargetDryRun(target) {
+  return (
+    target?.dryRun === true ||
+    target?.dry_run === true ||
+    target?.params?.dryRun === true ||
+    target?.params?.dry_run === true
+  );
+}
+
+/**
  * Stops a deploy before any of its targets runs when an enabled one cannot run: nothing is
  * published and no version is raised.
  * @param {Object} targets - The targets of a project, by name.

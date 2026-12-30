@@ -50,6 +50,7 @@ features:
   cli:
     enabled: true
     trim: false
+    port: 8080
     app:
       enabled: true
 targets:
@@ -61,7 +62,6 @@ targets:
     params:
       name: ${imageName}
       base: ${base}
-      port: 8080
 `,
     'utf8'
   );
@@ -74,6 +74,16 @@ targets:
     stderr: 'inherit',
   });
   return { code: await proc.exited };
+}
+`,
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(dir, 'src', 'writer.js'),
+      `import fs from 'node:fs';
+export default async function writer() {
+  fs.writeFileSync('note.txt', 'wrote-relative');
+  return { content: fs.readFileSync('note.txt', 'utf8') };
 }
 `,
       'utf8'
@@ -97,6 +107,18 @@ pub async fn default(_input: Value) -> Result<Value, crate::FlowError> {
 `,
       'utf8'
     );
+    fs.writeFileSync(
+      path.join(dir, 'src', 'writer.rs'),
+      `use serde_json::{json, Value};
+
+pub async fn default(_input: Value) -> Result<Value, crate::FlowError> {
+    std::fs::write("note.txt", "wrote-relative").map_err(|e| crate::FlowError::new(format!("write failed: {e}")))?;
+    let content = std::fs::read_to_string("note.txt").map_err(|e| crate::FlowError::new(format!("read failed: {e}")))?;
+    Ok(json!({ "content": content }))
+}
+`,
+      'utf8'
+    );
   }
   fs.writeFileSync(
     path.join(dir, 'src', 'index.yml'),
@@ -110,6 +132,8 @@ app:
         call: api:slow
     - ask_shell:
         call: api:shellsleep
+    - ask_write:
+        call: api:write
 slow:
   steps:
     - run:
@@ -121,6 +145,13 @@ shellsleep:
   steps:
     - run:
         shell: 'echo SHELL_PID=$$ >&2; exec sleep 60'
+write:
+  steps:
+    - run:
+        call: writer
+        result: out
+    - done:
+        return: v::out
 `,
     'utf8'
   );
@@ -144,7 +175,7 @@ describe('type: image real Docker suite (plain tini --, zero pushes)', () => {
         expect(dep.status, dep.stdout + dep.stderr).toBe(0);
 
         const hostPort = await getFreePort();
-        const run = runCmd('docker', ['run', '-d', '--name', containerName, '-p', `${hostPort}:8080`, `${imageName}:0.1.0`], proj, 30_000);
+        const run = runCmd('docker', ['run', '-d', '--name', containerName, '-p', `${hostPort}:8080`, `${imageName}:0.1.1`], proj, 30_000);
         expect(run.status, run.stderr).toBe(0);
 
         let ready = false;
@@ -156,6 +187,15 @@ describe('type: image real Docker suite (plain tini --, zero pushes)', () => {
           await new Promise((r) => setTimeout(r, 250));
         }
         expect(ready).toBe(true);
+
+        // #3010 #3: verify the flow can write a file by relative path inside /app as non-root user `app`.
+        const writeRes = await fetch(`http://127.0.0.1:${hostPort}/api/write`, {
+          method: 'POST',
+          headers: { origin: `http://127.0.0.1:${hostPort}`, 'content-type': 'application/json' },
+          body: '{}',
+        });
+        expect(writeRes.status).toBe(200);
+        expect(await writeRes.json()).toEqual({ content: 'wrote-relative' });
 
         const slowPromise = fetch(`http://127.0.0.1:${hostPort}/api/slow`, {
           method: 'POST',
@@ -188,7 +228,7 @@ describe('type: image real Docker suite (plain tini --, zero pushes)', () => {
         const shellContainer = `${containerName}-shell`;
         const shellPort = await getFreePort();
         try {
-          const sRun = runCmd('docker', ['run', '-d', '--name', shellContainer, '-p', `${shellPort}:8080`, `${imageName}:0.1.0`], proj, 30_000);
+          const sRun = runCmd('docker', ['run', '-d', '--name', shellContainer, '-p', `${shellPort}:8080`, `${imageName}:0.1.1`], proj, 30_000);
           expect(sRun.status, sRun.stderr).toBe(0);
           let sReady = false;
           for (let i = 0; i < 40; i++) {
@@ -228,7 +268,7 @@ describe('type: image real Docker suite (plain tini --, zero pushes)', () => {
         }
       } finally {
         runCmd('docker', ['rm', '-f', containerName], proj, 15_000);
-        runCmd('docker', ['rmi', '-f', `${imageName}:0.1.0`, `${imageName}:latest`], proj, 15_000);
+        runCmd('docker', ['rmi', '-f', `${imageName}:0.1.1`, `${imageName}:latest`], proj, 15_000);
         fs.rmSync(proj, { recursive: true, force: true });
       }
     }, 420_000);
