@@ -77,8 +77,22 @@ pub async fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> 
     expect({ status: bSync.status, stderr: bSync.stderr }).toMatchObject({ status: 0 });
 
     const asyncCargoToml = fs.readFileSync(path.join(rustAsyncDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
-    expect(asyncCargoToml).toContain('tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "time"] }');
+    expect(asyncCargoToml).toContain('tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "time", "fs"] }');
     expect(asyncCargoToml).not.toContain('"sync"');
+
+    const rustNoPipeDir = makeTempDir('fnet-446-rust-nopipe-', {
+      'fnode.yml': 'name: time-nopipe\nfeatures:\n  s::runtime.type: rust\n  cli:\n    pipeline: false\n',
+      'src/index.rs': `use serde_json::{json, Value};
+pub async fn default(_input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(json!({ "ok": true }))
+}
+`,
+    });
+    const bNoPipe = spawnSync('bun', [FNODE_CLI, 'build', '--mode', 'file'], { cwd: rustNoPipeDir, env, encoding: 'utf8', timeout: 60_000 });
+    expect({ status: bNoPipe.status, stderr: bNoPipe.stderr }).toMatchObject({ status: 0 });
+    const noPipeCargoToml = fs.readFileSync(path.join(rustNoPipeDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
+    expect(noPipeCargoToml).toContain('tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "time"] }');
+    expect(noPipeCargoToml).not.toContain('"fs"');
 
     const syncCargoToml = fs.readFileSync(path.join(rustSyncDir, '.workspace', 'rust', 'Cargo.toml'), 'utf8');
     expect(syncCargoToml).not.toContain('tokio');

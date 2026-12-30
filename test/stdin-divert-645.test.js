@@ -374,4 +374,139 @@ print('ALL_UNIX_NB_OK')
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test('mcp stdio drains in-flight tool on all 4 client-disconnect orders without truncating work', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-bun-drain-645-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: mcp-drain-645
+features:
+  runtime:
+    type: bun
+  cli:
+    mcp:
+      enabled: true
+`);
+      fs.writeFileSync(path.join(dir, 'src', 'index.yml'), `main:
+  steps:
+    - done:
+        return: ok
+save:
+  params:
+    - file
+  tool:
+    description: writes half then whole after 1.5s
+  steps:
+    - run:
+        call: save-later
+        args:
+          file: v::file
+        result: out
+    - done:
+        return: v::out
+`);
+      fs.writeFileSync(path.join(dir, 'src', 'save-later.js'), `import fs from 'node:fs';
+export default async function ({ file }) {
+  fs.writeFileSync(file, 'half', 'utf8');
+  await new Promise((r) => setTimeout(r, 1500));
+  fs.writeFileSync(file, 'whole', 'utf8');
+  return 'saved';
+}
+`);
+      const built = runFnet(['build', '--no-open'], dir);
+      expect(built.status, built.stderr).toBe(0);
+      const wsDir = findWorkspaceDir(dir);
+      const entry = path.join(wsDir, 'dist', 'cli', 'esm', 'index.js');
+      const rpc = (m) => `${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`;
+
+      const cases = [
+        'output closed, input open',
+        'input closed, then output',
+        'output closed, then input',
+        'input closed only',
+      ];
+      for (const how of cases) {
+        const marker = path.join(dir, `left-${how.replace(/[^a-z]+/g, '-')}.txt`);
+        fs.rmSync(marker, { force: true });
+        const child = spawn(process.execPath, [entry, '--cli-mode', 'mcp'], {
+          stdio: ['pipe', 'pipe', 'ignore'],
+          timeout: 10_000,
+        });
+        child.stdin.on('error', () => {});
+        let out = '';
+        const gotInit = new Promise((resolve, reject) => {
+          const t = setTimeout(() => reject(new Error(`${how}: init timeout`)), 5_000);
+          child.stdout.on('data', (d) => {
+            out += d.toString('utf8');
+            if (out.includes('\n')) {
+              clearTimeout(t);
+              resolve();
+            }
+          });
+        });
+        const exited = new Promise((resolve) => {
+          const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve(-1); }, 6_000);
+          child.once('exit', (code, sig) => { clearTimeout(t); resolve(sig || code); });
+        });
+        try {
+          child.stdin.write(rpc({
+            id: 0,
+            method: 'initialize',
+            params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+          }));
+          await gotInit;
+          child.stdin.write(rpc({ method: 'notifications/initialized' }));
+          child.stdin.write(rpc({ id: 1, method: 'tools/call', params: { name: 'save', arguments: { file: marker } } }));
+
+          await new Promise((resolve, reject) => {
+            const started = Date.now();
+            const tick = setInterval(() => {
+              if (fs.existsSync(marker)) {
+                clearInterval(tick);
+                resolve();
+              } else if (Date.now() - started > 5_000) {
+                clearInterval(tick);
+                reject(new Error(`${how}: tool did not write half marker`));
+              }
+            }, 15);
+          });
+
+          const closeOut = async () => {
+            const closed = new Promise((r) => child.stdout.once('close', r));
+            child.stdout.destroy();
+            await closed;
+          };
+          const t0 = Date.now();
+          if (how === 'input closed, then output') {
+            child.stdin.write(rpc({ id: 2, method: 'ping' }));
+            child.stdin.end();
+            await closeOut();
+          } else if (how === 'input closed only') {
+            child.stdin.end();
+          } else {
+            await closeOut();
+            child.stdin.write(rpc({ id: 2, method: 'ping' }));
+            if (how !== 'output closed, input open') {
+              const endAfterPing = new Promise((resolve) => {
+                const tm = setTimeout(resolve, 50);
+                child.once('exit', () => { clearTimeout(tm); resolve(); });
+              });
+              await endAfterPing;
+              child.stdin.end();
+            }
+          }
+          const exitCode = await exited;
+          const elapsed = Date.now() - t0;
+          expect(exitCode, how).toBe(0);
+          expect(fs.readFileSync(marker, 'utf8'), how).toBe('whole');
+          expect(elapsed, `${how} should finish promptly after tool completes`).toBeLessThan(4_000);
+        } finally {
+          try { child.kill('SIGKILL'); } catch {}
+          fs.rmSync(marker, { force: true });
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

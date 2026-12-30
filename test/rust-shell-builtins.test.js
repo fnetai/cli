@@ -33,12 +33,13 @@ function makeChildEnv(extra = {}) {
   };
 }
 
-function generateRustShellProject(name, flowsYaml) {
+function generateRustShellProject(name, flowsYaml, { disablePipeline = false } = {}) {
   const dir = makeTempDir(`fnet-sh5b-rs-${name}-`);
   fs.mkdirSync(path.join(dir, 'fnet'), { recursive: true });
+  const pipelineYaml = disablePipeline ? '  cli:\n    pipeline: false\n' : '';
   fs.writeFileSync(
     path.join(dir, 'fnet.yml'),
-    `name: ${name}\nfeatures:\n  runtime:\n    type: rust\n`,
+    `name: ${name}\nfeatures:\n  runtime:\n    type: rust\n${pipelineYaml}`,
     'utf8'
   );
   fs.writeFileSync(path.join(dir, 'fnet', 'flows.yaml'), flowsYaml, 'utf8');
@@ -258,7 +259,15 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
     expect(echoOnly.cargoToml).not.toContain('md-5');
     expect(echoOnly.cargoToml).not.toContain('sha2');
     expect(echoOnly.cargoToml).not.toContain('reqwest');
-    expect(echoOnly.cargoToml).not.toContain('"fs"');
+    // Default flow builds enable pipeline mode, which uses tokio::fs::File for stdin diversion;
+    // disabling pipeline (and file::) omits "fs" completely.
+    expect(echoOnly.cargoToml).toContain('"fs"');
+    const echoNoPipe = generateRustShellProject(
+      'sh5b-echo-nopipe',
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - echo: "hi"\n`,
+      { disablePipeline: true }
+    );
+    expect(echoNoPipe.cargoToml).not.toContain('"fs"');
     expect(echoOnly.callBinRs).not.toContain('fn op_json_parse');
     expect(echoOnly.callBinRs).not.toContain('fn op_txt_upper');
     expect(echoOnly.callBinRs).not.toContain('fn ops_encode');
@@ -272,7 +281,8 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
 
     const jsonOnly = generateRustShellProject(
       'sh5b-json-only',
-      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - json::parse::obj: '{"x":1}'\n`
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - json::parse::obj: '{"x":1}'\n`,
+      { disablePipeline: true }
     );
     expect(jsonOnly.cargoToml).not.toContain('regress');
     expect(jsonOnly.cargoToml).not.toContain('jiff');
@@ -293,7 +303,8 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
 
     const shaOnly = generateRustShellProject(
       'sh5b-sha-only',
-      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - hash::sha256::h: "hi"\n`
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - hash::sha256::h: "hi"\n`,
+      { disablePipeline: true }
     );
     expect(shaOnly.cargoToml).toContain('sha2 = ');
     expect(shaOnly.cargoToml).not.toContain('md-5');
@@ -315,7 +326,8 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
 
     const timeOnly = generateRustShellProject(
       'sh5b-time-only',
-      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - time::now::t: ""\n`
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - time::now::t: ""\n`,
+      { disablePipeline: true }
     );
     expect(timeOnly.cargoToml).toContain('jiff = ');
     expect(timeOnly.cargoToml).not.toContain('regress');
@@ -325,7 +337,8 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
 
     const fileOnly = generateRustShellProject(
       'sh5b-file-only',
-      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - file::exists::e: "a.txt"\n`
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - file::exists::e: "a.txt"\n`,
+      { disablePipeline: true }
     );
     expect(fileOnly.cargoToml).toContain('"fs"');
     expect(fileOnly.cargoToml).not.toContain('reqwest');
@@ -334,7 +347,8 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
 
     const httpOnly = generateRustShellProject(
       'sh5b-http-only',
-      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - http::get::r: "http://127.0.0.1:9"\n`
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - http::get::r: "http://127.0.0.1:9"\n`,
+      { disablePipeline: true }
     );
     expect(httpOnly.cargoToml).toContain('reqwest = ');
     expect(httpOnly.cargoToml).not.toContain('jiff');
@@ -351,7 +365,8 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
 
     const encOnly = generateRustShellProject(
       'sh5b-enc-only',
-      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - encode::base64::e: "hi"\n`
+      `main:\n  steps:\n    - s:\n        shell:\n          commands:\n            - encode::base64::e: "hi"\n`,
+      { disablePipeline: true }
     );
     expect(encOnly.cargoToml).not.toContain('regress');
     expect(encOnly.cargoToml).not.toContain('jiff');
@@ -372,7 +387,8 @@ describe('shell: Step 5b json:: & txt:: conformance', () => {
 
     const dynPipe = generateRustShellProject(
       'sh5b-dyn-pipe',
-      `main:\n  params:\n    - stepExpr: "echo ok"\n  steps:\n    - s:\n        shell:\n          commands:\n            - pipe::out:\n                - "echo hi"\n                - "{{stepExpr}}"\n`
+      `main:\n  params:\n    - stepExpr: "echo ok"\n  steps:\n    - s:\n        shell:\n          commands:\n            - pipe::out:\n                - "echo hi"\n                - "{{stepExpr}}"\n`,
+      { disablePipeline: true }
     );
     expect(dynPipe.cargoToml).toContain('regress = ');
     expect(dynPipe.cargoToml).toContain('jiff = ');

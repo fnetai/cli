@@ -2643,41 +2643,8 @@ const run = async () => {
           userOnError?.(err);
         };
 
-        const stopSchedules = () => {
-          const tasks = globalThis[Symbol.for("fnet.schedules")];
-          if (!tasks) return;
-          for (const task of Array.from(tasks)) {
-            tasks.delete(task);
-            try {
-              task.stop?.();
-            } catch {}
-          }
-        };
-
         stdoutMux.onBroken?.(() => {
-          if (draining) return;
-          draining = true;
-          try {
-            input.unpipe(guardedInput);
-            input.pause();
-            input.destroy?.();
-            guardedInput.destroy();
-          } catch {}
-          stopSchedules();
-          const finishBroken = async () => {
-            const endAll = globalThis[Symbol.for("fnet.endTree.endAll")];
-            if (typeof endAll === "function") {
-              try {
-                await endAll();
-              } catch {}
-            }
-            suppressClose = true;
-            try {
-              await baseTransport.close?.();
-            } catch {}
-            process.exit(0);
-          };
-          finishBroken();
+          onEof();
         });
 
         const onOversized = (scan) => {
@@ -2693,12 +2660,24 @@ const run = async () => {
           }
         };
 
+        const stopSchedules = () => {
+          const tasks = globalThis[Symbol.for("fnet.schedules")];
+          if (!tasks) return;
+          for (const task of Array.from(tasks)) {
+            tasks.delete(task);
+            try {
+              task.stop?.();
+            } catch {}
+          }
+        };
+
         const onEof = async () => {
           if (draining) return;
           draining = true;
           try {
             input.unpipe(guardedInput);
             input.pause();
+            input.destroy?.();
           } catch {}
 
           // Fail pending server->client elicitations immediately so waiting tools do not hang 5 s.
@@ -2747,6 +2726,9 @@ const run = async () => {
             await stdoutMux.flush();
           } catch {}
           suppressClose = true;
+          try {
+            guardedInput.destroy();
+          } catch {}
           try {
             await baseTransport.close?.();
           } catch {}

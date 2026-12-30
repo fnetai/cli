@@ -106,8 +106,11 @@ export default async function initDependenciesRust(apiContext) {
   depMap.set('serde', { version: '1', features: ['derive'] });
   depMap.set('serde_json', { version: '1', features: ['preserve_order', 'float_roundtrip'] });
 
-  if (rust.isAsync) {
-    depMap.set('tokio', { version: '1', features: ['rt-multi-thread', 'macros', 'io-std', 'io-util', 'time'] });
+  const pipelineEnabled = rust.pipelineDisabled !== true;
+  if (rust.isAsync || rust.isFlow) {
+    const baseTokioFeatures = ['rt-multi-thread', 'macros', 'io-std', 'io-util', 'time'];
+    if (pipelineEnabled) baseTokioFeatures.push('fs');
+    depMap.set('tokio', { version: '1', features: baseTokioFeatures });
   }
 
   if (rust.isFlow) {
