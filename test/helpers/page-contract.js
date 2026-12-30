@@ -382,6 +382,14 @@ export const PROGRAM_CHECKS = [
     yes(!fs.existsSync(path.dirname(file)), `the folder of the run is still there: ${path.dirname(file)}`);
     return `ended after ${Date.now() - t} ms with ${JSON.stringify(e)}`;
   }]]),
+  ...(process.platform === 'win32' ? [] : [['P15', 'SIGTERM in the middle of a run: the page that waits gets an answer', async (s) => {
+    const p = await start(s.command, ['--cli-port', '0'], { cwd: s.cwd }); const at = path.join(s.tmp, `answer-${p.port}`);
+    const running = call({ port: p.port }, 'slow', { ms: 700, mark: at }).then((a) => a.status, (e) => `no answer: ${e.message}`);
+    await sleep(300); p.child.kill('SIGTERM');
+    const got = await running; const e = await Promise.race([p.ended, sleep(12_500)]); if (!e) await stop(p);
+    yes([200, 502, 503].includes(got), String(got)); is(e, { code: 0, signal: null }, 'exit');
+    return `answered ${got}`;
+  }]]),
 ];
 
 export async function runAll({ command, envName, cwd, tmp, runtime }) {

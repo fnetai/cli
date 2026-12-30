@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { runAll } from './helpers/page-contract.js';
+import { runAll, ask, multipart, start, stop } from './helpers/page-contract.js';
 import { callApi } from '../template/fnet/bun/src/default/call-api.js';
 
 const CLI_BIN = path.resolve(import.meta.dir, '..', 'dist', 'fnet', 'index.js');
@@ -147,6 +147,12 @@ describe('#640 Commit 3: call-api.js unit tests', () => {
 
       const tooMany = Array.from({ length: 65 }, (_, i) => new File(['x'], `f${i}.txt`));
       await expect(callApi({ flow: 'upload', hasArgs: true, args: { files: tooMany } })).rejects.toThrow(/64/);
+
+      const rawBlob = new Blob([new Uint8Array([9, 8, 7])], { type: 'application/octet-stream' });
+      await callApi({ flow: 'upload', hasArgs: true, args: { blob: rawBlob } });
+      const blobRaw = new TextDecoder('utf-8').decode(captured.init.body);
+      expect(blobRaw).toContain('{"blob":null}');
+      expect(blobRaw).toContain('name="/blob"; filename="file-0"');
     } finally {
       globalThis.fetch = origFetch;
     }
@@ -179,6 +185,20 @@ describe('#640 Commit 3: Bun --cli-mode app contract (interpreted + compiled)', 
       }
       expect(interpFails).toEqual([]);
       expect(interpreted.length).toBeGreaterThanOrEqual(90);
+
+      // Own "constructor" slot is allowed via hasOwnProperty; missing "constructor" is still refused.
+      const ownCheck = await start([process.execPath, entry], ['--cli-port', '0'], { cwd: neutralCwd });
+      try {
+        const okMp = multipart({ constructor: null }, [{ at: '/constructor', name: 'c.txt', bytes: Buffer.from('ok') }]);
+        const okRes = await ask(ownCheck.port, { method: 'POST', target: '/api/echo', headers: { 'Content-Type': okMp.type }, body: okMp.body });
+        expect(okRes.status).toBe(200);
+        expect(JSON.parse(okRes.text).constructor.name).toBe('c.txt');
+        const badMp = multipart({}, [{ at: '/constructor', name: 'c.txt', bytes: Buffer.from('no') }]);
+        const badRes = await ask(ownCheck.port, { method: 'POST', target: '/api/echo', headers: { 'Content-Type': badMp.type }, body: badMp.body });
+        expect(badRes.status).toBe(400);
+      } finally {
+        await stop(ownCheck);
+      }
 
       const compile = runFnet(['cli:compile', '--ftag', 'bun'], proj.dir, 120_000);
       expect({ status: compile.status, stderr: compile.stderr, stdout: compile.stdout.slice(-1000) }).toMatchObject({ status: 0 });

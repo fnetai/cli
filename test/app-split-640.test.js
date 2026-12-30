@@ -1,12 +1,21 @@
-import { describe, test, expect } from 'bun:test';
+import { describe, test, expect, afterEach } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { FlowFrontend, normalizeCliApp, isApiTarget, parseApiTarget } from '../src/builder/flow-frontend/index.js';
 import { checkJsSrcConflict } from '../src/builder/runtimes/bun/js-frontend-hooks.js';
 
+const createdTmpDirs = [];
+afterEach(() => {
+  while (createdTmpDirs.length > 0) {
+    const dir = createdTmpDirs.pop();
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
 function makeTmpProject(files = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-app-split-'));
+  createdTmpDirs.push(dir);
   const srcDir = path.join(dir, 'src');
   fs.mkdirSync(srcDir, { recursive: true });
   for (const [rel, content] of Object.entries(files)) {

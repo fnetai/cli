@@ -130,12 +130,12 @@
   const shutdownApp = async () => {
     if (appShuttingDown) return;
     appShuttingDown = true;
-    try { appServer.stop(true); } catch {}
+    const answered = appServer.stop();
     for (const run of Array.from(activeAppRuns)) {
       try { run.controller.abort(); } catch {}
     }
     if (activeAppRuns.size > 0) {
-      const waitRuns = Promise.allSettled(Array.from(activeAppRuns).map((r) => r.done));
+      const waitRuns = Promise.allSettled([answered, ...Array.from(activeAppRuns).map((r) => r.done)]);
       let timer;
       const deadline = new Promise((resolve) => {
         timer = setTimeout(resolve, 10_000);

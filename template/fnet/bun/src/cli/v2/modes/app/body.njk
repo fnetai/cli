@@ -1,6 +1,6 @@
 {# App mode bounded body reader, strict UTF-8 JSON parser, and P10 RFC 7578 multipart parser. #}
   const APP_MAX_FILES = 64;
-  const APP_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const APP_FORBIDDEN_KEYS = new Set(['__proto__']);
   const APP_SAFE_EXT_RE = /^\.[a-z0-9]{1,10}$/;
   const appUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
   const activeAppTempDirs = new Set();

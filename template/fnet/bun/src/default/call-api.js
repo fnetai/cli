@@ -18,7 +18,7 @@ function escapePointer(segment) {
 }
 
 function isFileLike(value) {
-  return typeof File !== 'undefined' && value instanceof File;
+  return typeof Blob !== 'undefined' && value instanceof Blob;
 }
 
 function isPlainObject(value) {
