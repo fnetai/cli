@@ -29,6 +29,8 @@ import runBunCheck from '../../api/run-bun-check/index.js';
 import runNpmBuild from '../../api/run-npm-build/index.js';
 import pickNpmVersions from '../../api/common/pick-npm-versions.js';
 import { assertTargetsCanRun, runDeployTargets } from '../../deploy/deploy-to/index.js';
+import { stageCopiedFiles } from '../../deploy/copied-files.js';
+import { splitCopyTargetsForApp } from '../../common/copy-targets.js';
 import { resolveAllTargetSecrets } from '../../common/deploy-secret.js';
 import fnetParseNodeUrl from '@fnet/parse-node-url';
 import fnetParseImports from '@fnet/parse-imports-js';
@@ -1010,6 +1012,29 @@ class Builder {
 
           await installNpmPackages(this.#apiContext);
           await runBunCheck(this.#apiContext);
+          if (
+            this.#atom.doc.features?.copy_enabled === true &&
+            (this.#atom.doc.features?.cli?.app?.enabled === true || this.#context.pageOnly === true)
+          ) {
+            const rawCopyTargets = Array.isArray(this.#atom.doc.features?.copy_targets)
+              ? this.#atom.doc.features.copy_targets
+              : [];
+            const appDir = this.#atom.doc.features?.app?.dir || './dist/app/esm';
+            const pageTargets = this.#context.pageOnly === true
+              ? rawCopyTargets
+              : splitCopyTargetsForApp(rawCopyTargets, appDir).pageTargets;
+            if (pageTargets.length > 0) {
+              await stageCopiedFiles({
+                copyTargetsList: pageTargets,
+                workspaceDir: this.#context.projectDir,
+                projectRootDir: this.#context.project?.projectDir || this.#context.projectDir,
+                destDir: this.#context.projectDir,
+                archiveBinName: null,
+                subject: 'features.cli.app build',
+                write: false,
+              });
+            }
+          }
           await runNpmBuild(this.#apiContext);
 
           if (this.#deployMode)

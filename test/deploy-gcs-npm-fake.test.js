@@ -356,8 +356,8 @@ describe('critical deploy targets via fake tools (no real bucket or registry)', 
       expect(logDry[0].argv).toContain('--projectId=fake-proj-id');
       expect(logDry[0].argv).toContain('--bucketName=fake-bucket');
       expect(logDry[0].argv).toContain(`--keyFilename=${expectedKeyFile}`);
-      expect(logDry[0].argv).toContain('--pattern=dist/**/**');
-      expect(logDry[0].argv).toContain('--pattern=static/data.json');
+      expect(logDry[0].argv).toContain('--pattern=**/**');
+      expect(logDry[0].argv).not.toContain('--pattern=static/data.json');
       expect(logDry[0].argv).toContain('--destDir=@demo/rust-gcs/1.2.4');
       expect(logDry[0].argv).toContain('--domain=cdn.example.test');
       expect(logDry[0].argv).toContain('--dryRun');
@@ -426,6 +426,136 @@ describe('critical deploy targets via fake tools (no real bucket or registry)', 
           yamlTarget: makeYamlTargetSpy(),
         })
       ).rejects.toThrow(/gcs-nopage.*no built page/i);
+      expect(readLog()).toEqual([]);
+
+      // 5. #3003 #3: Rust flow stages metacharacter names ([id].json, {x,y}.txt) and hidden dirs (.hidden/c.json) under single --pattern=**/**
+      resetLog();
+      fs.rmSync(path.join(projRoot, 'assets', '.env'), { force: true });
+      fs.mkdirSync(path.join(projRoot, 'meta', 'data'), { recursive: true });
+      fs.mkdirSync(path.join(projRoot, 'meta', '.hidden'), { recursive: true });
+      fs.writeFileSync(path.join(projRoot, 'meta', 'data', '[id].json'), '{"id":1}', 'utf8');
+      fs.writeFileSync(path.join(projRoot, 'meta', 'data', '{x,y}.txt'), 'braces', 'utf8');
+      fs.writeFileSync(path.join(projRoot, 'meta', '.hidden', 'c.json'), '{"h":true}', 'utf8');
+      const metaAtom = {
+        doc: {
+          features: {
+            runtime: { type: 'rust' },
+            copy_enabled: true,
+            copy_targets: [
+              { src: path.join(projRoot, 'meta', 'data'), dest: '.' },
+              { src: path.join(projRoot, 'meta', '.hidden'), dest: '.' },
+            ],
+          },
+        },
+      };
+      await deployToGcs({
+        atom: metaAtom,
+        setProgress: async () => {},
+        context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+        deploymentProject: { isDirty: false },
+        deploymentProjectTarget: { name: 'gcs-meta', version: '1.2.3', dryRun: true, params: { name: '@demo/rust-gcs' } },
+        yamlTarget: makeYamlTargetSpy(),
+      });
+      const logMeta = readLog();
+      expect(logMeta).toHaveLength(1);
+      expect(logMeta[0].argv.filter((a) => a.startsWith('--pattern='))).toEqual(['--pattern=**/**']);
+      expect(logMeta[0].stagedFiles).toEqual([
+        '.hidden/c.json',
+        'data/[id].json',
+        'data/{x,y}.txt',
+        'dist/app/esm/index.html',
+      ]);
+
+      // 6. #3003 #1: page copy target containing .env or *.fnet is refused BEFORE upload on BOTH Rust and Bun
+      resetLog();
+      const pageDirSecret = path.join(projRoot, 'page-assets');
+      fs.mkdirSync(pageDirSecret, { recursive: true });
+      fs.writeFileSync(path.join(pageDirSecret, '.env'), 'LEAK=1\n', 'utf8');
+      const pageSecretAtom = {
+        doc: {
+          features: {
+            runtime: { type: 'rust' },
+            app: { dir: './dist/app/esm' },
+            copy_enabled: true,
+            copy_targets: [{ src: path.join(pageDirSecret, '*'), dest: './dist/app/esm', dot: true }],
+          },
+        },
+      };
+      await expect(
+        deployToGcs({
+          atom: pageSecretAtom,
+          setProgress: async () => {},
+          context: { projectDir: ws, project: { projectDir: projRoot }, tags: [] },
+          deploymentProject: { isDirty: false },
+          deploymentProjectTarget: { name: 'gcs-page-secret-rust', version: '1.2.3', params: { name: '@demo/rust-gcs' } },
+          yamlTarget: makeYamlTargetSpy(),
+        })
+      ).rejects.toThrow(/\.env/);
+      expect(readLog()).toEqual([]);
+
+      // Bun page copy secret refusal before mutating package.json or spawning fnet-files-to-gcs
+      const bunWs = path.join(projRoot, '.workspace', 'bun-gcs-sec');
+      fs.mkdirSync(bunWs, { recursive: true });
+      const bunPkgPath = path.join(bunWs, 'package.json');
+      const bunPkgText = JSON.stringify({ name: 'bun-sec', version: '0.1.0' }, null, 2);
+      fs.writeFileSync(bunPkgPath, bunPkgText, 'utf8');
+      await expect(
+        deployToGcs({
+          atom: {
+            doc: {
+              features: {
+                runtime: { type: 'bun' },
+                app: { dir: './dist/app/esm' },
+                copy_enabled: true,
+                copy_targets: [{ src: path.join(pageDirSecret, '*'), dest: './dist/app/esm', dot: true }],
+              },
+            },
+          },
+          setProgress: async () => {},
+          context: { projectDir: bunWs, project: { projectDir: projRoot }, tags: [] },
+          deploymentProject: { isDirty: false },
+          deploymentProjectTarget: { name: 'gcs-page-secret-bun', version: '1.2.3', params: { name: '@demo/bun-gcs' } },
+          yamlTarget: makeYamlTargetSpy(),
+        })
+      ).rejects.toThrow(/\.env/);
+      expect(fs.readFileSync(bunPkgPath, 'utf8')).toBe(bunPkgText);
+      expect(readLog()).toEqual([]);
+
+      // 7. #3003 #2: Rust gcs dereferences in-project symlink in .page/dist/app and refuses escaping symlink by path
+      resetLog();
+      const wsLink = path.join(projRoot, '.workspace', 'rust-link');
+      const wsLinkApp = path.join(wsLink, '.page', 'dist', 'app', 'esm');
+      fs.mkdirSync(wsLinkApp, { recursive: true });
+      fs.writeFileSync(path.join(wsLinkApp, 'index.html'), '<h1>link</h1>', 'utf8');
+      const realTarget = path.join(projRoot, 'real-in-proj.txt');
+      fs.writeFileSync(realTarget, 'inside-target', 'utf8');
+      fs.symlinkSync(realTarget, path.join(wsLinkApp, 'linked.txt'));
+      await deployToGcs({
+        atom: { doc: { features: { runtime: { type: 'rust' } } } },
+        setProgress: async () => {},
+        context: { projectDir: wsLink, project: { projectDir: projRoot }, tags: [] },
+        deploymentProject: { isDirty: false },
+        deploymentProjectTarget: { name: 'gcs-link-ok', version: '1.2.3', dryRun: true, params: { name: '@demo/rust-gcs' } },
+        yamlTarget: makeYamlTargetSpy(),
+      });
+      const logLink = readLog();
+      expect(logLink).toHaveLength(1);
+      expect(logLink[0].stagedFiles).toEqual(['dist/app/esm/index.html', 'dist/app/esm/linked.txt']);
+
+      resetLog();
+      const outsideFile = path.join(root, 'outside-secret.txt');
+      fs.writeFileSync(outsideFile, 'outside', 'utf8');
+      fs.symlinkSync(outsideFile, path.join(wsLinkApp, 'escape.txt'));
+      await expect(
+        deployToGcs({
+          atom: { doc: { features: { runtime: { type: 'rust' } } } },
+          setProgress: async () => {},
+          context: { projectDir: wsLink, project: { projectDir: projRoot }, tags: [] },
+          deploymentProject: { isDirty: false },
+          deploymentProjectTarget: { name: 'gcs-link-esc', version: '1.2.3', dryRun: true, params: { name: '@demo/rust-gcs' } },
+          yamlTarget: makeYamlTargetSpy(),
+        })
+      ).rejects.toThrow(/escape\.txt.*outside/i);
       expect(readLog()).toEqual([]);
     });
   });

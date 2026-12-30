@@ -5,7 +5,9 @@ import semver from 'semver';
 
 import which from '../../common/which.js';
 import { assertSingleDeployBin } from '../../common/deploy-bin.js';
-import { splitCopyTargetsForApp, findSources } from '../../common/copy-targets.js';
+import { splitCopyTargetsForApp } from '../../common/copy-targets.js';
+import { listFilesRecursive, stageCopiedFiles } from '../copied-files.js';
+export { stageCopiedFiles as stageBinaryExtraFiles } from '../copied-files.js';
 import { findBun, compileBinary, sha256 } from '../../../utils/fbin/compile.js';
 import { checkName } from '../../../utils/fbin/install.js';
 import { resolveProjectBinName, resolveCliEntry } from '../../../utils/fbin/install-project.js';
@@ -242,212 +244,6 @@ function isZipMagic(filePath) {
   }
 }
 
-function listFilesRecursive(dir, baseDir = dir) {
-  const out = [];
-  if (!fs.existsSync(dir)) return out;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...listFilesRecursive(full, baseDir));
-    else if (entry.isFile()) out.push(path.relative(baseDir, full).split(path.sep).join('/'));
-  }
-  return out;
-}
-
-function isInsideOrSame(rootDir, targetPath) {
-  const rel = path.relative(path.resolve(rootDir), path.resolve(targetPath));
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
-}
-
-function isBlockedCopiedFolderEntry(name) {
-  const lower = String(name || '').toLowerCase();
-  if (lower === '.env' || lower === '.npmrc' || lower === '.git') return true;
-  if (lower.startsWith('.env.') && lower !== '.env.example') return true;
-  if (lower.endsWith('.fnet')) return true;
-  return false;
-}
-
-function copyEntryDereferenced(
-  srcPath,
-  destPath,
-  {
-    projectRealRoot,
-    workspaceDir,
-    targetName,
-    targetType = 'binary',
-    displayPath,
-    without = [],
-    activeDirs = new Set(),
-    insideCopiedFolder = false,
-  }
-) {
-  if (insideCopiedFolder && isBlockedCopiedFolderEntry(path.basename(srcPath))) {
-    throw new Error(
-      `The target '${targetName}' (${targetType}) refuses '${displayPath}' inside a copied folder or wildcard match ` +
-      `because it may contain secrets or repository metadata. Exclude it with a '!' pattern ` +
-      `in features.copy (for example '!${displayPath}') or list the file directly in src if you intend to ship it.`
-    );
-  }
-  let lstat;
-  try {
-    lstat = fs.lstatSync(srcPath);
-  } catch {
-    throw new Error(`The target '${targetName}' (${targetType}) could not read copied path '${displayPath}'.`);
-  }
-  let resolved;
-  if (lstat.isSymbolicLink()) {
-    try {
-      resolved = fs.realpathSync(srcPath);
-    } catch {
-      throw new Error(`The target '${targetName}' (${targetType}) refuses dangling symlink '${displayPath}' in features.copy.`);
-    }
-    if (!isInsideOrSame(projectRealRoot, resolved)) {
-      throw new Error(
-        `The target '${targetName}' (${targetType}) refuses symlink '${displayPath}' in features.copy because it points outside the project root.`
-      );
-    }
-  } else {
-    resolved = fs.realpathSync(srcPath);
-    if (!isInsideOrSame(projectRealRoot, resolved)) {
-      throw new Error(
-        `The target '${targetName}' (${targetType}) refuses copied path '${displayPath}' because it resolves outside the project root.`
-      );
-    }
-  }
-  if (insideCopiedFolder && isBlockedCopiedFolderEntry(path.basename(resolved))) {
-    throw new Error(
-      `The target '${targetName}' (${targetType}) refuses '${displayPath}' inside a copied folder or wildcard match ` +
-      `because it may contain secrets or repository metadata. Exclude it with a '!' pattern ` +
-      `in features.copy (for example '!${displayPath}') or list the file directly in src if you intend to ship it.`
-    );
-  }
-
-  const stat = fs.statSync(resolved);
-  if (stat.isFile()) {
-    fs.mkdirSync(path.dirname(destPath), { recursive: true });
-    fs.copyFileSync(resolved, destPath);
-    return;
-  }
-  if (stat.isDirectory()) {
-    if (activeDirs.has(resolved)) {
-      throw new Error(
-        `The target '${targetName}' (${targetType}) refuses symlink cycle '${displayPath}' in features.copy because it points to an ancestor folder.`
-      );
-    }
-    activeDirs.add(resolved);
-    try {
-      fs.mkdirSync(destPath, { recursive: true });
-      for (const entry of fs.readdirSync(resolved)) {
-        const childSrc = path.join(srcPath, entry);
-        const childWsRel = path.relative(workspaceDir, childSrc).split(path.sep).join('/');
-        if (without.some((glob) => glob.match(childWsRel) || glob.match(`./${childWsRel}`))) continue;
-        copyEntryDereferenced(childSrc, path.join(destPath, entry), {
-          projectRealRoot,
-          workspaceDir,
-          targetName,
-          targetType,
-          displayPath: `${displayPath}/${entry}`,
-          without,
-          activeDirs,
-          insideCopiedFolder: true,
-        });
-      }
-    } finally {
-      activeDirs.delete(resolved);
-    }
-  }
-}
-
-/**
- * Stage non-page `features.copy` files safely for `type: binary` (and reused by `type: gcs`):
- * - Refuses any `dest` escaping the stage root (`../...` or absolute path), naming it.
- * - Dereferences symlinks pointing inside the project root into real files/dirs.
- * - Refuses dangling, out-of-project, and ancestor-cycle symlinks, naming the path.
- * - Refuses `.env`, `.env.*` (except `.env.example`), `*.fnet`, `.npmrc`, and `.git` inside
- *   copied folders (unless excluded with `!`), naming the path.
- * - When `archiveBinName` is provided, refuses any top-level entry colliding case-insensitively
- *   with the program name (and `<name>.exe`), naming the file.
- */
-export async function stageBinaryExtraFiles({
-  copyTargetsList,
-  workspaceDir,
-  projectRootDir,
-  destDir,
-  archiveBinName = null,
-  targetName,
-  targetType = 'binary',
-}) {
-  if (!Array.isArray(copyTargetsList) || copyTargetsList.length === 0) return [];
-  fs.mkdirSync(destDir, { recursive: true });
-  const projectRealRoot = fs.realpathSync(projectRootDir);
-  const blockedTopNames = archiveBinName
-    ? new Set([
-        archiveBinName.toLowerCase(),
-        `${archiveBinName}.exe`.toLowerCase(),
-      ])
-    : new Set();
-
-  for (const copyTarget of copyTargetsList) {
-    const all = [].concat(copyTarget.src ?? []).map(String);
-    const sources = all.filter((pattern) => !pattern.startsWith('!'));
-    const without = all
-      .filter((pattern) => pattern.startsWith('!'))
-      .map((pattern) => new Bun.Glob(pattern.slice(1)));
-    const dests = [].concat(copyTarget.dest ?? []).map(String);
-    const dot = copyTarget.dot === true;
-
-    for (const rawDest of dests) {
-      if (path.isAbsolute(rawDest) || path.win32.isAbsolute(rawDest)) {
-        throw new Error(
-          `The target '${targetName}' (${targetType}) refuses absolute features.copy dest '${rawDest}': it must stay inside the archive.`
-        );
-      }
-      const resolvedDest = path.resolve(destDir, rawDest);
-      if (!isInsideOrSame(destDir, resolvedDest)) {
-        throw new Error(
-          `The target '${targetName}' (${targetType}) refuses features.copy dest '${rawDest}': it leaves the archive folder.`
-        );
-      }
-    }
-
-    for (const pattern of sources) {
-      const found = await findSources(pattern, dot, workspaceDir, { includeDangling: true });
-      if (found.length === 0) console.warn(`Warning: copy: nothing is at ${pattern}`);
-      for (const from of found) {
-        if (without.some((glob) => glob.match(from))) continue;
-        const absFrom = path.resolve(workspaceDir, from);
-        const displayPath = path.relative(projectRootDir, absFrom).split(path.sep).join('/') || from;
-        for (const rawDest of dests) {
-          const leafName = typeof copyTarget.rename === 'string' ? copyTarget.rename : path.basename(from);
-          const to = path.resolve(destDir, rawDest, leafName);
-          if (!isInsideOrSame(destDir, to)) {
-            throw new Error(
-              `The target '${targetName}' (${targetType}) refuses features.copy destination '${rawDest}/${leafName}': it leaves the archive folder.`
-            );
-          }
-          const relFromDest = path.relative(destDir, to);
-          const topName = relFromDest.split(path.sep)[0];
-          if (topName && blockedTopNames.has(topName.toLowerCase()) && relFromDest.split(path.sep).length === 1) {
-            throw new Error(
-              `The target '${targetName}' (${targetType}) refuses copied file '${displayPath}' because '${topName}' collides with the program's own name '${archiveBinName}'.`
-            );
-          }
-          copyEntryDereferenced(absFrom, to, {
-            projectRealRoot,
-            workspaceDir,
-            targetName,
-            targetType,
-            displayPath,
-            without,
-            insideCopiedFolder: from !== pattern,
-          });
-        }
-      }
-    }
-  }
-
-  return listFilesRecursive(destDir);
-}
-
 /**
  * Package a staged release folder (binary plus optional non-page `features.copy` files)
  * into `.tar.gz` (Unix) or `.zip` (Windows). Single-file stages keep the exact layout
@@ -534,7 +330,7 @@ export function rubyString(str) {
  * Render a Homebrew formula matching `fnetai/homebrew-tap` conventions for any
  * darwin/linux artifacts present in the build.
  */
-export function renderHomebrewFormula({ binName, version, description, homepage, license, baseUrl, artifacts, hasExtraFiles = false }) {
+export function renderHomebrewFormula({ binName, version, description, homepage, license, baseUrl, artifacts, installEntries = [] }) {
   const byPlatform = new Map();
   for (const art of artifacts) {
     if ((art.os === 'darwin' || art.os === 'linux') && !art.musl) {
@@ -597,10 +393,10 @@ export function renderHomebrewFormula({ binName, version, description, homepage,
     lines.push('');
   }
 
-  const installLines = hasExtraFiles
+  const installLines = installEntries.length > 0
     ? [
         '  def install',
-        '    libexec.install Dir["*"]',
+        `    libexec.install ${installEntries.map(rubyString).join(', ')}`,
         `    bin.write_exec_script libexec/${rubyString(binName)}`,
         '  end',
       ]
@@ -723,7 +519,7 @@ export default async function deployToBinary({
       ? splitCopyTargetsForApp(rawCopyTargets, appDir).otherTargets
       : [];
     const copyStageDir = path.join(tmpRoot, 'copy-files');
-    const extraFiles = await stageBinaryExtraFiles({
+    const extraFiles = await stageCopiedFiles({
       copyTargetsList: otherCopyTargets,
       workspaceDir: projectDir,
       projectRootDir,
@@ -952,6 +748,10 @@ export default async function deployToBinary({
       const formulaDir = path.join(stagedOutDir, 'Formula');
       fs.mkdirSync(formulaDir, { recursive: true });
       formulaRelative = path.join('Formula', `${archiveBinName}.rb`);
+      const extraTopEntries = [...new Set(extraFiles.map((rel) => rel.split('/')[0]).filter(Boolean))].sort();
+      const installEntries = extraFiles.length > 0
+        ? [archiveBinName, ...extraTopEntries.filter((name) => name !== archiveBinName)]
+        : [];
       const formulaContent = renderHomebrewFormula({
         binName: archiveBinName,
         version,
@@ -960,7 +760,7 @@ export default async function deployToBinary({
         license: hb.license || atom?.doc?.license || rust.license,
         baseUrl: hb.baseUrl || hb.base_url || params.downloadBaseUrl,
         artifacts: sortedArtifacts,
-        hasExtraFiles: extraFiles.length > 0,
+        installEntries,
       });
       fs.writeFileSync(path.join(stagedOutDir, formulaRelative), formulaContent, 'utf8');
     }

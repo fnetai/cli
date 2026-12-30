@@ -94,7 +94,13 @@ export default async function copyTargets(targets, { cwd, destRoot = cwd, warn =
         if (without.some((glob) => glob.match(from))) continue;
         for (const dest of dests) {
           const to = path.join(destRoot, dest, typeof target.rename === 'string' ? target.rename : path.basename(from));
-          await cp(path.resolve(cwd, from), to, { recursive: true });
+          await cp(path.resolve(cwd, from), to, {
+            recursive: true,
+            filter: without.length === 0 ? undefined : (s) => {
+              const r = path.relative(cwd, path.resolve(s)).split(path.sep).join('/');
+              return !without.some((glob) => glob.match(r) || glob.match(`./${r}`));
+            },
+          });
         }
       }
     }

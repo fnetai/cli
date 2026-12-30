@@ -543,7 +543,7 @@ designed again, as templates and agents together; until then the older ones stay
   `patchelf`. Binary names match `cli:compile` and are validated before compiling. Non-page
   `features.copy` files travel inside the archive beside the binary (dereferencing in-project
   symlinks, refusing escaping paths, secrets in copied folders/wildcards, and name collisions;
-  with `params.homebrew`, such archives use `libexec.install Dir["*"]` and
+  with `params.homebrew`, such archives install the explicit top-level archive entries into `libexec` (`libexec.install "<bin>", ...`, including hidden dotfiles/folders) and write a wrapper script with
   `bin.write_exec_script libexec/"<bin>"`).
   Accepts Flownet/`fbin` shorthands (`auto`, `darwin-arm64`, `darwin-x64`, `linux-x64`,
   `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `windows-x64`, `windows-arm64`) and

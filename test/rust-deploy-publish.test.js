@@ -617,6 +617,19 @@ describe('Phase 5: binary release target unit tests', () => {
     expect(formula).toContain('url "https://github.com/acme/my-tool/releases/download/v0.2.1/my-tool-linux-x64.tar.gz"');
     expect(formula).toContain('sha256 "bbb222"');
     expect(formula).toContain('bin.install "my-tool"');
+
+    // #3003 #4: hidden dotfiles/folders in staged archive use explicit libexec.install names (not Dir["*"]).
+    const withHidden = renderHomebrewFormula({
+      binName: 'my-tool',
+      version: '0.2.1',
+      artifacts: [
+        { os: 'darwin', arch: 'arm64', musl: false, archive: 'my-tool-darwin-arm64.tar.gz', sha256: 'aaa111' },
+      ],
+      installEntries: ['my-tool', '.config', 'data'],
+    });
+    expect(withHidden).toContain('libexec.install "my-tool", ".config", "data"');
+    expect(withHidden).not.toContain('Dir["*"]');
+    expect(withHidden).toContain('bin.write_exec_script libexec/"my-tool"');
   });
 
   test('summarizeCargoError surfaces compiler diagnostics without dumping JSON artifact lines', () => {

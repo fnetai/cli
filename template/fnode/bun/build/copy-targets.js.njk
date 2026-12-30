@@ -6,7 +6,7 @@
 // a pattern does not match names that start with a dot unless the target says dot: true,
 // and an item of src that starts with ! takes what it matches out again.
 import { cp } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { basename{% if buildView.cliAppEnabled or buildView.pageOnly %}, relative, resolve{% endif %} } from 'node:path';
 
 const COPY_TARGETS = {{ buildView.copyTargets | dump | safe }};
 {%- if buildView.cliAppEnabled %}
@@ -30,7 +30,7 @@ async function findSources(pattern, dot) {
   return found.sort();
 }
 
-async function copyTargets({% if buildView.cliAppEnabled %}targets = COPY_TARGETS{% endif %}) {
+async function copyTargets({% if buildView.cliAppEnabled %}targets = COPY_TARGETS, dereference = false{% endif %}) {
   for (const target of {% if buildView.cliAppEnabled %}targets{% else %}COPY_TARGETS{% endif %}) {
     const all = [].concat(target.src ?? []).map(String);
     const sources = all.filter(pattern => !pattern.startsWith('!'));
@@ -45,7 +45,7 @@ async function copyTargets({% if buildView.cliAppEnabled %}targets = COPY_TARGET
         if (without.some(glob => glob.match(from))) continue;
         for (const dest of dests) {
           const to = join(dest, typeof target.rename === 'string' ? target.rename : basename(from));
-          await cp(from, to, { recursive: true });
+          await cp(from, to, { recursive: true{% if buildView.cliAppEnabled %}, dereference{% elif buildView.pageOnly %}, dereference: true{% endif %}{% if buildView.cliAppEnabled or buildView.pageOnly %}, filter: (s) => { const r = relative(__dirname, resolve(s)).replace(/\\/g, '/'); return !without.some((g) => g.match(r) || g.match('./' + r)); }{% endif %} });
         }
       }
     }

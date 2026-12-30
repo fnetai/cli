@@ -370,4 +370,85 @@ targets:
       fs.rmSync(unpackDir, { recursive: true, force: true });
     }
   }, 240_000);
+
+  test('#3003 #1 & #2 (Rust): page copy refuses .env, allows ! exclusion, serves in-project symlink 200, and refuses escaping symlink', async () => {
+    const proj = mkTemp('fnet-3003-rust-page-copy-');
+    const outside = mkTemp('fnet-3003-rust-outside-');
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(proj, 'assets'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'real.txt'), 'linked-inside-rust', 'utf8');
+      fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside', 'utf8');
+      fs.writeFileSync(path.join(proj, 'assets', '.env'), 'SECRET=1\n', 'utf8');
+      fs.writeFileSync(path.join(proj, 'assets', 'ok.txt'), 'ok', 'utf8');
+      fs.symlinkSync(path.join('..', 'real.txt'), path.join(proj, 'assets', 'link.txt'));
+      fs.writeFileSync(path.join(proj, 'src', 'index.yml'), `main:\n  steps:\n    - done:\n        return: ok\napp:\n  steps:\n    - done:\n        return: ok\n`);
+
+      // 1. .env inside page copy folder is refused at build time
+      fs.writeFileSync(path.join(proj, 'fnet.yml'), `name: p3003-rust-page
+version: 1.0.0
+features:
+  runtime:
+    type: rust
+  cli:
+    enabled: true
+    trim: false
+    app:
+      enabled: true
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src: ./assets
+          dest: ./dist/app/esm
+`);
+      const badEnv = runCli(FNET_BIN, ['build'], proj);
+      expect(badEnv.status).toBe(1);
+      expect(badEnv.stderr + badEnv.stdout).toContain('.env');
+
+      // 2. Excluding .env with ! allows build and embeds in-project symlink assets/link.txt -> 200
+      fs.writeFileSync(path.join(proj, 'fnet.yml'), `name: p3003-rust-page
+version: 1.0.0
+features:
+  runtime:
+    type: rust
+  cli:
+    enabled: true
+    trim: false
+    app:
+      enabled: true
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src:
+            - ./assets
+            - "!./assets/.env"
+          dest: ./dist/app/esm
+`);
+      const okBuild = runCli(FNET_BIN, ['build'], proj);
+      expect(okBuild.status, okBuild.stdout + okBuild.stderr).toBe(0);
+      const ws = findWorkspace(proj);
+      const exe = path.join(ws, '.bin', process.platform === 'win32' ? 'p3003-rust-page.exe' : 'p3003-rust-page');
+      const srv = await startAppAndReadUrl(exe, proj);
+      try {
+        const resLink = await fetch(`${srv.origin}/assets/link.txt`);
+        expect(resLink.status).toBe(200);
+        expect(await resLink.text()).toBe('linked-inside-rust');
+        const resEnv = await fetch(`${srv.origin}/assets/.env`);
+        expect(resEnv.status).toBe(404);
+      } finally {
+        await stopProc(srv.proc);
+      }
+
+      // 3. Escaping symlink inside copied page folder is refused by path
+      fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(proj, 'assets', 'escape.txt'));
+      const badEsc = runCli(FNET_BIN, ['build'], proj);
+      expect(badEsc.status).toBe(1);
+      expect(badEsc.stderr + badEsc.stdout).toContain('escape.txt');
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  }, 240_000);
 });

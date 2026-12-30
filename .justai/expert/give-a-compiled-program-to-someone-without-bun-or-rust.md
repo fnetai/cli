@@ -145,7 +145,7 @@ live deploys; `dryRun: true` does not write it back) or, when omitted, from the 
   `*.fnet`, `.npmrc`, and `.git` are refused unless excluded with a `!` pattern or listed
   directly by file path in `src`. When non-page copied files are present and `params.homebrew`
   is set, the formula installs everything into `libexec` and writes an `exec` wrapper into
-  `bin` (`libexec.install Dir["*"]` and `bin.write_exec_script libexec/"<bin>"`); an archive
+  `bin` (`libexec.install "<bin>", ...` listing the archive's explicit top-level entries, including hidden dotfiles/folders, and `bin.write_exec_script libexec/"<bin>"`); an archive
   with the program alone keeps `bin.install "<bin>"`.
 
 ## 5. `features.cli.aot: true` (experimental)

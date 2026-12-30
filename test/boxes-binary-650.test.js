@@ -108,6 +108,8 @@ describe('#650 PR 1 (Bun): type: binary, X2 version, X4a copy, and review fixes'
       fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
       fs.mkdirSync(path.join(proj, 'data'), { recursive: true });
       fs.writeFileSync(path.join(proj, 'data', 'hello.txt'), 'copied-bun-node');
+      fs.mkdirSync(path.join(proj, '.config'), { recursive: true });
+      fs.writeFileSync(path.join(proj, '.config', 'c.json'), '{"hidden":true}');
       fs.writeFileSync(path.join(proj, 'src', 'index.js'), `
         import fs from 'node:fs';
         import path from 'node:path';
@@ -131,6 +133,8 @@ features:
       targets:
         - src: ./data/hello.txt
           dest: ./data
+        - src: ./.config/c.json
+          dest: ./.config
 targets:
   rel:
     type: binary
@@ -146,10 +150,11 @@ targets:
       const ws = findWorkspace(proj);
       expect(fs.existsSync(path.join(ws, '.bin'))).toBe(false);
 
-      // X4a: homebrew formula with non-page copied files uses libexec + bin.write_exec_script.
+      // X4a: homebrew formula with non-page copied files uses explicit top-level entries (including dotfiles) in libexec.
       const formulaPath = path.join(ws, '.out', 'b650-bun-node-binary', 'Formula', 'b650-bun-node.rb');
       const formula = fs.readFileSync(formulaPath, 'utf8');
-      expect(formula).toContain('libexec.install Dir["*"]');
+      expect(formula).toContain('libexec.install "b650-bun-node", ".config", "data"');
+      expect(formula).not.toContain('Dir["*"]');
       expect(formula).toContain('bin.write_exec_script libexec/"b650-bun-node"');
       expect(formula).not.toContain('bin.install "b650-bun-node"');
 
@@ -777,6 +782,100 @@ targets:
       expect(out).not.toContain('Error during deployment for type "binary":');
     } finally {
       fs.rmSync(proj, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test('#3003 #1 & #2 (Bun): page copy refuses .env, allows ! exclusion, serves in-project symlink 200, and refuses escaping symlink', async () => {
+    const proj = mkTemp('fnet-3003-bun-page-copy-');
+    const outside = mkTemp('fnet-3003-bun-outside-');
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(proj, 'assets'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'real.txt'), 'linked-inside-bun', 'utf8');
+      fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside', 'utf8');
+      fs.writeFileSync(path.join(proj, 'assets', '.env'), 'SECRET=1\n', 'utf8');
+      fs.writeFileSync(path.join(proj, 'assets', 'ok.txt'), 'ok', 'utf8');
+      fs.symlinkSync(path.join('..', 'real.txt'), path.join(proj, 'assets', 'link.txt'));
+      fs.writeFileSync(path.join(proj, 'src', 'index.yml'), `main:\n  steps:\n    - done:\n        return: ok\napp:\n  steps:\n    - done:\n        return: ok\n`);
+
+      // 1. .env inside page copy folder is refused at build time
+      fs.writeFileSync(path.join(proj, 'fnet.yml'), `name: p3003-bun-page
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+    app:
+      enabled: true
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src: ./assets
+          dest: ./dist/app/esm
+`);
+      const badEnv = runCli(FNET_BIN, ['build'], proj);
+      expect(badEnv.status).toBe(1);
+      expect(badEnv.stderr + badEnv.stdout).toContain('.env');
+
+      // 2. Excluding .env with ! allows build and embeds in-project symlink assets/link.txt -> 200
+      fs.writeFileSync(path.join(proj, 'fnet.yml'), `name: p3003-bun-page
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+    app:
+      enabled: true
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src:
+            - ./assets
+            - "!./assets/.env"
+          dest: ./dist/app/esm
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+      const okDep = runCli(FNET_BIN, ['deploy'], proj);
+      expect(okDep.status, okDep.stdout + okDep.stderr).toBe(0);
+      const ws = findWorkspace(proj);
+      const outDir = path.join(ws, '.out', 'p3003-bun-page-binary');
+      const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
+      const unpackDir = mkTemp('fnet-3003-bun-unpack-');
+      try {
+        unpackArchive(path.join(outDir, manifest.artifacts[0].archive), unpackDir);
+        const exe = path.join(unpackDir, process.platform === 'win32' ? 'p3003-bun-page.exe' : 'p3003-bun-page');
+        const srv = await startAppAndReadUrl(exe, unpackDir);
+        try {
+          const resLink = await fetch(`${srv.origin}/assets/link.txt`);
+          expect(resLink.status).toBe(200);
+          expect(await resLink.text()).toBe('linked-inside-bun');
+          const resEnv = await fetch(`${srv.origin}/assets/.env`);
+          expect(resEnv.status).toBe(404);
+        } finally {
+          await stopProc(srv.proc);
+        }
+      } finally {
+        fs.rmSync(unpackDir, { recursive: true, force: true });
+      }
+
+      // 3. Escaping symlink inside copied page folder is refused by path
+      fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(proj, 'assets', 'escape.txt'));
+      const badEsc = runCli(FNET_BIN, ['build'], proj);
+      expect(badEsc.status).toBe(1);
+      expect(badEsc.stderr + badEsc.stdout).toContain('escape.txt');
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
     }
   }, 120_000);
 });
