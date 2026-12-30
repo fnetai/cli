@@ -834,6 +834,7 @@ subscriptions; the idle timer starts only after the last of them ends.
 These hold for a stdio server, on Bun (SDK v2) and on Rust.
 
 - **The client closes standard input while a call runs.** The server takes no new messages, lets the calls that run end, and sends their answers. It waits 5 seconds at most. Then it ends the programs the flow has started and exits with 0. Without a running call it exits at once.
+- **The client closes standard output**, or is gone when an answer is written. On Bun this is the same end: no new messages, the calls that run get 5 seconds, their answers are lost, exit 0. Up to 1.76.0 a call that ran had no limit in this case. On Rust the server stays until standard input is closed (#646).
 - **What it does not wait for:** a question to the user (it fails at once, nobody can answer it any more), a call the client has cancelled, an open `subscriptions/listen`, and the next run of a `schedule:` step.
 - **A long message.** One line may have 16 MiB. A longer one is not kept in memory: the server says so once on standard error, answers it with the error `-32600`, `Request too large`, when the line has an `id`, and goes on with the next line.
 
