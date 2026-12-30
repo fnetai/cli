@@ -13,6 +13,7 @@ import {
   JSON_BEGIN,
   JSON_END,
   PLAY_GROUPS,
+  SOLO_PLAY_TARGETS,
   REGRESSION_JOB_COVERAGE,
   SHARED_CACHE_VOLUMES,
   buildIsolatedSuiteEnv,
@@ -25,6 +26,8 @@ import {
   extractPlayGroupsFromWorkflow,
   extractWindowsCiTestFiles,
   formatDuration,
+  formatSoloPlaySummaryLines,
+  stripSoloPlaySteps,
   needsTwoLanes,
   parseBunTestCounts,
   parseConformanceCounts,
@@ -608,5 +611,49 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(runSrc).toContain('!opts.onBattery');
     expect(runSrc).toContain('sleepMonitor?.measure()');
     expect(runSrc).toContain('formatVoidMessage()');
+  });
+
+  test('stripSoloPlaySteps removes only solo frun step lines and preserves command definitions', () => {
+    const sample = [
+      'commands:',
+      '  mcp:',
+      '    steps:',
+      '      - frun mcp-14',
+      '      - frun mcp-15',
+      '      - frun mcp-16',
+      '  mcp-15: frun play --category mcp --index 15',
+    ].join('\n');
+    const stripped = stripSoloPlaySteps(sample, SOLO_PLAY_TARGETS);
+    expect(stripped).toContain('- frun mcp-14');
+    expect(stripped).not.toContain('- frun mcp-15');
+    expect(stripped).toContain('- frun mcp-16');
+    expect(stripped).toContain('mcp-15: frun play --category mcp --index 15');
+  });
+
+  test('formatSoloPlaySummaryLines, formatOsSummaryLine, and formatPrPreflightLine report play-solo clearly', () => {
+    const passRes = {
+      os: 'macos',
+      ok: true,
+      wallMs: 60_000,
+      suites: {
+        play: { pass: 5, fail: 0 },
+        'play-solo': { pass: 1, fail: 0, ok: true, ms: 11_400, results: [{ target: 'mcp-15', ok: true, ms: 11_400 }] },
+      },
+    };
+    const failRes = {
+      os: 'linux',
+      ok: false,
+      wallMs: 60_000,
+      suites: {
+        play: { pass: 5, fail: 0 },
+        'play-solo': { pass: 0, fail: 1, ok: false, ms: 15_200, results: [{ target: 'mcp-15', ok: false, ms: 15_200 }] },
+      },
+    };
+    expect(formatSoloPlaySummaryLines([passRes, failRes])).toEqual([
+      'play-solo (macos): PASS  mcp-15=1/1  (11.4s)',
+      'play-solo (linux): FAIL  mcp-15=0/1  (15.2s)',
+    ]);
+    expect(formatOsSummaryLine(passRes)).toContain('play=5/5  play-solo=1/1');
+    expect(formatPrPreflightLine([passRes], { headSha: 'a', baseSha: 'b' })).toContain('play 5/5, play-solo 1/1');
   });
 });
