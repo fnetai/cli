@@ -376,6 +376,13 @@ swallow client JSON-RPC frames) or over HTTP without a terminal (`!process.stdin
 stdin frames. Over SDK v2 (`mcp`) and A2A (`a2a`), `prompt:` keeps asking the client via
 `engine.ask` first. An `except:` block catches `error.code === "PROMPT_NOT_ASKED"`.
 
+Over `stdio` transport on both Bun and Rust, the standard input seen by `shell:` steps and
+child processes spawned by your own code is diverted to empty input (`/dev/null` on Unix, `null`
+on Windows) so they cannot swallow subsequent client JSON-RPC frames. On Windows under Bun,
+diversion wraps `Bun.spawn` and `Bun.spawnSync` (covering `node:child_process`); `Bun.$` and
+references captured via `import { spawn } from "bun"` or `const { spawn } = Bun` before CLI mode
+starts still see the parent stdin.
+
 A question is asked as `@fnet/prompt` asks it in a terminal:
 - **Names.** An unnamed question is `input`; in a list, `input_0`, `input_1` ...
 - **`initial`** is the default of a field, and a field with one is not required. A number as the

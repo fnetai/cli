@@ -456,6 +456,9 @@ function stageBinaryBuildCrate({
   const depLines = Array.isArray(atom?.rustDependencies) && atom.rustDependencies.length > 0
     ? atom.rustDependencies.map(d => d.tomlLine)
     : readDependenciesFromCargoToml(path.join(workspaceDir, 'Cargo.toml'));
+  const unixDepLines = Array.isArray(atom?.rustUnixDependencies)
+    ? atom.rustUnixDependencies.map(d => d.tomlLine)
+    : readDependenciesFromCargoToml(path.join(workspaceDir, 'Cargo.toml'), "[target.'cfg(unix)'.dependencies]");
 
   const cargoTomlLines = [
     '[package]',
@@ -474,6 +477,13 @@ function stageBinaryBuildCrate({
     '[dependencies]',
     ...depLines,
   ];
+  if (unixDepLines.length > 0) {
+    cargoTomlLines.push(
+      '',
+      "[target.'cfg(unix)'.dependencies]",
+      ...unixDepLines,
+    );
+  }
   if (atom?.doc?.features?.cli?.trim !== false) {
     cargoTomlLines.push(
       '',

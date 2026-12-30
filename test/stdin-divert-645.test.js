@@ -255,4 +255,123 @@ export default function () {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test.skipIf(process.platform === 'win32')('unix pipe, non-blocking pipe, socket, and non-blocking socket inputs read all 2000 lines and answer MCP calls', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-bun-nb-645-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: nb-in-645
+features:
+  runtime:
+    type: bun
+  cli:
+    pipeline:
+      enabled: true
+    mcp:
+      enabled: true
+`);
+      fs.writeFileSync(path.join(dir, 'src', 'index.yml'), `main:
+  params:
+    - n
+  steps:
+    - read:
+        shell: head -c 5
+    - done:
+        return: v::n
+talk:
+  tool:
+    description: reads stdin via shell
+  steps:
+    - read:
+        shell: cat
+    - done:
+        return: said
+plain:
+  tool:
+    description: returns plain
+  steps:
+    - done:
+        return: plain
+`);
+      const built = runFnet(['build', '--no-open'], dir);
+      expect(built.status, built.stderr).toBe(0);
+      const wsDir = findWorkspaceDir(dir);
+      const entry = path.join(wsDir, 'dist', 'cli', 'esm', 'index.js');
+
+      const pyCheck = `
+import json, os, socket, subprocess, sys, threading, time
+entry = sys.argv[1]
+cmd = [sys.argv[2], entry, '--cli-mode', 'pipeline']
+lines = b''.join(b'{"n":%d}\\n' % i for i in range(1, 2001))
+want = b''.join(b'%d\\n' % i for i in range(1, 2001))
+def slow(w, close):
+    def f():
+        for i in range(0, len(lines), 4000):
+            w(lines[i:i+4000])
+            time.sleep(0.01)
+        close()
+    return f
+def run_pipe_case(name, stdin_fd, feed, after):
+    p = subprocess.Popen(cmd, stdin=stdin_fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    after()
+    threading.Thread(target=feed, daemon=True).start()
+    o, e = p.communicate(timeout=15)
+    assert p.returncode == 0 and o == want, f'{name}: rc={p.returncode} lines={o.count(b"\\n")} err={e[:160]!r}'
+r, w = os.pipe(); run_pipe_case('pipe', r, slow(lambda b: os.write(w, b), lambda: os.close(w)), lambda: os.close(r))
+r, w = os.pipe(); os.set_blocking(r, False); run_pipe_case('nb-pipe', r, slow(lambda b: os.write(w, b), lambda: os.close(w)), lambda: os.close(r))
+a, b = socket.socketpair(); run_pipe_case('socket', b.fileno(), slow(a.sendall, lambda: a.shutdown(socket.SHUT_WR)), lambda: b.close())
+a2, b2 = socket.socketpair(); b2.setblocking(False); run_pipe_case('nb-socket', b2.fileno(), slow(a2.sendall, lambda: a2.shutdown(socket.SHUT_WR)), lambda: b2.close())
+mcp_cmd = [sys.argv[2], entry, '--cli-mode', 'mcp']
+for kind in ('nb-pipe', 'nb-socket'):
+    if kind == 'nb-pipe':
+        r, w = os.pipe(); os.set_blocking(r, False)
+        send = lambda data: os.write(w, data)
+        close_r = lambda: os.close(r)
+        close_w = lambda: os.close(w)
+        in_fd = r
+    else:
+        a, b = socket.socketpair(); b.setblocking(False)
+        send = lambda data: a.sendall(data)
+        close_r = lambda: b.close()
+        close_w = lambda: (a.shutdown(socket.SHUT_WR), a.close())
+        in_fd = b.fileno()
+    p = subprocess.Popen(mcp_cmd, stdin=in_fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    close_r()
+    got = {}
+    def reader():
+        while True:
+            chunk = p.stdout.readline()
+            if not chunk:
+                break
+            m = json.loads(chunk.decode('utf-8'))
+            if 'id' in m:
+                got[m['id']] = m
+    threading.Thread(target=reader, daemon=True).start()
+    say = lambda obj: send((json.dumps({'jsonrpc': '2.0', **obj}) + '\\n').encode('utf-8'))
+    say({'id': 0, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 't', 'version': '1'}}})
+    deadline = time.time() + 5
+    while 0 not in got and time.time() < deadline: time.sleep(0.01)
+    assert 0 in got, f'mcp {kind}: initialize timeout'
+    say({'method': 'notifications/initialized'})
+    say({'id': 1, 'method': 'tools/call', 'params': {'name': 'talk', 'arguments': {}}})
+    for i in range(2, 8):
+        say({'id': i, 'method': 'tools/call', 'params': {'name': 'plain', 'arguments': {}}})
+    deadline = time.time() + 8
+    while sum(1 for i in range(1, 8) if i in got) < 7 and time.time() < deadline: time.sleep(0.01)
+    close_w()
+    p.wait(timeout=5)
+    assert sum(1 for i in range(1, 8) if i in got) == 7, f'mcp {kind}: got={sorted(got.keys())}'
+    assert p.returncode == 0, f'mcp {kind}: rc={p.returncode}'
+print('ALL_UNIX_NB_OK')
+`;
+      const out = execFileSync('python3', ['-c', pyCheck, entry, process.execPath], {
+        encoding: 'utf8',
+        timeout: 60_000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      expect(out.trim()).toBe('ALL_UNIX_NB_OK');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

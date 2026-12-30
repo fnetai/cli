@@ -100,6 +100,7 @@ export default async function initDependenciesRust(apiContext) {
     schemaNeedsRegress,
   });
   const depMap = new Map();
+  const unixDepMap = new Map();
 
   // Base dependencies required by the Flownet Rust Layers
   depMap.set('serde', { version: '1', features: ['derive'] });
@@ -110,9 +111,6 @@ export default async function initDependenciesRust(apiContext) {
     const baseTokioFeatures = ['rt-multi-thread', 'macros', 'io-std', 'io-util', 'time'];
     if (pipelineEnabled) baseTokioFeatures.push('fs');
     depMap.set('tokio', { version: '1', features: baseTokioFeatures });
-  }
-  if (pipelineEnabled) {
-    depMap.set('libc', '0.2');
   }
 
   if (rust.isFlow) {
@@ -139,7 +137,7 @@ export default async function initDependenciesRust(apiContext) {
       depMap.set('jiff', '1');
     }
     if (views.flowNeedsPrompt) {
-      depMap.set('libc', '0.2');
+      unixDepMap.set('libc', '0.2');
     }
     if (views.flowNeedsCrossterm) {
       depMap.set('crossterm', '0.28');
@@ -189,7 +187,7 @@ export default async function initDependenciesRust(apiContext) {
     if (views.mcpNeedsElicitation) {
       depMap.set('sha2', '0.10');
     }
-    depMap.set('libc', '0.2');
+    unixDepMap.set('libc', '0.2');
     depMap.set('socket2', '0.6');
     depMap.set('hyper', { version: '1', features: ['http1', 'server'] });
     depMap.set('hyper-util', { version: '0.1', features: ['tokio'] });
@@ -212,7 +210,7 @@ export default async function initDependenciesRust(apiContext) {
   if (rust.appEnabled) {
     const tokioAppSpec = { version: '1', features: ['rt-multi-thread', 'macros', 'net', 'io-util', 'fs', 'time', 'sync', 'signal'] };
     depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), tokioAppSpec) : tokioAppSpec);
-    depMap.set('libc', '0.2');
+    unixDepMap.set('libc', '0.2');
     depMap.set('socket2', '0.6');
     depMap.set('hyper', { version: '1', features: ['http1', 'server'] });
     depMap.set('hyper-util', { version: '0.1', features: ['tokio'] });
@@ -263,7 +261,19 @@ export default async function initDependenciesRust(apiContext) {
     }
   }
 
+  // If the user explicitly declared a Unix-only crate (e.g. libc) in [dependencies],
+  // keep it only in [dependencies] to avoid duplicate Cargo entries across targets.
+  for (const name of depMap.keys()) {
+    unixDepMap.delete(name);
+  }
+
   atom.rustDependencies = Array.from(depMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, spec]) => ({
+      name,
+      tomlLine: `${name} = ${formatCargoSpec(name, spec)}`
+    }));
+  atom.rustUnixDependencies = Array.from(unixDepMap.entries())
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, spec]) => ({
       name,

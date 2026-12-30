@@ -199,6 +199,9 @@ describe('Rust template context & rustViewFlags (#356 Step 2)', () => {
       const flags = buildRustTemplateContext(atom).rust;
       expect(depLines.some((l) => l.startsWith('jsonschema ='))).toBe(false);
       expect(depLines.some((l) => l.startsWith('regex ='))).toBe(flags.needsRegexCrate);
+      const unixDepLines = atom.rustUnixDependencies.map((d) => d.tomlLine);
+      expect(depLines.some((l) => l.startsWith('libc ='))).toBe(false);
+      expect(unixDepLines.some((l) => l.startsWith('libc ='))).toBe(Boolean(cfg.mcpEnabled || cfg.appEnabled));
     }
     const uncoveredAtom = {
       doc: { input: { type: 'object', unevaluatedProperties: false }, features: { rust: { validateInput: true, mcpEnabled: false } } },
