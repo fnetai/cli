@@ -344,9 +344,10 @@ function resolveContainerTool(requestedTool, targetName) {
   );
 }
 
-async function checkMultiPlatformSupport({ tool, platforms, shouldPush, targetName, cwd }) {
-  if (platforms.length <= 1) return;
+async function checkPlatformBuildSupport({ tool, platforms, shouldPush, isCrossArch, hostPlatform, targetName, cwd }) {
+  if (platforms.length <= 1 && !isCrossArch) return;
   if (tool === 'podman') {
+    if (platforms.length <= 1) return;
     const res = await runProcess('podman', ['manifest', '--help'], { cwd });
     if (res.code !== 0) {
       throw new Error(
@@ -358,11 +359,18 @@ async function checkMultiPlatformSupport({ tool, platforms, shouldPush, targetNa
   }
   const bv = await runProcess('docker', ['buildx', 'version'], { cwd });
   if (bv.code !== 0) {
+    if (isCrossArch) {
+      throw new Error(
+        `The target '${targetName}' (image) needs 'docker buildx' (BuildKit) to build for '${platforms[0]}' on a '${hostPlatform}' host ` +
+        `(the legacy Docker builder cannot cross-build platforms). Install docker-buildx, build on a '${platforms[0]}' host, or use podman.`
+      );
+    }
     throw new Error(
       `The target '${targetName}' (image) needs 'docker buildx' to build multiple platforms (${platforms.join(', ')}), ` +
       `but buildx is not available.`
     );
   }
+  if (platforms.length <= 1) return;
   const insp = await runProcess('docker', ['buildx', 'inspect'], { cwd });
   if (insp.code !== 0) {
     throw new Error(
@@ -470,7 +478,9 @@ export default async function deployToImage({
   }
 
   const tool = resolveContainerTool(params.tool, targetName);
-  await checkMultiPlatformSupport({ tool, platforms, shouldPush, targetName, cwd: projectDir });
+  const hostPlatform = `linux/${hostLinuxArch()}`;
+  const isCrossArch = platforms.length === 1 && platforms[0] !== hostPlatform;
+  await checkPlatformBuildSupport({ tool, platforms, shouldPush, isCrossArch, hostPlatform, targetName, cwd: projectDir });
 
   if (onProgress) {
     await onProgress({
@@ -566,7 +576,7 @@ export default async function deployToImage({
     });
     fs.writeFileSync(path.join(stageDir, 'Dockerfile'), dockerfile, 'utf8');
 
-    if (platforms.length > 1 && tool === 'docker') {
+    if ((platforms.length > 1 || isCrossArch) && tool === 'docker') {
       const args = [
         'buildx', 'build',
         '--platform', platforms.join(','),

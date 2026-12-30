@@ -374,11 +374,12 @@ describe('unified dryRun / dry_run in deploy-to across all 6 target types', () =
               'package.json': JSON.stringify({ name: 'img-demo', version: '0.1.0' }),
               'dist/cli/esm/index.js': 'console.log("hi");\n',
             });
+            const hostPlatform = `linux/${process.arch === 'arm64' ? 'arm64' : 'amd64'}`;
             const dp = makeDeploymentProject('im', {
               type: 'image',
               enabled: true,
               version: '0.1.0',
-              ...apply({ name: 'img-demo', push: true, platforms: ['linux/amd64'] }),
+              ...apply({ name: 'img-demo', push: true, platforms: [hostPlatform] }),
             });
             const { logs } = await captureLogs(() =>
               runDeployTargets({

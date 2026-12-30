@@ -252,6 +252,7 @@ describe('#650 PR 2: type: image unit tests & fake docker/podman', () => {
 
       try {
         await withPath(fake.binDir, { FAKE_IMG_LOG: fake.logPath, FAKE_IMG_BEHAVIOR: 'ok' }, async () => {
+          const hostPlatform = `linux/${process.arch === 'arm64' ? 'arm64' : 'amd64'}`;
           // dryRun: true with push: true must build and NEVER push or bump version.
           const targetDry = {
             name: 'rel',
@@ -260,7 +261,7 @@ describe('#650 PR 2: type: image unit tests & fake docker/podman', () => {
             dry_run: true,
             version: '1.2.3',
             config: 'my-secret-cfg',
-            params: { name: 'ghcr.io/acme/img-rust', platforms: 'linux/amd64', push: true, env: { LOG_LEVEL: 'info', PRICE: '5$each' } },
+            params: { name: 'ghcr.io/acme/img-rust', platforms: hostPlatform, push: true, env: { LOG_LEVEL: 'info', PRICE: '5$each' } },
           };
           const dpDry = { isDirty: false };
           const ytCalls = [];
@@ -283,7 +284,7 @@ describe('#650 PR 2: type: image unit tests & fake docker/podman', () => {
           const callsDry = fake.readCalls();
           expect(callsDry).toHaveLength(1);
           expect(callsDry[0].args[0]).toBe('build');
-          expect(callsDry[0].args.slice(1, 3)).toEqual(['--platform', 'linux/amd64']);
+          expect(callsDry[0].args.slice(1, 3)).toEqual(['--platform', hostPlatform]);
           expect(callsDry[0].args).toContain('ghcr.io/acme/img-rust:1.2.4');
           expect(callsDry[0].args).toContain('ghcr.io/acme/img-rust:latest');
           expect(callsDry[0].dockerfile).toContain('ENV PRICE="5\\$each"');
@@ -457,6 +458,84 @@ describe('#650 PR 2: type: image unit tests & fake docker/podman', () => {
         expect(cmds).toContain('podman manifest create');
         expect(cmds).toContain('podman build --platform');
         expect(cmds).toContain('podman tag img-pod:0.1.0');
+      });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('cross-arch single-platform docker build requires buildx and uses buildx build --load/--push', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-img-xarch-'));
+    const fake = createFakeContainerBin(root, 'docker');
+    const foreignPlatform = process.arch === 'arm64' ? 'linux/amd64' : 'linux/arm64';
+    try {
+      const ws = path.join(root, '.workspace', 'rust');
+      fs.mkdirSync(path.join(ws, 'src', 'bin'), { recursive: true });
+      fs.writeFileSync(path.join(ws, 'Cargo.toml'), '[package]\nname = "img-xa"\nversion = "0.1.0"\nedition = "2021"\n', 'utf8');
+      fs.writeFileSync(path.join(ws, 'src', 'lib.rs'), 'pub fn default() {}\n', 'utf8');
+      fs.writeFileSync(path.join(ws, 'src', 'flow_core.rs'), '// flow\n', 'utf8');
+      fs.writeFileSync(path.join(ws, 'src', 'bin', 'cli.rs'), 'fn main() {}\n', 'utf8');
+
+      // 1. Without docker buildx: refuses upfront naming buildx and the foreign platform.
+      await withPath(fake.binDir, { FAKE_IMG_LOG: fake.logPath, FAKE_IMG_BEHAVIOR: 'no-buildx' }, async () => {
+        await expect(
+          deployToImage({
+            atom: { doc: { name: 'img-xa', features: { runtime: { type: 'rust' }, cli: { enabled: true } } } },
+            target: {
+              name: 'xa',
+              type: 'image',
+              enabled: true,
+              dryRun: true,
+              params: { name: 'img-xa', platforms: [foreignPlatform] },
+            },
+            projectDir: ws,
+            context: { kind: 'flow', project: { projectDir: root } },
+          })
+        ).rejects.toThrow(new RegExp(`docker buildx.*${foreignPlatform}`, 'i'));
+        const calls = fake.readCalls();
+        expect(calls.some((c) => c.args[0] === 'build')).toBe(false);
+      });
+
+      // 2. With docker buildx: dryRun uses --load, live push: true uses --push.
+      fs.rmSync(fake.logPath, { force: true });
+      await withPath(fake.binDir, { FAKE_IMG_LOG: fake.logPath, FAKE_IMG_BEHAVIOR: 'ok' }, async () => {
+        await deployToImage({
+          atom: { doc: { name: 'img-xa', features: { runtime: { type: 'rust' }, cli: { enabled: true } } } },
+          target: {
+            name: 'xa',
+            type: 'image',
+            enabled: true,
+            dryRun: true,
+            params: { name: 'img-xa', platforms: [foreignPlatform], push: true },
+          },
+          projectDir: ws,
+          context: { kind: 'flow', project: { projectDir: root } },
+        });
+        const dryCall = fake.readCalls().find((c) => c.args[0] === 'buildx' && c.args[1] === 'build');
+        expect(dryCall).toBeDefined();
+        expect(dryCall.args).toContain('--load');
+        expect(dryCall.args).not.toContain('--push');
+        expect(dryCall.args.slice(2, 4)).toEqual(['--platform', foreignPlatform]);
+
+        fs.rmSync(fake.logPath, { force: true });
+        await deployToImage({
+          atom: { doc: { name: 'img-xa', features: { runtime: { type: 'rust' }, cli: { enabled: true } } } },
+          target: {
+            name: 'xa',
+            type: 'image',
+            enabled: true,
+            version: '0.1.0',
+            params: { name: 'img-xa', platforms: [foreignPlatform], push: true },
+          },
+          projectDir: ws,
+          context: { kind: 'flow', project: { projectDir: root } },
+          deploymentProject: { isDirty: false },
+          yamlTarget: { set: () => {} },
+        });
+        const liveCall = fake.readCalls().find((c) => c.args[0] === 'buildx' && c.args[1] === 'build');
+        expect(liveCall).toBeDefined();
+        expect(liveCall.args).toContain('--push');
+        expect(liveCall.args).not.toContain('--load');
       });
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
