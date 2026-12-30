@@ -1,0 +1,248 @@
+import { describe, test, expect } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { buildWindowView, defaultWindowIdentifier } from '../src/builder/common/views/window.js';
+import {
+  checkCargoOutput,
+  checkLinuxDepsOutput,
+  checkRustcOutput,
+} from '../src/builder/common/window/prereqs.js';
+import { renderWindowProject } from '../src/builder/common/window/render.js';
+
+const CLI_BIN = path.resolve(import.meta.dir, '..', 'dist', 'fnet', 'index.js');
+
+function runFnet(args, cwd, timeout = 120_000) {
+  try {
+    const stdout = execFileSync(process.execPath, [CLI_BIN, ...args], {
+      cwd,
+      encoding: 'utf8',
+      timeout,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, NO_COLOR: '1' },
+    });
+    return { status: 0, stdout, stderr: '' };
+  } catch (err) {
+    return { status: err.status ?? 1, stdout: String(err.stdout || ''), stderr: String(err.stderr || '') };
+  }
+}
+
+function snapshotFiles(rootDir, skipNames = new Set(['node_modules', 'bun.lock', 'bun.lockb', '.window', 'fnet.yml'])) {
+  const out = new Map();
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (skipNames.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        const rel = path.relative(rootDir, full).split(path.sep).join('/');
+        out.set(rel, fs.readFileSync(full));
+      }
+    }
+  };
+  walk(rootDir);
+  return out;
+}
+
+function makeBunAppProject(extraWindowYaml = '') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-win-642-'));
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: win-demo
+features:
+  runtime:
+    type: bun
+  cli:
+    app:
+      enabled: true
+${extraWindowYaml}`);
+  fs.writeFileSync(path.join(dir, 'src', 'index.yml'), `main:
+  steps:
+    - done:
+        return: ok
+app:
+  steps:
+    - greet:
+        call: api:echo
+        args:
+          msg: hi
+        result: out
+    - done:
+        return: v::out
+echo:
+  params:
+    - msg
+  steps:
+    - done:
+        return: v::msg
+`);
+  return dir;
+}
+
+describe('#642 Step 2: window config, view, prereqs, render, and W1 zero-byte guarantee', () => {
+  test('W1: window.enabled changes zero bytes of Bun program output', () => {
+    const dirOff = makeBunAppProject('');
+    const dirOn = makeBunAppProject(`      window:
+        enabled: true
+        title: Damage report
+        identifier: com.example.damage
+        width: 1024
+        height: 768
+`);
+    try {
+      const bOff = runFnet(['build', '--no-open'], dirOff);
+      const bOn = runFnet(['build', '--no-open'], dirOn);
+      expect(bOff.status, bOff.stderr).toBe(0);
+      expect(bOn.status, bOn.stderr).toBe(0);
+
+      const wsOff = path.join(dirOff, '.workspace', fs.readdirSync(path.join(dirOff, '.workspace'))[0]);
+      const wsOn = path.join(dirOn, '.workspace', fs.readdirSync(path.join(dirOn, '.workspace'))[0]);
+      const snapOff = snapshotFiles(wsOff);
+      const snapOn = snapshotFiles(wsOn);
+
+      expect([...snapOn.keys()].sort()).toEqual([...snapOff.keys()].sort());
+      const diffs = [];
+      for (const [rel, buf] of snapOff.entries()) {
+        if (!buf.equals(snapOn.get(rel))) diffs.push(rel);
+      }
+      expect(diffs).toEqual([]);
+    } finally {
+      fs.rmSync(dirOff, { recursive: true, force: true });
+      fs.rmSync(dirOn, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test('W1: window.enabled without app.enabled refuses clearly; invalid types refuse', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-win-refuse-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: win-no-app
+features:
+  runtime:
+    type: bun
+  cli:
+    app:
+      enabled: false
+      window:
+        enabled: true
+`);
+      fs.writeFileSync(path.join(dir, 'src', 'index.yml'), `main:
+  steps:
+    - done:
+        return: ok
+`);
+      const res = runFnet(['build', '--no-open'], dir, 30_000);
+      expect(res.status).not.toBe(0);
+      expect(res.stderr + res.stdout).toContain('features.cli.app.window.enabled is true, but features.cli.app.enabled is not true');
+
+      // fnet window refuses cleanly when window.enabled is not set
+      const dirOff = makeBunAppProject('');
+      try {
+        const wRes = runFnet(['window', '--no-build'], dirOff, 30_000);
+        expect(wRes.status).toBe(1);
+        expect(wRes.stderr).toContain('features.cli.app.window.enabled: true');
+      } finally {
+        fs.rmSync(dirOff, { recursive: true, force: true });
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test('W3: default identifier, custom identifier, and Unicode Rust escaping', () => {
+    expect(defaultWindowIdentifier('My App!')).toBe('ai.flownet.local.my-app');
+    expect(defaultWindowIdentifier('   ')).toBe('ai.flownet.local.app');
+
+    const v = buildWindowView({
+      doc: {
+        name: 'Hasar Raporu',
+        version: '1.2.3',
+        features: {
+          cli: {
+            app: {
+              enabled: true,
+              window: {
+                enabled: true,
+                title: 'Çalışma "Raporu"\n2026',
+                width: 800,
+                height: 600.5,
+              },
+            },
+          },
+        },
+      },
+    }, { programCmd: 'C:\\bin\\bun.exe' });
+
+    expect(v.identifier).toBe('ai.flownet.local.hasar-raporu');
+    expect(v.width).toBe('800.0');
+    expect(v.height).toBe('600.5');
+    expect(v.titleRust).toContain('\\u{c7}');
+    expect(v.titleRust).toContain('\\"Raporu\\"');
+    expect(v.titleRust).toContain('\\n');
+    expect(v.programCmdRust).toBe('"C:\\\\bin\\\\bun.exe"');
+  });
+
+  test('W4: prerequisite checkers separate rustc missing vs too old and pkg-config vs webkit2gtk-4.1', () => {
+    const missingCargo = checkCargoOutput('', { exists: false });
+    expect(missingCargo.ok).toBe(false);
+    expect(missingCargo.code).toBe('CARGO_MISSING');
+    expect(missingCargo.message).toContain('https://rustup.rs');
+
+    const missingRustc = checkRustcOutput('', { exists: false });
+    expect(missingRustc.ok).toBe(false);
+    expect(missingRustc.code).toBe('RUSTC_MISSING');
+    expect(missingRustc.message).toContain('https://rustup.rs');
+
+    const oldRustc = checkRustcOutput('rustc 1.88.0 (abc 2025-01-01)', { exists: true });
+    expect(oldRustc.ok).toBe(false);
+    expect(oldRustc.code).toBe('RUSTC_TOO_OLD');
+    expect(oldRustc.message).toContain('rustup update');
+    expect(oldRustc.message).not.toBe(missingRustc.message);
+
+    const okRustc = checkRustcOutput('rustc 1.92.0 (def 2026-01-01)', { exists: true });
+    expect(okRustc.ok).toBe(true);
+
+    const noPkgCfg = checkLinuxDepsOutput({ hasPkgConfig: false, hasWebkit: false });
+    expect(noPkgCfg.ok).toBe(false);
+    expect(noPkgCfg.code).toBe('PKG_CONFIG_MISSING');
+    expect(noPkgCfg.message).toContain('pkg-config');
+
+    const noWebkit = checkLinuxDepsOutput({ hasPkgConfig: true, hasWebkit: false });
+    expect(noWebkit.ok).toBe(false);
+    expect(noWebkit.code).toBe('WEBKITGTK_MISSING');
+    expect(noWebkit.message).toContain('webkit2gtk-4.1');
+    expect(noWebkit.message).not.toBe(noPkgCfg.message);
+
+    expect(checkLinuxDepsOutput({ hasPkgConfig: true, hasWebkit: true }).ok).toBe(true);
+  });
+
+  test('W11: rendered window sets empty permissions, withGlobalTauri false, and fixed fnet-window crate', async () => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-win-render-'));
+    try {
+      await renderWindowProject({
+        atom: { doc: { name: 'render-check', features: { cli: { app: { enabled: true, window: { enabled: true, title: 'Demo' } } } } } },
+        projectRoot: outDir,
+        outDir,
+        programCmd: '/usr/bin/env',
+        programEntry: '',
+        programBundled: false,
+      });
+
+      const caps = JSON.parse(fs.readFileSync(path.join(outDir, 'capabilities', 'default.json'), 'utf8'));
+      expect(caps.permissions).toEqual([]);
+
+      const conf = JSON.parse(fs.readFileSync(path.join(outDir, 'tauri.conf.json'), 'utf8'));
+      expect(conf.app.withGlobalTauri).toBe(false);
+      expect(conf.identifier).toBe('ai.flownet.local.render-check');
+      expect(conf.bundle.active).toBe(false);
+      expect(conf.bundle.externalBin).toBeUndefined();
+
+      const cargoToml = fs.readFileSync(path.join(outDir, 'Cargo.toml'), 'utf8');
+      expect(cargoToml).toContain('name = "fnet-window"');
+      expect(fs.existsSync(path.join(outDir, 'Cargo.lock'))).toBe(true);
+      expect(fs.readFileSync(path.join(outDir, 'src', 'config.rs'), 'utf8')).toContain('pub const TITLE: &str = "Demo";');
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+});

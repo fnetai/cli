@@ -1,4 +1,5 @@
 import { describe, test, expect } from 'bun:test';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +15,8 @@ import {
   runOddFramingCase,
 } from './helpers/app-stdio-642.js';
 import { spawnWithClosableStdout } from './helpers/broken-stdout.js';
+import { multipart, runAll } from './helpers/page-contract.js';
+import { STDIO_BRIDGE_SCRIPT, STDIO_SKIPPED_PORT_HOST_CHECKS } from './helpers/stdio-bridge-642.js';
 
 const CLI_BIN = path.resolve(import.meta.dir, '..', 'dist', 'fnet', 'index.js');
 const FIXTURE_DIR = path.resolve(import.meta.dir, 'fixtures', 'page-contract');
@@ -59,7 +62,7 @@ describe('#642 Step 1: Bun --cli-mode app --app-transport stdio', () => {
   test('W5-W10: contract checks, odd framing, diverted stdout/stdin, HTTP rejects custom scheme, unknown transport', async () => {
     const proj = makeTempCopy(FIXTURE_DIR);
     try {
-      const built = runFnet(['build', '--no-open'], proj.dir);
+      const built = runFnet(['build', '--no-open', '--ftag', 'bun'], proj.dir);
       expect(built.status, built.stderr).toBe(0);
       const wsDir = findWorkspaceDir(proj.dir);
       const entry = path.join(wsDir, 'dist', 'cli', 'esm', 'index.js');
@@ -128,12 +131,14 @@ describe('#642 Step 1: Bun --cli-mode app --app-transport stdio', () => {
         broken.kill();
       }
 
-      // SIGTERM cleanly exits 0
-      const sigApp = startStdioApp(cmd, [...args, '--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'], { cwd: wsDir });
-      await sigApp.waitReady();
-      sigApp.kill('SIGTERM');
-      const sigInfo = await sigApp.waitClose();
-      expect(sigInfo.code).toBe(0);
+      // SIGTERM cleanly exits 0 (POSIX only; Windows terminates forcefully on SIGTERM)
+      if (process.platform !== 'win32') {
+        const sigApp = startStdioApp(cmd, [...args, '--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'], { cwd: wsDir });
+        await sigApp.waitReady();
+        sigApp.kill('SIGTERM');
+        const sigInfo = await sigApp.waitClose();
+        expect(sigInfo.code).toBe(0);
+      }
 
       // Unread stdout backpressure shutdown: 20 x 900 KB answers while nobody reads stdout,
       // then EOF -> must still exit 0 within the single ~10 s deadline.
@@ -217,7 +222,8 @@ big:
       fs.writeFileSync(path.join(dir, 'src', 'noisy-fn.js'), `import { spawnSync } from 'node:child_process';
 export default function () {
   console.log('STDOUT_NOISE_MARKER');
-  const r = spawnSync('cat', [], { stdio: ['inherit', 'pipe', 'pipe'], encoding: 'utf8', timeout: 3000 });
+  const cmd = process.platform === 'win32' ? 'sort' : 'cat';
+  const r = spawnSync(cmd, [], { stdio: ['inherit', 'pipe', 'pipe'], encoding: 'utf8', timeout: 3000 });
   return { status: r.status, stdinBytes: (r.stdout || '').length };
 }
 `);
@@ -278,4 +284,127 @@ export default function () {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test('#640 contract list passes over stdio bridge (skipping port/host checks)', async () => {
+    const proj = makeTempCopy(FIXTURE_DIR, 'fnet-bun-stdio-640-');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-bun-stdio-640-tmp-'));
+    try {
+      const built = runFnet(['build', '--no-open', '--ftag', 'bun'], proj.dir);
+      expect(built.status, built.stderr).toBe(0);
+      const wsDir = findWorkspaceDir(proj.dir);
+      const entry = path.join(wsDir, 'dist', 'cli', 'esm', 'index.js');
+      const results = await runAll({
+        command: [process.execPath, STDIO_BRIDGE_SCRIPT, process.execPath, entry],
+        envName: 'PAGE_CONTRACT_PORT',
+        cwd: wsDir,
+        tmp,
+        runtime: 'bun',
+        skipChecks: STDIO_SKIPPED_PORT_HOST_CHECKS,
+      });
+      const failed = results.filter((r) => !r.ok);
+      expect(
+        failed,
+        failed.map((f) => `${f.rule} ${f.what}: ${f.why}`).join('\n'),
+      ).toEqual([]);
+      const skipped = results.filter((r) => r.skipped).map((r) => r.what);
+      const expectedCount = process.platform === 'win32' ? 6 : 7;
+      expect(skipped.length).toBe(expectedCount);
+      for (const name of skipped) {
+        expect(STDIO_SKIPPED_PORT_HOST_CHECKS.has(name)).toBe(true);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      proj.cleanup();
+    }
+  }, 180_000);
+
+  test('30 MiB upload + 32 MiB stdout response round-trip SHA-256 match over stdio', async () => {
+    const proj = makeTempCopy(FIXTURE_DIR, 'fnet-bun-stdio-32m-');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-bun-stdio-32m-out-'));
+    try {
+      // 1. 30 MiB random multipart upload over stdin frames -> verify SHA-256 matches
+      const builtIn = runFnet(['build', '--no-open'], proj.dir);
+      expect(builtIn.status, builtIn.stderr).toBe(0);
+      const wsDir = findWorkspaceDir(proj.dir);
+      const entry = path.join(wsDir, 'dist', 'cli', 'esm', 'index.js');
+      const uploadBytes = crypto.randomBytes(30 * 1024 * 1024);
+      const uploadSha = crypto.createHash('sha256').update(uploadBytes).digest('hex');
+      const mp = multipart({ file: null }, [{ at: '/file', name: 'big30.bin', bytes: uploadBytes }]);
+      const appIn = startStdioApp(process.execPath, [entry, '--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'], { cwd: wsDir, timeoutMs: 60_000 });
+      try {
+        await appIn.waitReady();
+        const upRes = await appIn.request(1, {
+          method: 'POST',
+          path: '/api/file',
+          headers: { host: 'localhost', origin: 'fnet://localhost', 'content-type': mp.type },
+        }, mp.body);
+        expect(upRes.status).toBe(200);
+        const parsed = JSON.parse(upRes.body.toString('utf8'));
+        expect(parsed.file.size).toBe(uploadBytes.length);
+        expect(parsed.sha256).toBe(uploadSha);
+        await appIn.closeStdin();
+        expect((await appIn.waitClose()).code).toBe(0);
+      } finally {
+        try { appIn.kill('SIGKILL'); } catch {}
+      }
+
+      // 2. 32 MiB deterministic stdout response across 128+ framed DATA chunks -> verify exact SHA-256
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'fnet.yml'), `name: bun-stdio-32m-out
+features:
+  runtime:
+    type: bun
+  cli:
+    app:
+      enabled: true
+`);
+      fs.writeFileSync(path.join(dir, 'src', 'index.yml'), `main:
+  steps:
+    - done:
+        return: ok
+app:
+  steps:
+    - a:
+        call: api:big32
+big32:
+  steps:
+    - make:
+        call: big32-fn
+        result: out
+    - done:
+        return: v::out
+`);
+      fs.writeFileSync(path.join(dir, 'src', 'big32-fn.js'), `export default function () {
+  const size = 32 * 1024 * 1024;
+  return { payload: 'B'.repeat(size) };
+}
+`);
+      const built = runFnet(['build', '--no-open'], dir);
+      expect(built.status, built.stderr).toBe(0);
+      const outWs = findWorkspaceDir(dir);
+      const outEntry = path.join(outWs, 'dist', 'cli', 'esm', 'index.js');
+      const expectedBody = Buffer.from(JSON.stringify({ payload: 'B'.repeat(32 * 1024 * 1024) }), 'utf8');
+      const expectedSha = crypto.createHash('sha256').update(expectedBody).digest('hex');
+
+      const appOut = startStdioApp(process.execPath, [outEntry, '--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'], { cwd: outWs, timeoutMs: 60_000 });
+      try {
+        await appOut.waitReady();
+        const res = await appOut.request(1, {
+          method: 'POST',
+          path: '/api/big32',
+          headers: { host: 'localhost', origin: 'fnet://localhost', 'content-type': 'application/json' },
+        }, Buffer.from('{}'));
+        expect(res.status).toBe(200);
+        expect(res.body.length).toBe(expectedBody.length);
+        expect(crypto.createHash('sha256').update(res.body).digest('hex')).toBe(expectedSha);
+        await appOut.closeStdin();
+        expect((await appOut.waitClose()).code).toBe(0);
+      } finally {
+        try { appOut.kill('SIGKILL'); } catch {}
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      proj.cleanup();
+    }
+  }, 180_000);
 });

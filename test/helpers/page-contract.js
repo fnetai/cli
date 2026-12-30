@@ -429,10 +429,14 @@ export const PROGRAM_CHECKS = [
   }]]),
 ];
 
-export async function runAll({ command, envName, cwd, tmp, runtime }) {
+export async function runAll({ command, envName, cwd, tmp, runtime, skipChecks = new Set() }) {
   const out = [];
   const one = async (list, arg) => {
     for (const [rule, what, run] of list) {
+      if (skipChecks.has(what)) {
+        out.push({ rule, what, ok: true, skipped: true, note: 'skipped: stdio has no port/host bind', ms: 0 });
+        continue;
+      }
       const t = Date.now();
       try { const note = await run(arg); out.push({ rule, what, ok: true, note, ms: Date.now() - t }); } catch (e) { out.push({ rule, what, ok: false, why: e.message, ms: Date.now() - t }); }
     }
