@@ -54,14 +54,25 @@ function findWorkspaceDir(projectDir) {
   return path.join(wsRoot, entries[0]);
 }
 
-function findRustBinary(wsDir) {
-  for (const profile of ['debug', 'release']) {
-    const dir = path.join(wsDir, 'target', profile);
-    if (!fs.existsSync(dir)) continue;
-    const candidate = path.join(dir, process.platform === 'win32' ? 'page-contract.exe' : 'page-contract');
-    if (fs.existsSync(candidate)) return candidate;
+function findRustBinary(wsDir, binName = 'page-contract') {
+  const exe = process.platform === 'win32' ? `${binName}.exe` : binName;
+  const targetRoots = [
+    process.env.CARGO_TARGET_DIR ? path.resolve(wsDir, process.env.CARGO_TARGET_DIR) : null,
+    path.join(wsDir, 'target'),
+  ].filter(Boolean);
+  for (const targetRoot of targetRoots) {
+    for (const profile of ['debug', 'release']) {
+      const candidate = path.join(targetRoot, profile, exe);
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+    }
   }
-  throw new Error(`Could not locate compiled Rust binary in ${wsDir}`);
+  const binDir = path.join(wsDir, '.bin');
+  if (fs.existsSync(binDir)) {
+    for (const e of fs.readdirSync(binDir, { withFileTypes: true })) {
+      if (e.isFile() && !e.name.endsWith('.fbin.json')) return path.join(binDir, e.name);
+    }
+  }
+  throw new Error(`Could not locate compiled Rust binary ${binName} in ${wsDir}`);
 }
 
 describe('#642 Step 1: Rust --cli-mode app --app-transport stdio', () => {
@@ -260,7 +271,7 @@ pub async fn default(_input: Value) -> Result<Value, crate::FlowError> {
       const cargo = runCmd('cargo', ['build', '--bin', 'rust-stdio-w8'], wsDir);
       expect(cargo.status, cargo.stderr).toBe(0);
       expect(cargo.stderr).not.toContain('warning:');
-      const bin = path.join(wsDir, 'target', 'debug', process.platform === 'win32' ? 'rust-stdio-w8.exe' : 'rust-stdio-w8');
+      const bin = findRustBinary(wsDir, 'rust-stdio-w8');
 
       const app = startStdioApp(bin, ['--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'], { cwd: wsDir });
       try {
