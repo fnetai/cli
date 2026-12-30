@@ -133,7 +133,7 @@ fnet window:compile
   `fnet window` during development starts the program in the workspace folder
   (`.workspace/<ws>/`). Keep `identifier` stable across releases and set your own
   reverse-DNS ID before distributing (`window:compile` warns when using the default
-  `ai.flownet.local.<name>`).
+  `ai.flownet.local.<name>`). See `where-does-a-desktop-app-keep-its-files.md` for details.
 
 ## 3. Prerequisites
 
