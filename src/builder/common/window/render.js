@@ -8,7 +8,7 @@ import path from 'node:path';
 import { renderTemplatesDir } from '../render-template.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { buildWindowView } from '../views/window.js';
-import { loadValidatedWindowIcon, validateWindowVersion } from './validate.js';
+import { loadValidatedWindowIcon, validateWindowIdentifier, validateWindowVersion } from './validate.js';
 
 function writeBufferIfChanged(destPath, nextBuf) {
   if (fs.existsSync(destPath)) {
@@ -53,6 +53,7 @@ export async function renderWindowProject({
 
   // Fail fast before writing anything or invoking Cargo.
   validateWindowVersion(windowView.version);
+  validateWindowIdentifier(windowView.identifier);
   const customIcon = loadValidatedWindowIcon(atom?.doc, projectRoot);
 
   const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-window-stage-'));

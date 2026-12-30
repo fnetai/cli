@@ -291,7 +291,9 @@ features:
 - **Known desktop behavior:** when launched from Finder or a desktop menu, the program has a
   minimal `PATH`, a different working directory, and no interactive shell environment; stderr
   written by the program is not shown in a GUI launch. On Windows the program is started
-  without a console window of its own.
+  without a console window of its own. On macOS 14 or newer the window keeps page timers running
+  when covered (background throttling policy `Throttle`); on older macOS releases a covered
+  window may pause timers until brought back to view.
 
 ## 5. Test it with `fnet play`
 

@@ -13,6 +13,7 @@ import { renderWindowProject } from '../src/builder/common/window/render.js';
 import { windowBundleTargetsForPlatform } from '../src/builder/common/window/run.js';
 import {
   validateWindowIconPng,
+  validateWindowIdentifier,
   validateWindowVersion,
   wrapPngInIco,
 } from '../src/builder/common/window/validate.js';
@@ -294,6 +295,13 @@ features:
     expect(() => validateWindowVersion('v1.0.0')).toThrow(/SemVer/);
     expect(() => validateWindowVersion('latest')).toThrow(/SemVer/);
 
+    expect(validateWindowIdentifier('com.example.my-app')).toBe('com.example.my-app');
+    expect(validateWindowIdentifier('ai.flownet.local.win-demo')).toBe('ai.flownet.local.win-demo');
+    expect(() => validateWindowIdentifier('com.my_firm.app')).toThrow(/reverse-DNS/);
+    expect(() => validateWindowIdentifier('com.tauri.dev')).toThrow(/reverse-DNS/);
+    expect(() => validateWindowIdentifier('single')).toThrow(/reverse-DNS/);
+    expect(() => validateWindowIdentifier('com.example.')).toThrow(/reverse-DNS/);
+
     const goodPng = makeSyntheticPng({ width: 32, height: 32, colorType: 6 });
     const goodMeta = validateWindowIconPng(goodPng, 'good.png');
     expect(goodMeta.colorType).toBe(6);
@@ -355,6 +363,16 @@ features:
         programCmd: '/usr/bin/env',
       })).rejects.toThrow(/alpha/);
       expect(fs.existsSync(badIconOut)).toBe(false);
+
+      // Bad identifier with underscore fails before writing.
+      const badIdOut = path.join(projDir, '.bad-id');
+      await expect(renderWindowProject({
+        atom: { doc: { name: 'icon-test', version: '1.0.0', features: { cli: { app: { enabled: true, window: { enabled: true, identifier: 'com.my_firm.app' } } } } } },
+        projectRoot: projDir,
+        outDir: badIdOut,
+        programCmd: '/usr/bin/env',
+      })).rejects.toThrow(/reverse-DNS/);
+      expect(fs.existsSync(badIdOut)).toBe(false);
     } finally {
       fs.rmSync(projDir, { recursive: true, force: true });
     }

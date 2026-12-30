@@ -8,6 +8,7 @@ mod stdio_client;
 mod stdio_frames;
 
 use std::sync::{Arc, OnceLock};
+use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -30,13 +31,20 @@ fn main() {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol(url))
                 .title(config::TITLE)
                 .inner_size(config::WIDTH, config::HEIGHT)
+                .background_throttling(BackgroundThrottlingPolicy::Throttle)
                 .initialization_script_for_all_frames(include_str!("init.js"))
                 .on_navigation(|nav_url| {
                     let s = nav_url.as_str();
                     if navigation::is_allowed_navigation(s, protocol::WINDOW_ORIGIN) {
                         true
                     } else {
-                        eprintln!("blocked navigation: {s}");
+                        let mut display = nav_url.clone();
+                        display.set_query(None);
+                        display.set_fragment(None);
+                        let _ = std::io::Write::write_fmt(
+                            &mut std::io::stderr(),
+                            format_args!("not shown in the window: {display}\n"),
+                        );
                         false
                     }
                 })

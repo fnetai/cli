@@ -7,7 +7,19 @@ import path from 'node:path';
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
 
+const IDENTIFIER_RE = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+export function validateWindowIdentifier(identifier) {
+  const s = String(identifier ?? '').trim();
+  if (!IDENTIFIER_RE.test(s) || s === 'com.tauri.dev') {
+    throw new Error(
+      `Invalid window identifier "${s}". Use reverse-DNS notation with letters, digits, hyphens (-), and dots (.) only (for example "com.example.app").`,
+    );
+  }
+  return s;
+}
 
 export function validateWindowVersion(version) {
   const s = String(version ?? '').trim();

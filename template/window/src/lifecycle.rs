@@ -144,6 +144,7 @@ impl ProgramState {
         }
     }
 
+    #[cfg(test)]
     pub fn stderr_tail(&self) -> Vec<String> {
         self.sync
             .lock()
@@ -151,6 +152,7 @@ impl ProgramState {
             .unwrap_or_default()
     }
 
+    #[cfg(test)]
     pub fn shutdown_sync(&self, timeout: Duration) {
         if self.shutting_down.swap(true, Ordering::SeqCst) {
             return;
@@ -379,11 +381,7 @@ fn spawn_exit_watcher(
 ) {
     thread::spawn(move || {
         let wait_res = child.wait();
-        let is_shutting_down = state.shutting_down.load(Ordering::SeqCst);
-
-        if !is_shutting_down {
-            terminate_program_tree(state.child_pid, &state);
-        }
+        terminate_program_tree(state.child_pid, &state);
 
         let drain_deadline = Instant::now() + STDERR_DRAIN_GRACE;
         let info = {

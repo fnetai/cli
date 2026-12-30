@@ -2,10 +2,13 @@ import { describe, test, expect } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { renderWindowProject } from '../src/builder/common/window/render.js';
 
 const CLI_BIN = path.resolve(import.meta.dir, '..', 'dist', 'fnet', 'index.js');
+const HAS_WEBKITGTK =
+  process.platform !== 'linux' ||
+  spawnSync('pkg-config', ['--exists', 'webkit2gtk-4.1']).status === 0;
 
 function runCmd(cmd, args, cwd, { timeout = 240_000, env = {} } = {}) {
   try {
@@ -111,7 +114,7 @@ echo:
     }
   }, 180_000);
 
-  test('rendered fnet-window crate passes cargo test --locked with -Dwarnings', async () => {
+  test.skipIf(!HAS_WEBKITGTK)('rendered fnet-window crate passes cargo test --locked with -Dwarnings', async () => {
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-rust-win-crate-'));
     try {
       await renderWindowProject({
@@ -122,6 +125,13 @@ echo:
         programEntry: '',
         programBundled: false,
       });
+
+      const buildRes = runCmd('cargo', ['build', '--locked'], outDir, {
+        timeout: 240_000,
+        env: { RUSTFLAGS: '-Dwarnings' },
+      });
+      expect(buildRes.status, `${buildRes.stdout}\n${buildRes.stderr}`).toBe(0);
+      expect(buildRes.stderr).not.toContain('warning:');
 
       const res = runCmd('cargo', ['test', '--locked'], outDir, {
         timeout: 240_000,

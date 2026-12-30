@@ -38,8 +38,9 @@
     const isMailto = url.protocol === 'mailto:';
     const isExternalHttp = (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== location.origin;
     if (isMailto || isExternalHttp) {
-      event.preventDefault();
-      window.open(url.href, '_blank');
+      setTimeout(() => {
+        if (!event.defaultPrevented) window.open(url.href, '_blank');
+      });
     }
   }, true);
 })();

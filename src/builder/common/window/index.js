@@ -13,7 +13,7 @@ import {
   getHostTargetTriple,
   prepareBundledProgram,
 } from './run.js';
-import { loadValidatedWindowIcon, validateWindowVersion } from './validate.js';
+import { loadValidatedWindowIcon, validateWindowIdentifier, validateWindowVersion } from './validate.js';
 
 export function getWindowConfig(project) {
   const parsed = project?.projectFileParsed || {};
@@ -59,8 +59,10 @@ export async function runWindowCommand({ context, compile = false }) {
   const workspaceDir = context.projectDir;
   const windowDir = path.join(workspaceDir, '.window');
 
-  // Validate version and icon before compiling either the program sidecar or Cargo crate.
-  validateWindowVersion(buildWindowView(atom).version);
+  // Validate version, identifier, and icon before compiling either the program sidecar or Cargo crate.
+  const previewView = buildWindowView(atom);
+  validateWindowVersion(previewView.version);
+  validateWindowIdentifier(previewView.identifier);
   loadValidatedWindowIcon(parsed, project.projectDir);
 
   const { bunPath } = await checkWindowPrereqs({ needTauriCli: compile });
