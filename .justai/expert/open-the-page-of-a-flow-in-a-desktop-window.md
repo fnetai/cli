@@ -124,9 +124,14 @@ fnet window:compile
   - Linux (Rust): `.deb` and AppImage (run with `APPIMAGE_EXTRACT_AND_RUN=1` where FUSE is absent)
   - Linux (Bun): `.deb` only (`linuxdeploy` corrupts Bun standalone executables)
 - **Identifier:** `identifier` determines where the WebView stores `localStorage` and where a
-  packaged app starts its program (the OS app data folder for that `identifier`, created if
-  missing, so relative files and `.env` live there). `fnet window` during development keeps
-  the current working directory. Keep `identifier` stable across releases and set your own
+  packaged app starts its program (created if missing, so relative files and `.env` live
+  there):
+  - macOS: `~/Library/Application Support/<identifier>`
+  - Linux: `$XDG_DATA_HOME/<identifier>` (or `~/.local/share/<identifier>`)
+  - Windows: `%APPDATA%\<identifier>`
+
+  `fnet window` during development starts the program in the workspace folder
+  (`.workspace/<ws>/`). Keep `identifier` stable across releases and set your own
   reverse-DNS ID before distributing (`window:compile` warns when using the default
   `ai.flownet.local.<name>`).
 

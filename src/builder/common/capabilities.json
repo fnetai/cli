@@ -892,7 +892,7 @@
         "rust": { "node": "refuse", "flow": "refuse" }
       },
       "message": {
-        "rust": "Feature 'features.back' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.back: false"
+        "rust": "Feature 'features.back' is not supported on the Rust runtime yet. On a Rust flow project it works on page flows (built by Bun); on a flow Rust runs itself, put t::rust::s::features.back: false on that flow and build with --ftag rust."
       }
     },
     {
