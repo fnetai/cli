@@ -476,7 +476,7 @@ commands:
     steps:
       - fnet build --ftag {{args.category}}-{{args.index}}
       # - cp ./fnet/flows.bpmn ./fnet/{{args.category}}/{{args.index}}.bpmn
-      - fnet cli
+      - fnet cli --ftag {{args.category}}-{{args.index}}
     env:
       FNET_LOG_CATEGORIES: "tree,bpmn"
 

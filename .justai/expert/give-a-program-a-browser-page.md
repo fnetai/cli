@@ -62,23 +62,52 @@ extra crates.
 ## 2. Call program flows from the page with `call: api:<flow>`
 
 Write the UI in the `app` flow (forms, buttons, state) and call backend flows on the program
-side with `call: api:<flow>`:
+side with `call: api:<flow>` (`main` is still required):
 
 ```yaml
+main:
+  steps:
+    - say:
+        return: Open the page with --cli-mode app
+
 app:
   steps:
     - ask:
+        form: npm:@fnet/form-text
+        props:
+          title: Your name
+        result: answer
+    - greet:
         call: api:greet
         args:
-          name: Ada
+          name: v::answer
         result: reply
+    - show:
+        form: npm:@fnet/form-dialog
+        props:
+          title: v::reply
+```
 
+The `greet` flow runs on the program side — write its expression in the project's runtime:
+
+```yaml
+# Bun
 greet:
   params:
     - name
   steps:
     - done:
-        return: "e::`Hello, ${v.name}`"
+        return: 'e::`Hello, ${v.name}`'
+```
+
+```yaml
+# Rust
+greet:
+  params:
+    - name
+  steps:
+    - done:
+        return: 'e::format!("Hello, {}", v::name.as_str().unwrap_or(""))'
 ```
 
 - **Graph split:** `call: api:` is allowed only inside `app` (or flows reached from `app`). On
@@ -111,6 +140,10 @@ fnet cli --cli-mode app --cli-port 0
   responses finish (up to 10 s), cleans up temp directories, and exits `0`.
 
 ### Behind a reverse proxy
+
+Page mode has **no login**. Anyone who can reach the port can call every open flow; with
+`--cli-host 0.0.0.0` that means the whole network, so something in front has to decide who
+comes in.
 
 - **Proxy keeps `Host` (for example `Host: app.example`, `Origin: https://app.example`):**
   when bound to `--cli-host 0.0.0.0`, no extra flag is needed — any valid `Host` is accepted

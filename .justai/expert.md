@@ -142,6 +142,7 @@ examples were run with the Flownet CLI 1.76.0, in projects made with `fnode crea
 | `receive-a-webhook-with-a-flow.md` | `--cli-mode webhook`: a signed body runs the flow |
 | `run-a-step-on-a-schedule.md` | `schedule:` on a step: a task by a cron |
 | `expose-a-node-as-an-mcp-tool.md` | the MCP mode |
+| `give-a-program-a-browser-page.md` | `--cli-mode app` and `call: api:<flow>`: an embedded browser page served by a flow project's program on Bun and Rust |
 | `compile-a-project-to-a-single-binary.md` | `fnode cli:compile` |
 
 ## The first flow

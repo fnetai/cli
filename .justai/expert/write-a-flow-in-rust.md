@@ -156,7 +156,8 @@ main:
 Flownet enforces strict runtime isolation and fails fast at `fnet build` with actionable errors for unsupported constructs:
 
 - **JavaScript / Node imports:** `npm:` packages and `node:` built-ins are refused. Use Cargo `dependencies:`, local `src/<name>.rs` modules, or `call: bin:<name>`.
-- **Browser / JS-only steps:** `form:`, `new:`, and `f::` are refused (use Bun for browser UI / form flows).
+- **Browser / JS-only steps:** `form:`, `new:`, and `f::` are refused on the program side.
+  For a browser UI on a Rust flow, put the forms in the `app` flow with `features.cli.app.enabled: true` and call backend Rust flows with `call: api:<flow>` — see `give-a-program-a-browser-page.md`.
 - **Not yet supported in Rust flows:** `receive:` (host-only durable wait without ask; hostless receive with ask works natively — see section 4).
 - **Built-in `shell:` operations not supported on Rust:** `filemap:`.
 - **Ambiguous or invalid Rust call signatures:** `from:` without `import:` (use `import:` + `call:` instead), borrowed `&str` parameters (use `String` or `serde_json::Value`), generic functions, `#[cfg(test)]`-only functions, and name collisions between flows and `src/*.rs` modules. (A callee returning a type that does not implement `serde::Serialize` fails during Cargo compilation with a `rustc` `E0277` error rather than a pre-Cargo refusal.)

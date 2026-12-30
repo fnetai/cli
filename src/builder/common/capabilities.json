@@ -452,7 +452,7 @@
         }
       },
       "message": {
-        "rust": "Feature 'features.app' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.app: false"
+        "rust": "Feature 'features.app' is not supported on the Rust runtime yet. For a Rust flow with an embedded browser page, enable features.cli.app.enabled: true (see give-a-program-a-browser-page.md). To turn it off for Rust only: t::rust::s::features.app: false"
       }
     },
     {
@@ -866,7 +866,7 @@
         "rust": { "node": "refuse", "flow": "refuse" }
       },
       "message": {
-        "rust": "Feature 'features.form' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.form: false"
+        "rust": "Feature 'features.form' is not supported on the Rust runtime yet. For a Rust flow with forms in its embedded browser page, enable features.cli.app.enabled: true (see give-a-program-a-browser-page.md). To turn it off for Rust only: t::rust::s::features.form: false"
       }
     },
     {
@@ -1139,7 +1139,7 @@
         }
       },
       "message": {
-        "rust": "Step {key} uses 'form:', which requires a browser UI and is not supported in the Rust runtime. Use the Bun runtime for interactive form flows."
+        "rust": "Step {key} uses 'form:', which requires a browser UI and is not supported on the program side of a Rust flow. For forms in an embedded browser page, put them in the 'app' flow with features.cli.app.enabled: true (see give-a-program-a-browser-page.md), or use the Bun runtime."
       }
     },
     {

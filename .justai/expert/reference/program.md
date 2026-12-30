@@ -262,7 +262,7 @@ allowlisted `call: api:<flow>` endpoints from one handler:
 - **Shutdown:** on `SIGTERM` / `SIGINT`, stops accepting new connections, cancels active runs,
   lets in-flight responses finish (up to 10 s), cleans up temp dirs, and exits `0`.
 - **Rust:** builds only the page subgraph via Bun inside `.workspace/<ws>/.page/` and embeds the
-  output with `include_bytes!` (zero new crates, SHA-256 ETags computed on the exact bytes).
+  output with `include_bytes!` (SHA-256 ETags computed on the exact bytes).
 
 See `give-a-program-a-browser-page.md`. Reference: `program/07.yml`, `rust/14.yml`.
 

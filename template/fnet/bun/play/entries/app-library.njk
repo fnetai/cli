@@ -29,14 +29,25 @@ if (play.server) {
     if (port === 0) {
       server = startPlayChild([PROGRAM, '--cli-mode', 'app', '--cli-port', '0', ...more], { stdio: ['ignore', 'pipe', 'inherit'], env: round.env });
       let readyBuf = '';
+      let readyFound = false;
       const bound = await new Promise((resolve) => {
         const timer = setTimeout(() => resolve(null), 10000);
         const onData = (chunk) => {
-          readyBuf += String(chunk);
-          const m = readyBuf.match(/^App ready at http:\/\/([^\s/]+):(\d+)\/\r?$/m);
+          const text = String(chunk);
+          if (readyFound) {
+            process.stdout.write(text);
+            return;
+          }
+          readyBuf += text;
+          const m = readyBuf.match(/^App ready at http:\/\/([^\s/]+):(\d+)\/\r?\n?/m);
           if (m) {
+            readyFound = true;
             clearTimeout(timer);
-            server.stdout.off('data', onData);
+            const before = readyBuf.slice(0, m.index);
+            const after = readyBuf.slice(m.index + m[0].length);
+            if (before) process.stdout.write(before);
+            if (after) process.stdout.write(after);
+            readyBuf = '';
             resolve({ host: m[1], port: m[2] });
           }
         };

@@ -13,7 +13,7 @@ $meta:
       A Rust flow with features.cli.app.enabled: true builds only its page
       subgraph (`app` and flows it reaches) via Bun inside .workspace/<ws>/.page/,
       then embeds the built files directly into the Rust binary with include_bytes!
-      and serves POST /api/<flow> with zero new crates.
+      and serves POST /api/<flow> from the same program.
     - |
       Page flows and program flows must be disjoint on Rust, and page flows cannot
       read engine.secret(...) or context.secret.

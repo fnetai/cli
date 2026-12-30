@@ -232,8 +232,8 @@ features:
     feature: "`--cli-mode app` (embedded page + `call: api:<flow>`)"
     probe: app
     cells:
-      bun:    { level: run, note: "Flow-only: serves embedded dist/app and POST /api/<flow> (single P17 handler)" }
-      rust:   { level: run, note: "Flow-only: page built via Bun in .page/, embedded via include_bytes!, POST /api/<flow> (zero new crates)" }
+      bun:    { level: run, note: "Works in a flow project (`fnet`): serves embedded `dist/app` and `POST /api/<flow>` from one handler" }
+      rust:   { level: run, note: "Works in a flow project (`fnet`): builds the page via Bun in `.page/`, embeds it in the binary, and serves `POST /api/<flow>`" }
 
   # =========================================================================
   # Runtime Primitives, Types & UX
