@@ -52,12 +52,11 @@ formula under `.workspace/<name>/.out/<bin>-binary/`. It uploads nothing. Use
 | Target | Bun node | Bun flow | Rust node | Rust flow |
 | --- | --- | --- | --- | --- |
 | `binary` | yes | yes | yes | yes |
+| `image` | yes | yes | yes | yes |
 | `npm` | yes | yes | refused | refused |
 | `atom` | yes | yes | refused | refused |
 | `crates` | refused | refused | yes | refused |
-| `docker` | yes | yes | refused | refused |
-| `gcs` | yes | yes | refused | refused |
-| `rust-warp` (`rust`) | yes | yes | refused | refused |
+| `gcs` | yes | yes | refused | yes |
 
 ## 2. Example (`fnode.yml` / `fnet.yml`)
 
@@ -161,7 +160,8 @@ features:
 ```
 
 - **This system only:** `--aot` compiles only for the machine it runs on. Asking for any
-  other target fails before building and names the target.
+  other target fails before building and names the target. On `binary` and `image` targets,
+  set `params.aot: false` to compile without AOT for that target.
 - **`.env` and `bunfig.toml`:** Bun turns both off by default with `--aot`. Flownet keeps
   `.env` autoload on with `--aot`, and keeps `bunfig.toml` autoload on with `--aot` and
   `trim: false` (unless you turn them off explicitly). `--sourcemap` is omitted with `--aot`
@@ -186,5 +186,6 @@ features:
 ## Related
 
 - `compile-a-project-to-a-single-binary.md` — `cli:compile`, `cli:install`, and `trim`
+- `put-a-flow-into-a-container-image.md` — `type: image` container images
 - `reference/deploy.md` — all deploy targets, versioning, and secrets
 - `reference/fbin.md` — `fbin compile` options and `.fbin.json`

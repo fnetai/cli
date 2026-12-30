@@ -468,7 +468,7 @@ bin_release:
 - Compiles `--release` (or `params.profile`) from a temporary staged crate whose `Cargo.toml` and `src/bin/cli.rs` carry the bumped target version (so `<bin> --version`, archive name, `manifest.json`, and `Formula/<bin>.rb` all agree), verifies/ad-hoc signs macOS binaries on Apple Silicon hosts, and commits archives atomically into `.workspace/<name>/.out/<bin>-binary/` (local/CI staging only; no network upload and no partial `outDir` left on cross-target failure).
 - Archive names default to Flownet's `release-binaries.yml` / Homebrew convention: `<bin>-<os>-<arch>[-musl].tar.gz` on Unix and `<bin>-<os>-<arch>.zip` on Windows (packaged via `zip`, or `tar -a` / bsdtar on macOS and Windows 10+; set `params.versionInFilename: true` to include `-v<version>`).
 - Writes deterministic `checksums.txt` (`<sha256>  <archive>`), machine-readable `manifest.json`, and an optional `Formula/<bin>.rb` when `params.homebrew` is enabled.
-- Requires `features.cli.enabled !== false`. Note that legacy `type: rust` (now `type: rust-warp`) wraps a JS web-app bundle in a `warp` server and is refused upfront on Rust nodes.
+- Requires `features.cli.enabled !== false`. Note that legacy `type: rust` and `type: rust-warp` have been removed; use `type: binary`, `type: image`, or `type: crates` (nodes only). Rust flows also support `type: binary`, `type: image`, and `type: gcs`.
 
 ## Profiles, `fnode cargo`, and `fnode install`
 

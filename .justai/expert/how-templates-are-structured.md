@@ -115,10 +115,10 @@ Each Bun flow step is built from `src/builder/runtimes/bun/block-views.js` (`STE
 
 ## Views and the capability table
 
-Every derived feature flag or default that a template reacts to is computed in one of the 11 pure,
+Every derived feature flag or default that a template reacts to is computed in one of the 10 pure,
 non-mutating view modules under `src/builder/common/views/`:
 
-- `project`, `cli`, `mcp`, `build`, `package`, `app`, `input-args`, `host`, `play`, `flow`, `docker`
+- `project`, `cli`, `mcp`, `build`, `package`, `app`, `input-args`, `host`, `play`, `flow`
 
 Each view returns a fixed key set with zero `undefined` values and never mutates `atom`. Templates
 never read `atom.doc.features` directly (zero `.features` reads remain under `template/`).
@@ -157,8 +157,8 @@ the flow folder only where a flow really differs, and only the smallest partial 
   4. Homebrew share directory (`../share/fnet/template`, compiled binary in Homebrew).
 - **`isCliTemplatePath(resolvedPath)`:** checks realpath containment against roots 2–4 so builders
   can distinguish CLI-owned templates from a project's own overrides. Shared files such as
-  `template/deploy/to-docker/.gitignore.njk` and `template/common/readme.md.njk` are resolved as
-  exact files (taking `path.dirname(...)`) so a project's matching directory cannot shadow them.
+  `template/common/readme.md.njk` are resolved as exact files (taking `path.dirname(...)`) so
+  a project's matching directory cannot shadow them.
 
 ## Strict mode (`strictUndefined` and `sealStrictViews`)
 
@@ -167,11 +167,10 @@ the flow folder only where a flow really differs, and only the smallest partial 
 - **`undefined` stops rendering** on bare `{{ x }}` outputs as well as `dump`, `safe`, the `js*`
   filters, and `rustComment`.
 - **YAML `null` is normalized to `''` where the value enters** (in the builder or deployer, using
-  non-mutating copies — never inside the `.njk` template): Docker `env`/`args`/`scripts.{start,end}`,
-  empty `dependencies[].version`, and Rust `readme.md` with no `title`/`name`.
-- **Lenient opt-outs:** a user's own Docker template variant (`!isCliTemplatePath(templateDir)`),
-  a user's own `.gitignore.njk` override, and `additional_template_dir` stay lenient
-  (`strictUndefined: false`).
+  non-mutating copies — never inside the `.njk` template): empty `dependencies[].version`, and
+  Rust `readme.md` with no `title`/`name`.
+- **Lenient opt-outs:** a user's own `.gitignore.njk` override and `additional_template_dir`
+  stay lenient (`strictUndefined: false`).
 
 When `strictUndefined` is enabled, `renderTemplate` passes context through `sealStrictViews`,
 which wraps every top-level context key ending in `View` (and its nested plain objects) in a
