@@ -280,6 +280,8 @@ export function buildLibraryView(node, flowView) {
       importKind = 'use';
     } else if (protocol === 'bin:') {
       importKind = 'bin';
+    } else if (protocol === 'api:') {
+      importKind = 'api';
     } else {
       if (!relativePath) {
         throw new Error(`Step ${node.indexKey} (${node.type}) library '${atom.name}' has no relativePath.`);
@@ -389,10 +391,12 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, libra
       const hasCwd = hasOwn(t, 'cwd') && t.cwd !== undefined;
       const hasLibExp = hasOwn(t, 'libExp') && Boolean(t.libExp);
       const isBinCall = Boolean(ctx.isBinCall);
+      const isApiCall = Boolean(ctx.isApiCall);
       const isShell = Boolean(ctx.isShell);
       const asks = Boolean(ctx.asks);
       const isPlainCall = Boolean(
         !isBinCall &&
+        !isApiCall &&
         !isShell &&
         library?.type !== 'subworkflow' &&
         !library?.isWorkflowSubtype &&
@@ -407,6 +411,9 @@ function buildPayload(kind, node, ctx, t, ownChildren, childs, { flowView, libra
       const runQueueImports = runQueueNames.join(', ');
       return {
         isBinCall,
+        isApiCall,
+        apiFlow: ctx.apiFlow ?? null,
+        apiStepLabel: ctx.apiStepLabel ?? node.name ?? node.indexKey,
         binName: ctx.binName ?? null,
         binStepLabel: ctx.binStepLabel ?? node.name ?? node.indexKey,
         binHasArgs: Boolean(ctx.binHasArgs),

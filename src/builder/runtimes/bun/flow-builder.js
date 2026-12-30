@@ -147,6 +147,10 @@ class Builder {
     this.#frontend = new FlowFrontend(this.#context);
   }
 
+  get appDir() {
+    return this.#atom?.doc?.features?.app?.dir || './dist/app/esm';
+  }
+
   async init() {
     this.#buildId = this.#context.buildId || randomUUID();
     this.#apiContext.buildId = this.#buildId;
@@ -154,8 +158,8 @@ class Builder {
     this.#mode = this.#context.mode;
     this.#fileMode = ['all', 'deploy', 'build', 'file'].includes(this.#mode);
     this.#buildMode = ['all', 'deploy', 'build'].includes(this.#mode);
-    this.#deployMode = ['all', 'deploy'].includes(this.#mode);
-    this.#bpmnMode = this.#mode === 'bpmn' || this.#context.bpmn === true;
+    this.#deployMode = ['all', 'deploy'].includes(this.#mode) && this.#context.pageOnly !== true;
+    this.#bpmnMode = (this.#mode === 'bpmn' || this.#context.bpmn === true) && this.#context.pageOnly !== true;
 
     this.#protocol = this.#context.protocol;
 
@@ -174,6 +178,8 @@ class Builder {
         initA2aRuntime({ features, runtime: project.runtime.type });
       },
       validateSecrets: false,
+      allowedApiFlows: this.#context.allowedApiFlows ?? null,
+      skipMainCheck: this.#context.pageOnly === true,
     });
     this.#atom = compiled.atom;
     resolveProjectPaths(this.#atom.doc, {
@@ -187,11 +193,13 @@ class Builder {
 
     // JS/Bun backend bundler/dev-dep feature resolution, secrets validation, Atom host eligibility, and MCP SDK v1/v2 validation.
     await initFeatures(this.#apiContext);
-    checkSecretReads({ flows: compiled.flowsAsWritten, names: features.secret_names });
-    checkPlaySecrets({ lists: compiled.playLists, names: features.secret_names });
-    initHost({ root, features, apiContext: this.#apiContext });
-    checkToolSchemas({ features });
-    checkResourceRuntime({ features, runtime: project.runtime.type });
+    if (this.#context.pageOnly !== true) {
+      checkSecretReads({ flows: compiled.flowsAsWritten, names: features.secret_names });
+      checkPlaySecrets({ lists: compiled.playLists, names: features.secret_names });
+      initHost({ root, features, apiContext: this.#apiContext });
+      checkToolSchemas({ features });
+      checkResourceRuntime({ features, runtime: project.runtime.type });
+    }
 
     await initDependenciesBun(this.#apiContext);
 
@@ -948,24 +956,30 @@ class Builder {
         await this.createNodeTree({ root: this.#root });
         await this.createProjectYaml();
 
-        await createProjectReadme(this.#apiContext);
-        await fillProjectResources({
-          features: this.#atom.doc.features,
-          projectDir: this.#context.projectDir,
-          texts: {
-            // The flows that are built, as they are written, and those a step calls from src/.
-            flows: () => yaml.stringify(this.#frontend.flowsAsWritten),
-            bpmn: async () => (network || await this.#frontend.generateBpmn()).diagramXML,
-          },
-        });
+        if (this.#context.pageOnly !== true) {
+          await createProjectReadme(this.#apiContext);
+          await fillProjectResources({
+            features: this.#atom.doc.features,
+            projectDir: this.#context.projectDir,
+            texts: {
+              // The flows that are built, as they are written, and those a step calls from src/.
+              flows: () => yaml.stringify(this.#frontend.flowsAsWritten),
+              bpmn: async () => (network || await this.#frontend.generateBpmn()).diagramXML,
+            },
+          });
+        }
         await createTsConfig(this.#apiContext);
         await createGitIgnore(this.#apiContext);
-        const cliEntryFlow = this.#root?.childs?.find(f => f.name === 'cli') || this.#root?.childs?.find(f => f.name === 'main');
-        this.#apiContext.cliEntryFlowParams = cliEntryFlow?.definition?.params;
-        await createInputArgs(this.#apiContext);
-        await createCli(this.#apiContext);
+        if (this.#context.pageOnly !== true) {
+          const cliEntryFlow = this.#root?.childs?.find(f => f.name === 'cli') || this.#root?.childs?.find(f => f.name === 'main');
+          this.#apiContext.cliEntryFlowParams = cliEntryFlow?.definition?.params;
+          await createInputArgs(this.#apiContext);
+          await createCli(this.#apiContext);
+        }
         await createApp(this.#apiContext);
-        await createPlay(this.#apiContext);
+        if (this.#context.pageOnly !== true) {
+          await createPlay(this.#apiContext);
+        }
 
         await createBuildJs(this.#apiContext);
 
@@ -982,9 +996,10 @@ class Builder {
           throw step ? new Error(step, { cause: error }) : error;
         });
 
-        await createDts(this.#apiContext);
-
-        this.#writeFlowIr();
+        if (this.#context.pageOnly !== true) {
+          await createDts(this.#apiContext);
+          this.#writeFlowIr();
+        }
 
         if (this.#buildMode) {
 

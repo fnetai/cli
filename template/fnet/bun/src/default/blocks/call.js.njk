@@ -9,7 +9,10 @@
 
 {% call block.definition(stepView, flowView) %}
 
-  {% if stepView.payload.isBinCall %}
+  {% if stepView.payload.isApiCall %}
+    // Placeholder until Commit 3 wires call-api.js
+    const result = undefined;
+  {% elseif stepView.payload.isBinCall %}
     const result = await callBin({
       name: {{ stepView.payload.binName | dump | safe }},
       step: {{ stepView.payload.binStepLabel | dump | safe }},

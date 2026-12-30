@@ -117,9 +117,11 @@ export function isFeatureActive(cap, raw) {
  * Evaluates feature-level capabilities (e.g., `cli.a2a`, `removed-node-features`) for the given
  * runtime and kind (`'node' | 'flow'`), throwing on `refuse` and calling `warn` on `warn`.
  */
-export function evaluateFeatureCapabilities({ runtime, kind, features, warn = console.warn }) {
+export function evaluateFeatureCapabilities({ runtime, kind, features, warn = console.warn, skipIds = null }) {
   const f = features || {};
+  const skipped = skipIds ? (skipIds instanceof Set ? skipIds : new Set(skipIds)) : null;
   for (const cap of CAPABILITIES) {
+    if (skipped && skipped.has(cap.id)) continue;
     if (cap.kind === 'removed_node_feature' && Array.isArray(cap.featureKeys)) {
       const hitKeys = cap.featureKeys.filter(
         (key) => Object.hasOwn(f, key) && !isDisablingOnlyFeatureValue(f[key])

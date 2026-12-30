@@ -37,6 +37,7 @@ export function buildBuildView(atom, opts = {}) {
     appAsked: features.app?.asked === true,
     appIconFrom: features.app_icon?.from ?? null,
     appIconName: features.app_icon?.name ?? null,
+    pageOnly: opts.pageOnly === true,
     cliEnabled: project.cliEnabled,
     cliDir: features.cli?.dir || './dist/cli/esm',
     projectFormat: project.format,

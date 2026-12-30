@@ -305,6 +305,7 @@ export async function addFlowsFromSrc({
   srcFileConflict,
   extraFlowNames = [],
   skipApiSrcLookup = false,
+  runtime = 'bun',
 }) {
   if (protocol !== 'src:') return;
 
@@ -316,7 +317,8 @@ export async function addFlowsFromSrc({
     ...calls.map((node) => ({ node })),
     ...extraFlowNames.map((name) => ({ explicitName: name })),
   ];
-  const looked = new Set();
+  const lookedPlain = new Set();
+  const lookedApi = new Set();
 
   // queue grows while flows are added
   for (let i = 0; i < queue.length; i++) {
@@ -361,14 +363,29 @@ export async function addFlowsFromSrc({
     if (Reflect.has(workflow, name)) continue;
     if (!isApi && fromNode && await findNodeCallTarget({ refNode: fromNode, curNode: fromNode.parent })) continue;
 
-    if (looked.has(name)) continue;
-    looked.add(name);
+    const lookedSet = isApi ? lookedApi : lookedPlain;
+    if (lookedSet.has(name)) continue;
+    lookedSet.add(name);
 
     const file = fileOf();
     if (!file) continue;
 
     const shown = path.join('src', path.basename(file));
     const isFlowOf = (w) => w !== null && typeof w === 'object' && Array.isArray(w.steps);
+
+    // When an api:<name> target exists as src/<name>.yml AND a program-runtime
+    // function file (src/<name>.js on Bun, src/<name>.rs on Rust) also exists, refuse naming
+    // both files instead of hiding the API flow or changing plain `call: <name>` semantics.
+    if (isApi) {
+      const fnExt = runtime === 'rust' ? '.rs' : '.js';
+      const fnFile = path.resolve(srcDir, `${name}${fnExt}`);
+      if (fs.existsSync(fnFile)) {
+        throw new Error(
+          `One name, two things: 'api:${name}' points to ${shown}, which collides with src/${name}${fnExt}. ` +
+          `Rename one of them so 'call: api:${name}' and plain 'call: ${name}' do not share a name.`
+        );
+      }
+    }
 
     if (typeof srcFileConflict === 'function') {
       const handled = await srcFileConflict({ name, projectSrcDir: srcDir, file, shown, tags, isFlowOf, node: fromNode, isApi });

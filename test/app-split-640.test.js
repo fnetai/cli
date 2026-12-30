@@ -437,5 +437,133 @@ describe('#640 Commit 1: api: edge, unified graph split, P3-P5, BPMN', () => {
     const norm = normalizeCliApp(enabled);
     expect(norm.flows).toEqual(['greet']);
     expect(norm.max_body).toBe(16 * 1024 * 1024);
+
+    // Empty object {} does NOT turn cli.app on (requires enabled: true)
+    const emptyObj = { cli: { enabled: true, app: {} } };
+    expect(normalizeCliApp(emptyObj).enabled).toBe(false);
+  });
+
+  test('#640 edge cases: function hides api flow, shared flow calling api:, empty page, api:app, wording', async () => {
+    // 1a. src/greet.js beside src/greet.yml when call: api:greet (Bun)
+    await expect(
+      compileYaml(
+        {
+          main: { steps: [{ r: { return: 1 } }] },
+          app: { steps: [{ g: { call: 'api:greet' } }] },
+        },
+        {
+          runtime: 'bun',
+          features: { cli: { app: { enabled: true } } },
+          srcFiles: {
+            'src/greet.js': 'export default async () => "js";\n',
+            'src/greet.yml': 'steps:\n  - r:\n      return: "flow"\n',
+          },
+          srcFileConflict: checkJsSrcConflict,
+        }
+      )
+    ).rejects.toThrow(/One name, two things[\s\S]*src\/greet\.yml[\s\S]*src\/greet\.js/);
+
+    // 1b. plain call: greet before call: api:greet must still catch the collision
+    await expect(
+      compileYaml(
+        {
+          main: { steps: [{ p: { call: 'greet' } }] },
+          app: { steps: [{ g: { call: 'api:greet' } }] },
+        },
+        {
+          runtime: 'bun',
+          features: { cli: { app: { enabled: true } } },
+          srcFiles: {
+            'src/greet.js': 'export default async () => "js";\n',
+            'src/greet.yml': 'steps:\n  - r:\n      return: "flow"\n',
+          },
+          srcFileConflict: checkJsSrcConflict,
+        }
+      )
+    ).rejects.toThrow(/One name, two things[\s\S]*src\/greet\.yml[\s\S]*src\/greet\.js/);
+
+    // 1c. src/greet.rs beside src/greet.yml on Rust
+    await expect(
+      compileYaml(
+        {
+          main: { steps: [{ r: { return: 1 } }] },
+          app: { steps: [{ g: { call: 'api:greet' } }] },
+        },
+        {
+          runtime: 'rust',
+          features: { cli: { app: { enabled: true } } },
+          srcFiles: {
+            'src/greet.rs': 'pub fn default() -> i32 { 1 }\n',
+            'src/greet.yml': 'steps:\n  - r:\n      return: 1\n',
+          },
+        }
+      )
+    ).rejects.toThrow(/One name, two things[\s\S]*src\/greet\.yml[\s\S]*src\/greet\.rs/);
+
+    // 2. Bun shared flow calling api: itself is refused naming program caller
+    await expect(
+      compileYaml(
+        {
+          main: { steps: [{ s: { call: 'shared' } }] },
+          app: { steps: [{ s: { call: 'shared' } }] },
+          shared: { steps: [{ o: { call: 'api:other' } }] },
+          other: { steps: [{ r: { return: 1 } }] },
+        },
+        { runtime: 'bun', features: { cli: { app: { enabled: true } } } }
+      )
+    ).rejects.toThrow(/shared[\s\S]*also reached from the program \(\/main\/s/);
+
+    // 4. cli.app.enabled: true without app flow or features.app.extend
+    await expect(
+      compileYaml(
+        { main: { steps: [{ r: { return: 1 } }] } },
+        { runtime: 'bun', features: { cli: { app: { enabled: true } } } }
+      )
+    ).rejects.toThrow(/no page: neither an 'app' flow nor features\.app\.extend: true/);
+
+    // 5. api:app refused both via call: and via cli.app.flows (api:main allowed)
+    await expect(
+      compileYaml(
+        {
+          main: { steps: [{ r: { return: 1 } }] },
+          app: { steps: [{ self: { call: 'api:app' } }] },
+        },
+        { runtime: 'bun', features: { cli: { app: { enabled: true } } } }
+      )
+    ).rejects.toThrow(/API target 'app' referenced by step \/app\/self is not allowed/);
+
+    await expect(
+      compileYaml(
+        {
+          main: { steps: [{ r: { return: 1 } }] },
+          app: { steps: [{ r: { return: 1 } }] },
+        },
+        { runtime: 'bun', features: { cli: { app: { enabled: true, flows: ['app'] } } } }
+      )
+    ).rejects.toThrow(/API target 'app' referenced by features\.cli\.app\.flows is not allowed/);
+
+    const apiMain = await compileYaml(
+      {
+        main: { steps: [{ r: { return: 1 } }] },
+        app: { steps: [{ m: { call: 'api:main' } }] },
+      },
+      { runtime: 'bun', features: { cli: { app: { enabled: true } } } }
+    );
+    try {
+      expect(apiMain.compiled.appSplit.apiFlows).toEqual(['main']);
+    } finally {
+      apiMain.tmp.cleanup();
+    }
+
+    // 6. Wording says "the flows file", not "fnet.yml"
+    await expect(
+      compileYaml(
+        {
+          main: { steps: [{ r: { return: 1 } }] },
+          app: { steps: [{ g: { call: 'api:missing' } }] },
+        },
+        { runtime: 'bun', features: { cli: { app: { enabled: true } } } }
+      )
+    ).rejects.toThrow(/in the flows file or src\/missing\.yml/);
   });
 });

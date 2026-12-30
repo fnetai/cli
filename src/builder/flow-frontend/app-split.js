@@ -54,7 +54,7 @@ export function normalizeCliApp(features) {
     throw new Error(`features.cli.app must be a boolean or an object (such as { enabled: true }), not ${JSON.stringify(raw)}.`);
   }
 
-  const enabled = raw.enabled === undefined ? true : Boolean(raw.enabled);
+  const enabled = raw.enabled === true;
   const out = { ...raw, enabled };
 
   if (raw.flows !== undefined && raw.flows !== null) {
@@ -257,6 +257,7 @@ export function splitAppGraph({
   runtime,
   allowedApiFlows = null,
   srcFlowsNotRun = null,
+  hasAppEntry = false,
 }) {
   const flows = root.childs || [];
   const byName = new Map(flows.map((f) => [f.name, f]));
@@ -292,6 +293,60 @@ export function splitAppGraph({
     }
   }
 
+  const hasAnyApiEdge = flows.some((f) => edgesByFlow.get(f.name).apiEdges.length > 0);
+  if (!cliAppEnabled && !isSecondCompile && !hasAnyApiEdge) {
+    return null;
+  }
+
+  // Build program-side reachability BEFORE P3 so we catch a flow reachable on both sides
+  // (allowed on Bun) that itself calls `api:<flow>` (#640).
+  const initialApiTargets = new Map();
+  for (const flow of flows) {
+    for (const edge of edgesByFlow.get(flow.name).apiEdges) {
+      if (!initialApiTargets.has(edge.target)) {
+        initialApiTargets.set(edge.target, `step ${edge.stepKey}`);
+      }
+    }
+  }
+  for (const name of cliApp?.flows || []) {
+    if (!initialApiTargets.has(name)) {
+      initialApiTargets.set(name, 'features.cli.app.flows');
+    }
+  }
+
+  const programReachedEarly = new Set();
+  const programCallersEarly = new Map();
+  const seedEarly = (name, reason) => {
+    if (!byName.has(name) || programReachedEarly.has(name)) return;
+    programReachedEarly.add(name);
+    programCallersEarly.set(name, { rootReason: reason });
+  };
+  seedEarly('main', "entry flow 'main'");
+  seedEarly('cli', "entry flow 'cli'");
+  for (const flow of flows) {
+    if (isTriggerFlow(flow)) {
+      seedEarly(flow.name, `trigger flow '${flow.name}'`);
+    }
+  }
+  for (const [target, caller] of initialApiTargets.entries()) {
+    if (pageSet.has(target) && target === 'app') continue;
+    seedEarly(target, `api:${target} (from ${caller})`);
+  }
+  const eQueue = Array.from(programReachedEarly);
+  while (eQueue.length > 0) {
+    const cur = eQueue.shift();
+    const info = edgesByFlow.get(cur);
+    if (!info) continue;
+    for (const edge of info.flowEdges) {
+      if (!byName.has(edge.target)) continue;
+      if (!programReachedEarly.has(edge.target)) {
+        programReachedEarly.add(edge.target);
+        programCallersEarly.set(edge.target, { fromFlow: cur, stepKey: edge.stepKey, via: edge.via });
+        eQueue.push(edge.target);
+      }
+    }
+  }
+
   // P3 check: runs even when cli.app is disabled so stray `call: api:` is always refused.
   const allApiEdges = [];
   for (const flow of flows) {
@@ -301,6 +356,14 @@ export function splitAppGraph({
         throw new Error(
           `Step ${edge.stepKey} in flow '${flow.name}' uses 'call: ${edge.raw}'. ` +
           `call: api:<flow> can only be used in the 'app' flow or a flow it calls.`
+        );
+      }
+      if (!isSecondCompile && programReachedEarly.has(flow.name)) {
+        const progFrom = describeCaller(programCallersEarly.get(flow.name));
+        throw new Error(
+          `Step ${edge.stepKey} in flow '${flow.name}' uses 'call: ${edge.raw}', ` +
+          `but '${flow.name}' is also reached from the program (${progFrom}). ` +
+          `A flow that runs in the program cannot call api:<flow>.`
         );
       }
       if (!cliAppEnabled && !isSecondCompile) {
@@ -314,6 +377,14 @@ export function splitAppGraph({
 
   if (!cliAppEnabled && !isSecondCompile) {
     return null;
+  }
+
+  // features.cli.app.enabled: true without any page source refuses clearly (#640).
+  const hasAppExtend = features?.app?.extend === true || hasAppEntry;
+  if (!isSecondCompile && !byName.has('app') && !hasAppExtend) {
+    throw new Error(
+      `features.cli.app.enabled is true, but the project has no page: neither an 'app' flow nor features.app.extend: true (with app/index.js).`
+    );
   }
 
   // Collect ordered deduplicated api targets and their callers.
@@ -354,6 +425,11 @@ export function splitAppGraph({
   // P5 checks on every API target.
   const warnings = [];
   for (const [target, caller] of apiTargets.entries()) {
+    if (target === 'app') {
+      throw new Error(
+        `API target 'app' referenced by ${caller} is not allowed: 'app' is the page flow itself and cannot be called via api:.`
+      );
+    }
     if (!byName.has(target)) {
       const disabled = workflow?.[target]?.enabled === false
         ? ` (flow '${target}' has enabled: false)`
@@ -362,7 +438,7 @@ export function splitAppGraph({
           : '';
       throw new Error(
         `API target '${target}' referenced by ${caller} does not exist${disabled}. ` +
-        `Define flow '${target}' in fnet.yml or src/${target}.yml.`
+        `Define flow '${target}' in the flows file or src/${target}.yml.`
       );
     }
 

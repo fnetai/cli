@@ -13,7 +13,12 @@ export default async function createBuildJs({ atom, setProgress, context, packag
   const wsPaths = workspacePaths({ workspaceDir: context.projectDir, projectRoot: context.project.projectDir });
   const templateContext = {
     atom,
-    buildView: buildBuildView(atom, { kind: context.kind, runtime: 'bun', workspacePaths: wsPaths }),
+    buildView: buildBuildView(atom, {
+      kind: context.kind,
+      runtime: 'bun',
+      workspacePaths: wsPaths,
+      pageOnly: context.pageOnly === true,
+    }),
     packageDependencies
   }
 

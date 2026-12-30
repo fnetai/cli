@@ -231,7 +231,7 @@ export default async function initDependenciesRust(apiContext) {
         if (!depMap.has(entry)) depMap.set(entry, '*');
       } else if (typeof entry === 'object' && entry.package) {
         const { package: name, repo, type, ...rest } = entry;
-        if (repo && repo !== 'crates' && repo !== 'cargo') continue;
+        if (type === 'npm' || (repo && repo !== 'crates' && repo !== 'cargo')) continue;
         assertValidVersion(name, rest.version);
         const spec = Object.keys(rest).length === 1 && (typeof rest.version === 'string' || typeof rest.version === 'number')
           ? String(rest.version)

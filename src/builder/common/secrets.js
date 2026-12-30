@@ -144,6 +144,42 @@ export function checkSecretReads({ flows, names }) {
     throw new Error(`A step reads the secret ${unknown.join(', ')}, which is not declared in secrets: of the project file (declared: ${names.join(', ') || 'none'}).`);
 }
 
+// context.secret where context is a name of its own (not mycontext, not a.context).
+const CONTEXT_SECRET_READS = /(?<![\w$.])context\s*\??\.\s*secret\b/g;
+
+function hasContextSecretRead(text) {
+  const at = text.indexOf('e::');
+  if (at < 0) return false;
+  return CONTEXT_SECRET_READS.test(codeOf(text.slice(at + 3)));
+}
+
+/**
+ * Refuses page flows (`app` and flows it reaches on the page side) that read secrets via
+ * `engine.secret(...)` or `context.secret` in a Rust project (#640 Point 8).
+ * Keeps Bun's exact wording when the project declares no `secrets:`.
+ */
+export function checkPageSecretReads({ flows, declaredNames }) {
+  for (const [flowName, flowDef] of Object.entries(flows || {})) {
+    const texts = textsOf(flowDef);
+    const engineReads = texts.flatMap(readsOf);
+    const contextHit = texts.some((t) => {
+      CONTEXT_SECRET_READS.lastIndex = 0;
+      return hasContextSecretRead(t);
+    });
+    if (engineReads.length === 0 && !contextHit) continue;
+
+    if (declaredNames === undefined && engineReads.length > 0) {
+      throw new Error(
+        `A step reads engine.secret(...), and the project file declares no secrets:. Say which secrets the project needs, and what each is for:\n  secrets:\n    payment_key:\n      description: The key the payment provider gave us`
+      );
+    }
+    const kind = engineReads.length > 0 ? 'engine.secret(...)' : 'context.secret';
+    throw new Error(
+      `Page flow '${flowName}' reads a secret (${kind}); a page runs in a browser and cannot read secrets. Call a program flow with call: api:<flow> instead.`
+    );
+  }
+}
+
 /**
  * Checks secrets: of the play lists: stand-in values for the run, by a declared name.
  * @param {Object} options

@@ -3,6 +3,7 @@ import path from 'node:path';
 import fnetYaml from '@fnet/yaml';
 import { initSecrets, secretsSaidOf } from '../../../common/secrets.js';
 import { normalizeCliServes, normalizeCliMaxBody } from '../../../common/cli-serves.js';
+import { normalizeCliApp } from '../../../flow-frontend/app-split.js';
 import { normalizeCliErrorFormat } from '../../../common/cli-error-format.js';
 import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
 import {
@@ -144,12 +145,15 @@ export default async function initFeaturesRust(apiContext) {
   const websocketEnabled = features.cli?.websocket?.enabled === true;
   const pipelineEnabled = features.cli?.pipeline !== false && features.cli?.pipeline?.enabled !== false;
   const httpServerEnabled = httpEnabled || webhookEnabled;
+  const cliApp = normalizeCliApp(features);
+  const appEnabled = atom.type === 'workflow' && cliApp?.enabled === true;
 
   evaluateFeatureCapabilities({
     runtime: 'rust',
     kind: atom.type === 'workflow' ? 'flow' : 'node',
     features,
     warn: console.warn,
+    skipIds: appEnabled ? ['app-ux-layer', 'feature-app-extend', 'feature-form'] : null,
   });
 
   // Project resources (cli.mcp.resources): for workflows, FlowFrontend.compile() already ran
@@ -232,6 +236,7 @@ export default async function initFeaturesRust(apiContext) {
     edition,
     profile,
     isAsync,
+    ...(appEnabled ? { appEnabled: true } : {}),
     inputSchemaNodes,
     ...(inputSchemaHasProps ? { inputSchemaHasProps: true } : {}),
     ...(inputSchemaHelpLiterals.length > 0 ? { inputSchemaHelpLiterals } : {}),

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import fnetYaml from '@fnet/yaml';
 import fnetParseNodeUrl from '@fnet/parse-node-url';
 import { playListsOf } from '../api/create-play/index.js';
@@ -188,6 +190,7 @@ export class FlowFrontend {
       srcFileConflict,
       extraFlowNames: allowedApiFlows ? [] : (this.#atom.doc.features?.cli?.app?.flows || []),
       skipApiSrcLookup: Array.isArray(allowedApiFlows),
+      runtime: project?.runtime?.type || 'bun',
     });
     await initNodeCallLibs({ root });
 
@@ -215,6 +218,11 @@ export class FlowFrontend {
     }
     await initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
+    const projectRootDir = project?.projectDir || this.#context.projectDir;
+    const hasAppEntry = Boolean(
+      projectRootDir &&
+      ['index.tsx', 'index.ts', 'index.jsx', 'index.js'].some((f) => fs.existsSync(path.resolve(projectRootDir, 'app', f)))
+    );
     this.#appSplit = splitAppGraph({
       root,
       workflow: this.#workflow,
@@ -222,6 +230,7 @@ export class FlowFrontend {
       runtime: project?.runtime?.type || 'bun',
       allowedApiFlows,
       srcFlowsNotRun: this.#srcFlowsNotRun,
+      hasAppEntry,
     });
 
     if (validateSecrets) {
