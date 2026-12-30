@@ -62,6 +62,26 @@ fn effective_origin_port<'a>(scheme: &str, port: &'a Option<String>) -> &'a str 
     }
 }
 
+fn normalize_app_named_origin(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let without_slash = trimmed.strip_suffix('/').unwrap_or(trimmed);
+    let Some((scheme, host, port)) = normalize_app_origin(without_slash) else {
+        return Err(format!(
+            "Invalid origin for --cli-app-origin: {raw} (expected http(s)://host[:port])"
+        ));
+    };
+    let default_port = if scheme == "https" { "443" } else { "80" };
+    let host_fmt = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host
+    };
+    match port.as_deref() {
+        Some(p) if p != default_port => Ok(format!("{scheme}://{host_fmt}:{p}")),
+        _ => Ok(format!("{scheme}://{host_fmt}")),
+    }
+}
+
 fn check_app_host_and_origin(
     headers: &hyper::HeaderMap,
     is_api: bool,
@@ -77,27 +97,25 @@ fn check_app_host_and_origin(
         return Some(app_error_response(421, "host.unknown", Vec::new(), None));
     };
 
-    let host_ok = if is_loopback && is_app_loopback_hostname(&req_hostname) {
-        true
-    } else {
+    if is_loopback && !is_app_loopback_hostname(&req_hostname) {
         let req_host_lc = raw_host.to_ascii_lowercase();
-        named_origins.iter().any(|o| {
+        let named_match = named_origins.iter().any(|o| {
             normalize_app_origin(o).is_some_and(|(_, oh, op)| {
-                let norm = match op {
-                    Some(p) => format!("{oh}:{p}"),
-                    None => oh.clone(),
-                };
-                if oh.contains(':') {
-                    format!("[{oh}]{}", if norm.contains(&oh) && norm.len() > oh.len() { &norm[oh.len()..] } else { "" }) == req_host_lc
-                        || oh == req_hostname
+                let host_fmt = if oh.contains(':') {
+                    format!("[{oh}]")
                 } else {
-                    norm == req_host_lc || oh == req_hostname
-                }
+                    oh.clone()
+                };
+                let norm = match op {
+                    Some(p) => format!("{host_fmt}:{p}"),
+                    None => host_fmt,
+                };
+                norm == req_host_lc || oh == req_hostname
             })
-        })
-    };
-    if !host_ok {
-        return Some(app_error_response(421, "host.unknown", Vec::new(), None));
+        });
+        if !named_match {
+            return Some(app_error_response(421, "host.unknown", Vec::new(), None));
+        }
     }
 
     // 2) Origin / Sec-Fetch-Site check (403 request.forged, /api/ only).
@@ -113,8 +131,7 @@ fn check_app_host_and_origin(
             return Some(app_error_response(403, "request.forged", Vec::new(), None));
         };
         let same_host = o_host == req_hostname
-            && effective_origin_port(&o_scheme, &o_port) == req_port.as_deref().unwrap_or(if o_scheme == "https" { "443" } else { "80" })
-            && o_scheme == "http";
+            && effective_origin_port(&o_scheme, &o_port) == req_port.as_deref().unwrap_or(if o_scheme == "https" { "443" } else { "80" });
         let in_named = named_origins.iter().any(|n| {
             normalize_app_origin(n).is_some_and(|(ns, nh, np)| {
                 ns == o_scheme && nh == o_host && effective_origin_port(&ns, &np) == effective_origin_port(&o_scheme, &o_port)

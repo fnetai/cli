@@ -1,0 +1,83 @@
+$meta:
+  subject: program
+  tags:
+    - program
+    - app
+    - api
+    - cli-mode
+    - forms
+  queries:
+    - How do I give a Flownet program a browser page?
+    - How does call: api:<flow> work in a flow?
+    - How do I test a page flow that calls api:<flow> with fnet play?
+    - How does a structured refusal error reach the page?
+  notes:
+    - |
+      A flow project with features.cli.app.enabled: true embeds its built page
+      (dist/app) inside the command line program and serves both the page and
+      POST /api/<flow> from `--cli-mode app`.
+    - |
+      The `app` flow calls `call: api:quote` directly (no manual fetch() or
+      separate server). Raising `{ status: 409, name: "order.closed" }` answers
+      409 `{ error: "flow.refused", name: "order.closed" }` without leaking the
+      message text.
+
+$play:
+  entry: app
+  server: true
+  steps:
+    - screen: "Quote ready | 2x latte = $9 | Try closed order"
+    - click: Try closed order
+    - screen: "Refused | 409 order.closed"
+
+main:
+  steps:
+    - info:
+        return: Run with fnet cli --cli-mode app
+
+app:
+  steps:
+    - get-quote:
+        call: api:quote
+        args:
+          item: latte
+          count: 2
+        result: q
+    - show-quote:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Quote ready
+          description: "e::`${v.q.count}x ${v.q.item} = $${v.q.total}`"
+          controls:
+            - title: Try closed order
+    - try-closed:
+        try:
+          call: api:quote
+          args:
+            item: closed
+            count: 1
+        except:
+          assign:
+            - refusal: "e::`${error.status} ${error.name}`"
+    - show-refusal:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Refused
+          description: v::refusal
+
+quote:
+  params:
+    - item
+    - count
+  steps:
+    - check-closed:
+        if::e::v.item === 'closed':
+          raise:
+            message: internal details stay on stderr
+            status: 409
+            name: order.closed
+    - done:
+        return:
+          item: v::item
+          count: v::count
+          total: e::v.count * 4.5

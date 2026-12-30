@@ -727,6 +727,18 @@ export const PROBES = {
       },
     });
   },
+  'app': async (rt) => {
+    ensureRuntimeBuilt(rt, 'core');
+    const port = allocPort();
+    await withCliServer(['--cli-mode', 'app', '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
+      probeUrl: `http://127.0.0.1:${port}/`,
+      testFn: async () => {
+        const resp = await fetch(`http://127.0.0.1:${port}/`);
+        const body = await resp.text();
+        assert(resp.status === 200 && /text\/html/i.test(resp.headers.get('content-type') || ''), `app mode ${resp.status}: ${body.slice(0, 120)}`);
+      },
+    });
+  },
 
   // === Runtime Primitives & Types ===
   'secrets': async (rt, { level }) => {

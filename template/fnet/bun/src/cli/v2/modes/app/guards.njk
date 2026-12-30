@@ -24,6 +24,23 @@
     return name === 'localhost' || name.endsWith('.localhost') || name === '127.0.0.1' || name === '::1';
   };
 
+  const normalizeAppNamedOrigin = (raw) => {
+    const trimmed = String(raw ?? '').trim();
+    const withoutSlash = trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
+    const bad = () => ({ error: `Invalid origin for --cli-app-origin: ${raw} (expected http(s)://host[:port])` });
+    const schemeEnd = withoutSlash.indexOf('://');
+    if (schemeEnd < 0) return bad();
+    const scheme = withoutSlash.slice(0, schemeEnd).toLowerCase();
+    if (scheme !== 'http' && scheme !== 'https') return bad();
+    const rest = withoutSlash.slice(schemeEnd + 3);
+    if (!rest || /[\s/?#@\\]/.test(rest)) return bad();
+    if (!parseAppHostname(rest)) return bad();
+    let parsed;
+    try { parsed = new URL(`${scheme}://${rest}`); } catch { return bad(); }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return bad();
+    return { value: parsed.origin.toLowerCase() };
+  };
+
   const isAppOriginAllowed = (origin, hostHeader, namedOrigins) => {
     if (typeof origin !== 'string' || origin === '' || origin === 'null') return false;
     const trimmed = origin.trim();

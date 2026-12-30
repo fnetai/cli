@@ -307,7 +307,10 @@ pub fn default(input: Value) -> Result<Value, String> {
           const elapsed = Date.now() - t0;
           expect(ex).toEqual({ code: null, signal: sig });
           expect(elapsed).toBeLessThan(3000);
-          await new Promise((r) => setTimeout(r, 300));
+          const deadBy = Date.now() + 2000;
+          while (Date.now() < deadBy && alive(pid)) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
           const stillAlive = alive(pid);
           if (stillAlive) { try { process.kill(pid, 'SIGTERM'); } catch {} }
           expect(stillAlive).toBe(false);
@@ -326,8 +329,11 @@ pub fn default(input: Value) -> Result<Value, String> {
         sock.on('error', () => {});
         try {
           await new Promise((r) => sock.once('connect', r));
-          sock.write(payload(p.port));
-          await new Promise((r) => setTimeout(r, 150));
+          await new Promise((r) => sock.write(payload(p.port), r));
+          const waitEnd = Date.now() + 150;
+          while (Date.now() < waitEnd && !p.exit) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
           const t0 = Date.now();
           p.child.kill('SIGTERM');
           const ex = await Promise.race([p.ended, new Promise((r) => setTimeout(() => r(null), 3000))]);

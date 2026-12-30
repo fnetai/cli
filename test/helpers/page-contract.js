@@ -382,7 +382,34 @@ export const PROGRAM_CHECKS = [
     yes(!fs.existsSync(path.dirname(file)), `the folder of the run is still there: ${path.dirname(file)}`);
     return `ended after ${Date.now() - t} ms with ${JSON.stringify(e)}`;
   }]]),
-  ...(process.platform === 'win32' ? [] : [['P15', 'SIGTERM in the middle of a run: the page that waits gets an answer', async (s) => {
+  ...(process.platform === 'win32' ? [] : [['P9', 'open to the network: any host, and still only its own page', async (s) => {
+    const p = await start(s.command, ['--cli-port', '0', '--cli-host', '0.0.0.0'], { cwd: s.cwd });
+    try {
+      yes(p.port, `the program is not ready: ${p.stderr}`);
+      const c = { port: p.port };
+      for (const host of [`127.0.0.1:${p.port}`, `10.0.0.1:${p.port}`, 'app.example']) {
+        is((await ask(c.port, { host })).status, 200, `the page for ${host}`);
+        is((await call(c, 'echo', {}, { host })).status, 200, `a request for ${host}`);
+        is((await call(c, 'echo', {}, { host, headers: { Origin: `http://${host}` } })).status, 200, `the page of http://${host}`);
+        fails(await call(c, 'echo', {}, { host, headers: { Origin: 'http://evil.example' } }), 403, 'request.forged');
+      }
+      is((await call(c, 'echo', {}, { host: 'app.example', headers: { Origin: 'https://app.example' } })).status, 200, 'https ended by a proxy that keeps the host');
+    } finally { await stop(p); }
+  }],
+  ['P9', 'behind a proxy that changes the host: the origin that is named', async (s) => {
+    for (const named of ['https://app.example', 'https://app.example/', 'https://app.example:443']) {
+      const p = await start(s.command, ['--cli-port', '0', '--cli-app-origin', named], { cwd: s.cwd });
+      try {
+        yes(p.port, `the program is not ready: ${p.stderr}`);
+        const c = { port: p.port }, Origin = 'https://app.example';
+        is((await call(c, 'echo', {}, { headers: { Origin } })).status, 200, `named as ${named}, host changed`);
+        is((await call(c, 'echo', {}, { host: 'app.example', headers: { Origin } })).status, 200, `named as ${named}, host kept`);
+        fails(await call(c, 'echo', {}, { headers: { Origin: 'https://evil.example' } }), 403, 'request.forged');
+        fails(await call(c, 'echo', {}, { host: 'evil.example' }), 421, 'host.unknown');
+      } finally { await stop(p); }
+    }
+  }],
+  ['P15', 'SIGTERM in the middle of a run: the page that waits gets an answer', async (s) => {
     const p = await start(s.command, ['--cli-port', '0'], { cwd: s.cwd }); const at = path.join(s.tmp, `answer-${p.port}`);
     const running = call({ port: p.port }, 'slow', { ms: 700, mark: at }).then((a) => a.status, (e) => `no answer: ${e.message}`);
     await sleep(300); p.child.kill('SIGTERM');

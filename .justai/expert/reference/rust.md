@@ -619,6 +619,31 @@ Hostless `receive: { ask }` runs natively in Rust across:
   - `0x10` is not accepted as a number.
   - Exiting via terminal cancel returns exit code `130` (Bun exits `1`), matching `prompt:`.
 
+## Embedded browser page (`--cli-mode app`)
+
+A Rust **flow** project can set `features.cli.app.enabled: true` and call program-side Rust
+flows from its `app` flow with `call: api:<flow>`:
+
+- The build compiles only the page subgraph (`app` and flows it reaches) via Bun inside
+  `.workspace/<ws>/.page/`.
+- Page flows and program flows must be **disjoint** (a flow reached from both sides is refused
+  at build time, naming both callers), and page flows cannot read `engine.secret(...)` or
+  `context.secret`.
+- Built page assets (`*.map` excluded) are embedded directly into the Rust binary via
+  `include_bytes!` in `src/bin/cli_support/app_assets.rs`, with SHA-256 ETags computed from the
+  exact bytes included.
+- Zero new crates are added (reuses `tokio`, `socket2`, `hyper`, `hyper-util`, `http-body-util`).
+- `--cli-mode app` serves the page and `POST /api/<flow>` on `127.0.0.1` with Host/Origin
+  checks, multipart file upload (up to 64 files, cleaned up on drop), `204` for no `return:`,
+  `200 null` for `return: null`, and graceful `SIGTERM`/`SIGINT` exit `0` (delegating only
+  `SIGTERM`/`SIGINT` from `call_bin` / `root_process`; `SIGHUP`, `SIGQUIT`, and Windows close
+  stay on the root).
+- Rust refuses `1e400` and a lone `\ud800` in the JSON (`400`), Bun takes them; and a Rust flow
+  keeps `1.0` and the key order as sent.
+
+On `fnode` (node projects) and plain Rust flows without `features.cli.app.enabled: true`,
+`features.app` stays refused. See `give-a-program-a-browser-page.md` and `rust/14.yml`.
+
 ## Related
 
 - `write-a-flow-in-rust.md`

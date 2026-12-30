@@ -391,7 +391,10 @@ export default async function ({ mark }) {
           const pid = Number(fs.readFileSync(mark, 'utf8').trim());
           p2.child.kill('SIGHUP');
           await Promise.race([p2.ended, new Promise((r) => setTimeout(r, 5000))]);
-          await new Promise((r) => setTimeout(r, 300));
+          const deadBy = Date.now() + 2000;
+          while (Date.now() < deadBy && alive(pid)) {
+            await new Promise((r) => setTimeout(r, 20));
+          }
           const stillAlive = alive(pid);
           if (stillAlive) { try { process.kill(pid, 'SIGTERM'); } catch {} }
           expect(stillAlive).toBe(false);

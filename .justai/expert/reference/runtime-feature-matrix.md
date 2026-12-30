@@ -54,8 +54,8 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 
 | Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Bun** | Primary JS/TS runtime (reference target for full parity) | 39 | 1 | 1 | 1 | 33 | 8 |
-| **Rust** | Native systems runtime (target: full parity with Bun) | 34 | 1 | 4 | 3 | 32 | 7 |
+| **Bun** | Primary JS/TS runtime (reference target for full parity) | 39 | 1 | 2 | 1 | 34 | 8 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 34 | 1 | 5 | 3 | 33 | 7 |
 
 Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works, see note (probe must pass) · `no` = absent/refused/broken today (probe must fail) · `n/a` = intentionally out of scope · `*(run)*` = verified by live execution · `*(file)*` = verified from generated workspace files without executing.
 
@@ -97,6 +97,7 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | `--cli-mode mcp` (tools: `tools/list`, `tools/call`) | `mcp-tools` | **yes** *(run)* | **yes** *(run)* | **Bun:** MCP SDK v2 stdio server lists and invokes tool · **Rust:** MCP stdio + Streamable HTTP server (rmcp 3.15) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error'] |
 | `--cli-mode mcp` (project resources: `cli.mcp.resources: true`) | `mcp-resources` | **yes** *(run)* | **yes** *(run)* | **Bun:** Serves flownet://<name>/readme & /input over MCP resources/list and resources/read · **Rust:** Serves flownet://<name>/readme & /input over MCP resources/list and resources/read |
 | `--cli-mode a2a` (on `fnode`) | `a2a` | no *(run)* | no *(run)* | **Bun:** A2A is currently fnet flow-only (via skill:) · **Rust:** Unknown CLI mode: a2a |
+| `--cli-mode app` (embedded page + `call: api:<flow>`) | `app` | no *(run)* | no *(run)* | **Bun:** Flow-only: serves embedded dist/app and POST /api/<flow> (single P17 handler) · **Rust:** Flow-only: page built via Bun in .page/, embedded via include_bytes!, POST /api/<flow> (zero new crates) |
 
 ## Runtime Primitives & Types
 
@@ -104,7 +105,7 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | --- | --- | --- | --- | --- |
 | `secrets:` declaration, runtime lookup & build guard | `secrets` | **yes** *(run)* | **yes** *(run)* | **Bun:** Generates src/default/secrets.js and reads env/.fnet/secrets.fnet/host provider · **Rust:** Generates Context::secret() (env/.fnet/secrets.fnet/host provider), SECRETS/SECRETS_SAID metadata, and error/panic redaction |
 | `features.host: true` (single-file Atom host artifact) | `host-bundle` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/bun/dist/host/esm/index.js · **Rust:** Refused at build time (turn off for Rust with t::rust::s::features.host: false) |
-| `features.app` (browser / UI layer) | `app-ux-layer` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/bun/dist/app/esm/{index.html,index.js} · **Rust:** Refused at build time (turn off for Rust with t::rust::s::features.app: false) |
+| `features.app` (browser / UI layer) | `app-ux-layer` | **yes** *(file)* | no *(file)* | **Bun:** Emits .workspace/bun/dist/app/esm/{index.html,index.js} · **Rust:** Refused on fnode / plain Rust flows; supported on Rust flows with features.cli.app.enabled: true (page built via Bun in .page/) |
 | Library types / declarations (`dts` / Rust crate / `.pyi`) | `types-declarations` | **yes** *(file)* | **yes** *(file)* | **Bun:** Emits .d.ts files under dist/default/types/ · **Rust:** Natively typed Rust crate (pub mod core, FlowError, call) |
 | `features.cjs` (CommonJS dual-output library) | `cjs-json-bundler` | **yes** *(file)* | n/a | **Bun:** Emits dist/default/{esm,cjs} · **Rust:** JS bundler flags are not applicable to Rust |
 

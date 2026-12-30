@@ -117,8 +117,16 @@ async fn run_app_server(host: Option<&str>, port: u16, cli_origins: Vec<String>)
         .filter(|s| !s.is_empty())
         .unwrap_or("127.0.0.1");
     let is_loopback = is_app_loopback_hostname(app_host);
-    let mut named_origins: Vec<String> = APP_NAMED_ORIGINS.iter().map(|s| (*s).to_string()).collect();
-    named_origins.extend(cli_origins);
+    let mut named_origins: Vec<String> = Vec::new();
+    for raw in APP_NAMED_ORIGINS.iter().copied().chain(cli_origins.iter().map(String::as_str)) {
+        match normalize_app_named_origin(raw) {
+            Ok(norm) => named_origins.push(norm),
+            Err(err) => {
+                write_server_stderr_line(&err);
+                std::process::exit(1);
+            }
+        }
+    }
 
     let listener = match bind_http_listener(Some(app_host), port).await {
         Ok(l) => l,

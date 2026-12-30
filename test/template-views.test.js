@@ -198,6 +198,10 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(supports('cli-mode-a2a', 'bun', 'flow')).toBe('yes');
     expect(supports('cli-mode-a2a', 'rust', 'node')).toBe('no');
     expect(supports('cli-mode-a2a', 'rust', 'flow')).toBe('yes');
+    expect(supports('cli-mode-app', 'bun', 'node')).toBe('no');
+    expect(supports('cli-mode-app', 'bun', 'flow')).toBe('yes');
+    expect(supports('cli-mode-app', 'rust', 'node')).toBe('no');
+    expect(supports('cli-mode-app', 'rust', 'flow')).toBe('yes');
     expect(supports('deploy-target-crates', 'rust', 'node')).toBe('yes');
     expect(supports('deploy-target-crates', 'rust', 'flow')).toBe('no');
     expect(supports('deploy-target-binary', 'rust', 'node')).toBe('yes');
@@ -626,6 +630,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       // 2. buildPlayView through real initFeatures
       expect(buildPlayView(flowAtom)).toEqual({
         app: flowAtom.doc.features.app.output.file,
+        cliAppEnabled: false,
         mcpBasePath: 'custom-mcp',
         httpPath: '/run',
         mcpSdk: 2,

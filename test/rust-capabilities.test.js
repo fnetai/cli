@@ -332,6 +332,7 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
           }
           return cli.a2aEnabled;
         },
+        'cli-mode-app': async (val) => (await runBun({ cli: { app: val } })).cli.appEnabled,
         'host-bundle': async (val) => (await runBun({ host: val })).project.hostEnabled,
         'app-ux-layer': async (val) => (await runBun({ app: val })).atom.doc.features.app?.asked === true,
         'feature-form': async (val) => (await runBun({ form: val })).atom.doc.features.form_enabled === true,
