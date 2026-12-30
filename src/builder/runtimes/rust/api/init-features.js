@@ -6,6 +6,7 @@ import { normalizeCliServes, normalizeCliMaxBody, cliServesEnvNames } from '../.
 import { normalizeCliApp } from '../../../flow-frontend/app-split.js';
 import { normalizeCliErrorFormat } from '../../../common/cli-error-format.js';
 import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
+import initCopyFeature from '../../../api/init-features/copy.js';
 import {
   flagNodesForRust,
   flagHelpLinesFromTable,
@@ -153,8 +154,11 @@ export default async function initFeaturesRust(apiContext) {
     kind: atom.type === 'workflow' ? 'flow' : 'node',
     features,
     warn: console.warn,
-    skipIds: appEnabled ? ['app-ux-layer', 'feature-app-extend', 'feature-form'] : null,
+    skipIds: appEnabled ? ['app-ux-layer', 'feature-app-extend', 'feature-form', 'flow-play'] : null,
   });
+  if (Object.hasOwn(features, 'copy') || Object.hasOwn(features, 'copy_options')) {
+    initCopyFeature(apiContext, { runtime: 'rust' });
+  }
 
   // Project resources (cli.mcp.resources): for workflows, FlowFrontend.compile() already ran
   // readProjectResources(..., kind: 'flow') preserving readme/input/flows/bpmn. Only invoke

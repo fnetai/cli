@@ -4,7 +4,7 @@ import { WRITTEN_COPY_SRC } from '../../../utils/project-paths.js';
 const isMap = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
-export default function initCopyFeature(apiContext) {
+export default function initCopyFeature(apiContext, { runtime = 'bun' } = {}) {
 
   const { atom, context } = apiContext;
   const features = atom.doc.features;
@@ -33,7 +33,7 @@ export default function initCopyFeature(apiContext) {
   features.copy_targets = targets;
 
   for (const key of Object.keys(isMap(said) ? said : {})) {
-    if (key !== 'targets' && on) console.warn(`Warning: copy: the option "${key}" is not applied by the bun runtime; the targets are copied.`);
+    if (key !== 'targets' && on) console.warn(`Warning: copy: the option "${key}" is not applied by the ${runtime} runtime; the targets are copied.`);
   }
   const rawTargets = on && Array.isArray(said.targets) ? said.targets.filter(whole) : [];
   const capTargets = rawTargets.map((target, i) => ({
@@ -41,7 +41,7 @@ export default function initCopyFeature(apiContext) {
     writtenSrc: Object.hasOwn(target, WRITTEN_COPY_SRC) ? target[WRITTEN_COPY_SRC] : target.src,
   }));
   evaluateCopyTargetCapabilities({
-    runtime: 'bun',
+    runtime,
     kind: context.kind,
     targets: capTargets,
     warn: console.warn,

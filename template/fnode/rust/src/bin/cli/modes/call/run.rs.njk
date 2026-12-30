@@ -40,7 +40,7 @@ async fn run_call_mode() {
         std::process::exit(1);
     }
 {% endif %}    // Poll on the main thread (same stack size as default mode) with catch_unwind containment.
-    match CatchUnwindFuture({{ rust.libIdent }}::call_checked(parsed)).await {
+    match CatchUnwindFuture({{ rust.libIdent }}::{% if rust.hasCliFlow %}call_cli_checked{% else %}call_checked{% endif %}(parsed)).await {
         Ok(Ok(val)) => match js_json::to_string(&val) {
             Ok(line) => write_call_line_or_exit(&mut proto_out, &line),
             Err(e) => {

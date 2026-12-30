@@ -21,6 +21,18 @@ pub async fn run_main(input: Value, ctx: &FlowContext) -> Result<Option<Value>, 
     Ok(None)
 {%- endif %}
 }
+{%- if cliMod %}
+
+pub async fn run_cli(input: Value, ctx: &FlowContext) -> Result<Option<Value>, FlowStepError> {
+{%- if rust.flowNeedsParallel %}
+    crate::core::flow_engine::drive_root(ctx, |root_ctx| async move {
+        {{ cliMod }}::run(input, &root_ctx).await
+    }).await
+{%- else %}
+    {{ cliMod }}::run(input, ctx).await
+{%- endif %}
+}
+{%- endif %}
 
 pub async fn run_flow(name: &str, input: Value, ctx: &FlowContext) -> Result<Option<Value>, FlowStepError> {
     match name {

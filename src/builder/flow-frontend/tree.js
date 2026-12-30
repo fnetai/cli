@@ -95,6 +95,20 @@ function noActionMessage(node) {
 }
 
 function reportIgnoredKeys({ node, chosen, hits }) {
+  const hasTry = Reflect.has(node.definition, 'try');
+  const hasExcept = Reflect.has(node.definition, 'except');
+  if (hasExcept && !hasTry) {
+    warn(
+      `step ${stepPath(node)} has 'except' without 'try': it is ignored. ` +
+      `Write 'try' and 'except' together in one step, or use 'onerror' on this step.`
+    );
+  } else if (hasTry && !hasExcept) {
+    warn(
+      `step ${stepPath(node)} has 'try' without 'except': it is ignored. ` +
+      `Write 'try' and 'except' together in one step, or use 'onerror' on this step.`
+    );
+  }
+
   if (chosen.wraps) return;
   if (chosen.alone) return;
 

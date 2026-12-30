@@ -815,7 +815,7 @@
         }
       },
       "message": {
-        "rust": "Feature 'cli.fargs' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.fargs: false"
+        "rust": "Feature 'cli.fargs' is not supported on the Rust runtime (it relies on @fnet/config and @fnet/yaml). Pass input with --json and override individual flags (for example: --json '{\"name\":\"Ada\",\"count\":1}' --name Bob). For the Rust build only, turn it off: t::rust::s::features.cli.fargs: false"
       }
     },
     {
@@ -826,13 +826,7 @@
       "on": "written",
       "support": {
         "bun": { "node": "yes", "flow": "yes" },
-        "rust": { "node": "no", "flow": "no" }
-      },
-      "whenUnsupported": {
-        "rust": { "node": "refuse", "flow": "refuse" }
-      },
-      "message": {
-        "rust": "Feature 'features.copy' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.copy: false"
+        "rust": { "node": "yes", "flow": "yes" }
       }
     },
     {
@@ -849,7 +843,7 @@
         "rust": { "node": "refuse", "flow": "refuse" }
       },
       "message": {
-        "rust": "Feature 'features.cli.extend' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.extend: false"
+        "rust": "Feature 'features.cli.extend' is not supported on the Rust runtime. Put custom Rust logic in src/<mod>.rs (called with call: src:<mod>), add a 'cli:' flow, or wrap the compiled binary. For the Rust build only, turn it off: t::rust::s::features.cli.extend: false"
       }
     },
     {
@@ -900,7 +894,7 @@
         "rust": { "flow": "refuse" }
       },
       "message": {
-        "rust": "Feature 'features.play' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.play: false"
+        "rust": "Feature 'features.play' requires features.cli.app.enabled: true on the Rust runtime. For the Rust build only, turn it off: t::rust::s::features.play: false"
       }
     },
     {
@@ -1072,18 +1066,23 @@
           "flow": "no"
         },
         "rust": {
-          "node": "n/a",
-          "flow": "n/a"
+          "node": "no",
+          "flow": "no"
         }
       },
       "whenUnsupported": {
         "bun": {
           "node": "warn",
           "flow": "warn"
+        },
+        "rust": {
+          "node": "warn",
+          "flow": "warn"
         }
       },
       "message": {
-        "bun": "Warning: copy: \"{option}\" of a target is not applied by the bun runtime (target {target})."
+        "bun": "Warning: copy: \"{option}\" of a target is not applied by the bun runtime (target {target}).",
+        "rust": "Warning: copy: \"{option}\" of a target is not applied by the rust runtime (target {target})."
       }
     },
     {
@@ -1253,13 +1252,7 @@
       "irConstruct": "flow:cli",
       "support": {
         "bun": { "node": "n/a", "flow": "yes" },
-        "rust": { "node": "n/a", "flow": "no" }
-      },
-      "whenUnsupported": {
-        "rust": { "flow": "refuse" }
-      },
-      "message": {
-        "rust": "Flow 'cli:' is not supported in the Rust flow runtime yet (Rust flows always run 'main:'). Rename it or use the Bun runtime."
+        "rust": { "node": "n/a", "flow": "yes" }
       }
     },
     {
@@ -1291,7 +1284,7 @@
         "rust": { "flow": "refuse" }
       },
       "message": {
-        "rust": "Step {key} uses 'call:' with 'context:', which is not supported in the Rust runtime."
+        "rust": "Step {key} uses 'call:' with 'context:', which is not supported in the Rust runtime (Rust functions have no 'this' receiver; pass it in 'args:' instead)."
       }
     },
     {

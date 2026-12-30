@@ -125,6 +125,9 @@ async function main() {
       } else {
         console.log('App not found, skipping App build');
       }
+      {%- if buildView.copyEnabled === true %}
+      await copyTargets(PAGE_COPY_TARGETS);
+      {%- endif %}
       await writeAppAssetsManifest({{ buildView.appDir | jsDoubleString | safe }}, {{ buildView.cliDir | jsDoubleString | safe }});
     {% endif %}
 
@@ -205,7 +208,7 @@ async function main() {
     {% endif %}
 
     {% if buildView.copyEnabled === true %}
-      await copyTargets();
+      await copyTargets({% if buildView.cliAppEnabled %}COPY_TARGETS{% endif %});
     {% endif %}
 
     console.log('Build completed successfully!');

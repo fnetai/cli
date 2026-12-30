@@ -46,6 +46,7 @@ describe('Rust flow views & Nunjucks flow templates (#356 Step 8)', () => {
       rust: { flowNeedsParallel: false },
       flows: [],
       mainMod: null,
+      cliMod: null,
     });
   });
 

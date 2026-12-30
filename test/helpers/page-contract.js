@@ -312,6 +312,16 @@ export const CHECKS = [
     is((await ask(c.port, { headers: { 'If-None-Match': `"x", ${g.headers.etag}` } })).status, 304, 'one of a list');
     is((await ask(c.port, { headers: { 'If-None-Match': '"x"' } })).status, 200, 'another');
   }],
+  ['P11', 'a file copied into a subfolder of the page is served with its type and ETag', async (c) => {
+    const a = await ask(c.port, { target: '/pics/logo.txt' });
+    is(a.status, 200, 'status');
+    yes(/^text\/plain\b/.test(a.headers['content-type']), `type is ${a.headers['content-type']}`);
+    yes(/^(W\/)?"[^"]+"$/.test(a.headers.etag || ''), `ETag is ${a.headers.etag}`);
+    is(a.headers['x-content-type-options'], 'nosniff', 'nosniff');
+    is(a.text, 'copied-page-logo\n', 'body');
+    const same = await ask(c.port, { target: '/pics/logo.txt', headers: { 'If-None-Match': a.headers.etag } });
+    is([same.status, same.text], [304, ''], '304');
+  }],
   ['P11', 'POST on the page is 405', async (c) => { const a = await ask(c.port, { method: 'POST', body: enc('') }); is([a.status, a.headers.allow], [405, 'GET, HEAD'], 'answer'); }],
   ['P16', 'a page that goes away does not stop its run', async (c) => {
     const at = mark(c);

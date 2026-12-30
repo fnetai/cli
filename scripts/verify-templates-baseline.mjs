@@ -2204,7 +2204,7 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'fnode.yml': `name: rn-copy-ign\nfeatures:\n  runtime:\n    type: rust\n  copy:\n    options:\n      targets:\n        - src: a.txt\n          dest: b.txt\n`,
     'src/lib.rs': NODE_INDEX_RS,
     'a.txt': `hello\n`,
-  }, { expectedExit: 1, mustContainStderr: ['features.copy', 't::rust::s::features.copy: false'] });
+  }, { expectedExit: 0, expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
   // --- Step 4d Commit 0: close all 12 Bun MCP OPTIONAL COMBO coverage exceptions ---
   addSynth('bf-mcp1-project-tool-ask', 'fnet', {

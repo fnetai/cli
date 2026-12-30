@@ -9,6 +9,9 @@ import { cp } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 const COPY_TARGETS = {{ buildView.copyTargets | dump | safe }};
+{%- if buildView.cliAppEnabled %}
+const PAGE_COPY_TARGETS = {{ buildView.pageCopyTargets | dump | safe }};
+{%- endif %}
 
 const hasWildcard = (text) => /[*?[\]{}]/.test(text);
 
@@ -27,8 +30,8 @@ async function findSources(pattern, dot) {
   return found.sort();
 }
 
-async function copyTargets() {
-  for (const target of COPY_TARGETS) {
+async function copyTargets({% if buildView.cliAppEnabled %}targets = COPY_TARGETS{% endif %}) {
+  for (const target of {% if buildView.cliAppEnabled %}targets{% else %}COPY_TARGETS{% endif %}) {
     const all = [].concat(target.src ?? []).map(String);
     const sources = all.filter(pattern => !pattern.startsWith('!'));
     const without = all.filter(pattern => pattern.startsWith('!')).map(pattern => new Bun.Glob(pattern.slice(1)));

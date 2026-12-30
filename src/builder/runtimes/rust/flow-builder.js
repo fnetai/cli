@@ -14,6 +14,7 @@ import { checkToolSchemas } from '../../common/tool-schemas.js';
 import { removeLegacyFlowBpmn } from '../../bpmn/index.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
+import copyTargets, { splitCopyTargetsForApp } from '../../common/copy-targets.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
 import FlowFrontend from '../../flow-frontend/index.js';
 
@@ -26,7 +27,7 @@ import createLibRs from './api/create-lib-rs.js';
 import createCliRs from './api/create-cli-rs.js';
 import createPackageJsonRust from './api/create-package-json.js';
 import runCargoBuild from './api/run-cargo-build.js';
-import { resolveProjectPaths } from '../../../utils/project-paths.js';
+import { resolveProjectPaths, WRITTEN_COPY_SRC } from '../../../utils/project-paths.js';
 import {
   detectRustFlowRequirements,
   generateRustFlowsFromIR,
@@ -294,6 +295,7 @@ class RustFlowBuilder {
   #programIr;
   #appSplit;
   #pageDir;
+  #wsCopyTargets = null;
   #atom;
   #buildId;
   #protocol;
@@ -411,12 +413,12 @@ class RustFlowBuilder {
     // Mirror Bun's `create-input-args`: disable `--json '<object>'` hijack when `input.properties`
     // or `main.params` declares a `json` parameter. Never synthesize `atom.doc.input` from
     // `main.params` — flows without an explicit `input:` schema keep an empty schema, matching Bun.
-    const mainFlow = this.#ir.nodes['/main'];
-    const mainParams = Array.isArray(mainFlow?.params) ? mainFlow.params : [];
+    const cliEntryFlow = this.#ir.nodes['/cli'] || this.#ir.nodes['/main'];
+    const cliEntryParams = Array.isArray(cliEntryFlow?.params) ? cliEntryFlow.params : [];
     const schemaDeclaresJson = Boolean(
       this.#atom.doc.input?.properties && Object.hasOwn(this.#atom.doc.input.properties, 'json')
     );
-    const flowParamDeclaresJson = mainParams.some((p) => p && p.key === 'json');
+    const flowParamDeclaresJson = cliEntryParams.some((p) => p && p.key === 'json');
     if (schemaDeclaresJson || flowParamDeclaresJson) {
       this.#apiContext.flowDisableJsonFlag = true;
     }
@@ -464,7 +466,7 @@ class RustFlowBuilder {
         evaluateCapability('feature-back', { runtime: 'rust', kind: 'flow' });
       }
     }
-    if (this.#apiContext.hasPlayLists && !this.#apiContext.explicitPlay && this.#atom.doc.features.play !== false && this.#atom.doc.features.play?.enabled !== false) {
+    if (this.#appSplit?.enabled !== true && this.#apiContext.hasPlayLists && !this.#apiContext.explicitPlay && this.#atom.doc.features.play !== false && this.#atom.doc.features.play?.enabled !== false) {
       console.warn("Note: $play lists are ignored on the Rust runtime; run 'fnet play' on the Bun runtime.");
     }
     checkToolSchemas({ features: this.#atom.doc.features, runtime: 'rust' });
@@ -476,6 +478,9 @@ class RustFlowBuilder {
       });
     }
     this.#atom.doc.features.rust.isFlow = true;
+    if (this.#programIr.nodes['/cli']) {
+      this.#atom.doc.features.rust.hasCliFlow = true;
+    }
     if (this.#flowReqs.needsProcess) {
       this.#atom.doc.features.rust.flowNeedsProcess = true;
     }
@@ -621,7 +626,11 @@ class RustFlowBuilder {
     const pageWorkspaceDir = path.join(this.#context.projectDir, '.page');
     const flowsAsWritten = this.#frontend.flowsAsWritten;
     const pageWorkflow = {};
-    for (const key of ['$meta', '$project']) {
+    const rustPlayEnabled =
+      this.#apiContext.hasPlayLists === true &&
+      this.#atom.doc.features.play !== false &&
+      this.#atom.doc.features.play?.enabled !== false;
+    for (const key of rustPlayEnabled ? ['$meta', '$project', '$play'] : ['$meta', '$project']) {
       if (Object.hasOwn(this.#frontend.workflow || {}, key)) {
         pageWorkflow[key] = structuredClone(this.#frontend.workflow[key]);
       }
@@ -645,7 +654,7 @@ class RustFlowBuilder {
       runtime: { type: 'bun' },
       cli: false,
       bpmn: false,
-      play: false,
+      play: rustPlayEnabled ? { enabled: true } : false,
       host: false,
       dts: false,
       esm: false,
@@ -655,13 +664,35 @@ class RustFlowBuilder {
         : { enabled: true },
     };
     for (const key of [
-      'app_icon', 'css', 'copy', 'sourcemap', 'react', 'react_version',
+      'app_icon', 'css', 'sourcemap', 'react', 'react_version',
       'preact', 'print_form_mounts', 'dependency_auto', 'npm_install_flags',
       'symlinks', 'form', 'multiple', 'render',
     ]) {
       if (Object.hasOwn(srcFeatures, key)) {
         pageFeatures[key] = structuredClone(srcFeatures[key]);
       }
+    }
+
+    const rawCopyTargets = Array.isArray(srcFeatures.copy?.options?.targets)
+      ? srcFeatures.copy.options.targets
+      : (Array.isArray(srcFeatures.copy_options?.targets) ? srcFeatures.copy_options.targets : []);
+    const copyOn = Boolean(srcFeatures.copy && srcFeatures.copy?.enabled !== false) || Boolean(srcFeatures.copy_options && !srcFeatures.copy);
+    if (copyOn && rawCopyTargets.length > 0) {
+      const { pageTargets, otherTargets } = splitCopyTargetsForApp(
+        rawCopyTargets,
+        srcFeatures.app?.dir || './dist/app/esm',
+        { writtenSrcKey: WRITTEN_COPY_SRC }
+      );
+      this.#wsCopyTargets = otherTargets;
+      if (pageTargets.length > 0) {
+        pageFeatures.copy = {
+          ...(srcFeatures.copy && typeof srcFeatures.copy === 'object' ? structuredClone(srcFeatures.copy) : {}),
+          enabled: true,
+          options: { targets: pageTargets },
+        };
+      }
+    } else {
+      this.#wsCopyTargets = [];
     }
 
     const pageAtom = {
@@ -674,6 +705,8 @@ class RustFlowBuilder {
       },
     };
 
+    const exeExt = process.platform === 'win32' ? '.exe' : '';
+    const rustBinName = srcFeatures.cli?.bin;
     const templateDir = resolveTemplatePath('./template/fnet/bun');
     const nodeTemplateDir = resolveTemplatePath('./template/fnode/bun');
     const pageContext = {
@@ -682,6 +715,10 @@ class RustFlowBuilder {
       protocol: 'src:',
       pageOnly: true,
       allowedApiFlows: this.#appSplit.apiFlows,
+      ...(rustPlayEnabled ? {
+        playRustRuntime: true,
+        playProgramBinary: rustBinName ? `../.bin/${rustBinName}${exeExt}` : null,
+      } : {}),
       templateDir,
       templateDirs: [templateDir, nodeTemplateDir],
       runtimeTemplateDir: templateDir,
@@ -827,6 +864,12 @@ class RustFlowBuilder {
             err.message = `${hintLine}\n${err.message}`;
           }
           throw err;
+        }
+        if (this.#atom.doc.features?.copy_enabled === true) {
+          const targets = this.#wsCopyTargets !== null ? this.#wsCopyTargets : this.#atom.doc.features.copy_targets;
+          if (targets.length > 0) {
+            await copyTargets(targets, { cwd: this.#context.projectDir });
+          }
         }
       }
     }

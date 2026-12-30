@@ -371,6 +371,17 @@ export function bindCompileCommand(builder, { name, dev = false, createContext, 
 
         // Bun projects: compile in-process with this CLI's own fbin so the sidecar
         // always gets protocols: ["call/1"] and runtime: "bun" regardless of what fbin is on PATH (#317 L6).
+        const seenUnknown = new Set();
+        for (const arg of rawArgs) {
+          if (arg === '--') break;
+          if (typeof arg !== 'string' || !arg.startsWith('-') || arg === '-') continue;
+          const eq = arg.indexOf('=');
+          const flag = eq > 0 ? arg.slice(0, eq) : arg;
+          if (!seenUnknown.has(flag)) {
+            seenUnknown.add(flag);
+            console.error(`Warning: ${name} does not recognize flag '${flag}' (ignored).`);
+          }
+        }
         const { resolveProjectBinName, resolveCliEntry } = await import('./fbin/install-project.js');
         const { compileBinary } = await import('./fbin/compile.js');
         const { checkName } = await import('./fbin/install.js');

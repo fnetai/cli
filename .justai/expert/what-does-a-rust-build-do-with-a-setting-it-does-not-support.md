@@ -8,7 +8,7 @@ tags:
 
 summary: |
   A Rust build never skips a `features:` setting without a word. It stops when the setting asks
-  for something the program would then lack (`app`, `host`, `copy`, `form`, `cli.extend`, and `cli.a2a` on node projects), and it warns
+  for something the program would then lack (`app`, `host`, `form`, `cli.extend`, `cli.fargs`, and `cli.a2a` on node projects), and it warns
   and goes on when the program is complete without it (`symlinks`, `app.extend`, `cli.node_options`).
   For a browser page on a Rust flow project, turn on `features.cli.app.enabled: true` (see `give-a-program-a-browser-page.md`).
 
@@ -41,7 +41,7 @@ The build always says so. What it does next depends on what the program would lo
 
 | The setting | The Rust build | Why |
 | --- | --- | --- |
-| `app: true`, `host: true`, `form: true`, `copy:`, `back: true`, `cli.extend: true`, `cli.a2a: true` (node projects only), `cli.fargs`, `play: true` | stops | you asked for a part that would be missing (for a page on a Rust flow, set `features.cli.app.enabled: true`) |
+| `app: true`, `host: true`, `form: true`, `back: true`, `cli.extend: true`, `cli.a2a: true` (node projects only), `cli.fargs`, `play: true` | stops | you asked for a part that would be missing (for a page and `fnet play` on a Rust flow, set `features.cli.app.enabled: true`) |
 | `symlinks: true`, `app.extend: true`, `cli.node_options`, `cli.node.options`, `cli.mcp.sdk`, `print_runners` | warns and goes on | the setting tunes something Rust does not have; the program is complete without it |
 | settings of the removed Node.js runtime (`iife`, `rollup`, ...) | warns and goes on | they do nothing on Bun either |
 

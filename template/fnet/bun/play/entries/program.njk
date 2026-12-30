@@ -102,6 +102,14 @@ if (play.entry === 'program') {
       report(false, JSON.stringify(step), 'not a play step: a step is a name and what it expects, such as "run: [--name, Ada]"');
     } else if ('run' in step) {
       if (mode) { report(false, `run: ${JSON.stringify(step.run)}`, `this list plays the program as a server (mode: ${mode}): a run: step belongs to a list without mode:`); continue; }
+{%- if playView.rustRuntime %}
+      if (step.answers !== undefined) {
+        console.error('answers: is not played on the Rust runtime');
+        if (server) await endPlayChild(server);
+        round.cleanup();
+        process.exit(2);
+      }
+{%- endif %}
       if (step.answers !== undefined && !Array.isArray(step.answers)) { report(false, `run: ${JSON.stringify(step.run)}`, 'answers: on a run: step is a list of structured answers for receive: { ask }'); continue; }
       const given = listOf(step.run);
       last = await runProgram(given, step.input, step.answers);

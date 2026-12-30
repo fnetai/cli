@@ -5,6 +5,7 @@ import { prepareWorkspace } from '../../../utils/workspace.js';
 import BuilderBase from '../../common/lib-builder-base.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
+import copyTargets from '../../common/copy-targets.js';
 import { createPartialEnv } from '../../common/render-template.js';
 import { checkRustSecretReads } from '../../common/secrets.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
@@ -177,6 +178,10 @@ class RustNodeBuilder extends BuilderBase {
               throw new Error(`${cargoErr.message}\n${hint}`);
             }
             throw cargoErr;
+          }
+
+          if (this.atom.doc.features?.copy_enabled === true) {
+            await copyTargets(this.atom.doc.features.copy_targets, { cwd: this.context.projectDir });
           }
 
           if (this.deployMode) {
