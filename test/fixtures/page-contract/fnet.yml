@@ -3,6 +3,12 @@ features:
   runtime:
     type: bun
   t::rust::s::runtime.type: rust
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src: ./assets/logo.txt
+          dest: ./dist/app/esm/pics
   cli:
     app:
       enabled: true

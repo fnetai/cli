@@ -91,10 +91,16 @@ describe('fnet play with Rust cli.app (#639)', () => {
   a2a_only:
     entry: a2a
     steps:
-      - send: hi`);
+      - send: hi
+  with_answers:
+    entry: program
+    steps:
+      - run: []
+        answers:
+          - ada`);
     try {
-      // 1. Mixed run: page runs against Rust binary; library/mcp/host/a2a are skipped clearly; exit 0.
-      const mixed = runFnet(['play'], dir);
+      // 1. Mixed run: page runs against Rust binary; library/mcp/host/a2a are skipped clearly; with_answers exits 2.
+      const mixed = runFnet(['play', 'page', 'lib_only', 'mcp_only', 'host_only', 'a2a_only'], dir);
       const mixedOut = mixed.stdout + mixed.stderr;
       expect({ status: mixed.status, out: mixedOut }).toMatchObject({ status: 0 });
       expect(mixedOut).toContain("Skipping play list 'lib_only'");
@@ -116,6 +122,12 @@ describe('fnet play with Rust cli.app (#639)', () => {
       expect(noneOut).toContain('No play lists were played');
       expect(noneOut).toContain("Skipping play list 'lib_only'");
       expect(noneOut).toContain("Skipping play list 'mcp_only'");
+
+      // 4. answers: on a program run: step exits 2 (could not be played), not 1 (difference).
+      const answersRes = runFnet(['play', '--no-build', 'with_answers'], dir);
+      const answersOut = answersRes.stdout + answersRes.stderr;
+      expect(answersRes.status).toBe(2);
+      expect(answersOut).toContain('answers: is not played on the Rust runtime');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

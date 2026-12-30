@@ -104,7 +104,8 @@ async fn handle_app_request(
             Err(AppBodyParseError::TooLarge) => {
                 return app_error_response(413, "request.too_large", Vec::new(), None)
             }
-            Err(AppBodyParseError::Invalid(_)) => {
+            Err(AppBodyParseError::Invalid(reason)) => {
+                write_server_stderr_line(&format!("[app] {reason} (400 input.invalid)"));
                 return app_error_response(400, "input.invalid", Vec::new(), None)
             }
         }
@@ -114,7 +115,8 @@ async fn handle_app_request(
             Err(AppBodyParseError::TooLarge) => {
                 return app_error_response(413, "request.too_large", Vec::new(), None)
             }
-            Err(AppBodyParseError::Invalid(_)) => {
+            Err(AppBodyParseError::Invalid(reason)) => {
+                write_server_stderr_line(&format!("[app] {reason} (400 input.invalid)"));
                 return app_error_response(400, "input.invalid", Vec::new(), None)
             }
         }

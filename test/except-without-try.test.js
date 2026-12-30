@@ -56,6 +56,28 @@ describe('except: without try: warning (#639)', () => {
         except:
           assign:
             - e3: 3
+    - s_try_assign:
+        assign:
+          - d: 4
+        try:
+          assign:
+            - d2: 5
+    - s_try_steps:
+        steps:
+          - inner2:
+              assign:
+                - e: 6
+        try:
+          assign:
+            - e2: 7
+    - s_try_par:
+        parallel:
+          - p2:
+              assign:
+                - f: 8
+        try:
+          assign:
+            - f2: 9
     - done:
         return: ok
 `;
@@ -87,6 +109,9 @@ describe('except: without try: warning (#639)', () => {
       expect(out).toContain("step /main/s_assign has 'except' without 'try'");
       expect(out).toContain("step /main/s_steps has 'except' without 'try'");
       expect(out).toContain("step /main/s_par has 'except' without 'try'");
+      expect(out).toContain("step /main/s_try_assign has 'try' without 'except'");
+      expect(out).toContain("step /main/s_try_steps has 'try' without 'except'");
+      expect(out).toContain("step /main/s_try_par has 'try' without 'except'");
     }, 60_000);
 
     test(`${rt}: does not warn for valid try/except or onerror:`, () => {

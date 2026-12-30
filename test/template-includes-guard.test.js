@@ -40,7 +40,6 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/bun/play/entries/host/wait-ask.njk',
   'template/fnet/bun/play/entries/mcp/sessions.njk',
   'template/fnet/bun/play/entries/mcp/steps.njk',
-  'template/fnet/bun/play/entries/program.njk',
   'template/fnet/bun/src/cli/v2/modes/a2a/task-store.njk',
   'template/fnet/bun/src/cli/v2/modes/app/assets.njk',
   'template/fnet/bun/src/cli/v2/modes/app/body.njk',

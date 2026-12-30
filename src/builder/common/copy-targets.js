@@ -4,6 +4,46 @@ import path from 'node:path';
 
 const hasWildcard = (text) => /[*?[\]{}]/.test(text);
 
+const normDir = (d) => String(d).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+
+/**
+ * Split copy targets into those whose `dest` lies under `appDir` (to be copied before embedding
+ * page assets) and all other targets. When `writtenSrcKey` is provided, page targets restore the
+ * original project-root-relative `src` so a nested `.page/` build re-resolves it cleanly.
+ */
+export function splitCopyTargetsForApp(targets, appDir, { writtenSrcKey } = {}) {
+  const normAppDir = normDir(appDir || './dist/app/esm');
+  const isUnder = (d) => {
+    const n = normDir(d);
+    return n === normAppDir || n.startsWith(`${normAppDir}/`);
+  };
+  const pageTargets = [];
+  const otherTargets = [];
+  for (const target of Array.isArray(targets) ? targets : []) {
+    if (!target || typeof target !== 'object') continue;
+    const dests = [].concat(target.dest ?? []);
+    const pageDests = dests.filter(isUnder);
+    const otherDests = dests.filter((d) => !isUnder(d));
+    if (pageDests.length > 0) {
+      const src = writtenSrcKey && Object.hasOwn(target, writtenSrcKey)
+        ? (Array.isArray(target[writtenSrcKey]) ? [...target[writtenSrcKey]] : target[writtenSrcKey])
+        : target.src;
+      pageTargets.push({
+        ...target,
+        src,
+        dest: pageDests.length === 1 ? pageDests[0] : pageDests,
+      });
+    }
+    if (otherDests.length > 0) {
+      otherTargets.push({
+        ...target,
+        dest: otherDests.length === 1 ? otherDests[0] : otherDests,
+      });
+    }
+  }
+  return { pageTargets, otherTargets };
+}
+
 async function findSources(pattern, dot, cwd) {
   const full = path.resolve(cwd, pattern);
   if (fs.existsSync(full)) return [pattern];
