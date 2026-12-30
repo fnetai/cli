@@ -30,7 +30,7 @@ queries:
   - "Why does --aot refuse a target for another system?"
   - "Which version does --version print after type: binary?"
   - "Where do features.copy files go in a binary release archive?"
-  - "Why is params.homebrew refused with features.copy?"
+  - "How does params.homebrew handle features.copy files?"
   - "type: binary"
   - "features.cli.aot"
   - "fbin compile --aot"
@@ -143,8 +143,10 @@ live deploys; `dryRun: true` does not write it back) or, when omitted, from the 
   (`../`), and filenames colliding with the program's own name (case-insensitive; also `.exe`)
   are refused. Inside copied folders or a wildcard, `.env`, `.env.*` (except `.env.example`),
   `*.fnet`, `.npmrc`, and `.git` are refused unless excluded with a `!` pattern or listed
-  directly by file path in `src`. `params.homebrew` is refused when non-page copied files are
-  present because a Homebrew formula installs the executable alone.
+  directly by file path in `src`. When non-page copied files are present and `params.homebrew`
+  is set, the formula installs everything into `libexec` and writes an `exec` wrapper into
+  `bin` (`libexec.install Dir["*"]` and `bin.write_exec_script libexec/"<bin>"`); an archive
+  with the program alone keeps `bin.install "<bin>"`.
 
 ## 5. `features.cli.aot: true` (experimental)
 

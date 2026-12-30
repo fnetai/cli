@@ -100,7 +100,7 @@ async function stopProc(proc) {
 }
 
 describe('#650 PR 1 (Bun): type: binary, X2 version, X4a copy, and review fixes', () => {
-  test('Bun node: binary target bumps version (beating nearby package.json), includes copy file, checks dryRun & homebrew refusal', () => {
+  test('Bun node: binary target bumps version (beating nearby package.json), includes copy file, checks dryRun & homebrew libexec formula', () => {
     const proj = mkTemp('fnet-650-bun-node-');
     const unpackDir = mkTemp('fnet-650-bun-node-unpack-');
     const fakePkgDir = mkTemp('fnet-650-bun-node-fakepkg-');
@@ -135,27 +135,47 @@ targets:
   rel:
     type: binary
     enabled: true
+    dryRun: true
     version: 2.3.4
     params:
       homebrew: true
 `);
-      const refused = runCli(FNODE_BIN, ['deploy'], proj);
-      expect(refused.status).toBe(1);
-      expect(refused.stderr + refused.stdout).toMatch(/homebrew/i);
-
-      fs.writeFileSync(
-        path.join(proj, 'fnode.yml'),
-        fs.readFileSync(path.join(proj, 'fnode.yml'), 'utf8').replace('    params:\n      homebrew: true\n', '') + '    dryRun: true\n'
-      );
       const dry = runCli(FNODE_BIN, ['deploy'], proj);
       expect(dry.status, dry.stdout + dry.stderr).toBe(0);
       expect(fs.readFileSync(path.join(proj, 'fnode.yml'), 'utf8')).toContain('version: 2.3.4');
       const ws = findWorkspace(proj);
       expect(fs.existsSync(path.join(ws, '.bin'))).toBe(false);
 
+      // X4a: homebrew formula with non-page copied files uses libexec + bin.write_exec_script.
+      const formulaPath = path.join(ws, '.out', 'b650-bun-node-binary', 'Formula', 'b650-bun-node.rb');
+      const formula = fs.readFileSync(formulaPath, 'utf8');
+      expect(formula).toContain('libexec.install Dir["*"]');
+      expect(formula).toContain('bin.write_exec_script libexec/"b650-bun-node"');
+      expect(formula).not.toContain('bin.install "b650-bun-node"');
+
+      // Run the two-line exec wrapper equivalent on Unix so process.execPath points to libexec/.
+      if (process.platform !== 'win32') {
+        const prefix = mkTemp('fnet-650-hb-exec-');
+        try {
+          const libexec = path.join(prefix, 'libexec');
+          const binDir = path.join(prefix, 'bin');
+          fs.mkdirSync(libexec, { recursive: true });
+          fs.mkdirSync(binDir, { recursive: true });
+          const dryMan = JSON.parse(fs.readFileSync(path.join(ws, '.out', 'b650-bun-node-binary', 'manifest.json'), 'utf8'));
+          unpackArchive(path.join(ws, '.out', 'b650-bun-node-binary', dryMan.artifacts[0].archive), libexec);
+          const wrapper = path.join(binDir, 'b650-bun-node');
+          fs.writeFileSync(wrapper, `#!/bin/bash\nexec "${path.join(libexec, 'b650-bun-node')}" "$@"\n`, { mode: 0o755 });
+          const wr = runExe(wrapper, ['--name', 'brew', '--stdout-format', 'json'], prefix);
+          expect(wr.status, wr.stderr).toBe(0);
+          expect(JSON.parse(wr.stdout)).toEqual({ msg: 'hi brew', copied: 'copied-bun-node' });
+        } finally {
+          fs.rmSync(prefix, { recursive: true, force: true });
+        }
+      }
+
       fs.writeFileSync(
         path.join(proj, 'fnode.yml'),
-        fs.readFileSync(path.join(proj, 'fnode.yml'), 'utf8').replace('    dryRun: true\n', '')
+        fs.readFileSync(path.join(proj, 'fnode.yml'), 'utf8').replace('    dryRun: true\n', '').replace('    params:\n      homebrew: true\n', '')
       );
       const live = runCli(FNODE_BIN, ['deploy'], proj);
       expect(live.status, live.stdout + live.stderr).toBe(0);

@@ -528,7 +528,7 @@ export function rubyString(str) {
  * Render a Homebrew formula matching `fnetai/homebrew-tap` conventions for any
  * darwin/linux artifacts present in the build.
  */
-export function renderHomebrewFormula({ binName, version, description, homepage, license, baseUrl, artifacts }) {
+export function renderHomebrewFormula({ binName, version, description, homepage, license, baseUrl, artifacts, hasExtraFiles = false }) {
   const byPlatform = new Map();
   for (const art of artifacts) {
     if ((art.os === 'darwin' || art.os === 'linux') && !art.musl) {
@@ -591,10 +591,21 @@ export function renderHomebrewFormula({ binName, version, description, homepage,
     lines.push('');
   }
 
+  const installLines = hasExtraFiles
+    ? [
+        '  def install',
+        '    libexec.install Dir["*"]',
+        `    bin.write_exec_script libexec/${rubyString(binName)}`,
+        '  end',
+      ]
+    : [
+        '  def install',
+        `    bin.install ${rubyString(binName)}`,
+        '  end',
+      ];
+
   lines.push(
-    '  def install',
-    `    bin.install ${rubyString(binName)}`,
-    '  end',
+    ...installLines,
     '',
     '  test do',
     `    assert_predicate bin/${rubyString(binName)}, :exist?`,
@@ -714,12 +725,6 @@ export default async function deployToBinary({
       archiveBinName,
       targetName,
     });
-    if (extraFiles.length > 0 && params.homebrew) {
-      throw new Error(
-        `The target '${targetName}' (binary) refuses params.homebrew when features.copy copies non-page files ` +
-        `(${extraFiles.length} file(s)): a Homebrew formula installs the program alone.`
-      );
-    }
 
     const copyExtraFilesInto = (destDir) => {
       for (const rel of extraFiles) {
@@ -949,6 +954,7 @@ export default async function deployToBinary({
         license: hb.license || atom?.doc?.license || rust.license,
         baseUrl: hb.baseUrl || hb.base_url || params.downloadBaseUrl,
         artifacts: sortedArtifacts,
+        hasExtraFiles: extraFiles.length > 0,
       });
       fs.writeFileSync(path.join(stagedOutDir, formulaRelative), formulaContent, 'utf8');
     }
