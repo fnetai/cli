@@ -9,9 +9,11 @@ import {
   COMPARES,
   DOCKER_LABEL,
   EXAMPLE_COMMANDS,
+  EXTRA_WINDOWS_PREFLIGHT_TESTS,
   FBIN_CHECKS,
   JSON_BEGIN,
   JSON_END,
+  LINUX_STANDALONE_RUST_TESTS,
   PLAY_GROUPS,
   SOLO_PLAY_TARGETS,
   REGRESSION_JOB_COVERAGE,
@@ -26,11 +28,13 @@ import {
   extractPlayGroupsFromWorkflow,
   extractWindowsCiTestFiles,
   formatDuration,
+  formatSkippedTestLines,
   formatSoloPlaySummaryLines,
   stripSoloPlaySteps,
   needsTwoLanes,
   parseBunTestCounts,
   parseConformanceCounts,
+  parseSkippedTestNames,
   extractPreflightJson,
   formatOsSummaryLine,
   computeSlowestFiles,
@@ -63,6 +67,10 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(dockerfile).toContain('sha256sum -c -');
     expect(dockerfile).toContain('sh.rustup.rs');
     expect(dockerfile).toContain('rustup target add x86_64-pc-windows-gnu');
+    expect(dockerfile).toContain('libwebkit2gtk-4.1-dev');
+    expect(dockerfile).toContain('libgtk-3-dev');
+    expect(dockerfile).toContain('libayatana-appindicator3-dev');
+    expect(dockerfile).toContain('librsvg2-dev');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
     expect(pkg.scripts.preflight).toBe('bun scripts/preflight/run.mjs');
@@ -655,5 +663,56 @@ describe('preflight harness helpers & repo wiring', () => {
     ]);
     expect(formatOsSummaryLine(passRes)).toContain('play=5/5  play-solo=1/1');
     expect(formatPrPreflightLine([passRes], { headSha: 'a', baseSha: 'b' })).toContain('play 5/5, play-solo 1/1');
+  });
+
+  test('window crate test runs standalone on Linux and via extra Windows list, and skipped test names are printed', () => {
+    expect(ALL_SUITES).toContain('window');
+    expect(parsePreflightArgs(['--suites', 'window']).suites).toEqual(['window']);
+    expect(requiredDockerFreeSpaceMb(['window'])).toBe(6144);
+    expect(EXTRA_WINDOWS_PREFLIGHT_TESTS).toContain('test/rust-window-642.test.js');
+    expect(LINUX_STANDALONE_RUST_TESTS).toContain('test/rust-window-642.test.js');
+
+    const sampleOut = [
+      'test/example.test.js:',
+      '(skip) skipped one',
+      '(pass) passed one [0.10ms]',
+      '  » skipped two',
+      '  \x1b[2m(skip)\x1b[0m skipped three',
+      '(skip) skipped one',
+    ].join('\n');
+    expect(parseSkippedTestNames(sampleOut)).toEqual(['skipped one', 'skipped two', 'skipped three']);
+
+    const lines = formatSkippedTestLines([
+      {
+        os: 'linux',
+        skippedTests: [{ suite: 'window', file: 'test/rust-window-642.test.js', names: ['skipped one'] }],
+      },
+      { os: 'macos', skippedTests: [] },
+    ]);
+    expect(lines).toEqual([
+      '  SKIP [linux  ] window test/rust-window-642.test.js: skipped one',
+    ]);
+
+    const winRes = {
+      os: 'linux',
+      ok: true,
+      wallMs: 12_000,
+      suites: {
+        'rust-e2e': { pass: 10, fail: 0 },
+        window: { pass: 2, fail: 0 },
+      },
+    };
+    expect(formatOsSummaryLine(winRes)).toBe('linux:    PASS  rust-e2e=10/10  window=2/2  (12.0s)');
+    expect(formatPrPreflightLine([winRes], { headSha: 'aaa', baseSha: 'bbb' })).toContain('rust 10/10, win-crate 2/2');
+
+    const innerSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/inner.mjs'), 'utf8');
+    expect(innerSrc).toContain('EXTRA_WINDOWS_PREFLIGHT_TESTS');
+    expect(innerSrc).toContain('LINUX_STANDALONE_RUST_TESTS');
+    expect(innerSrc).toContain('runWindowCrate(');
+    expect(innerSrc).toContain('recordSkipped(');
+
+    const runSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preflight/run.mjs'), 'utf8');
+    expect(runSrc).toContain('formatSkippedTestLines(results)');
+    expect(runSrc).toContain('=== Skipped Tests ===');
   });
 });

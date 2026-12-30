@@ -19,6 +19,8 @@ import {
   CONFORMANCE_RUNTIMES,
   PLAY_GROUPS,
   SOLO_PLAY_TARGETS,
+  EXTRA_WINDOWS_PREFLIGHT_TESTS,
+  LINUX_STANDALONE_RUST_TESTS,
   EXAMPLE_COMMANDS,
   FBIN_CHECKS,
   RUST_WINDOWS_TARGET_SCRIPT,
@@ -27,6 +29,7 @@ import {
   extractWindowsCiTestFiles,
   formatDuration,
   parseBunTestCounts,
+  parseSkippedTestNames,
   parseConformanceCounts,
   runCmdAsync,
   stripSoloPlaySteps,
@@ -127,7 +130,14 @@ function log(quiet, osName, msg) {
 }
 
 function makeCollector() {
-  return { suites: {}, fileTimes: [], failures: [], warnings: [], ok: true };
+  return { suites: {}, fileTimes: [], failures: [], warnings: [], skippedTests: [], ok: true };
+}
+
+function recordSkipped(collector, suite, file, combined) {
+  const names = parseSkippedTestNames(combined);
+  if (names.length > 0) {
+    collector.skippedTests.push({ suite, file, names });
+  }
 }
 
 async function runFbin(opts, repoDir, collector) {
@@ -148,6 +158,7 @@ async function runFbin(opts, repoDir, collector) {
         const counts = parseBunTestCounts(r.combined);
         pCount = counts.pass;
         fCount = r.ok ? counts.fail : Math.max(1, counts.fail);
+        recordSkipped(collector, 'fbin', chk.name, r.combined);
       } else {
         pCount = r.ok ? 1 : 0;
         fCount = r.ok ? 0 : 1;
@@ -368,6 +379,7 @@ async function runFast(opts, repoDir, fastFiles, collector) {
       const fCount = r.ok ? counts.fail : Math.max(1, counts.fail);
       pass += pCount;
       fail += fCount;
+      recordSkipped(collector, 'fast', rel, r.combined);
       collector.fileTimes.push({ suite: 'fast', file: rel, ms: r.ms, pass: pCount, fail: fCount, ok: r.ok });
       if (!r.ok) {
         collector.ok = false;
@@ -561,6 +573,7 @@ async function runRustE2e(opts, repoDir, rustE2eFiles, collector) {
       const fCount = r.ok ? counts.fail : Math.max(1, counts.fail);
       pass += pCount;
       fail += fCount;
+      recordSkipped(collector, 'rust-e2e', rel, r.combined);
       collector.fileTimes.push({ suite: 'rust-e2e', file: rel, ms: r.ms, pass: pCount, fail: fCount, ok: r.ok });
       if (!r.ok) {
         collector.ok = false;
@@ -573,12 +586,46 @@ async function runRustE2e(opts, repoDir, rustE2eFiles, collector) {
   });
 }
 
+async function runWindowCrate(opts, repoDir, files, collector) {
+  return withEmptyHome('window', repoDir, async (env) => {
+    let pass = 0;
+    let fail = 0;
+    let suiteMs = 0;
+    log(opts.quiet, opts.os, `running standalone window crate tests (${files.join(', ')})...`);
+    for (const rel of files) {
+      const r = await execCheck(opts, collector, 'window', rel, process.execPath, ['test', rel], {
+        cwd: repoDir,
+        env,
+        timeout: 600_000,
+      });
+      suiteMs += r.ms;
+      const counts = parseBunTestCounts(r.combined);
+      const pCount = counts.pass;
+      const fCount = r.ok ? counts.fail : Math.max(1, counts.fail);
+      pass += pCount;
+      fail += fCount;
+      recordSkipped(collector, 'window', rel, r.combined);
+      collector.fileTimes.push({ suite: 'window', file: rel, ms: r.ms, pass: pCount, fail: fCount, ok: r.ok });
+      if (!r.ok) {
+        collector.ok = false;
+        collector.failures.push({ suite: 'window', target: rel, tail: tailLines(r.combined) });
+        log(opts.quiet, opts.os, `FAIL window ${rel} (${formatDuration(r.ms)})`);
+      }
+    }
+    collector.suites.window = { pass, fail, files: files.length, ms: suiteMs, ok: fail === 0 };
+    log(opts.quiet, opts.os, `window: ${pass}/${pass + fail} (${formatDuration(suiteMs)})`);
+  });
+}
+
 async function runWindowsCi(opts, repoDir, suiteSet, collector) {
   const wfPath = path.join(repoDir, '.github', 'workflows', 'regression.yml');
   const regWinFiles = fs.existsSync(wfPath)
     ? extractWindowsCiTestFiles(fs.readFileSync(wfPath, 'utf8'))
     : [];
-  const winList = suiteSet.has('fbin') ? regWinFiles : [...new Set([...regWinFiles, 'test/run-process.test.js'])];
+  const baseWinList = suiteSet.has('fbin') ? regWinFiles : [...new Set([...regWinFiles, 'test/run-process.test.js'])];
+  const winList = suiteSet.has('window')
+    ? baseWinList
+    : [...new Set([...baseWinList, ...EXTRA_WINDOWS_PREFLIGHT_TESTS])];
   const winFiles = winList.filter((rel) => fs.existsSync(path.join(repoDir, rel)));
 
   if (regWinFiles.length === 0) {
@@ -609,6 +656,7 @@ async function runWindowsCi(opts, repoDir, suiteSet, collector) {
       const fCount = r.ok ? counts.fail : Math.max(1, counts.fail);
       pass += pCount;
       fail += fCount;
+      recordSkipped(collector, 'windows-ci', rel, r.combined);
       collector.fileTimes.push({ suite: 'windows-ci', file: rel, ms: r.ms, pass: pCount, fail: fCount, ok: r.ok });
       if (!r.ok) {
         collector.ok = false;
@@ -649,6 +697,7 @@ async function main() {
         fileTimes: solo.fileTimes,
         failures: solo.failures,
         warnings: solo.warnings,
+        skippedTests: solo.skippedTests,
         load: {
           peak1m: Number(peakLoad1m.toFixed(2)),
           end1m: Number(end1m.toFixed(2)),
@@ -659,9 +708,15 @@ async function main() {
       };
     } else if (opts.os === 'windows') {
       const collector = makeCollector();
-      const runWinTests = suiteSet.has('fast') || suiteSet.has('rust-e2e') || !suiteSet.has('fbin');
+      const runWinTests = suiteSet.has('fast') || suiteSet.has('rust-e2e') || (!suiteSet.has('fbin') && !suiteSet.has('window'));
       if (runWinTests) {
         await runWindowsCi(opts, opts.repoDir, suiteSet, collector);
+      }
+      if (suiteSet.has('window')) {
+        const winWindowFiles = EXTRA_WINDOWS_PREFLIGHT_TESTS.filter((rel) => fs.existsSync(path.join(opts.repoDir, rel)));
+        if (winWindowFiles.length > 0) {
+          await runWindowCrate(opts, opts.repoDir, winWindowFiles, collector);
+        }
       }
       if (suiteSet.has('fbin')) {
         await runFbin(opts, opts.repoDir, collector);
@@ -676,6 +731,7 @@ async function main() {
         fileTimes: collector.fileTimes,
         failures: collector.failures,
         warnings: collector.warnings,
+        skippedTests: collector.skippedTests,
         load: {
           peak1m: Number(peakLoad1m.toFixed(2)),
           end1m: Number(end1m.toFixed(2)),
@@ -731,7 +787,16 @@ async function main() {
         if (suiteSet.has('rust-e2e')) {
           // Wait until play finishes so fixed port 127.0.0.1:8791 never collides.
           await playDone;
-          await runRustE2e(opts, opts.repoDir, rustE2eFiles, lane1);
+          const standaloneSet = new Set(LINUX_STANDALONE_RUST_TESTS);
+          const mainRustFiles = rustE2eFiles.filter((f) => !standaloneSet.has(f));
+          await runRustE2e(opts, opts.repoDir, mainRustFiles, lane1);
+        }
+        if (suiteSet.has('window')) {
+          const standaloneSet = new Set(LINUX_STANDALONE_RUST_TESTS);
+          const windowFiles = rustE2eFiles.filter((f) => standaloneSet.has(f));
+          if (windowFiles.length > 0) {
+            await runWindowCrate(opts, opts.repoDir, windowFiles, lane1);
+          }
         }
       };
 
@@ -748,6 +813,7 @@ async function main() {
         else if (lane2.suites[name]) mergedSuites[name] = lane2.suites[name];
       }
       if (solo.suites['play-solo']) mergedSuites['play-solo'] = solo.suites['play-solo'];
+      if (lane1.suites.window) mergedSuites.window = lane1.suites.window;
       const allOk = lane1.ok && lane2.ok && solo.ok;
       const [end1m, end5m, end15m] = os.loadavg();
       const wallMs = Math.round(performance.now() - startedAt);
@@ -759,6 +825,7 @@ async function main() {
         fileTimes: [...lane1.fileTimes, ...lane2.fileTimes, ...solo.fileTimes],
         failures: [...lane1.failures, ...lane2.failures, ...solo.failures],
         warnings: [...lane1.warnings, ...lane2.warnings, ...solo.warnings],
+        skippedTests: [...lane1.skippedTests, ...lane2.skippedTests, ...solo.skippedTests],
         load: {
           peak1m: Number(peakLoad1m.toFixed(2)),
           end1m: Number(end1m.toFixed(2)),

@@ -27,6 +27,7 @@ import {
   formatDuration,
   formatOsSummaryLine,
   formatPrPreflightLine,
+  formatSkippedTestLines,
   formatSoloPlaySummaryLines,
   computeSlowestFiles,
   needsTwoLanes,
@@ -1142,6 +1143,14 @@ async function main() {
       }
       for (const line of formatSoloPlaySummaryLines(results)) {
         console.log(line);
+      }
+
+      const skippedLines = formatSkippedTestLines(results);
+      if (skippedLines.length > 0) {
+        console.log('\n=== Skipped Tests ===');
+        for (const line of skippedLines) {
+          console.log(line);
+        }
       }
 
       if (timeoutWarnings.length > 0) {

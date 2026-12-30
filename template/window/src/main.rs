@@ -29,9 +29,9 @@ fn main() {
             let _ = setup_slot.set(app.handle().clone());
             let url: tauri::Url = protocol::WINDOW_URL.parse().expect("valid window URL");
             let init_script = format!(
-                "globalThis.__fnetIsMac={};\n{}",
+                "({})({});",
+                include_str!("init.js").trim().trim_end_matches(';'),
                 if cfg!(target_os = "macos") { "true" } else { "false" },
-                include_str!("init.js")
             );
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol(url))
                 .title(config::TITLE)
