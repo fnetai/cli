@@ -28,6 +28,7 @@ if (play.server) {
   if (useAppMode) {
     if (port === 0) {
       server = startPlayChild([PROGRAM, '--cli-mode', 'app', '--cli-port', '0', ...more], { stdio: ['ignore', 'pipe', 'inherit'], env: round.env });
+      server.stdout.setEncoding('utf8');
       let readyBuf = '';
       let readyFound = false;
       const bound = await new Promise((resolve) => {
