@@ -675,13 +675,13 @@
       "deployTarget": "gcs",
       "support": {
         "bun": { "node": "yes", "flow": "yes" },
-        "rust": { "node": "no", "flow": "no" }
+        "rust": { "node": "no", "flow": "yes" }
       },
       "whenUnsupported": {
-        "rust": { "node": "refuse", "flow": "refuse" }
+        "rust": { "node": "refuse" }
       },
       "message": {
-        "rust": "The target '{name}' (gcs) is not supported for Rust projects yet. Use type: crates or type: binary."
+        "rust": "The target '{name}' (gcs) uploads a project's browser page; a Rust node has no page. Use type: binary or type: crates."
       }
     },
     {

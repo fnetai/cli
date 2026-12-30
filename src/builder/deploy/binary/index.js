@@ -273,6 +273,7 @@ function copyEntryDereferenced(
     projectRealRoot,
     workspaceDir,
     targetName,
+    targetType = 'binary',
     displayPath,
     without = [],
     activeDirs = new Set(),
@@ -281,7 +282,7 @@ function copyEntryDereferenced(
 ) {
   if (insideCopiedFolder && isBlockedCopiedFolderEntry(path.basename(srcPath))) {
     throw new Error(
-      `The target '${targetName}' (binary) refuses '${displayPath}' inside a copied folder or wildcard match ` +
+      `The target '${targetName}' (${targetType}) refuses '${displayPath}' inside a copied folder or wildcard match ` +
       `because it may contain secrets or repository metadata. Exclude it with a '!' pattern ` +
       `in features.copy (for example '!${displayPath}') or list the file directly in src if you intend to ship it.`
     );
@@ -290,31 +291,31 @@ function copyEntryDereferenced(
   try {
     lstat = fs.lstatSync(srcPath);
   } catch {
-    throw new Error(`The target '${targetName}' (binary) could not read copied path '${displayPath}'.`);
+    throw new Error(`The target '${targetName}' (${targetType}) could not read copied path '${displayPath}'.`);
   }
   let resolved;
   if (lstat.isSymbolicLink()) {
     try {
       resolved = fs.realpathSync(srcPath);
     } catch {
-      throw new Error(`The target '${targetName}' (binary) refuses dangling symlink '${displayPath}' in features.copy.`);
+      throw new Error(`The target '${targetName}' (${targetType}) refuses dangling symlink '${displayPath}' in features.copy.`);
     }
     if (!isInsideOrSame(projectRealRoot, resolved)) {
       throw new Error(
-        `The target '${targetName}' (binary) refuses symlink '${displayPath}' in features.copy because it points outside the project root.`
+        `The target '${targetName}' (${targetType}) refuses symlink '${displayPath}' in features.copy because it points outside the project root.`
       );
     }
   } else {
     resolved = fs.realpathSync(srcPath);
     if (!isInsideOrSame(projectRealRoot, resolved)) {
       throw new Error(
-        `The target '${targetName}' (binary) refuses copied path '${displayPath}' because it resolves outside the project root.`
+        `The target '${targetName}' (${targetType}) refuses copied path '${displayPath}' because it resolves outside the project root.`
       );
     }
   }
   if (insideCopiedFolder && isBlockedCopiedFolderEntry(path.basename(resolved))) {
     throw new Error(
-      `The target '${targetName}' (binary) refuses '${displayPath}' inside a copied folder or wildcard match ` +
+      `The target '${targetName}' (${targetType}) refuses '${displayPath}' inside a copied folder or wildcard match ` +
       `because it may contain secrets or repository metadata. Exclude it with a '!' pattern ` +
       `in features.copy (for example '!${displayPath}') or list the file directly in src if you intend to ship it.`
     );
@@ -329,7 +330,7 @@ function copyEntryDereferenced(
   if (stat.isDirectory()) {
     if (activeDirs.has(resolved)) {
       throw new Error(
-        `The target '${targetName}' (binary) refuses symlink cycle '${displayPath}' in features.copy because it points to an ancestor folder.`
+        `The target '${targetName}' (${targetType}) refuses symlink cycle '${displayPath}' in features.copy because it points to an ancestor folder.`
       );
     }
     activeDirs.add(resolved);
@@ -343,6 +344,7 @@ function copyEntryDereferenced(
           projectRealRoot,
           workspaceDir,
           targetName,
+          targetType,
           displayPath: `${displayPath}/${entry}`,
           without,
           activeDirs,
@@ -356,30 +358,33 @@ function copyEntryDereferenced(
 }
 
 /**
- * Stage non-page `features.copy` files safely for `type: binary`:
- * - Refuses any `dest` escaping the archive root (`../...` or absolute path), naming it.
+ * Stage non-page `features.copy` files safely for `type: binary` (and reused by `type: gcs`):
+ * - Refuses any `dest` escaping the stage root (`../...` or absolute path), naming it.
  * - Dereferences symlinks pointing inside the project root into real files/dirs.
  * - Refuses dangling, out-of-project, and ancestor-cycle symlinks, naming the path.
  * - Refuses `.env`, `.env.*` (except `.env.example`), `*.fnet`, `.npmrc`, and `.git` inside
  *   copied folders (unless excluded with `!`), naming the path.
- * - Refuses any top-level entry colliding case-insensitively with the program name
- *   (and `<name>.exe`), naming the file.
+ * - When `archiveBinName` is provided, refuses any top-level entry colliding case-insensitively
+ *   with the program name (and `<name>.exe`), naming the file.
  */
-async function stageBinaryExtraFiles({
+export async function stageBinaryExtraFiles({
   copyTargetsList,
   workspaceDir,
   projectRootDir,
   destDir,
-  archiveBinName,
+  archiveBinName = null,
   targetName,
+  targetType = 'binary',
 }) {
   if (!Array.isArray(copyTargetsList) || copyTargetsList.length === 0) return [];
   fs.mkdirSync(destDir, { recursive: true });
   const projectRealRoot = fs.realpathSync(projectRootDir);
-  const blockedTopNames = new Set([
-    archiveBinName.toLowerCase(),
-    `${archiveBinName}.exe`.toLowerCase(),
-  ]);
+  const blockedTopNames = archiveBinName
+    ? new Set([
+        archiveBinName.toLowerCase(),
+        `${archiveBinName}.exe`.toLowerCase(),
+      ])
+    : new Set();
 
   for (const copyTarget of copyTargetsList) {
     const all = [].concat(copyTarget.src ?? []).map(String);
@@ -393,13 +398,13 @@ async function stageBinaryExtraFiles({
     for (const rawDest of dests) {
       if (path.isAbsolute(rawDest) || path.win32.isAbsolute(rawDest)) {
         throw new Error(
-          `The target '${targetName}' (binary) refuses absolute features.copy dest '${rawDest}': it must stay inside the archive.`
+          `The target '${targetName}' (${targetType}) refuses absolute features.copy dest '${rawDest}': it must stay inside the archive.`
         );
       }
       const resolvedDest = path.resolve(destDir, rawDest);
       if (!isInsideOrSame(destDir, resolvedDest)) {
         throw new Error(
-          `The target '${targetName}' (binary) refuses features.copy dest '${rawDest}': it leaves the archive folder.`
+          `The target '${targetName}' (${targetType}) refuses features.copy dest '${rawDest}': it leaves the archive folder.`
         );
       }
     }
@@ -416,20 +421,21 @@ async function stageBinaryExtraFiles({
           const to = path.resolve(destDir, rawDest, leafName);
           if (!isInsideOrSame(destDir, to)) {
             throw new Error(
-              `The target '${targetName}' (binary) refuses features.copy destination '${rawDest}/${leafName}': it leaves the archive folder.`
+              `The target '${targetName}' (${targetType}) refuses features.copy destination '${rawDest}/${leafName}': it leaves the archive folder.`
             );
           }
           const relFromDest = path.relative(destDir, to);
           const topName = relFromDest.split(path.sep)[0];
           if (topName && blockedTopNames.has(topName.toLowerCase()) && relFromDest.split(path.sep).length === 1) {
             throw new Error(
-              `The target '${targetName}' (binary) refuses copied file '${displayPath}' because '${topName}' collides with the program's own name '${archiveBinName}'.`
+              `The target '${targetName}' (${targetType}) refuses copied file '${displayPath}' because '${topName}' collides with the program's own name '${archiveBinName}'.`
             );
           }
           copyEntryDereferenced(absFrom, to, {
             projectRealRoot,
             workspaceDir,
             targetName,
+            targetType,
             displayPath,
             without,
             insideCopiedFolder: from !== pattern,
