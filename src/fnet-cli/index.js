@@ -26,6 +26,7 @@ import buildCmd from './build-cmd.js';
 import buildDevCmd from './build-dev-cmd.js';
 import deployCmd from './deploy-cmd.js';
 import playCmd from './play-cmd.js';
+import { windowCmd, windowCompileCmd } from './window-cmd.js';
 import fileCmd from './file-cmd.js';
 import inputCmd from './input-cmd.js';
 import ymlCmd from './yml-cmd.js';
@@ -57,6 +58,8 @@ async function main() {
       .command(buildDevCmd)
       .command(deployCmd)
       .command(playCmd)
+      .command(windowCmd)
+      .command(windowCompileCmd)
       .command(fileCmd)
       .command(inputCmd)
       .command(ymlCmd)

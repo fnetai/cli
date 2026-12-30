@@ -246,7 +246,53 @@ App ready
 }
 ```
 
-## 4. Test it with `fnet play`
+## 4. Show the page in a desktop window (`fnet window`)
+
+To open the page inside a small Tauri 2 window that talks to the program over
+`--app-transport stdio` (no local TCP port, no Tauri globals exposed to the page), turn on
+`features.cli.app.window.enabled: true` alongside `features.cli.app.enabled: true`:
+
+```yaml
+name: my-app
+features:
+  runtime:
+    type: bun   # or rust
+  cli:
+    app:
+      enabled: true
+      window:
+        enabled: true
+        title: Damage report              # default: project name
+        identifier: com.example.damage    # default: ai.flownet.local.<name>
+        width: 960                        # default: 960
+        height: 720                       # default: 720
+        icon: ./icon.png                  # optional PNG icon relative to project root
+```
+
+- **Zero change to the program:** `window.enabled: true` does not alter a single byte of the
+  built program. Turning it on without `features.cli.app.enabled: true` stops the build.
+- **Commands:**
+  - `fnet window` builds the program and the window crate inside `.workspace/<ws>/.window/`,
+    then opens the window.
+  - `fnet window:compile` prepares an unsigned distributable bundle (`.app`, `.exe` installer,
+    `.deb`, or AppImage for the current OS) using `@tauri-apps/cli` installed locally inside
+    `.workspace/<ws>/.window/`.
+- **Identifier:** `identifier` determines where the WebView stores `localStorage`; keep it
+  stable across releases and set your own reverse-DNS ID before distributing (`window:compile`
+  warns when using the default `ai.flownet.local.<name>`).
+- **Prerequisites:** Cargo with `rustc` 1.92.0 or newer, and on Linux `pkg-config` plus the
+  `webkit2gtk-4.1` development headers. Missing tools are reported before building.
+- **Lifecycle:** closing the window hides it immediately, closes stdin to trigger graceful
+  shutdown, waits up to 10.5 s, and terminates any leftover process tree (process group on
+  Unix, Job Object on Windows). If the program exits on its own, the window displays a notice
+  with its exit code and stays open until you close it. Links to external sites open in the
+  system browser.
+- **Known desktop behavior:** when launched from Finder or a desktop menu, the program has a
+  minimal `PATH`, a different working directory, and no interactive shell environment; stderr
+  written by the program is not shown in a GUI launch. On Windows the program is started
+  without a console window of its own.
+
+## 5. Test it with `fnet play`
 
 In a `$play` list, set `server: true` (or `server: { mode: app, port: 0 }`) so `fnet play`
 starts the program in `--cli-mode app`, reads the ready line, and points the JSDOM page at it:
