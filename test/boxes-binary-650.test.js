@@ -666,6 +666,56 @@ targets:
       expect(fs.existsSync(path.join(unpackDir, 'data', '.env'))).toBe(false);
       expect(fs.existsSync(path.join(unpackDir, 'data', 'npm.fnet'))).toBe(false);
       expect(fs.existsSync(path.join(unpackDir, 'explicit', '.env'))).toBe(true);
+
+      // Wildcard matches are not named by the user, so the same check applies.
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-sec
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src: ./data/*
+          dest: .
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+      const globNoDot = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(globNoDot.status).toBe(1);
+      expect(globNoDot.stderr + globNoDot.stdout).toContain('data/npm.fnet');
+
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-sec
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src: ./data/*
+          dot: true
+          dest: .
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+      const globDot = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(globDot.status).toBe(1);
+      expect(globDot.stderr + globDot.stdout).toContain('data/.env');
     } finally {
       fs.rmSync(proj, { recursive: true, force: true });
       fs.rmSync(unpackDir, { recursive: true, force: true });

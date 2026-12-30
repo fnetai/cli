@@ -141,10 +141,10 @@ live deploys; `dryRun: true` does not write it back) or, when omitted, from the 
   them. Symlinks pointing inside the project are dereferenced into real files; symlinks
   pointing outside, dangling symlinks, ancestor symlink cycles, `dest` leaving the archive
   (`../`), and filenames colliding with the program's own name (case-insensitive; also `.exe`)
-  are refused. Inside copied folders, `.env`, `.env.*` (except `.env.example`), `*.fnet`,
-  `.npmrc`, and `.git` are refused unless excluded with a `!` pattern or listed directly by
-  file path in `src`. `params.homebrew` is refused when non-page copied files are present
-  because a Homebrew formula installs the executable alone.
+  are refused. Inside copied folders or a wildcard, `.env`, `.env.*` (except `.env.example`),
+  `*.fnet`, `.npmrc`, and `.git` are refused unless excluded with a `!` pattern or listed
+  directly by file path in `src`. `params.homebrew` is refused when non-page copied files are
+  present because a Homebrew formula installs the executable alone.
 
 ## 5. `features.cli.aot: true` (experimental)
 

@@ -281,7 +281,7 @@ function copyEntryDereferenced(
 ) {
   if (insideCopiedFolder && isBlockedCopiedFolderEntry(path.basename(srcPath))) {
     throw new Error(
-      `The target '${targetName}' (binary) refuses '${displayPath}' inside a copied folder ` +
+      `The target '${targetName}' (binary) refuses '${displayPath}' inside a copied folder or wildcard match ` +
       `because it may contain secrets or repository metadata. Exclude it with a '!' pattern ` +
       `in features.copy (for example '!${displayPath}') or list the file directly in src if you intend to ship it.`
     );
@@ -314,7 +314,7 @@ function copyEntryDereferenced(
   }
   if (insideCopiedFolder && isBlockedCopiedFolderEntry(path.basename(resolved))) {
     throw new Error(
-      `The target '${targetName}' (binary) refuses '${displayPath}' inside a copied folder ` +
+      `The target '${targetName}' (binary) refuses '${displayPath}' inside a copied folder or wildcard match ` +
       `because it may contain secrets or repository metadata. Exclude it with a '!' pattern ` +
       `in features.copy (for example '!${displayPath}') or list the file directly in src if you intend to ship it.`
     );
@@ -432,6 +432,7 @@ async function stageBinaryExtraFiles({
             targetName,
             displayPath,
             without,
+            insideCopiedFolder: from !== pattern,
           });
         }
       }
