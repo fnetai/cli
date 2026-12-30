@@ -431,6 +431,29 @@ pub fn end_what_is_left() {
     #[cfg(unix)]
     finish_non_signal_exit();
 }
+
+/// Ends every program below immediately (repeatable during app shutdown drain, P15).
+pub fn end_below_now(grace: Duration) {
+    #[cfg(unix)]
+    {
+        let mut tree = Tree::new(Vec::new(), root_id().to_string(), HashSet::new(), HashSet::new());
+        tree.whole = true;
+        end_tree_sync(tree, grace);
+    }
+    #[cfg(not(unix))]
+    let _ = grace;
+}
+
+/// Marks root cleanup complete so `atexit(on_root_exit)` skips redundant work.
+pub fn mark_root_done() {
+    #[cfg(unix)]
+    {
+        let (lock, cvar) = root_phase();
+        let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *phase = RootPhase::Done;
+        cvar.notify_all();
+    }
+}
 {%- endif %}
 
 /// Arms zero-crate synchronous G2 root ownership (`leaves: false`).

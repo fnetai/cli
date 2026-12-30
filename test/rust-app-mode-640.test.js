@@ -358,8 +358,8 @@ pub fn default(input: Value) -> Result<Value, String> {
           const ex = await Promise.race([p.ended, new Promise((r) => setTimeout(() => r(null), 13_000))]);
           const elapsed = Date.now() - t0;
           expect(ex).toEqual({ code: 0, signal: null });
-          expect(elapsed).toBeGreaterThanOrEqual(9500);
-          expect(elapsed).toBeLessThan(12_500);
+          expect(elapsed).toBeGreaterThanOrEqual(7000);
+          expect(elapsed).toBeLessThan(8000);
         } finally {
           await stop(p);
         }

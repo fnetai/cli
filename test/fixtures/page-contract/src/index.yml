@@ -70,6 +70,20 @@ slow:
     - done:
         return: done
 
+spawn:
+  params:
+    - mark
+    - ignoreTerm
+  steps:
+    - work:
+        call: spawn-child
+        args:
+          mark: v::mark
+          ignoreTerm: v::ignoreTerm
+        result: out
+    - done:
+        return: v::out
+
 file:
   params:
     - file
