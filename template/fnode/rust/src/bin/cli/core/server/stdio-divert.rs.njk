@@ -1,4 +1,5 @@
 {# Shared protocol stdio fd/handle diversion helper lifted from modes/mcp/errors.rs.njk; included by cli.rs.njk after modes/call/ #}
+{%- if rust.mcpEnabled or rust.appEnabled %}
 
 #[cfg(unix)]
 fn take_protocol_stdio_file() -> io::Result<std::fs::File> {
@@ -50,7 +51,8 @@ fn take_protocol_stdio_file() -> io::Result<std::fs::File> {
     let _ = unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
     Ok(unsafe { std::fs::File::from_raw_handle(h) })
 }
-{%- if rust.appEnabled %}
+{%- endif %}
+{%- if rust.pipelineEnabled or rust.mcpEnabled or rust.appEnabled %}
 
 #[cfg(unix)]
 fn take_protocol_stdin_file() -> io::Result<std::fs::File> {

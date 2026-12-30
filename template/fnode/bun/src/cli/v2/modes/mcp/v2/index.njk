@@ -51,6 +51,7 @@ if (cliMode === 'mcp') {
     // Standard output carries only MCP messages: what the program would print there
     // (print_steps, console.log, or direct process.stdout.write) goes to standard error instead (#286).
     const protocolStdout = divertStdoutToStderr();
+    const protocolStdin = divertStdinToNull();
     {% if mcpView.updates %}
     await startUpdates();
     {% endif %}
@@ -60,7 +61,7 @@ if (cliMode === 'mcp') {
     const stdoutMux = createProtocolStdoutMux(protocolStdout);
     let onOversizedRef = () => {};
     let onEofRef = () => {};
-    const guardedStdin = createDepthGuardedStdioInput(process.stdin, {
+    const guardedStdin = createDepthGuardedStdioInput(protocolStdin, {
       createScanner: createOversizedIdScanner,
       onOversized: (scan) => onOversizedRef(scan),
       onEof: () => onEofRef(),
@@ -69,7 +70,7 @@ if (cliMode === 'mcp') {
       // stdio-guard.njk is the single 16 MiB cap enforcer; prevent ReadBuffer from throwing on 16 MiB + "\n" / "\r\n" or multi-line chunks.
       maxBufferSize: Number.MAX_SAFE_INTEGER,
     });
-    const draining = createDrainingStdioTransport(baseTransport, process.stdin, guardedStdin, stdoutMux);
+    const draining = createDrainingStdioTransport(baseTransport, protocolStdin, guardedStdin, stdoutMux);
     onOversizedRef = draining.onOversized;
     onEofRef = draining.onEof;
     serveStdio(createMcpServer, { transport: draining.transport });

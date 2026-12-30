@@ -1,6 +1,7 @@
 {# MCP stdio transport filter, stdout mux, and server runner; included by cli/modes/mcp/index.rs.njk when rust.mcpEnabled #}
 
 fn spawn_filtered_mcp_stdin(
+    proto_in: tokio::fs::File,
     oversized_err_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
 {%- if rust.mcpSubscriptions %}
     subscriptions: std::sync::Arc<McpSubscriptionHub>,
@@ -10,7 +11,7 @@ fn spawn_filtered_mcp_stdin(
     const MAX_LINE_LEN: usize = 16 * 1024 * 1024;
     let (mut writer, reader) = tokio::io::duplex(64 * 1024);
     let handle = tokio::spawn(async move {
-        let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
+        let mut stdin = tokio::io::BufReader::new(proto_in);
         let mut buf: Vec<u8> = Vec::new();
         let mut oversized_scanner: Option<OversizedIdScanner> = None;
         loop {
@@ -141,12 +142,19 @@ async fn run_mcp_stdio_server() {
     let update_handles = start_mcp_updates(std::sync::Arc::clone(&server.subscriptions));
 {%- endif %}
 
+    let proto_in = match take_protocol_stdin_file() {
+        Ok(f) => tokio::fs::File::from_std(f),
+        Err(e) => {
+            write_server_stderr_line(&format!("Error initializing MCP stdio stdin: {e}"));
+            std::process::exit(1);
+        }
+    };
     let (oversized_err_tx, oversized_err_rx) = tokio::sync::mpsc::unbounded_channel();
 {%- if rust.mcpSubscriptions %}
     let (filtered_stdin, stdin_handle) =
-        spawn_filtered_mcp_stdin(oversized_err_tx, std::sync::Arc::clone(&server.subscriptions));
+        spawn_filtered_mcp_stdin(proto_in, oversized_err_tx, std::sync::Arc::clone(&server.subscriptions));
 {%- else %}
-    let (filtered_stdin, stdin_handle) = spawn_filtered_mcp_stdin(oversized_err_tx);
+    let (filtered_stdin, stdin_handle) = spawn_filtered_mcp_stdin(proto_in, oversized_err_tx);
 {%- endif %}
 
     #[cfg(any(unix, windows))]

@@ -7,7 +7,7 @@
 
 {# ESM Format #}
 import './arm-root.js';
-import { divertStdoutToStderr, writeStderrLineSync } from './divert.js';
+import { divertStdoutToStderr, divertStdinToNull, writeStderrLineSync } from './divert.js';
 import argv, { parseCliEntry, InputError } from '../default/input.args.js';
 import { formatFaultLines } from '../default/lines.js';
 import validateInput, { schema as inputSchema } from '../default/validate_input.js';

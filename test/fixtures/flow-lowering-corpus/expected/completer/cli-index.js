@@ -1,5 +1,9 @@
 import "./arm-root.js";
-import { divertStdoutToStderr, writeStderrLineSync } from "./divert.js";
+import {
+  divertStdoutToStderr,
+  divertStdinToNull,
+  writeStderrLineSync,
+} from "./divert.js";
 import argv, { parseCliEntry, InputError } from "../default/input.args.js";
 import { formatFaultLines } from "../default/lines.js";
 import validateInput, {
@@ -2098,6 +2102,7 @@ const run = async () => {
       // Standard output carries only MCP messages: what the program would print there
       // (print_steps, console.log, or direct process.stdout.write) goes to standard error instead (#286).
       const protocolStdout = divertStdoutToStderr();
+      const protocolStdin = divertStdinToNull();
 
       const createOversizedIdScanner = () => {
         const BEFORE_ROOT = 0;
@@ -2785,7 +2790,7 @@ const run = async () => {
       const stdoutMux = createProtocolStdoutMux(protocolStdout);
       let onOversizedRef = () => {};
       let onEofRef = () => {};
-      const guardedStdin = createDepthGuardedStdioInput(process.stdin, {
+      const guardedStdin = createDepthGuardedStdioInput(protocolStdin, {
         createScanner: createOversizedIdScanner,
         onOversized: (scan) => onOversizedRef(scan),
         onEof: () => onEofRef(),
@@ -2800,7 +2805,7 @@ const run = async () => {
       );
       const draining = createDrainingStdioTransport(
         baseTransport,
-        process.stdin,
+        protocolStdin,
         guardedStdin,
         stdoutMux,
       );

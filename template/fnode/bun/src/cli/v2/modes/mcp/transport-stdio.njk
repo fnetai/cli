@@ -7,8 +7,9 @@
 // Use stdio transport. Its standard output carries only MCP messages: what the program
 // would print there (console.log or direct process.stdout.write) goes to standard error instead (#286).
 const protocolStdout = divertStdoutToStderr();
+const protocolStdin = divertStdinToNull();
 const mcpServer = createMcpServer();
-const transport = new StdioServerTransport(process.stdin, protocolStdout);
+const transport = new StdioServerTransport(protocolStdin, protocolStdout);
 await mcpServer.connect(transport);
 return;
 

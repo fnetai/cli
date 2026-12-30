@@ -4,7 +4,7 @@
 // falls back to full JS-level diversion (Console, fs.write*, Bun.write, process.stdout.*).
 
 import fs from 'node:fs';
-import { Writable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 
 const origWrite = fs.write.bind(fs);
 const origWriteSync = fs.writeSync.bind(fs);
@@ -298,7 +298,264 @@ export function divertStdoutToStderr() {
   return divertedProtocolStdout;
 }
 
+let divertedProtocolStdin = null;
+let win32SpawnPatched = false;
+
+function isInheritedWin32Stdin(value) {
+  return (
+    value === 'inherit' ||
+    value === 0 ||
+    value === process.stdin ||
+    (typeof globalThis.Bun !== 'undefined' && value === globalThis.Bun.stdin)
+  );
+}
+
+function divertBunSpawnOptions(opts) {
+  if (!opts || typeof opts !== 'object') return opts;
+  let next = opts;
+  if (opts.stdio === 'inherit') {
+    next = { ...next, stdio: [null, 'inherit', 'inherit'] };
+  } else if (Array.isArray(opts.stdio) && opts.stdio.length > 0 && isInheritedWin32Stdin(opts.stdio[0])) {
+    const stdio = opts.stdio.slice();
+    stdio[0] = null;
+    next = { ...next, stdio };
+  }
+  if (isInheritedWin32Stdin(opts.stdin)) {
+    next = next === opts ? { ...opts, stdin: null } : { ...next, stdin: null };
+  }
+  return next;
+}
+
+function divertBunSpawnArgs(args) {
+  if (!args || args.length === 0) return args;
+  const first = args[0];
+  if (Array.isArray(first)) {
+    const nextOpts = divertBunSpawnOptions(args[1]);
+    if (nextOpts === args[1]) return args;
+    const out = args.slice();
+    out[1] = nextOpts;
+    return out;
+  }
+  if (first && typeof first === 'object') {
+    const nextOpts = divertBunSpawnOptions(first);
+    if (nextOpts === first) return args;
+    const out = args.slice();
+    out[0] = nextOpts;
+    return out;
+  }
+  return args;
+}
+
+function patchWin32BunSpawn() {
+  if (win32SpawnPatched) return;
+  win32SpawnPatched = true;
+  try {
+    if (typeof globalThis.Bun === 'undefined') return;
+    if (typeof globalThis.Bun.spawn === 'function') {
+      const origSpawn = globalThis.Bun.spawn.bind(globalThis.Bun);
+      globalThis.Bun.spawn = (...args) => origSpawn(...divertBunSpawnArgs(args));
+    }
+    if (typeof globalThis.Bun.spawnSync === 'function') {
+      const origSpawnSync = globalThis.Bun.spawnSync.bind(globalThis.Bun);
+      globalThis.Bun.spawnSync = (...args) => origSpawnSync(...divertBunSpawnArgs(args));
+    }
+  } catch {
+    // Non-writable Bun.spawn / Bun.spawnSync.
+  }
+}
+
+function divertWin32StdinToNull() {
+  // On Windows, Bun caches the initial OS stdin handle internally instead of reading
+  // GetStdHandle/ucrtbase fd 0, so route inherited stdin in Bun.spawn/spawnSync to null.
+  patchWin32BunSpawn();
+
+  let ffi = null;
+  try {
+    ffi = process.getBuiltinModule?.('bun:ffi');
+  } catch {
+    return null;
+  }
+  if (!ffi || typeof ffi.dlopen !== 'function' || !ffi.FFIType || !ffi.ptr) return null;
+  const { dlopen, FFIType, ptr } = ffi;
+  let k32;
+  try {
+    k32 = dlopen('kernel32.dll', {
+      GetCurrentProcess: { args: [], returns: FFIType.u64 },
+      GetStdHandle: { args: [FFIType.u32], returns: FFIType.u64 },
+      SetStdHandle: { args: [FFIType.u32, FFIType.u64], returns: FFIType.i32 },
+      SetHandleInformation: { args: [FFIType.u64, FFIType.u32, FFIType.u32], returns: FFIType.i32 },
+      DuplicateHandle: { args: [FFIType.u64, FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.i32 },
+      GetFileType: { args: [FFIType.u64], returns: FFIType.u32 },
+      PeekNamedPipe: { args: [FFIType.u64, FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+      ReadFile: { args: [FFIType.u64, FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.u64], returns: FFIType.i32 },
+      CreateFileW: { args: [FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.u64], returns: FFIType.u64 },
+      CloseHandle: { args: [FFIType.u64], returns: FFIType.i32 },
+    });
+  } catch {
+    return null;
+  }
+
+  const STD_INPUT_HANDLE = 0xfffffff6;
+  const INVALID_HANDLE = 0xffffffffffffffffn;
+  const HANDLE_FLAG_INHERIT = 1;
+  const DUPLICATE_SAME_ACCESS = 2;
+  const FILE_TYPE_DISK = 1;
+  const FILE_TYPE_PIPE = 3;
+  const GENERIC_READ = 0x80000000;
+  const FILE_SHARE_RW = 3;
+  const OPEN_EXISTING = 3;
+
+  const savedStd = k32.symbols.GetStdHandle(STD_INPUT_HANDLE);
+  if (savedStd === 0n || savedStd === INVALID_HANDLE) return null;
+  const fileType = k32.symbols.GetFileType(savedStd);
+  if (fileType !== FILE_TYPE_DISK && fileType !== FILE_TYPE_PIPE) return null;
+
+  const curProc = k32.symbols.GetCurrentProcess();
+  const dupOut = new BigUint64Array(1);
+  if (!k32.symbols.DuplicateHandle(curProc, savedStd, curProc, ptr(dupOut), 0, 0, DUPLICATE_SAME_ACCESS)) {
+    return null;
+  }
+  const savedHandle = dupOut[0];
+  if (savedHandle === 0n || savedHandle === INVALID_HANDLE) return null;
+
+  k32.symbols.SetHandleInformation(savedStd, HANDLE_FLAG_INHERIT, 0);
+
+  const sa = new ArrayBuffer(24);
+  const dv = new DataView(sa);
+  dv.setUint32(0, 24, true);
+  dv.setUint32(16, 1, true);
+  const nulName = Buffer.from('N\0U\0L\0\0\0', 'latin1');
+
+  const nulHandle = k32.symbols.CreateFileW(ptr(nulName), GENERIC_READ, FILE_SHARE_RW, ptr(sa), OPEN_EXISTING, 0, 0n);
+  if (nulHandle !== 0n && nulHandle !== INVALID_HANDLE) {
+    if (!k32.symbols.SetStdHandle(STD_INPUT_HANDLE, nulHandle)) {
+      k32.symbols.CloseHandle(nulHandle);
+    }
+  }
+
+  // Best-effort CRT fd 0 diversion so native CRT children also see NUL.
+  try {
+    const crt = dlopen('ucrtbase.dll', {
+      _get_osfhandle: { args: [FFIType.i32], returns: FFIType.u64 },
+      _open_osfhandle: { args: [FFIType.u64, FFIType.i32], returns: FFIType.i32 },
+      _dup2: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+      _close: { args: [FFIType.i32], returns: FFIType.i32 },
+    });
+    const nulHandle2 = k32.symbols.CreateFileW(ptr(nulName), GENERIC_READ, FILE_SHARE_RW, ptr(sa), OPEN_EXISTING, 0, 0n);
+    if (nulHandle2 !== 0n && nulHandle2 !== INVALID_HANDLE) {
+      const crtNul = crt.symbols._open_osfhandle(nulHandle2, 0);
+      if (crtNul < 0) {
+        k32.symbols.CloseHandle(nulHandle2);
+      } else {
+        crt.symbols._dup2(crtNul, 0);
+        crt.symbols._close(crtNul);
+        const crtOsf = crt.symbols._get_osfhandle(0);
+        if (crtOsf !== 0n && crtOsf !== INVALID_HANDLE) {
+          k32.symbols.SetHandleInformation(crtOsf, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        }
+      }
+    }
+  } catch {
+    // Best effort; Bun.spawn/spawnSync and SetStdHandle are already redirected.
+  }
+
+  const readOut = new Uint32Array(1);
+  const buf = new Uint8Array(256 * 1024);
+  let closed = false;
+  let timer = null;
+
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    if (timer) { clearTimeout(timer); timer = null; }
+    try { k32.symbols.CloseHandle(savedHandle); } catch {}
+  };
+
+  if (fileType === FILE_TYPE_DISK) {
+    return new Readable({
+      read() {
+        while (!closed) {
+          const readOk = k32.symbols.ReadFile(savedHandle, ptr(buf), buf.length, ptr(readOut), 0n);
+          const n = readOut[0];
+          if (!readOk || n === 0) {
+            finish();
+            this.push(null);
+            return;
+          }
+          if (!this.push(Buffer.from(buf.subarray(0, n)))) return;
+        }
+      },
+      destroy(err, cb) {
+        finish();
+        cb(err);
+      },
+    });
+  }
+
+  // Non-blocking PeekNamedPipe + ReadFile loop (avoids Bun Windows Worker/uv_spawn ENOTSUP).
+  const availOut = new Uint32Array(1);
+  let idleDelay = 1;
+  let paused = false;
+
+  const schedule = (delay) => {
+    if (closed || paused || timer) return;
+    timer = setTimeout(() => { timer = null; poll(); }, delay);
+  };
+
+  const poll = () => {
+    if (closed || paused) return;
+    const peekOk = k32.symbols.PeekNamedPipe(savedHandle, null, 0, null, ptr(availOut), null);
+    if (!peekOk) {
+      finish();
+      stream.push(null);
+      return;
+    }
+    const avail = availOut[0];
+    if (avail === 0) {
+      idleDelay = idleDelay < 15 ? Math.min(idleDelay * 2, 15) : 15;
+      schedule(idleDelay);
+      return;
+    }
+    idleDelay = 1;
+    const want = Math.min(avail, buf.length);
+    const readOk = k32.symbols.ReadFile(savedHandle, ptr(buf), want, ptr(readOut), 0n);
+    const n = readOut[0];
+    if (!readOk || n === 0) {
+      finish();
+      stream.push(null);
+      return;
+    }
+    const okPush = stream.push(Buffer.from(buf.subarray(0, n)));
+    if (!okPush) {
+      paused = true;
+      return;
+    }
+    schedule(0);
+  };
+
+  const stream = new Readable({
+    read() {
+      if (closed) return;
+      if (paused) {
+        paused = false;
+      }
+      schedule(0);
+    },
+    destroy(err, cb) {
+      finish();
+      cb(err);
+    },
+  });
+  return stream;
+}
+
 export function divertStdinToNull() {
+  if (divertedProtocolStdin) return divertedProtocolStdin;
+  if (process.platform === 'win32') {
+    const winStream = divertWin32StdinToNull();
+    divertedProtocolStdin = winStream || process.stdin;
+    return divertedProtocolStdin;
+  }
   const libc = openLibc();
   if (libc) {
     const savedFd = libc.isDarwin
@@ -317,14 +574,16 @@ export function divertStdinToNull() {
           const dupOk = libc.symbols.dup2(devnull, 0) >= 0;
           if (devnull !== 0) libc.symbols.close(devnull);
           if (dupOk) {
-            return fs.createReadStream('', { fd: savedFd, autoClose: true });
+            divertedProtocolStdin = fs.createReadStream('', { fd: savedFd, autoClose: true });
+            return divertedProtocolStdin;
           }
         }
       }
       libc.symbols.close(savedFd);
     }
   }
-  return process.stdin;
+  divertedProtocolStdin = process.stdin;
+  return divertedProtocolStdin;
 }
 
 function shouldDivertEarly(argv) {
