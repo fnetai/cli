@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { askedOf } from '../atom/asked.js';
 import { evaluateDeployTargetCapability } from '../../common/capabilities.js';
 import { resolveAllTargetSecrets, validateTargetTokenConfig } from '../../common/deploy-secret.js';
@@ -26,10 +28,25 @@ const REMOVED_TYPES = {
   'ios': PLATFORM,
   'macos': PLATFORM,
   'gitlab': () => `which pushed a project to GitLab and is no longer in the Flownet CLI. Remove the target or turn it off (enabled: false).`,
+  'docker': (_type, { projectRoot } = {}) => {
+    const hasLocal = Boolean(projectRoot && fs.existsSync(path.join(projectRoot, 'template', 'deploy', 'to-docker')));
+    return (
+      `which rendered legacy Docker/cloud templates and is no longer in the Flownet CLI. ` +
+      `Remove the target or turn it off (enabled: false); use type: image (with params.name, base, and push: true) to build and push a container image. ` +
+      `Note: type: image does not build in Google Cloud (gcloud/Cloud Run), log in to AWS (aws/ECR), run custom Dockerfile or build scripts, or put config: values into the image — run those steps yourself.` +
+      (hasLocal ? ` This project has a local template/deploy/to-docker/ folder, which type: image does not read.` : '')
+    );
+  },
+  'rust-warp': () =>
+    `which wrapped a JavaScript web-app bundle in a legacy Rust warp server and is no longer in the Flownet CLI. ` +
+    `Remove the target or turn it off (enabled: false); for a page program use features.cli.app with type: binary or type: image, and for native Rust nodes use type: crates.`,
+  'rust': () =>
+    `which wrapped a JavaScript web-app bundle in a legacy Rust warp server and is no longer in the Flownet CLI. ` +
+    `Remove the target or turn it off (enabled: false); for a page program use features.cli.app with type: binary or type: image, and for native Rust nodes use type: crates.`,
 };
 
-const SUPPORTED_TYPES = ['atom', 'npm', 'crates', 'binary', 'image', 'docker', 'gcs', 'rust-warp', 'rust'];
-const SUPPORTED_TYPES_LABEL = 'atom, npm, crates, binary, image, docker, gcs, rust-warp';
+const SUPPORTED_TYPES = ['atom', 'npm', 'crates', 'binary', 'image', 'gcs'];
+const SUPPORTED_TYPES_LABEL = 'atom, npm, crates, binary, image, gcs';
 
 /**
  * Single dry-run check shared across deploy targets so `dryRun` and `dry_run`
@@ -50,11 +67,11 @@ export function isTargetDryRun(target) {
  * @param {Object} targets - The targets of a project, by name.
  * @param {{ runtime?: string }} [options]
  */
-export function assertTargetsCanRun(targets, { runtime = 'bun', kind = 'node' } = {}) {
+export function assertTargetsCanRun(targets, { runtime = 'bun', kind = 'node', projectRoot = null } = {}) {
   for (const [name, target] of Object.entries(targets || {})) {
     if (target?.enabled !== true) continue;
     if (Object.hasOwn(REMOVED_TYPES, target.type)) {
-      throw new Error(`The target '${name}' has type: ${target.type}, ${REMOVED_TYPES[target.type](target.type)}`);
+      throw new Error(`The target '${name}' has type: ${target.type}, ${REMOVED_TYPES[target.type](target.type, { projectRoot })}`);
     }
     if (!SUPPORTED_TYPES.includes(target.type)) {
       throw new Error(`Unsupported deploy target type '${target.type}' on target '${name}'. Supported: ${SUPPORTED_TYPES_LABEL}.`);
@@ -92,7 +109,7 @@ export async function runDeployTargets({
   }
   const targetKeys = Object.keys(deploymentProject.doc || {});
   const yamlTargets = yamlDocument || {};
-  assertTargetsCanRun(deploymentProject.doc, { runtime, kind });
+  assertTargetsCanRun(deploymentProject.doc, { runtime, kind, projectRoot });
   const secrets = resolvedTargetSecrets || await resolveAllTargetSecrets(deploymentProject.doc, {
     projectDir: projectRoot,
     hostSecret,
@@ -145,18 +162,7 @@ async function deployTo(apiContext) {
       await (await import('../gcs/index.js')).default({ ...apiContext });
     }
     // Handle the second set of deployment types
-    else if (type === 'docker') {
-      await (await import('../docker/index.js')).default({
-        atom,
-        target: deploymentProjectTarget,
-        onProgress: setProgress,
-        projectDir: context.projectDir,
-        dependencies: packageDependencies,
-        context,
-        yamlTarget
-      });
-      deploymentProject.isDirty = true;
-    } else if (type === 'crates') {
+    else if (type === 'crates') {
       await (await import('../crates/index.js')).default({
         atom,
         target: deploymentProjectTarget,
@@ -190,26 +196,6 @@ async function deployTo(apiContext) {
         deploymentProject,
         yamlTarget
       });
-    } else if (type === 'rust-warp' || type === 'rust') {
-      if (type === 'rust') {
-        console.warn(
-          `Warning: deploy target '${deploymentProjectTarget.name}' uses deprecated type: rust ` +
-          `(legacy JS web-app warp wrapper). Rename it to type: rust-warp; for native Rust nodes ` +
-          `(features.runtime.type: rust), use type: crates or type: binary.`
-        );
-      }
-      await (await import('../rust/index.js')).default({
-        atom,
-        target: deploymentProjectTarget,
-        onProgress: setProgress,
-        projectDir: context.projectDir,
-        dependencies: packageDependencies,
-        context,
-        yamlTarget
-      });
-      if (deploymentProjectTarget.dryRun !== true) {
-        deploymentProject.isDirty = true;
-      }
     } else {
       throw new Error(`Unsupported deploy target type '${type}'. Supported: ${SUPPORTED_TYPES_LABEL}.`);
     }

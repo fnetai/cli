@@ -489,8 +489,6 @@ describe('Template include & git-tracking guard (#356)', () => {
     // play/, macros/, workflow/, rust/src/bin/cli/, rust/src/lib/, call_bin/, and flow_engine/
     // must be proven reachable strictly via {% include/import/from %} directives.
     const LIVE_TREE_ROOTS = [
-      'template/deploy/to-docker/',
-      'template/deploy/to-rust/',
       'template/fnet/core/',
       'template/fnet/project/',
       'template/fnode/project/',
@@ -512,7 +510,6 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/common/pipeline.js.njk',
       'template/common/readme.md.njk',
       'template/common/secrets.js.njk',
-      'template/deploy/to-docker/.gitignore.njk',
       'template/fnet/bun/play/index.js.njk',
       'template/fnet/bun/src/app/index.js.njk',
       'template/fnet/bun/src/default/call-api.js',
@@ -621,7 +618,6 @@ describe('Template include & git-tracking guard (#356)', () => {
       if (rel.startsWith('template/fnode/bun/src/host/')) return 'fnode/bun/host';
       if (rel.startsWith('template/fnode/bun/build/')) return 'fnode/bun/build';
       if (rel.startsWith('template/fnode/bun/')) return 'fnode/bun/root';
-      if (rel.startsWith('template/deploy/to-docker/')) return 'deploy/to-docker';
       if (rel.startsWith('template/fnode/rust/')) return 'fnode/rust';
       if (rel.startsWith('template/fnet/rust/')) return 'fnet/rust';
       return 'other';

@@ -5,7 +5,6 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { assertTargetsCanRun } from '../src/builder/deploy/deploy-to/index.js';
 import RuntimeFactory from '../src/builder/runtime-factory.js';
-import deployToRust from '../src/builder/deploy/rust/deployer.js';
 import deployToNpm from '../src/builder/deploy/npm/index.js';
 
 const ROOT = path.resolve(import.meta.dir, '..');
@@ -35,7 +34,7 @@ describe('deploy runtime guards and unsupported runtime rejection (fnetai/cli#25
       .toThrow(/cannot publish a rust (?:node|project).*type: npm/i);
 
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'pypi' } }))
-      .toThrow(/Unsupported deploy target type 'pypi'.*Supported: atom, npm, crates, binary, docker, gcs, rust-warp/);
+      .toThrow(/Unsupported deploy target type 'pypi'.*Supported: atom, npm, crates, binary, image, gcs/);
 
     // Disabled targets are skipped; bun/unspecified runtimes still pass.
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'npm' } }, { runtime: 'rust' })).not.toThrow();
@@ -208,19 +207,6 @@ describe('deploy runtime guards and unsupported runtime rejection (fnetai/cli#25
     const stagedPkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
     expect(stagedPkg.name).toBe('@fnet/bun-flow');
     expect(stagedPkg.version).toBe('0.1.1');
-  });
-
-  test('legacy type: rust missing-dist error clarifies it is a JS warp wrapper unrelated to Rust runtime', async () => {
-    const dir = makeTempDir('fnet-legacy-rust-');
-    await expect(
-      deployToRust({
-        atom: { doc: { name: 'my-rust-node' } },
-        params: { name: 'my-rust-node' },
-        config: {},
-        src: dir,
-        dest: dir,
-      })
-    ).rejects.toThrow(/legacy JS web-app wrapper.*unrelated to the Rust fnode runtime/i);
   });
 
   const hasCargo = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;

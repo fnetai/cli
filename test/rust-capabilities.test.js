@@ -453,9 +453,13 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
   }, 60_000);
 
   test('B11: assertTargetsCanRun reads deploy target support from single capability table', () => {
-    for (const type of ['npm', 'atom', 'docker', 'rust-warp', 'rust']) {
+    for (const type of ['npm', 'atom']) {
       expect(() => assertTargetsCanRun({ t: { type, enabled: true, params: { name: '@s/n' } } }, { runtime: 'rust' })).toThrow();
       expect(() => assertTargetsCanRun({ t: { type, enabled: true, params: { name: '@s/n' } } }, { runtime: 'bun' })).not.toThrow();
+    }
+    for (const type of ['docker', 'rust-warp', 'rust']) {
+      expect(() => assertTargetsCanRun({ t: { type, enabled: true } }, { runtime: 'rust' })).toThrow(/no longer in the Flownet CLI/);
+      expect(() => assertTargetsCanRun({ t: { type, enabled: true } }, { runtime: 'bun' })).toThrow(/no longer in the Flownet CLI/);
     }
     expect(() => assertTargetsCanRun({ t: { type: 'gcs', enabled: true, params: { name: '@s/n' } } }, { runtime: 'rust', kind: 'node' })).toThrow(
       "The target 't' (gcs) uploads a project's browser page; a Rust node has no page. Use type: binary or type: crates."

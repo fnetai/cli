@@ -113,111 +113,29 @@ const HELPER_RS = `pub fn greet(name: &str) -> String {
 }
 `;
 
-describe('Phase 5: deploy guards and legacy type: rust -> rust-warp cleanup (#253)', () => {
+describe('Phase 5: deploy guards for crates, binary, and removed rust/rust-warp (#253, #650)', () => {
   test('assertTargetsCanRun enforces runtime compatibility for crates, binary, rust, and rust-warp', () => {
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'crates' } }, { runtime: 'rust' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'binary' } }, { runtime: 'rust' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust' } }, { runtime: 'rust' }))
-      .toThrow(/type: crates.*type: binary/i);
+      .toThrow(/no longer in the Flownet CLI.*type: crates/i);
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust-warp' } }, { runtime: 'rust' }))
-      .toThrow(/type: crates.*type: binary/i);
+      .toThrow(/no longer in the Flownet CLI.*type: crates/i);
 
     for (const rt of ['bun', undefined]) {
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'crates' } }, { runtime: rt }))
         .toThrow(/can only publish a Rust node/i);
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'binary' } }, { runtime: rt })).not.toThrow();
-    }
-
-    for (const rt of ['bun', undefined]) {
-      expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust-warp' } }, { runtime: rt })).not.toThrow();
-      expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust' } }, { runtime: rt })).not.toThrow();
+      expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust-warp' } }, { runtime: rt }))
+        .toThrow(/no longer in the Flownet CLI/i);
+      expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'rust' } }, { runtime: rt }))
+        .toThrow(/no longer in the Flownet CLI/i);
     }
 
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'crates' } }, { runtime: 'bun' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'binary' } }, { runtime: 'bun' })).not.toThrow();
     expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'rust' } }, { runtime: 'rust' })).not.toThrow();
-  });
-
-  test('legacy type: rust prints deprecation warning and honours dryRun without bumping version', async () => {
-    const dir = makeTempDir('fnet-rust-warp-alias-', {
-      'dist/app/esm/index.html': '<!doctype html><title>hi</title>',
-    });
-
-    const warnings = [];
-    const origWarn = console.warn;
-    console.warn = (...args) => warnings.push(args.join(' '));
-    try {
-      const yamlSets = [];
-      const deploymentProject = { isDirty: false };
-      const target = {
-        name: 'legacy_app',
-        type: 'rust',
-        enabled: true,
-        dryRun: true,
-        version: '0.1.0',
-        params: { name: 'legacy_warp' },
-      };
-
-      await deployTo({
-        atom: { doc: { name: 'legacy_warp', features: { runtime: { type: 'bun' } } } },
-        packageDependencies: [],
-        context: { projectDir: dir, tags: [], project: { projectDir: dir } },
-        deploymentProjectTarget: target,
-        setProgress: () => {},
-        deploymentProject,
-        yamlTarget: { set: (k, v) => yamlSets.push([k, v]) },
-      });
-
-      expect(warnings.some(w => /deprecated type: rust/i.test(w) && /type: rust-warp/i.test(w))).toBe(true);
-      expect(target.version).toBe('0.1.0');
-      expect(deploymentProject.isDirty).toBe(false);
-      expect(yamlSets).toEqual([]);
-      expect(fs.existsSync(path.join(dir, '.out', 'legacy_warp', 'Cargo.toml'))).toBe(true);
-      expect(fs.existsSync(path.join(dir, '.out', 'legacy_warp', 'dist', 'index.html'))).toBe(true);
-    } finally {
-      console.warn = origWarn;
-    }
-  });
-
-  test('canonical type: rust-warp stages without deprecation warning and honours dryRun', async () => {
-    const dir = makeTempDir('fnet-rust-warp-canon-', {
-      'dist/app/esm/index.html': '<!doctype html><title>hi</title>',
-    });
-
-    const warnings = [];
-    const origWarn = console.warn;
-    console.warn = (...args) => warnings.push(args.join(' '));
-    try {
-      const yamlSets = [];
-      const deploymentProject = { isDirty: false };
-      const target = {
-        name: 'warp_app',
-        type: 'rust-warp',
-        enabled: true,
-        dryRun: true,
-        version: '0.2.0',
-        params: { name: 'canon_warp' },
-      };
-
-      await deployTo({
-        atom: { doc: { name: 'canon_warp', features: { runtime: { type: 'bun' } } } },
-        packageDependencies: [],
-        context: { projectDir: dir, tags: [], project: { projectDir: dir } },
-        deploymentProjectTarget: target,
-        setProgress: () => {},
-        deploymentProject,
-        yamlTarget: { set: (k, v) => yamlSets.push([k, v]) },
-      });
-
-      expect(warnings).toEqual([]);
-      expect(target.version).toBe('0.2.0');
-      expect(deploymentProject.isDirty).toBe(false);
-      expect(yamlSets).toEqual([]);
-      const cargoToml = fs.readFileSync(path.join(dir, '.out', 'canon_warp', 'Cargo.toml'), 'utf8');
-      expect(cargoToml).toContain('version = "0.2.1"');
-    } finally {
-      console.warn = origWarn;
-    }
+    expect(() => assertTargetsCanRun({ pub: { enabled: false, type: 'rust-warp' } }, { runtime: 'bun' })).not.toThrow();
   });
 });
 

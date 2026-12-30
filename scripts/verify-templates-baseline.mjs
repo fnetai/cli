@@ -300,29 +300,6 @@ const NODE_INDEX_JS = `export default function main(input) { return { echo: inpu
 const NODE_INDEX_RS = `use serde_json::{json, Value};\npub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> { Ok(json!({ "echo": input })) }\n`;
 const SIMPLE_FLOW_YAML = `main:\n  params:\n    - name: world\n  steps:\n    - greet:\n        assign:\n          - msg: e::\`hello \${v.name}\`\n        return:\n          msg: v::msg\n`;
 
-function buildDockerConfigYaml(extra = {}) {
-  return [
-    `env:`,
-    `  FOO: bar`,
-    `args:`,
-    `  ARG1: val1`,
-    `files:`,
-    `  - path: /app/a.txt`,
-    `    content: hello`,
-    `  - path: /app/b.txt`,
-    `    base64: aGVsbG8=`,
-    `  - path: /app/c.txt`,
-    `    srcfile: package.json`,
-    `scripts:`,
-    `  start:`,
-    `    - echo start`,
-    `  end:`,
-    `    - echo end`,
-    ...(extra.gcloud ? [`gcloud:`, `  project_id: demo-project`, `  compute_zone: us-central1-a`] : []),
-    '',
-  ].join('\n');
-}
-
 function buildFixtures({ skipReal = false } = {}) {
   const fixtures = [];
   const realStatus = [];
@@ -432,7 +409,7 @@ function buildFixtures({ skipReal = false } = {}) {
     });
   }
 
-  // --- 3. Targeted synthetic front-door fixtures (Bun, Rust, Docker, rust-warp, scaffolds, refused) ---
+  // --- 3. Targeted synthetic front-door fixtures (Bun, Rust, scaffolds, refused) ---
   // Bun Node profiles
   addSynth('bn-min', 'fnode', {
     'fnode.yml': `name: bn-min\nfeatures:\n  runtime:\n    type: bun\n  app: false\n  cli: false\n`,
@@ -1077,121 +1054,6 @@ prompt_b:
     }
   }
 
-  // Deploy (front-door `fnode deploy` with dryRun: true)
-  for (const variant of ['aws', 'docker', 'gcloud', 'podman']) {
-    for (const withCfg of [false, true]) {
-      const cfgFiles = withCfg
-        ? {
-            '.fnet/dk-cfg.fnet': buildDockerConfigYaml({ gcloud: variant === 'gcloud' }),
-          }
-        : {};
-      const params = {
-        name: `dk-${variant}-${withCfg ? 'cfg' : 'min'}`,
-        template: variant,
-        ...(withCfg
-          ? {
-              dev: true,
-              push: true,
-              ...(variant === 'aws'
-                ? {
-                    aws: {
-                      access_key: 'AKIAEXAMPLE',
-                      secret_access_key: 'SECRETEXAMPLE',
-                      session_token: 'TOKENEXAMPLE',
-                      profile: 'default',
-                    },
-                    env: { P_ENV: '1' },
-                    args: { P_ARG: '2' },
-                    files: [
-                      { path: '/app/p1.txt', content: 'phello' },
-                      { path: '/app/p2.txt', base64: 'aGVsbG8=' },
-                      { path: '/app/p3.txt', srcfile: 'package.json' },
-                    ],
-                    scripts: { start: ['echo pstart'], end: ['echo pend'] },
-                  }
-                : {}),
-            }
-          : {}),
-      };
-      const yamlLines = [
-        `name: dk-${variant}`,
-        `features:`,
-        `  runtime:`,
-        `    type: bun`,
-        `  app: false`,
-        withCfg
-          ? `  cli:\n    enabled: true\n    host: 0.0.0.0\n    serves:\n      host_env: DK_HOST\n      port_env: DK_PORT`
-          : `  cli: false`,
-        `targets:`,
-        `  dk:`,
-        `    enabled: true`,
-        `    type: docker`,
-        `    dryRun: true`,
-        ...(withCfg ? [`    config: dk-cfg`] : []),
-        `    params: ${JSON.stringify(params)}`,
-        '',
-      ];
-      addSynth(`deploy-docker-${variant}-${withCfg ? 'cfg' : 'min'}`, 'fnode', {
-        'fnode.yml': yamlLines.join('\n'),
-        'src/index.js': NODE_INDEX_JS,
-        ...cfgFiles,
-      }, {
-        command: 'deploy',
-        args: [],
-        outSubdir: '.workspace/.out',
-        includeOut: true,
-        normalizeUuid: true,
-        expectedRuntime: null,
-        ...(variant === 'gcloud' && !withCfg
-          ? {
-              expectedExit: 1,
-              mustExist: [],
-              mustContainStderr: ['dk-gcloud-min', 'gcloud.project_id', 'deploy config'],
-            }
-          : {
-              mustExist: [`${params.name}/Dockerfile`, `${params.name}/build.sh`],
-              ...(variant === 'gcloud' && withCfg
-                ? {
-                    mustContain: { [`${params.name}/build.sh`]: 'gcr.io/demo-project/dk-gcloud-cfg' },
-                    mustNotContain: { [`${params.name}/build.sh`]: 'BUILD_ARGS }}' },
-                  }
-                : {}),
-            }),
-      });
-    }
-  }
-
-  // Keep all 10 false branches of deploy/to-docker/gcloud/{Dockerfile,build.sh}.njk covered
-  // now that deploy-docker-gcloud-min refuses missing gcloud.project_id before rendering.
-  addSynth('deploy-docker-gcloud-min-pid', 'fnode', {
-    'fnode.yml': [
-      `name: dk-gcloud-min-pid`,
-      `features:`,
-      `  runtime:`,
-      `    type: bun`,
-      `  app: false`,
-      `  cli: false`,
-      `targets:`,
-      `  dk:`,
-      `    enabled: true`,
-      `    type: docker`,
-      `    dryRun: true`,
-      `    config: dk-gcloud-min-pid`,
-      `    params: {"name":"dk-gcloud-min-pid","template":"gcloud"}`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-    '.fnet/dk-gcloud-min-pid.fnet': `gcloud:\n  project_id: demo-project\n`,
-  }, {
-    command: 'deploy',
-    args: [],
-    outSubdir: '.workspace/.out',
-    includeOut: true,
-    normalizeUuid: true,
-    expectedRuntime: null,
-    mustExist: ['dk-gcloud-min-pid/Dockerfile', 'dk-gcloud-min-pid/build.sh'],
-  });
-
   // Rust Flow `call: use:m::` and `use:e::` / `use:v::` (covers call/function.rs.njk — 380/380 templates)
   addSynth('rf-call-function', 'fnet', {
     'fnet.yml': `name: rf-call-fn\nfeatures:\n  s::runtime.type: rust\n  app: false\n`,
@@ -1653,95 +1515,6 @@ prompt_plain:
     'readme.md': `# Min\n`,
   }, { expectedRuntime: 'rust', mustExist: ['Cargo.toml'] });
 
-  // aws profile-only variant (no access_key/secret_access_key)
-  addSynth('deploy-docker-aws-profile', 'fnode', {
-    'fnode.yml': [
-      `name: dk-aws-prof`,
-      `features:`,
-      `  runtime:`,
-      `    type: bun`,
-      `  app: false`,
-      `  cli: false`,
-      `targets:`,
-      `  dk:`,
-      `    enabled: true`,
-      `    type: docker`,
-      `    dryRun: true`,
-      `    params: ${JSON.stringify({ name: 'dk-aws-prof', template: 'aws', aws: { profile: 'default' } })}`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-  }, {
-    command: 'deploy',
-    args: [],
-    outSubdir: '.workspace/.out',
-    includeOut: true,
-    normalizeUuid: true,
-    expectedRuntime: null,
-    mustExist: ['dk-aws-prof/Dockerfile', 'dk-aws-prof/build.sh'],
-  });
-
-  // aws creds without session_token
-  addSynth('deploy-docker-aws-nosess', 'fnode', {
-    'fnode.yml': [
-      `name: dk-aws-nosess`,
-      `features:`,
-      `  runtime:`,
-      `    type: bun`,
-      `  app: false`,
-      `  cli: false`,
-      `targets:`,
-      `  dk:`,
-      `    enabled: true`,
-      `    type: docker`,
-      `    dryRun: true`,
-      `    params: ${JSON.stringify({ name: 'dk-aws-nosess', template: 'aws', aws: { access_key: 'AKIAEXAMPLE', secret_access_key: 'SECRETEXAMPLE' } })}`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-  }, {
-    command: 'deploy',
-    args: [],
-    outSubdir: '.workspace/.out',
-    includeOut: true,
-    normalizeUuid: true,
-    expectedRuntime: null,
-    mustExist: ['dk-aws-nosess/Dockerfile', 'dk-aws-nosess/build.sh'],
-  });
-
-  // rust-warp deploy (front-door `fnode deploy` with dryRun: true)
-  addSynth('deploy-rust-warp', 'fnode', {
-    'fnode.yml': [
-      `name: rw-test`,
-      `features:`,
-      `  runtime:`,
-      `    type: bun`,
-      `  css:`,
-      `    enabled: true`,
-      `    options:`,
-      `      extract: true`,
-      `  app: true`,
-      `  cli: false`,
-      `targets:`,
-      `  rw:`,
-      `    enabled: true`,
-      `    type: rust-warp`,
-      `    dryRun: true`,
-      `    params:`,
-      `      name: rw-test`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-    'app/index.js': `export default function App() { return null; }\n`,
-  }, {
-    command: 'deploy',
-    args: [],
-    outSubdir: '.workspace/.out',
-    includeOut: true,
-    expectedRuntime: null,
-    mustExist: ['rw-test/Cargo.toml'],
-  });
-
   // Refused / warning builds
   addSynth('refused-python-flow', 'fnet', {
     'fnet.yml': `name: b-py\nfeatures:\n  s::runtime.type: python\n`,
@@ -2018,46 +1791,6 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     },
   });
 
-  addSynth('exist-deploy-docker-overwrite', 'fnode', {
-    'fnode.yml': [
-      `name: dk-over`,
-      `features:`,
-      `  runtime:`,
-      `    type: bun`,
-      `  app: false`,
-      `  cli: false`,
-      `targets:`,
-      `  dk:`,
-      `    enabled: true`,
-      `    type: docker`,
-      `    dryRun: true`,
-      `    params: ${JSON.stringify({ name: 'dk-over', template: 'docker', additional_template_dir: './extra-tpl' })}`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-    '.workspace/bun/.out/dk-over/Dockerfile': `STALE_DOCKERFILE_SENTINEL\n`,
-    'extra-tpl/.extra-dot': `EXTRA_DOT\n`,
-    'extra-tpl/static.txt': `EXTRA_STATIC\n`,
-    'extra-tpl/root-part.njk': `FROM_ROOT_PART`,
-    'extra-tpl/sub/custom.txt.njk': `custom={{ atom.doc.name }}:{% include "./root-part.njk" %}\n`,
-  }, {
-    command: 'deploy',
-    args: [],
-    outSubdir: '.workspace/.out',
-    includeOut: true,
-    normalizeUuid: true,
-    expectedRuntime: null,
-    emptyDirs: ['extra-tpl/empty-sub'],
-    mustExist: ['dk-over/Dockerfile', 'dk-over/build.sh', 'dk-over/.extra-dot', 'dk-over/static.txt', 'dk-over/sub/custom.txt'],
-    mustExistDir: ['dk-over/empty-sub'],
-    mustNotContain: {
-      'dk-over/Dockerfile': 'STALE_DOCKERFILE_SENTINEL',
-    },
-    mustContain: {
-      'dk-over/sub/custom.txt': 'custom=dk-over:FROM_ROOT_PART',
-    },
-  });
-
   // Regression: a user project holding its own `template/common/` directory + readme.md
   // must not shadow the CLI's `template/common/readme.md.njk`.
   addSynth('bn-shadow-template-common', 'fnode', {
@@ -2250,72 +1983,7 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     'fnet/flows.yaml': SIMPLE_FLOW_YAML,
   }, { expectedRuntime: 'bun', mustExist: ['src/cli/index.js'] });
 
-  // --- Strict-undefined boundary fixtures (null YAML values, missing Rust heading, user Docker templates) ---
-  addSynth('deploy-docker-null-values', 'fnode', {
-    'fnode.yml': [
-      `name: dk-null`,
-      `features:`,
-      `  runtime:`,
-      `    type: bun`,
-      `  app: false`,
-      `  cli: false`,
-      `targets:`,
-      `  dk:`,
-      `    enabled: true`,
-      `    type: docker`,
-      `    dryRun: true`,
-      `    config: dk-null`,
-      `    params:`,
-      `      name: dk-null`,
-      `      template: aws`,
-      `      env:`,
-      `        P_ENV:`,
-      `      args:`,
-      `        P_ARG:`,
-      `      scripts:`,
-      `        start:`,
-      `          -`,
-      `          - echo pstart`,
-      `        end:`,
-      `          - echo pend`,
-      `          -`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-    '.fnet/dk-null.fnet': [
-      `env:`,
-      `  NPM_TOKEN:`,
-      `  SET_VAR: ok`,
-      `args:`,
-      `  COMMIT:`,
-      `  SET_ARG: val`,
-      `scripts:`,
-      `  start:`,
-      `    - echo start`,
-      `    -`,
-      `  end:`,
-      `    -`,
-      `    - echo end`,
-      '',
-    ].join('\n'),
-  }, {
-    command: 'deploy',
-    args: [],
-    outSubdir: '.workspace/.out',
-    includeOut: true,
-    normalizeUuid: true,
-    expectedRuntime: null,
-    mustExist: ['dk-null/Dockerfile', 'dk-null/build.sh'],
-    mustContain: {
-      'dk-null/build.sh': [
-        "--build-arg NPM_TOKEN=''",
-        "--build-arg COMMIT=''",
-        "--build-arg P_ENV=''",
-        "--build-arg P_ARG=''",
-      ],
-    },
-  });
-
+  // --- Strict-undefined boundary fixtures (null YAML values, missing Rust heading) ---
   addSynth('bn-dep-null-version', 'fnode', {
     'fnode.yml': [
       `name: bn-dep-null-ver`,
@@ -2349,67 +2017,6 @@ pub fn default(_input: Input) -> Result<Output, Box<dyn std::error::Error>> {
     expectedRuntime: 'rust',
     mustExist: ['Cargo.toml', 'README.md'],
     mustContain: { 'README.md': '# \n' },
-  });
-
-  addSynth('deploy-docker-user-template', 'fnode', {
-    'fnode.yml': [
-      `name: dk-user-tpl`,
-      `features:`,
-      `  runtime:`,
-      `    type: bun`,
-      `  app: false`,
-      `  cli: false`,
-      `targets:`,
-      `  dk:`,
-      `    enabled: true`,
-      `    type: docker`,
-      `    dryRun: true`,
-      `    params: {"name":"dk-user-tpl","template":"my-custom"}`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-    'template/deploy/to-docker/my-custom/Dockerfile.njk': `FROM alpine\n# {{ missing_user_var }}|{{ missing_user_var | safe }}\n`,
-    'template/deploy/to-docker/my-custom/build.sh.njk': `#!/bin/bash\necho "{{ also_missing }}"\n`,
-  }, {
-    command: 'deploy',
-    args: [],
-    outSubdir: '.workspace/.out',
-    includeOut: true,
-    normalizeUuid: true,
-    expectedRuntime: null,
-    mustExist: ['dk-user-tpl/Dockerfile', 'dk-user-tpl/build.sh', 'dk-user-tpl/.gitignore'],
-    mustContain: { 'dk-user-tpl/Dockerfile': 'FROM alpine\n# |\n' },
-  });
-
-  addSynth('deploy-docker-user-gcloud', 'fnode', {
-    'fnode.yml': [
-      `name: dk-user-gcloud`,
-      `features:`,
-      `  runtime:`,
-      `    type: bun`,
-      `  app: false`,
-      `  cli: false`,
-      `targets:`,
-      `  dk:`,
-      `    enabled: true`,
-      `    type: docker`,
-      `    dryRun: true`,
-      `    params: {"name":"dk-user-gcloud","template":"gcloud"}`,
-      '',
-    ].join('\n'),
-    'src/index.js': NODE_INDEX_JS,
-    'template/deploy/to-docker/gcloud/Dockerfile.njk': `FROM alpine\n# {{ custom_opt }}\n`,
-    'template/deploy/to-docker/gcloud/build.sh.njk': `#!/bin/bash\necho USER_GCLOUD_OK {{ custom_opt }}\n`,
-  }, {
-    command: 'deploy',
-    args: [],
-    outSubdir: '.workspace/.out',
-    includeOut: true,
-    normalizeUuid: true,
-    expectedRuntime: null,
-    expectedExit: 0,
-    mustExist: ['dk-user-gcloud/Dockerfile', 'dk-user-gcloud/build.sh', 'dk-user-gcloud/.gitignore'],
-    mustContain: { 'dk-user-gcloud/build.sh': 'USER_GCLOUD_OK' },
   });
 
   // --- #536: close last Rust node coverage gap (Cargo.toml.njk#4:F, cli.trim: false) ---

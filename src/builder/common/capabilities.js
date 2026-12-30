@@ -171,11 +171,9 @@ export function evaluateCapability(id, { runtime, kind, vars = {}, warn = consol
 
 /**
  * Evaluates deploy-target support for `(targetType, runtime, kind)` from the single capability table.
- * Legacy alias `type: rust` maps to `rust-warp`.
  */
 export function evaluateDeployTargetCapability({ targetType, targetName, runtime = 'bun', kind = 'node', warn = console.warn }) {
-  const effectiveType = targetType === 'rust' ? 'rust-warp' : targetType;
-  const cap = CAPABILITIES.find((c) => c.deployTarget === effectiveType);
+  const cap = CAPABILITIES.find((c) => c.deployTarget === targetType);
   if (!cap) return;
   const effectiveKind = Object.hasOwn(cap.support?.[runtime] || {}, kind) ? kind : 'node';
   enforceCapability(cap, {
