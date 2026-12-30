@@ -171,7 +171,26 @@ old form is now a hard error naming the new form and `fnode migrate` / `fnet mig
 
 ## Rust runtime
 
-On Rust `fnode` and `fnet` builds, `features.copy.options.targets` runs the same build-time copy step (`src`, globs, `!` negations, `dot`, `rename`). The copied files lie **beside the program in the workspace** (under `.workspace/<name>/<dest>`) — they are **not** embedded inside the compiled Rust binary. Unsupported target options such as `transform` warn and are skipped, matching Bun.
+On Rust `fnode` and `fnet` builds, `features.copy.options.targets` runs the same build-time copy step (`src`, globs, `!` negations, `dot`, `rename`). The copied files lie **beside the program in the workspace** (under `.workspace/<name>/<dest>`) — they are **not** embedded inside the compiled Rust binary (except page assets below). Unsupported target options such as `transform` warn and are skipped, matching Bun.
+
+## Page assets (`features.cli.app.enabled: true`)
+
+On both Bun and Rust, a target whose `dest` is inside the page folder (`./dist/app/esm/…`) is embedded inside the compiled program when `features.cli.app.enabled: true`, and `--cli-mode app` serves it:
+
+```yaml
+features:
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src: ./assets/logo.txt
+          dest: ./dist/app/esm/pics
+  cli:
+    app:
+      enabled: true
+```
+
+That serves `/pics/logo.txt` directly from the program on both runtimes (with no loose file needed beside it). See `give-a-program-a-browser-page.md`.
 
 ## Related
 

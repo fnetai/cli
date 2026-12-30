@@ -261,9 +261,20 @@ async fn run_async_node_main() {
         }
 {%- endif %}
 {%- if rust.appEnabled %}
-        "app" => {
-            run_app_server(opts.cli_host.as_deref(), opts.cli_port, opts.app_origins).await;
-        }
+        "app" => match opts.app_transport.as_str() {
+            "http" => {
+                run_app_server(opts.cli_host.as_deref(), opts.cli_port, opts.app_origins).await;
+            }
+            "stdio" => {
+                run_app_stdio_server(opts.app_origins).await;
+            }
+            other => {
+                write_server_stderr_line(&format!(
+                    "Unknown app transport type: {other} (supported: http, stdio)"
+                ));
+                std::process::exit(1);
+            }
+        },
 {%- endif %}
         other => {
             if cli_error_format == "json" {

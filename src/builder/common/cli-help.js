@@ -66,6 +66,9 @@ export function buildCliHelpOptionLines({
   } else if (a2aEnabled) {
     lines.push('  --cli-verbose               Log A2A requests');
   }
+  if (appEnabled) {
+    lines.push('  --app-transport <type>      App transport: http (default) or stdio');
+  }
   if (pipelineEnabled) {
     lines.push('  --pipeline-mode <mode>      Pipeline input mode: lines (default) or full');
     lines.push('  --pipeline-format <format>  Pipeline format: json (default) or text');

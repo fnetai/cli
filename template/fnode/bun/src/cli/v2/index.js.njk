@@ -110,6 +110,9 @@ const run = async () => {
   const cliInteractive = cliMode === 'default' || (
     cliMode !== 'pipeline' && cliMode !== 'call' &&
     !(cliMode === 'mcp' && (args['mcp-transport'] || args.mcp_transport || 'stdio') === 'stdio') &&
+{%- if cliView.appEnabled %}
+    !(cliMode === 'app' && (args['app-transport'] || args.app_transport || 'http') === 'stdio') &&
+{%- endif %}
     Boolean(process.stdin?.isTTY)
   );
 {% endif %}

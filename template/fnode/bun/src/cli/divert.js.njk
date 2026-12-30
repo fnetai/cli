@@ -12,6 +12,8 @@ const origWriteSync = fs.writeSync.bind(fs);
 const F_GETFD = 1;
 const F_SETFD = 2;
 const FD_CLOEXEC = 1;
+const O_RDONLY = 0x0000;
+const DARWIN_O_RDONLY = 0x0000;
 const DARWIN_O_WRONLY = 0x0001;
 const DARWIN_O_CLOEXEC = 0x01000000;
 
@@ -46,6 +48,7 @@ function openLibc() {
         close: { args: [FFIType.i32], returns: FFIType.i32 },
       }
     : {
+        open: { args: [FFIType.cstring, FFIType.i32], returns: FFIType.i32 },
         dup: { args: [FFIType.i32], returns: FFIType.i32 },
         dup2: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
         fcntl: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
@@ -295,9 +298,39 @@ export function divertStdoutToStderr() {
   return divertedProtocolStdout;
 }
 
+export function divertStdinToNull() {
+  const libc = openLibc();
+  if (libc) {
+    const savedFd = libc.isDarwin
+      ? libc.symbols.open(Buffer.from('/dev/fd/0\0'), DARWIN_O_RDONLY | DARWIN_O_CLOEXEC)
+      : libc.symbols.dup(0);
+    if (savedFd >= 0) {
+      if (!libc.isDarwin) {
+        libc.symbols.fcntl(savedFd, F_SETFD, FD_CLOEXEC);
+      }
+      const fdFlags = libc.isDarwin
+        ? libc.symbols.fcntl(savedFd, F_GETFD)
+        : libc.symbols.fcntl(savedFd, F_GETFD, 0);
+      if (fdFlags >= 0 && (fdFlags & FD_CLOEXEC) !== 0) {
+        const devnull = libc.symbols.open(Buffer.from('/dev/null\0'), O_RDONLY);
+        if (devnull >= 0) {
+          const dupOk = libc.symbols.dup2(devnull, 0) >= 0;
+          if (devnull !== 0) libc.symbols.close(devnull);
+          if (dupOk) {
+            return fs.createReadStream('', { fd: savedFd, autoClose: true });
+          }
+        }
+      }
+      libc.symbols.close(savedFd);
+    }
+  }
+  return process.stdin;
+}
+
 function shouldDivertEarly(argv) {
   let cliMode = 'default';
   let mcpTransport = 'stdio';
+  let appTransport = 'http';
   let wantsHelpOrVersion = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -330,8 +363,20 @@ function shouldDivertEarly(argv) {
       mcpTransport = arg.slice(16);
       continue;
     }
+    if (arg === '--app-transport' || arg === '--app_transport') {
+      if (i + 1 < argv.length) appTransport = argv[++i];
+      continue;
+    }
+    if (arg.startsWith('--app-transport=')) {
+      appTransport = arg.slice(16);
+      continue;
+    }
+    if (arg.startsWith('--app_transport=')) {
+      appTransport = arg.slice(16);
+      continue;
+    }
   }
-  return cliMode === 'call' || ((cliMode === 'pipeline' || (cliMode === 'mcp' && mcpTransport === 'stdio')) && !wantsHelpOrVersion);
+  return cliMode === 'call' || ((cliMode === 'pipeline' || (cliMode === 'mcp' && mcpTransport === 'stdio') || (cliMode === 'app' && appTransport === 'stdio')) && !wantsHelpOrVersion);
 }
 
 if (shouldDivertEarly(process.argv.slice(2))) {

@@ -1,39 +1,64 @@
 {# P17: single handler function shared by --cli-mode app HTTP server and future window host. #}
   const activeAppRuns = new Set();
 
-  const handleAppRequest = async ({ method, path: rawPath, headers, body, isLoopback, namedOrigins }) => {
+  const stripAppQuery = (rawPath) => {
+    const text = String(rawPath || '/');
+    const q = text.indexOf('?');
+    return q >= 0 ? text.slice(0, q) : text;
+  };
+
+  const checkAppApiPreface = ({ method, path: rawPath, headers, isLoopback, namedOrigins, shuttingDown = false, allowCustomScheme = false }) => {
+    if (shuttingDown) return { error: appErrorResponse(503, 'shutting.down') };
+    const cleanPath = stripAppQuery(rawPath);
     const upperMethod = String(method || 'GET').toUpperCase();
-    const isApiPrefix = rawPath === '/api' || rawPath.startsWith('/api/');
+    const isApiPrefix = cleanPath === '/api' || cleanPath.startsWith('/api/');
 
     // P6 check order: 1) Host (421), 2) Origin / Sec-Fetch-Site (403, api/ only)
-    const blocked = checkAppHostAndOrigin(headers, isApiPrefix, isLoopback, namedOrigins);
-    if (blocked) return blocked;
+    const blocked = checkAppHostAndOrigin(headers, isApiPrefix, isLoopback, namedOrigins, allowCustomScheme);
+    if (blocked) return { error: blocked };
 
     if (!isApiPrefix) {
-      return await serveAppAsset(upperMethod, rawPath, headers);
+      return { asset: true, method: upperMethod, path: cleanPath };
     }
 
     // 3) Address (404): exact /api/<flow>, no trailing slash, own-key Map lookup
-    if (!rawPath.startsWith('/api/')) return appErrorResponse(404, 'address.unknown');
-    const flowName = rawPath.slice(5);
+    if (!cleanPath.startsWith('/api/')) return { error: appErrorResponse(404, 'address.unknown') };
+    const flowName = cleanPath.slice(5);
     if (!flowName || flowName.includes('/') || !APP_FLOWS.has(flowName)) {
-      return appErrorResponse(404, 'address.unknown');
+      return { error: appErrorResponse(404, 'address.unknown') };
     }
 
     // 4) Method (405 with Allow: POST)
     if (upperMethod !== 'POST') {
-      return appErrorResponse(405, 'method.unknown', { allow: 'POST' });
+      return { error: appErrorResponse(405, 'method.unknown', { allow: 'POST' }) };
     }
 
-    // 5) Content-Type (400), 6) Size (413), 7) Body (400)
+    // 5) Content-Type (400), 6) Early Content-Length (413)
     const { media, boundary } = parseAppContentType(headers.get('content-type') || '');
     const isJson = media === 'application/json';
     const isMultipart = media === 'multipart/form-data';
     if (!isJson && !isMultipart) {
-      return appErrorResponse(400, 'input.invalid');
+      return { error: appErrorResponse(400, 'input.invalid') };
+    }
+    const maxBytes = isJson ? APP_MAX_JSON : APP_MAX_BODY;
+    const rawCl = headers.get('content-length');
+    if (rawCl !== null && /^\s*\d+\s*$/.test(rawCl)) {
+      const cl = Number(rawCl.trim());
+      if (Number.isFinite(cl) && cl > maxBytes) {
+        return { error: appErrorResponse(413, 'request.too_large') };
+      }
+    }
+    return { flowName, media, boundary, maxBytes, isJson };
+  };
+
+  const handleAppRequest = async ({ method, path: rawPath, headers, body, isLoopback, namedOrigins, allowCustomScheme = false }) => {
+    const preface = checkAppApiPreface({ method, path: rawPath, headers, isLoopback, namedOrigins, allowCustomScheme });
+    if (preface.error) return preface.error;
+    if (preface.asset) {
+      return await serveAppAsset(preface.method, preface.path, headers);
     }
 
-    const bodyLimit = isJson ? APP_MAX_JSON : APP_MAX_BODY;
+    const { flowName, boundary, maxBytes: bodyLimit, isJson } = preface;
     const rawBytes = body instanceof Uint8Array
       ? (body.byteLength > bodyLimit ? { tooLarge: true } : { bytes: Buffer.from(body) })
       : await body();

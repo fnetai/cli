@@ -26,7 +26,10 @@ queries:
   - "How do I upload a file from the page flow to a program flow?"
   - "How do I return a 409 refusal error from an api flow?"
   - "How do I test a page flow that calls api:<flow> with fnet play?"
+  - "Can a program with a page be used without a port?"
+  - "How do I put an image or another file next to the page of my program?"
   - "--cli-mode app"
+  - "--app-transport stdio"
   - "features.cli.app.enabled"
   - "call: api:"
   - "App ready at http://127.0.0.1:"
@@ -57,7 +60,9 @@ features:
 On a Rust flow project, `features.cli.app.enabled: true` tells the build to compile only the
 page subgraph (`app` and flows it reaches) via Bun inside `.workspace/<ws>/.page/`, then embed
 the built files (`*.map` excluded) directly into the Rust binary with `include_bytes!` and zero
-extra crates.
+extra crates. To put images or other static files next to the page so `--cli-mode app` embeds
+and serves them on both Bun and Rust, copy them into `./dist/app/esm/…` with
+`features.copy.options.targets` (`ship-files-that-are-not-code-with-the-build.md`).
 
 ## 2. Call program flows from the page with `call: api:<flow>`
 
@@ -157,6 +162,89 @@ fnet cli --cli-mode app --cli-host 127.0.0.1 --cli-port 8080 --cli-app-origin ht
 
 Trailing slashes and default ports (`:80`, `:443`) on the named origin are normalized at
 startup; paths, queries, or non-`http(s)` schemes exit `1` with an error message.
+
+### Without a port: `--app-transport stdio`
+
+Pass `--app-transport stdio` (default: `http`) when a window or host program talks to the
+program directly over standard input and output instead of opening a local TCP port:
+
+```bash
+fnet cli --cli-mode app --app-transport stdio --cli-app-origin fnet://localhost
+```
+
+- **No port bound:** stdout carries protocol frames only; `App ready` and all flow/step prints
+  go to stderr. Child processes started by steps never inherit the protocol stdin.
+- **Custom scheme origin (stdio only):** `--cli-app-origin` accepts custom schemes such as
+  `fnet://localhost` (or `http://fnet.localhost` on Windows) only with `--app-transport stdio`.
+  HTTP mode still refuses non-`http(s)` origins at startup.
+- **Shutdown:** keep stdin open as long as you wait for an answer; closing stdin is the
+  signal to shut down. Closing stdin triggers the same graceful shutdown as `SIGTERM` / `SIGINT`
+  (cancel active runs, stop schedules, clean temp dirs, kill child trees, exit `0`) under one
+  shared 10 s deadline — even if the host stops reading stdout. An unreadable or truncated
+  frame prints one line on stderr, cleans up, and exits `1`.
+- **Unknown transport:** any value other than `http` or `stdio` prints one line on stderr and
+  exits `1`.
+
+#### Frame format
+
+Both directions send binary frames:
+
+| Field | Size | Notes |
+| --- | --- | --- |
+| `id` | 4 bytes (`u32` BE) | Request number chosen by the host; reusable after the response's `end` frame |
+| `kind` | 1 byte (`u8`) | `1` = `head` (JSON, <= 64 KiB), `2` = `data` (bytes, <= 256 KiB), `3` = `end` (length `0`) |
+| `len` | 4 bytes (`u32` BE) | Byte length of `payload` |
+| `payload` | `len` bytes | Request `head`: `{ method, path, headers }`; response `head`: `{ status, headers }` |
+
+Responses to `HEAD` send `head` and `end` with zero `data` frames. Query strings on `path`
+(for example `/api/echo?a=1` or `/app.js?v=2`) are stripped before routing.
+
+#### Example exchange
+
+```js
+// ask.mjs — run as:
+//   bun ask.mjs ./.bin/my-program
+//   bun ask.mjs bun dist/cli/esm/index.js
+import { spawn } from 'node:child_process';
+const [command, ...args] = process.argv.slice(2);
+const frame = (id, kind, data = Buffer.alloc(0)) => {
+  const b = Buffer.allocUnsafe(9 + data.length);
+  b.writeUInt32BE(id, 0); b.writeUInt8(kind, 4); b.writeUInt32BE(data.length, 5);
+  data.copy(b, 9); return b;
+};
+const p = spawn(command, [...args, '--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'], { stdio: ['pipe', 'pipe', 'inherit'] });
+const head = Buffer.from(JSON.stringify({ method: 'POST', path: '/api/echo', headers: { host: 'localhost', origin: 'fnet://localhost', 'content-type': 'application/json' } }));
+const body = Buffer.from(JSON.stringify({ note: 'hello' }));
+p.stdin.write(frame(1, 1, head));
+p.stdin.write(frame(1, 2, body));
+p.stdin.write(frame(1, 3));
+let buf = Buffer.alloc(0);
+p.stdout.on('data', (d) => {
+  buf = Buffer.concat([buf, d]);
+  while (buf.length >= 9 && buf.length >= 9 + buf.readUInt32BE(5)) {
+    const len = buf.readUInt32BE(5);
+    const kind = buf.readUInt8(4);
+    const payload = buf.subarray(9, 9 + len).toString('utf8');
+    buf = buf.subarray(9 + len);
+    if (kind === 1 || kind === 2) console.log({ kind, payload });
+    if (kind === 3) p.stdin.end();
+  }
+});
+```
+
+Output against a Bun program with an `echo` flow:
+
+```text
+App ready
+{
+  kind: 1,
+  payload: "{\"status\":200,\"headers\":{\"content-type\":\"application/json; charset=utf-8\",\"cache-control\":\"no-store\",\"x-content-type-options\":\"nosniff\"}}",
+}
+{
+  kind: 2,
+  payload: "{\"note\":\"hello\"}",
+}
+```
 
 ## 4. Test it with `fnet play`
 

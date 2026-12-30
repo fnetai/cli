@@ -1,0 +1,116 @@
+{# Shared app mode state, origin resolution, delegated shutdown signal, and graceful P15 drain; included by modes/app/index.rs.njk #}
+
+fn resolve_app_named_origins(cli_origins: &[String], allow_custom_scheme: bool) -> Vec<String> {
+    let mut named_origins: Vec<String> = Vec::new();
+    for raw in APP_NAMED_ORIGINS
+        .iter()
+        .copied()
+        .chain(cli_origins.iter().map(String::as_str))
+    {
+        match normalize_app_named_origin(raw, allow_custom_scheme) {
+            Ok(norm) => named_origins.push(norm),
+            Err(err) => {
+                write_server_stderr_line(&err);
+                std::process::exit(1);
+            }
+        }
+    }
+    named_origins
+}
+
+fn build_app_server_state(
+    is_loopback: bool,
+    named_origins: Vec<String>,
+    allow_custom_scheme: bool,
+) -> std::sync::Arc<AppServerState> {
+    std::sync::Arc::new(AppServerState {
+        is_loopback,
+        named_origins,
+        allow_custom_scheme,
+        shutting_down: std::sync::atomic::AtomicBool::new(false),
+        next_run_id: std::sync::atomic::AtomicU64::new(0),
+        active_runs: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        active_temp_dirs: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+    })
+}
+
+fn install_app_shutdown_signal(shutdown_tx: &tokio::sync::watch::Sender<bool>) {
+    let tx = shutdown_tx.clone();
+{%- if rust.flowNeedsProcess %}
+    {{ rust.libIdent }}::core::call_bin::on_delegated_signal(move || {
+        let _ = tx.send(true);
+    });
+{%- else %}
+    #[cfg(unix)]
+    root_process::on_delegated_signal(move || {
+        let _ = tx.send(true);
+    });
+    #[cfg(not(unix))]
+    {
+        if let Ok(mut ctrl_c) = tokio::signal::windows::ctrl_c() {
+            tokio::spawn(async move {
+                let _ = ctrl_c.recv().await;
+                let _ = tx.send(true);
+            });
+        }
+    }
+{%- endif %}
+}
+
+async fn drain_app_shutdown_until(
+    state: &std::sync::Arc<AppServerState>,
+    shutdown_tx: &tokio::sync::watch::Sender<bool>,
+    mut extra_tasks: tokio::task::JoinSet<()>,
+    deadline: tokio::time::Instant,
+) {
+    state
+        .shutting_down
+        .store(true, std::sync::atomic::Ordering::Release);
+    let _ = shutdown_tx.send(true);
+
+    let watchers: Vec<tokio::sync::watch::Receiver<bool>> = if let Ok(map) = state.active_runs.lock() {
+        map.values()
+            .map(|r| {
+                r.cancel.cancel();
+                r.done.clone()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let _ = tokio::time::timeout_at(deadline, async move {
+        for mut rx in watchers {
+            if !*rx.borrow() {
+                let _ = rx.changed().await;
+            }
+        }
+        while extra_tasks.join_next().await.is_some() {}
+    })
+    .await;
+
+    if let Ok(mut dirs) = state.active_temp_dirs.lock() {
+        for dir in dirs.drain() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    };
+{%- if rust.flowNeedsSchedule %}
+    {{ rust.libIdent }}::core::flow_engine::stop_all_schedules();
+{%- endif %}
+{%- if rust.flowNeedsCancel %}
+    {{ rust.libIdent }}::core::flow_engine::drain_detached().await;
+{%- endif %}
+{%- if rust.flowNeedsProcess %}
+    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- else %}
+    root_process::end_what_is_left();
+{%- endif %}
+}
+
+async fn drain_app_shutdown(
+    state: &std::sync::Arc<AppServerState>,
+    shutdown_tx: &tokio::sync::watch::Sender<bool>,
+    extra_tasks: tokio::task::JoinSet<()>,
+) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    drain_app_shutdown_until(state, shutdown_tx, extra_tasks, deadline).await;
+}

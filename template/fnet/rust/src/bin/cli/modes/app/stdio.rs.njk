@@ -1,0 +1,171 @@
+{# App mode framed stdio server loop (W5-W9, W10 origin) sharing handle_app_request and lifecycle helpers; included by modes/app/index.rs.njk #}
+
+enum AppStdioIncoming {
+    Discarding,
+    Asset {
+        method: String,
+        raw_path: String,
+        headers: hyper::HeaderMap,
+    },
+    Collecting {
+        method: String,
+        raw_path: String,
+        headers: hyper::HeaderMap,
+        body: Vec<u8>,
+        max_bytes: usize,
+    },
+}
+
+async fn run_app_stdio_server(cli_origins: Vec<String>) {
+    let proto_out = match take_protocol_stdio_file() {
+        Ok(f) => f,
+        Err(e) => {
+            write_server_stderr_line(&format!("Error diverting app stdio stdout: {e}"));
+            std::process::exit(1);
+        }
+    };
+    let proto_in = match take_protocol_stdin_file() {
+        Ok(f) => f,
+        Err(e) => {
+            write_server_stderr_line(&format!("Error diverting app stdio stdin: {e}"));
+            std::process::exit(1);
+        }
+    };
+
+    let named_origins = resolve_app_named_origins(&cli_origins, true);
+    let state = build_app_server_state(true, named_origins, true);
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    install_app_shutdown_signal(&shutdown_tx);
+
+    let (out_tx, writer_handle) = spawn_app_stdio_writer(proto_out, shutdown_tx.clone());
+    let mut in_rx = spawn_app_stdio_reader(proto_in);
+
+    write_server_stderr_line("App ready");
+
+    let mut incoming: std::collections::HashMap<u32, AppStdioIncoming> = std::collections::HashMap::new();
+    let in_flight = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::<u32>::new()));
+    let mut req_tasks = tokio::task::JoinSet::new();
+    let mut framing_error: Option<String> = None;
+
+    while !*shutdown_rx.borrow() {
+        while req_tasks.try_join_next().is_some() {}
+        let next = tokio::select! {
+            _ = shutdown_rx.changed() => break,
+            msg = in_rx.recv() => msg,
+        };
+        let Some(frame_res) = next else {
+            break;
+        };
+        let frame = match frame_res {
+            Ok(Some(f)) => f,
+            Ok(None) => break,
+            Err(err) => {
+                framing_error = Some(err);
+                break;
+            }
+        };
+        match frame {
+            AppStdioInFrame::Head { req_id, method, raw_path, headers } => {
+                let already_active = incoming.contains_key(&req_id)
+                    || in_flight.lock().is_ok_and(|s| s.contains(&req_id));
+                if already_active {
+                    framing_error = Some(format!("duplicate head frame for active request {req_id}"));
+                    break;
+                }
+                let method_upper = method.to_ascii_uppercase();
+                match check_app_api_preface(&method_upper, &raw_path, &headers, &state) {
+                    Err(resp) => {
+                        incoming.insert(req_id, AppStdioIncoming::Discarding);
+                        if let Ok(mut s) = in_flight.lock() { s.insert(req_id); }
+                        let tx = out_tx.clone();
+                        let inflight_ref = std::sync::Arc::clone(&in_flight);
+                        let m = method_upper;
+                        req_tasks.spawn(async move {
+                            send_app_stdio_response(&tx, req_id, resp, &m).await;
+                            if let Ok(mut s) = inflight_ref.lock() { s.remove(&req_id); }
+                        });
+                    }
+                    Ok(None) => {
+                        if method_upper != "GET" && method_upper != "HEAD" {
+                            let clean_path = strip_app_query(&raw_path);
+                            let resp = serve_app_asset(&method_upper, clean_path, &headers);
+                            incoming.insert(req_id, AppStdioIncoming::Discarding);
+                            if let Ok(mut s) = in_flight.lock() { s.insert(req_id); }
+                            let tx = out_tx.clone();
+                            let inflight_ref = std::sync::Arc::clone(&in_flight);
+                            let m = method_upper;
+                            req_tasks.spawn(async move {
+                                send_app_stdio_response(&tx, req_id, resp, &m).await;
+                                if let Ok(mut s) = inflight_ref.lock() { s.remove(&req_id); }
+                            });
+                        } else {
+                            incoming.insert(req_id, AppStdioIncoming::Asset { method: method_upper, raw_path, headers });
+                        }
+                    }
+                    Ok(Some((_flow, _media, _boundary, max_bytes))) => {
+                        incoming.insert(
+                            req_id,
+                            AppStdioIncoming::Collecting { method: method_upper, raw_path, headers, body: Vec::new(), max_bytes },
+                        );
+                    }
+                }
+            }
+            AppStdioInFrame::Data { req_id, bytes } => {
+                let Some(entry) = incoming.get_mut(&req_id) else {
+                    framing_error = Some(format!("data frame for unknown request {req_id}"));
+                    break;
+                };
+                if let AppStdioIncoming::Collecting { method, body, max_bytes, .. } = entry {
+                    if body.len() + bytes.len() > *max_bytes {
+                        let m = method.clone();
+                        *entry = AppStdioIncoming::Discarding;
+                        if let Ok(mut s) = in_flight.lock() { s.insert(req_id); }
+                        let tx = out_tx.clone();
+                        let inflight_ref = std::sync::Arc::clone(&in_flight);
+                        req_tasks.spawn(async move {
+                            send_app_stdio_response(&tx, req_id, app_error_response(413, "request.too_large", Vec::new(), None), &m).await;
+                            if let Ok(mut s) = inflight_ref.lock() { s.remove(&req_id); }
+                        });
+                    } else {
+                        body.extend_from_slice(&bytes);
+                    }
+                }
+            }
+            AppStdioInFrame::End { req_id } => {
+                let Some(entry) = incoming.remove(&req_id) else {
+                    framing_error = Some(format!("end frame for unknown request {req_id}"));
+                    break;
+                };
+                let (method, raw_path, headers, body) = match entry {
+                    AppStdioIncoming::Discarding => continue,
+                    AppStdioIncoming::Asset { method, raw_path, headers } => (method, raw_path, headers, hyper::body::Bytes::new()),
+                    AppStdioIncoming::Collecting { method, raw_path, headers, body, .. } => (method, raw_path, headers, hyper::body::Bytes::from(body)),
+                };
+                if let Ok(mut s) = in_flight.lock() { s.insert(req_id); }
+                let st = std::sync::Arc::clone(&state);
+                let tx = out_tx.clone();
+                let inflight_ref = std::sync::Arc::clone(&in_flight);
+                req_tasks.spawn(async move {
+                    let resp_method = method.clone();
+                    let resp = handle_app_request(AppRequest { method, raw_path, headers, body }, st).await;
+                    send_app_stdio_response(&tx, req_id, resp, &resp_method).await;
+                    if let Ok(mut s) = inflight_ref.lock() { s.remove(&req_id); }
+                });
+            }
+        }
+    }
+
+    incoming.clear();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    drop(out_tx);
+    if let Some(err) = framing_error {
+        write_server_stderr_line(&format!("[app-stdio] {err}"));
+        drain_app_shutdown_until(&state, &shutdown_tx, req_tasks, deadline).await;
+        join_app_stdio_writer_until(writer_handle, deadline).await;
+        std::process::exit(1);
+    }
+
+    drain_app_shutdown_until(&state, &shutdown_tx, req_tasks, deadline).await;
+    join_app_stdio_writer_until(writer_handle, deadline).await;
+    std::process::exit(0);
+}

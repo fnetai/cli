@@ -29,6 +29,7 @@ queries:
   - "How do I make the server of a flow listen on localhost only?"
   - "Which exit code does the program of a flow end with?"
   - "Does the http mode check the input schema?"
+  - "Which modes of a program run the flow named cli instead of main?"
 
   # Noun/keyword phrases
   - "--cli-mode http"
@@ -66,8 +67,10 @@ queries:
 A build gives a project a command line program, `dist/cli/esm/index.js` in the workspace.
 `fnet cli` (a flow project) and `fnode cli` (a node project) run it from the project folder,
 and a published package has it as its `bin`. It runs the flow named `cli`, or `main` when
-there is none (`reference/forms.md`, "The flows a project is entered through"); in a node
-project it runs the function.
+there is none (`reference/forms.md`, "The flows a project is entered through") — on both Bun
+and Rust in the default run, `call`, `pipeline`, `http`, `webhook`, `websocket`, and the MCP
+tool of the project; importing the project as a library still runs `main`. In a node project
+it runs the function.
 
 ## The modes of the program: `--cli-mode`
 
@@ -263,6 +266,14 @@ allowlisted `call: api:<flow>` endpoints from one handler:
   cleaned up from a per-run temp directory as soon as the flow finishes).
 - **Shutdown:** on `SIGTERM` / `SIGINT`, stops accepting new connections, cancels active runs,
   lets in-flight responses finish (up to 10 s), cleans up temp dirs, and exits `0`.
+- **Transport without a port (`--app-transport stdio`):** default is `http`. With
+  `--app-transport stdio` no port is bound, stdout carries binary frames
+  (`id u32 BE`, `kind u8` — `1` head <= 64 KiB, `2` data <= 256 KiB, `3` end len 0, `len u32 BE`,
+  `payload`), `App ready` and all flow prints go to stderr, and child processes never inherit
+  protocol stdin. `--cli-app-origin` accepts custom schemes such as `fnet://localhost` (or
+  `http://fnet.localhost`) on `stdio` only. Closing stdin triggers the same graceful shutdown as
+  `SIGTERM` within one 10 s deadline even if stdout is not read. See
+  `give-a-program-a-browser-page.md` for the frame format and a runnable example.
 - **Rust:** builds only the page subgraph via Bun inside `.workspace/<ws>/.page/` and embeds the
   output with `include_bytes!` (SHA-256 ETags computed on the exact bytes).
 

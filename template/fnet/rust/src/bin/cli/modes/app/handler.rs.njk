@@ -8,10 +8,15 @@ struct AppActiveRun {
 struct AppServerState {
     is_loopback: bool,
     named_origins: Vec<String>,
+    allow_custom_scheme: bool,
     shutting_down: std::sync::atomic::AtomicBool,
     next_run_id: std::sync::atomic::AtomicU64,
     active_runs: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, AppActiveRun>>>,
     active_temp_dirs: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>>,
+}
+
+fn strip_app_query(raw_path: &str) -> &str {
+    raw_path.split_once('?').map(|(p, _)| p).unwrap_or(raw_path)
 }
 
 fn check_app_api_preface(
@@ -23,12 +28,17 @@ fn check_app_api_preface(
     if state.shutting_down.load(std::sync::atomic::Ordering::Acquire) {
         return Err(app_error_response(503, "shutting.down", Vec::new(), None));
     }
-    let is_api = raw_path == "/api" || raw_path.starts_with("/api/");
+    let clean_path = strip_app_query(raw_path);
+    let is_api = clean_path == "/api" || clean_path.starts_with("/api/");
 
     // P6 check order: 1) Host (421), 2) Origin / Sec-Fetch-Site (403, /api/ only).
-    if let Some(blocked) =
-        check_app_host_and_origin(headers, is_api, state.is_loopback, &state.named_origins)
-    {
+    if let Some(blocked) = check_app_host_and_origin(
+        headers,
+        is_api,
+        state.is_loopback,
+        &state.named_origins,
+        state.allow_custom_scheme,
+    ) {
         return Err(blocked);
     }
 
@@ -37,7 +47,7 @@ fn check_app_api_preface(
     }
 
     // 3) Address (404): exact /api/<flow>, no trailing slash, allowlist lookup.
-    let Some(flow_name) = raw_path.strip_prefix("/api/") else {
+    let Some(flow_name) = clean_path.strip_prefix("/api/") else {
         return Err(app_error_response(404, "address.unknown", Vec::new(), None));
     };
     if flow_name.is_empty() || flow_name.contains('/') || !APP_FLOWS.contains(&flow_name) {
@@ -87,10 +97,11 @@ async fn handle_app_request(
     state: std::sync::Arc<AppServerState>,
 ) -> AppResponse {
     let method = req.method.to_ascii_uppercase();
+    let clean_path = strip_app_query(&req.raw_path);
     let (flow_name, media, boundary, max_bytes) =
-        match check_app_api_preface(&method, &req.raw_path, &req.headers, &state) {
+        match check_app_api_preface(&method, clean_path, &req.headers, &state) {
             Ok(Some(info)) => info,
-            Ok(None) => return serve_app_asset(&method, &req.raw_path, &req.headers),
+            Ok(None) => return serve_app_asset(&method, clean_path, &req.headers),
             Err(resp) => return resp,
         };
 

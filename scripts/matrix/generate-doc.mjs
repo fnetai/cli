@@ -131,16 +131,17 @@ export function renderMatrixDoc(matrix) {
         const lvl = cell.level || 'run';
         return `${badge} *(${lvl})*`;
       });
+      const escapeCell = (text) => String(text).replace(/\|/g, '\\|');
       const notes = runtimeIds
         .map((rt) => {
           const n = feat.cells[rt].note;
           if (!n) return null;
           const label = rt[0].toUpperCase() + rt.slice(1);
-          return `**${label}:** ${n}`;
+          return `**${label}:** ${escapeCell(n)}`;
         })
         .filter(Boolean)
         .join(' · ');
-      lines.push(`| ${feat.feature} | \`${feat.probe}\` | ${cells.join(' | ')} | ${notes} |`);
+      lines.push(`| ${escapeCell(feat.feature)} | \`${escapeCell(feat.probe)}\` | ${cells.join(' | ')} | ${notes} |`);
     }
     lines.push('');
   }

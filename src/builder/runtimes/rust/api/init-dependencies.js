@@ -204,8 +204,9 @@ export default async function initDependenciesRust(apiContext) {
   }
 
   if (rust.appEnabled) {
-    const tokioAppSpec = { version: '1', features: ['rt-multi-thread', 'macros', 'net', 'io-util', 'time', 'sync', 'signal'] };
+    const tokioAppSpec = { version: '1', features: ['rt-multi-thread', 'macros', 'net', 'io-util', 'fs', 'time', 'sync', 'signal'] };
     depMap.set('tokio', depMap.has('tokio') ? mergeDep('tokio', depMap.get('tokio'), tokioAppSpec) : tokioAppSpec);
+    depMap.set('libc', '0.2');
     depMap.set('socket2', '0.6');
     depMap.set('hyper', { version: '1', features: ['http1', 'server'] });
     depMap.set('hyper-util', { version: '0.1', features: ['tokio'] });

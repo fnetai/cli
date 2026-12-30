@@ -28,5 +28,17 @@ if (cliMode === 'app') {
 {%- include "./body.njk" %}
 {%- include "./assets.njk" %}
 {%- include "./handler.njk" %}
+{%- include "./lifecycle.njk" %}
 {%- include "./server.njk" %}
+{%- include "./stdio-framing.njk" %}
+{%- include "./stdio.njk" %}
+  const appTransport = resolveAppTransport();
+  if (appTransport === 'http') {
+    await runAppHttpServer();
+  } else if (appTransport === 'stdio') {
+    await runAppStdioServer();
+  } else {
+    writeStderrLineSync(`Unknown app transport type: ${appTransport} (supported: http, stdio)`);
+    process.exit(1);
+  }
 }
