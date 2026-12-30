@@ -5,6 +5,7 @@ import fnetYaml from '@fnet/yaml';
 import { treeLogger, isLogEnabled } from '../common/logger.js';
 import rewriteOnError from '../block/common/onerror.js';
 import { warn, stepPath, checkStepItem, describeValueShape } from '../common/report.js';
+import { isApiTarget, API_TARGET_RE } from './app-split.js';
 
 // The top-level keys of a flows file that describe the file; every other key is a flow.
 export const RESERVED_FLOW_KEYS = ['$meta', '$play', '$project', '$features', '$input', '$output', '$commands'];
@@ -302,6 +303,8 @@ export async function addFlowsFromSrc({
   atomName,
   typeIdsMet,
   srcFileConflict,
+  extraFlowNames = [],
+  skipApiSrcLookup = false,
 }) {
   if (protocol !== 'src:') return;
 
@@ -309,15 +312,37 @@ export async function addFlowsFromSrc({
   if (!srcDir || !fs.existsSync(srcDir)) return;
 
   const calls = root.context.calls;
+  const queue = [
+    ...calls.map((node) => ({ node })),
+    ...extraFlowNames.map((name) => ({ explicitName: name })),
+  ];
   const looked = new Set();
 
-  // calls grows while flows are added
-  for (let i = 0; i < calls.length; i++) {
-    const node = calls[i];
-    const { call: name } = node.definition;
+  // queue grows while flows are added
+  for (let i = 0; i < queue.length; i++) {
+    const item = queue[i];
+    let name;
+    let isApi = false;
+    let fromNode = item.node;
 
-    if (node.type !== 'call' || typeof name !== 'string' || !/^[\w.-]+$/.test(name)) continue;
-    if (Reflect.has(node.definition, 'from') || Reflect.has(node.definition, 'import')) continue;
+    if (item.explicitName) {
+      name = item.explicitName;
+      isApi = true;
+    } else {
+      const { call: rawCall } = item.node.definition;
+      if (item.node.type !== 'call' || typeof rawCall !== 'string') continue;
+      if (Reflect.has(item.node.definition, 'from') || Reflect.has(item.node.definition, 'import')) continue;
+      if (isApiTarget(rawCall)) {
+        if (skipApiSrcLookup) continue;
+        const target = rawCall.slice(4);
+        if (!API_TARGET_RE.test(target)) continue;
+        name = target;
+        isApi = true;
+      } else {
+        if (!/^[\w.-]+$/.test(rawCall)) continue;
+        name = rawCall;
+      }
+    }
 
     const fileOf = () => [`${name}.yml`, `${name}.yaml`].map((w) => path.resolve(srcDir, w)).find((w) => fs.existsSync(w));
 
@@ -334,7 +359,7 @@ export async function addFlowsFromSrc({
     }
 
     if (Reflect.has(workflow, name)) continue;
-    if (await findNodeCallTarget({ refNode: node, curNode: node.parent })) continue;
+    if (!isApi && fromNode && await findNodeCallTarget({ refNode: fromNode, curNode: fromNode.parent })) continue;
 
     if (looked.has(name)) continue;
     looked.add(name);
@@ -346,7 +371,7 @@ export async function addFlowsFromSrc({
     const isFlowOf = (w) => w !== null && typeof w === 'object' && Array.isArray(w.steps);
 
     if (typeof srcFileConflict === 'function') {
-      const handled = await srcFileConflict({ name, projectSrcDir: srcDir, file, shown, tags, isFlowOf });
+      const handled = await srcFileConflict({ name, projectSrcDir: srcDir, file, shown, tags, isFlowOf, node: fromNode, isApi });
       if (handled) continue;
     }
 
@@ -386,7 +411,7 @@ export async function addFlowsFromSrc({
       definition: flow,
       index: root.childs.reduce((last, w) => Math.max(last, w.index), -1) + 1,
       depth: root.depth + 1,
-      context: {},
+      context: { fromSrc: shown },
       block_child_auto_jump_to_parent: true,
     };
     root.childs.push(flowNode);
@@ -395,7 +420,10 @@ export async function addFlowsFromSrc({
     await initNodeIndex({ node: flowNode, index: root.context.index, atomName, typeIdsMet });
 
     const collect = (w) => {
-      if (w.type === 'call' || w.type === 'new') calls.push(w);
+      if (w.type === 'call' || w.type === 'new') {
+        calls.push(w);
+        queue.push({ node: w });
+      }
       w.childs.forEach(collect);
     };
     collect(flowNode);

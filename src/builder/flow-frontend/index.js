@@ -10,6 +10,7 @@ import fnetBpmnFromFlow, { generateBpmnModelsPerFlow } from '../bpmn/index.js';
 import { createBlockRegistry } from './block-registry.js';
 import { parseExprIR, isExprIR, substituteMarkers } from './expr-ir.js';
 import { buildFlowProgramIR } from './ir.js';
+import { normalizeCliApp, splitAppGraph, isApiTarget, parseApiTarget } from './app-split.js';
 import {
   RESERVED_FLOW_KEYS,
   ENTRY_FLOWS,
@@ -43,6 +44,10 @@ export {
   isExprIR,
   substituteMarkers,
   buildFlowProgramIR,
+  normalizeCliApp,
+  splitAppGraph,
+  isApiTarget,
+  parseApiTarget,
 };
 
 /**
@@ -61,6 +66,7 @@ export class FlowFrontend {
   #root;
   #typeIdsMet = new Map();
   #srcFlowsNotRun = new Map();
+  #appSplit = null;
   #blockTypes;
   #npmBlocks;
   #blockBuilderContext;
@@ -91,6 +97,7 @@ export class FlowFrontend {
   get flowsAsWritten() { return this.#flowsAsWritten; }
   get root() { return this.#root; }
   get srcFlowsNotRun() { return this.#srcFlowsNotRun; }
+  get appSplit() { return this.#appSplit; }
   get blockTypes() { return this.#blockTypes; }
   get blockBuilderContext() { return this.#blockBuilderContext; }
 
@@ -115,7 +122,7 @@ export class FlowFrontend {
     return { atom: this.#atom, workflow: this.#workflow };
   }
 
-  async compile({ apiContext, buildMode = false, protocol, srcFileConflict, onBeforeTriggers, onAfterTriggers, validateSecrets = true } = {}) {
+  async compile({ apiContext, buildMode = false, protocol, srcFileConflict, onBeforeTriggers, onAfterTriggers, validateSecrets = true, allowedApiFlows = null, skipMainCheck = false } = {}) {
     const effectiveApiContext = apiContext || {
       packageDependencies: [],
       packageDevDependencies: [],
@@ -145,7 +152,10 @@ export class FlowFrontend {
       this.#atom.doc.features.play = { ...(rawPlay || {}), enabled: true };
     }
 
-    checkMainFlow({ workflow: this.#workflow, buildMode });
+    if (!skipMainCheck) {
+      checkMainFlow({ workflow: this.#workflow, buildMode });
+    }
+    normalizeCliApp(this.#atom.doc.features);
     this.#flowsAsWritten = Object.fromEntries(
       Object.entries(this.#workflow || {})
         .filter(([key, flow]) => !key.startsWith('$') && !(flow && typeof flow === 'object' && flow.enabled === false))
@@ -176,6 +186,8 @@ export class FlowFrontend {
       atomName,
       typeIdsMet: this.#typeIdsMet,
       srcFileConflict,
+      extraFlowNames: allowedApiFlows ? [] : (this.#atom.doc.features?.cli?.app?.flows || []),
+      skipApiSrcLookup: Array.isArray(allowedApiFlows),
     });
     await initNodeCallLibs({ root });
 
@@ -203,6 +215,15 @@ export class FlowFrontend {
     }
     await initFeaturesFromNodes({ childs: root.childs, features: this.#atom.doc.features });
 
+    this.#appSplit = splitAppGraph({
+      root,
+      workflow: this.#workflow,
+      features: this.#atom.doc.features,
+      runtime: project?.runtime?.type || 'bun',
+      allowedApiFlows,
+      srcFlowsNotRun: this.#srcFlowsNotRun,
+    });
+
     if (validateSecrets) {
       initSecrets({ atom: this.#atom, runtime: project?.runtime?.type });
       checkSecretReads({ flows: this.#flowsAsWritten, names: this.#atom.doc.features.secret_names });
@@ -218,6 +239,7 @@ export class FlowFrontend {
       srcFlowsNotRun: this.#srcFlowsNotRun,
       root: this.#root,
       playLists,
+      appSplit: this.#appSplit,
     };
   }
 
@@ -242,6 +264,8 @@ export class FlowFrontend {
         lib.atom = { name: parsedUrl.pathname, doc: { type: 'function', dependencies: [] }, protocol };
       } else if (protocol === 'bin:') {
         lib.atom = { name: parseBinTarget(lib.name), doc: { type: 'workflow.bin', dependencies: [] }, protocol };
+      } else if (protocol === 'api:') {
+        lib.atom = { name: parseApiTarget(lib.name), doc: { type: 'workflow.api', dependencies: [] }, protocol };
       } else {
         lib.atom = { name: parsedUrl.pathname, doc: { type: 'workflow.lib', dependencies: [] }, protocol };
       }
@@ -320,6 +344,7 @@ export class FlowFrontend {
       root: this.#root,
       atom: this.#atom,
       runtime: runtime ?? this.#context.project?.runtime?.type,
+      appSplit: this.#appSplit,
     });
   }
 

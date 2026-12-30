@@ -3,6 +3,7 @@ import initCommonResolve from '../common/init-common-resolve.js';
 import { warn, stepPath } from '../../common/report.js';
 import { getProcessor } from '../../expression/index.js';
 import { isBinTarget, parseBinTarget, parseDurationMs } from '../../common/call-bin.js';
+import { isApiTarget, parseApiTarget } from '../../flow-frontend/app-split.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('call');
@@ -39,6 +40,48 @@ async function resolve({ node, resolveTypeCommon, resolveNextBlock, transformExp
 
   const called = node.definition.call;
   const where = stepPath(node);
+
+  // api:<flow> (fnetai/cli#640): page-side call to a program flow over POST api/<flow>.
+  if (isApiTarget(node.definition.from) || isApiTarget(node.definition.import)) {
+    throw new Error(`Step ${where} cannot use api: with from: or import:. Write call: api:<flow> directly.`);
+  }
+  if (isApiTarget(called)) {
+    if (
+      Reflect.has(node.definition, 'new') ||
+      Reflect.has(node.definition, 'from') ||
+      Reflect.has(node.definition, 'import') ||
+      Reflect.has(node.definition, 'context')
+    ) {
+      throw new Error(`Step ${where} cannot combine call: ${called} with new:, from:, import:, or context:. call: api:<flow> invokes a flow in the program.`);
+    }
+    const apiFlow = parseApiTarget(called, where);
+    if (Reflect.has(node.definition, 'args') && node.definition.args !== undefined) {
+      transform.args = await transformExpression(transform.args);
+    }
+    if (Reflect.has(node.definition, 'timeout') && node.definition.timeout !== undefined) {
+      const rawTimeout = node.definition.timeout;
+      const isComputed = typeof rawTimeout === 'string' && getProcessor(rawTimeout) !== null;
+      if (isComputed) {
+        transform.timeout = await transformExpression(transform.timeout);
+      } else {
+        const ms = parseDurationMs(rawTimeout);
+        if (ms === null) {
+          throw new Error(`Step ${where} calls ${called} with invalid timeout (${JSON.stringify(rawTimeout)}). Expected a positive ms number or duration string such as "30s", "500ms", or "2m".`);
+        }
+        transform.timeout = ms;
+      }
+    }
+    const root = node.workflow.parent;
+    node.context.lib = root.context.libs.find(w => w.name === called);
+    node.context.isApiCall = true;
+    node.context.apiFlow = apiFlow;
+    node.context.apiStepLabel = resolveBinStepLabel(node);
+
+    await initCommonResolve({ node, transformExpression });
+    await resolveTypeCommon({ node });
+    resolveNextBlock({ node });
+    return;
+  }
 
   // bin:<name> (fnetai/cli#317, Phase 7.2): static call to an fbin-installed binary via call/1.
   if (isBinTarget(node.definition.from) || isBinTarget(node.definition.import)) {

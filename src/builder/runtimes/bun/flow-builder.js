@@ -14,6 +14,7 @@ import createPlay from "../../api/create-play/index.js";
 import { createSecrets, checkSecretReads, checkPlaySecrets } from "../../common/secrets.js";
 import { createAsk } from "../../common/ask.js";
 import { createCallBin, parseBinTarget } from "../../common/call-bin.js";
+import { parseApiTarget } from "../../flow-frontend/app-split.js";
 import { buildFlowView } from "../../common/views/flow.js";
 import { buildStepView, getStepCapabilities } from "./block-views.js";
 import createBuildJs from "../../api/create-build-js/index.js";
@@ -452,6 +453,24 @@ class Builder {
       };
       return atom;
     }
+    else if (parsedUrl.protocol === 'api:') {
+      if (!libRef?.definition || Reflect.has(libRef.definition, 'form')) {
+        throw new Error(`${url} calls a flow in the program and cannot be used as a form. Write call: api:<flow>.`);
+      }
+      if (Reflect.has(libRef.definition, 'new') || Reflect.has(libRef.definition, 'from') || Reflect.has(libRef.definition, 'import')) {
+        throw new Error(`Cannot combine ${url} with new:, from:, or import:. call: api:<flow> invokes a flow in the program.`);
+      }
+      const apiFlow = parseApiTarget(url);
+      const atom = {
+        name: apiFlow,
+        doc: {
+          type: "workflow.api",
+          dependencies: [],
+        },
+        protocol: parsedUrl.protocol,
+      };
+      return atom;
+    }
     else if (parsedUrl.protocol === 'ac:') {
       throw new Error(`'${url}' names a library kept in the earlier Atom (ac:), which the Flownet CLI no longer reads (since 1.36.0). Call a file of src/, or a package (npm:<name>).`);
     }
@@ -535,6 +554,9 @@ class Builder {
       }
       else if (atomLib.protocol === 'bin:') {
         // Handled by self-contained src/default/call-bin.js written in createEngine.
+      }
+      else if (atomLib.protocol === 'api:') {
+        // Handled by page-side api: caller (wired in Commit 3).
       }
       else {
         throw new Error(`Unsupported atom library protocol '${atomLib.protocol}' for '${atomLib.name}'.`);

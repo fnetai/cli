@@ -142,6 +142,15 @@ function serializePayload(node) {
       });
 
     case 'call':
+      if (ctx.isApiCall) {
+        return omitUndefined({
+          callKind: 'api',
+          apiFlow: ctx.apiFlow,
+          stepLabel: ctx.apiStepLabel,
+          args: t.args,
+          timeout: t.timeout,
+        });
+      }
       if (ctx.isBinCall) {
         return omitUndefined({
           callKind: 'bin',
@@ -369,7 +378,9 @@ export function validateRequiredStepFields(node) {
       if (
         protocol !== 'use:' &&
         protocol !== 'bin:' &&
+        protocol !== 'api:' &&
         !ctx.isBinCall &&
+        !ctx.isApiCall &&
         !hasFrom &&
         hasImport &&
         !hasLibExp &&
@@ -382,7 +393,7 @@ export function validateRequiredStepFields(node) {
   }
 }
 
-export function buildFlowProgramIR({ root, atom, runtime }) {
+export function buildFlowProgramIR({ root, atom, runtime, appSplit = null }) {
   const flows = (root.childs || []).map((f) => f.indexKey);
   const nodes = {};
 
@@ -406,6 +417,13 @@ export function buildFlowProgramIR({ root, atom, runtime }) {
       runtime: runtime ?? atom?.doc?.features?.runtime?.type ?? null,
     }),
     flows,
+    ...(appSplit?.enabled === true ? {
+      app: {
+        pageFlows: appSplit.pageFlowKeys,
+        programFlows: appSplit.programFlowKeys,
+        apiFlows: appSplit.apiFlows,
+      },
+    } : {}),
     libs,
     nodes,
   });

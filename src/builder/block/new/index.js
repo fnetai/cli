@@ -1,6 +1,7 @@
 import initModules from '../common/init-modules.js';
 import initCommonResolve from '../common/init-common-resolve.js';
 import { isBinTarget } from '../../common/call-bin.js';
+import { isApiTarget } from '../../flow-frontend/app-split.js';
 
 async function hits({ node }) {
   return node.definition.hasOwnProperty('new');
@@ -11,6 +12,9 @@ async function init({ node, initNode }) {
 
   if (isBinTarget(node.definition.new)) {
     throw new Error(`Cannot combine ${node.definition.new} with new:. call: bin:<name> invokes an fbin-installed binary directly.`);
+  }
+  if (isApiTarget(node.definition.new)) {
+    throw new Error(`Cannot combine ${node.definition.new} with new:. call: api:<flow> invokes a flow in the program.`);
   }
 
   await initModules({ node, initNode });
