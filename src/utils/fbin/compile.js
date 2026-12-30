@@ -139,6 +139,8 @@ export function trimArgs(trim) {
  * @property {string|string[]} [targets='auto']
  * @property {boolean} [sourcemap=true]
  * @property {boolean} [bytecode=false]
+ * @property {boolean} [aot=false] - compile JS/TS to machine code for this machine (Bun's --aot, experimental)
+ * @property {Record<string, string>} [define] - build-time `--define` replacements passed verbatim as `key=value`
  * @property {boolean|{locales?: string[]}} [trim=true] - leave out the Bun and Node.js APIs
  *   the program never calls (Bun's --trim, experimental): about half the size. With locales,
  *   only those locales are kept (--trim-locales, which implies --trim). A call to an API that
@@ -168,6 +170,16 @@ export const compileBinary = async (options) => {
   if (!options.outfile) fail(BinErrorCode.INVALID, 'Where the binary goes (outfile) is not said.');
   const outfile = path.resolve(cwd, options.outfile);
   const targets = resolveTargets(options.targets);
+  const aot = options.aot === true;
+  if (aot) {
+    const cross = targets.find((t) => !t.host);
+    if (cross) {
+      fail(
+        BinErrorCode.INVALID,
+        `--aot compiles only for the system it runs on, so it cannot build target '${cross.name}'. Remove aot or build on that system.`
+      );
+    }
+  }
   const several = targets.length > 1;
   const bun = findBun();
   const bunVersion = (await runProcess(bun.file, ['--version'], { env: bun.env })).stdout.trim() || null;
@@ -201,6 +213,16 @@ export const compileBinary = async (options) => {
   const bytecode = options.bytecode === true;
   const trimOption = options.trim === undefined ? true : options.trim;
   const trim = trimArgs(trimOption);
+  // Bun's --aot disables .env autoload by default; keep it on unless explicitly turned off.
+  const effectiveAutoloadDotenv = options.autoloadDotenv !== undefined
+    ? options.autoloadDotenv
+    : (aot ? true : undefined);
+  const defineEntries = options.define && typeof options.define === 'object'
+    ? Object.entries(options.define).filter(([k, v]) => typeof k === 'string' && k && v !== undefined)
+    : [];
+  const defineMap = defineEntries.length > 0
+    ? Object.fromEntries(defineEntries.map(([k, v]) => [k, String(v)]))
+    : undefined;
 
   fs.mkdirSync(path.dirname(outfile), { recursive: true });
   const results = [];
@@ -210,11 +232,13 @@ export const compileBinary = async (options) => {
     if (!target.host) args.push(`--target=${target.name}`);
     if (sourcemap) args.push('--sourcemap');
     if (bytecode) args.push('--bytecode');
+    if (aot) args.push('--aot');
     args.push(...trim);
-    if (options.autoloadDotenv === false) args.push('--no-compile-autoload-dotenv');
-    if (options.autoloadDotenv === true) args.push('--compile-autoload-dotenv');
+    if (effectiveAutoloadDotenv === false) args.push('--no-compile-autoload-dotenv');
+    if (effectiveAutoloadDotenv === true) args.push('--compile-autoload-dotenv');
     if (options.autoloadBunfig === false) args.push('--no-compile-autoload-bunfig');
     if (options.autoloadBunfig === true) args.push('--compile-autoload-bunfig');
+    for (const [k, v] of defineEntries) args.push(`--define=${k}=${String(v)}`);
     for (const asset of options.assets ?? []) args.push(`--asset=${path.resolve(cwd, asset)}`);
     if (options.execArgv) args.push(`--compile-exec-argv=${options.execArgv}`);
     for (const pkg of options.external ?? []) args.push(`--external=${pkg}`);
@@ -242,8 +266,10 @@ export const compileBinary = async (options) => {
         target,
         sourcemap,
         bytecode,
+        aot,
+        define: defineMap,
         trimOption,
-        autoloadDotenv: options.autoloadDotenv,
+        autoloadDotenv: effectiveAutoloadDotenv,
         autoloadBunfig: options.autoloadBunfig,
         assets: options.assets,
         execArgv: options.execArgv,
@@ -295,11 +321,12 @@ export const compileBinary = async (options) => {
       builtAt: new Date().toISOString(),
       sourcemap,
       bytecode,
+      ...(aot ? { aot: true } : {}),
       ...(trim.length ? { trim: trimOption?.locales ? { locales: trimOption.locales.map(String) } : true } : {}),
       autoload: {
-        dotenv: options.autoloadDotenv ?? 'bun default (on)',
-        // Bun loads bunfig.toml by default, but not from a binary compiled with --trim.
-        bunfig: options.autoloadBunfig ?? (trim.length ? 'bun default with --trim (off)' : 'bun default (on)')
+        dotenv: options.autoloadDotenv ?? (aot ? 'on (preserved with --aot)' : 'bun default (on)'),
+        // Bun loads bunfig.toml by default, but not from a binary compiled with --trim or --aot.
+        bunfig: options.autoloadBunfig ?? (trim.length || aot ? `bun default with ${trim.length ? '--trim' : '--aot'} (off)` : 'bun default (on)')
       },
       ...(Array.isArray(options.protocols) && options.protocols.length > 0 ? { protocols: options.protocols } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),

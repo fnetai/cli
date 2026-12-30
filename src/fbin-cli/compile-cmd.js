@@ -57,6 +57,11 @@ export const builder = {
     type: 'boolean',
     default: false
   },
+  aot: {
+    describe: "Compile JavaScript and TypeScript to machine code for this machine (Bun's --aot, experimental; off by default)",
+    type: 'boolean',
+    default: false
+  },
   trim: {
     describe: "Leave out the Bun and Node.js APIs the program never calls: about half the size (Bun's --trim, experimental; on by default, --no-trim to turn off)",
     type: 'boolean',
@@ -152,6 +157,7 @@ export const handler = async (argv) => {
       ...(argv.runtime ? { runtime: String(argv.runtime) } : {}),
       sourcemap: argv.sourcemap,
       bytecode: argv.bytecode,
+      aot: argv.aot === true,
       trim: argv.trimLocales ? { locales: String(argv.trimLocales).split(',').map((locale) => locale.trim()).filter(Boolean) } : argv.trim,
       autoloadDotenv: argv.autoloadDotenv,
       autoloadBunfig: argv.autoloadBunfig,

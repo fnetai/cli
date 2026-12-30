@@ -228,6 +228,8 @@ export function buildMcpCompileConfig({
   target,
   sourcemap = true,
   bytecode = false,
+  aot = false,
+  define,
   trimOption = true,
   autoloadDotenv,
   autoloadBunfig,
@@ -240,6 +242,7 @@ export function buildMcpCompileConfig({
 }) {
   const compile = { outfile };
   if (target && !target.host) compile.target = target.name;
+  if (aot === true) compile.aot = true;
   if (trimOption === true) {
     compile.trim = true;
   } else if (trimOption && typeof trimOption === 'object' && !Array.isArray(trimOption)) {
@@ -274,6 +277,9 @@ export function buildMcpCompileConfig({
     sourcemap: sourcemap ? 'linked' : 'none',
     compile,
   };
+  if (define && typeof define === 'object' && Object.keys(define).length > 0) {
+    config.define = { ...define };
+  }
   if (bytecode === true) config.bytecode = true;
   if (Array.isArray(external) && external.length > 0) config.external = [...external];
   return config;

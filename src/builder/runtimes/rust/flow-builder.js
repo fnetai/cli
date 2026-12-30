@@ -9,6 +9,8 @@ import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { evaluateCapability } from '../../common/capabilities.js';
+import { resolveAllTargetSecrets } from '../../common/deploy-secret.js';
+import deployTo, { assertTargetsCanRun } from '../../deploy/deploy-to/index.js';
 import { checkRustSecretReads, checkPageSecretReads } from '../../common/secrets.js';
 import { checkToolSchemas } from '../../common/tool-schemas.js';
 import { removeLegacyFlowBpmn } from '../../bpmn/index.js';
@@ -313,6 +315,7 @@ class RustFlowBuilder {
   #referencedSrcModules;
   #pathCrates;
   #flowReqs;
+  #resolvedTargetSecrets;
 
   constructor(context) {
     this.#context = context;
@@ -353,6 +356,13 @@ class RustFlowBuilder {
 
     if (this.#deployMode) {
       evaluateCapability('fnet-deploy', { runtime: 'rust', kind: 'flow' });
+      if (this.#context.project?.devops?.doc) {
+        assertTargetsCanRun(this.#context.project.devops.doc, { runtime: 'rust', kind: 'flow' });
+        this.#resolvedTargetSecrets = await resolveAllTargetSecrets(this.#context.project.devops.doc, {
+          projectDir: this.#context.project?.projectDir || this.#context.projectDir,
+          hostSecret: this.#context.secret,
+        });
+      }
     }
 
     const compiled = await this.#frontend.compile({
@@ -871,7 +881,48 @@ class RustFlowBuilder {
             await copyTargets(targets, { cwd: this.#context.projectDir });
           }
         }
+        if (this.#deployMode) {
+          await this.deploy();
+        }
       }
+    }
+  }
+
+  async deploy() {
+    await this.setProgress({ message: 'Deploying.' });
+    if (this.#context.project?.devops) {
+      const deploymentProject = this.#context.project.devops;
+      try {
+        await this.deployProject({ deploymentProject });
+      } finally {
+        if (deploymentProject.isDirty === true) {
+          await deploymentProject.save();
+        }
+      }
+    }
+  }
+
+  async deployProject({ deploymentProject }) {
+    const { yamlDocument } = deploymentProject;
+    if (deploymentProject.doc.targets && Array.isArray(deploymentProject.doc.targets)) {
+      throw new Error('Deployment project targets are deprecated. Please update targets in the yaml file.');
+    }
+    const targetKeys = Object.keys(deploymentProject.doc || {});
+    const yamlTargets = yamlDocument || {};
+    assertTargetsCanRun(deploymentProject.doc, { runtime: 'rust', kind: 'flow' });
+    if (!this.#resolvedTargetSecrets) {
+      this.#resolvedTargetSecrets = await resolveAllTargetSecrets(deploymentProject.doc, {
+        projectDir: this.#context.project?.projectDir || this.#context.projectDir,
+        hostSecret: this.#context.secret,
+      });
+    }
+    for (let i = 0; i < targetKeys.length; i++) {
+      const targetName = targetKeys[i];
+      const deploymentProjectTarget = deploymentProject.doc[targetName];
+      deploymentProjectTarget.name = targetName;
+      const yamlTarget = yamlTargets.get(targetName);
+      const resolvedSecret = this.#resolvedTargetSecrets.get(targetName);
+      await deployTo({ ...this.#apiContext, deploymentProject, deploymentProjectTarget, yamlTarget, resolvedSecret });
     }
   }
 

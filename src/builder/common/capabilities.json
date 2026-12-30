@@ -605,7 +605,7 @@
         }
       },
       "message": {
-        "rust": "The target '{name}' (atom) cannot publish a rust project yet. Use type: crates (crates.io) or type: binary (native release archives)."
+        "rust": "The target '{name}' (atom) cannot publish a rust project yet. Use type: crates (crates.io, nodes only) or type: binary (native release archives)."
       }
     },
     {
@@ -621,7 +621,7 @@
         "rust": { "node": "refuse", "flow": "refuse" }
       },
       "message": {
-        "rust": "The target '{name}' (npm) cannot publish a rust node: type: npm packages a JavaScript build (bun runtime). Rust nodes are native crates, not npm packages. Use type: crates (crates.io) or type: binary (native release archives)."
+        "rust": "The target '{name}' (npm) cannot publish a rust project: type: npm packages a JavaScript build (bun runtime). Use type: binary (native release archives) or type: crates (nodes only)."
       }
     },
     {
@@ -639,7 +639,7 @@
       },
       "message": {
         "bun": "The target '{name}' (crates) can only publish a Rust node (features.runtime.type: rust); this project uses runtime '{runtime}'.",
-        "rust": "fnet deploy cannot publish a Rust flow yet (fnetai/cli#532). fnet cli:install installs its program on this machine."
+        "rust": "The target '{name}' (crates) publishes Rust nodes to crates.io; a Rust flow cannot use it. Use type: binary (native release archives)."
       }
     },
     {
@@ -648,16 +648,8 @@
       "inMatrix": false,
       "deployTarget": "binary",
       "support": {
-        "bun": { "node": "no", "flow": "no" },
-        "rust": { "node": "yes", "flow": "no" }
-      },
-      "whenUnsupported": {
-        "bun": { "node": "refuse", "flow": "refuse" },
-        "rust": { "flow": "refuse" }
-      },
-      "message": {
-        "bun": "The target '{name}' (binary) currently supports Rust nodes (features.runtime.type: rust); this project uses runtime '{runtime}'.",
-        "rust": "fnet deploy cannot publish a Rust flow yet (fnetai/cli#532). fnet cli:install installs its program on this machine."
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "yes", "flow": "yes" }
       }
     },
     {
@@ -714,13 +706,7 @@
       "inMatrix": false,
       "support": {
         "bun": { "flow": "yes" },
-        "rust": { "flow": "no" }
-      },
-      "whenUnsupported": {
-        "rust": { "flow": "refuse" }
-      },
-      "message": {
-        "rust": "fnet deploy cannot publish a Rust flow yet (fnetai/cli#532). fnet cli:install installs its program on this machine."
+        "rust": { "flow": "yes" }
       }
     },
     {

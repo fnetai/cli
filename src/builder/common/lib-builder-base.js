@@ -226,7 +226,7 @@ class BuilderBase {
     const targetKeys = Object.keys(deploymentProject.doc || {});
     const yamlTargets = yamlDocument || {};
     // Before any target runs: one that cannot run stops the deploy with nothing published.
-    assertTargetsCanRun(deploymentProject.doc, { runtime: this.#atom?.doc?.features?.runtime?.type });
+    assertTargetsCanRun(deploymentProject.doc, { runtime: this.#atom?.doc?.features?.runtime?.type, kind: 'node' });
     if (!this.#resolvedTargetSecrets) {
       this.#resolvedTargetSecrets = await resolveAllTargetSecrets(deploymentProject.doc, {
         projectDir: this.#context.project?.projectDir || this.#context.projectDir,
@@ -280,6 +280,7 @@ class BuilderBase {
     if (this.#deployMode && this.#context.project?.devops?.doc) {
       assertTargetsCanRun(this.#context.project.devops.doc, {
         runtime: this.#atom?.doc?.features?.runtime?.type,
+        kind: 'node',
       });
       this.#resolvedTargetSecrets = await resolveAllTargetSecrets(this.#context.project.devops.doc, {
         projectDir: this.#context.project?.projectDir || this.#context.projectDir,

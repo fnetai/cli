@@ -9,7 +9,7 @@
 function createMcpServer() {
   const server = new Server({
     name: {{ mcpView.serverName | jsDoubleString | safe }},
-    version: {{ mcpView.serverVersion | jsDoubleString | safe }}
+    version: (typeof __FNET_VERSION__ === 'string' && __FNET_VERSION__) ? __FNET_VERSION__ : {{ mcpView.serverVersion | jsDoubleString | safe }}
   }, {
     capabilities: {
       tools: {}

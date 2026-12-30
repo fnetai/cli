@@ -65,7 +65,7 @@ if (cliMode === 'a2a') {
   const card = {
     name: {{ cliView.a2a.name | dump | safe }},
     description: {{ cliView.a2a.description | dump | safe }},
-    version: {{ (atom.doc.version or '0.0.1') | dump | safe }},
+    version: (typeof __FNET_VERSION__ === 'string' && __FNET_VERSION__) ? __FNET_VERSION__ : {{ (atom.doc.version or '0.0.1') | dump | safe }},
     supportedInterfaces: [{ url, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
     provider: {{ cliView.a2a.provider | dump | safe }} || undefined,
     capabilities: { streaming: true, pushNotifications: false, extensions: [] },

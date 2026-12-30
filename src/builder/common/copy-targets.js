@@ -69,7 +69,7 @@ async function findSources(pattern, dot, cwd) {
  * Mirrors `template/fnode/bun/build/copy-targets.js.njk` so Rust and Bun share identical
  * glob, negation (`!`), `dot`, and `rename` semantics.
  */
-export default async function copyTargets(targets, { cwd, warn = console.warn } = {}) {
+export default async function copyTargets(targets, { cwd, destRoot = cwd, warn = console.warn } = {}) {
   if (!Array.isArray(targets) || targets.length === 0) return;
   for (const target of targets) {
     const all = [].concat(target.src ?? []).map(String);
@@ -86,7 +86,7 @@ export default async function copyTargets(targets, { cwd, warn = console.warn } 
       for (const from of found) {
         if (without.some((glob) => glob.match(from))) continue;
         for (const dest of dests) {
-          const to = path.join(cwd, dest, typeof target.rename === 'string' ? target.rename : path.basename(from));
+          const to = path.join(destRoot, dest, typeof target.rename === 'string' ? target.rename : path.basename(from));
           await cp(path.resolve(cwd, from), to, { recursive: true });
         }
       }
