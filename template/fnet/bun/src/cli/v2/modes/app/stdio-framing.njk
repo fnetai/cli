@@ -1,0 +1,51 @@
+{# App mode W6 stdio framing constants, head parser, and frame encoder. #}
+  const APP_STDIO_KIND_HEAD = 1;
+  const APP_STDIO_KIND_DATA = 2;
+  const APP_STDIO_KIND_END = 3;
+  const APP_STDIO_MAX_HEAD = 64 * 1024;
+  const APP_STDIO_MAX_DATA = 256 * 1024;
+
+  const encodeAppStdioFrame = (reqId, kind, payload) => {
+    const body = payload && payload.length > 0
+      ? (Buffer.isBuffer(payload) ? payload : Buffer.from(payload))
+      : null;
+    const bodyLen = body ? body.length : 0;
+    const frame = Buffer.allocUnsafe(9 + bodyLen);
+    frame.writeUInt32BE(reqId >>> 0, 0);
+    frame.writeUInt8(kind, 4);
+    frame.writeUInt32BE(bodyLen >>> 0, 5);
+    if (body) body.copy(frame, 9);
+    return frame;
+  };
+
+  const parseAppStdioHead = (payload) => {
+    if (payload.length === 0 || payload.length > APP_STDIO_MAX_HEAD) {
+      return { error: `invalid head frame length: ${payload.length}` };
+    }
+    let parsed;
+    try { parsed = JSON.parse(payload.toString('utf8')); } catch {
+      return { error: 'invalid head JSON' };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { error: 'head frame must be a JSON object' };
+    }
+    if (typeof parsed.method !== 'string' || !parsed.method || typeof parsed.path !== 'string' || !parsed.path) {
+      return { error: 'head frame requires non-empty string method and path' };
+    }
+    if (parsed.headers === undefined || parsed.headers === null || typeof parsed.headers !== 'object' || Array.isArray(parsed.headers)) {
+      return { error: 'head frame requires a headers object' };
+    }
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(parsed.headers)) {
+      if (typeof v === 'string') {
+        try { headers.append(k, v); } catch { return { error: `invalid header: ${k}` }; }
+      } else if (Array.isArray(v) && v.every((item) => typeof item === 'string')) {
+        for (const item of v) {
+          try { headers.append(k, item); } catch { return { error: `invalid header: ${k}` }; }
+        }
+      } else {
+        return { error: `invalid header value for ${k}` };
+      }
+    }
+    return { method: parsed.method, path: parsed.path, headers };
+  };

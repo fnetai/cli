@@ -24,38 +24,86 @@
     return name === 'localhost' || name.endsWith('.localhost') || name === '127.0.0.1' || name === '::1';
   };
 
-  const normalizeAppNamedOrigin = (raw) => {
+  const APP_CUSTOM_SCHEME_RE = /^[a-z][a-z0-9+.-]*$/;
+
+  const parseAppOrigin = (raw, allowCustomScheme = false) => {
     const trimmed = String(raw ?? '').trim();
+    if (!trimmed || trimmed === 'null') return null;
     const withoutSlash = trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
-    const bad = () => ({ error: `Invalid origin for --cli-app-origin: ${raw} (expected http(s)://host[:port])` });
     const schemeEnd = withoutSlash.indexOf('://');
-    if (schemeEnd < 0) return bad();
+    if (schemeEnd <= 0) return null;
     const scheme = withoutSlash.slice(0, schemeEnd).toLowerCase();
-    if (scheme !== 'http' && scheme !== 'https') return bad();
+    const isHttp = scheme === 'http' || scheme === 'https';
+    if (!isHttp && (!allowCustomScheme || !APP_CUSTOM_SCHEME_RE.test(scheme))) return null;
     const rest = withoutSlash.slice(schemeEnd + 3);
-    if (!rest || /[\s/?#@\\]/.test(rest)) return bad();
-    if (!parseAppHostname(rest)) return bad();
-    let parsed;
-    try { parsed = new URL(`${scheme}://${rest}`); } catch { return bad(); }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return bad();
-    return { value: parsed.origin.toLowerCase() };
+    if (!rest || /[\s/?#@\\]/.test(rest)) return null;
+    let host;
+    let port = null;
+    if (rest.startsWith('[')) {
+      const end = rest.indexOf(']');
+      if (end < 0) return null;
+      host = rest.slice(1, end).toLowerCase();
+      const after = rest.slice(end + 1);
+      if (after) {
+        if (!/^:\d+$/.test(after)) return null;
+        port = after.slice(1);
+      }
+    } else {
+      const colon = rest.indexOf(':');
+      if (colon >= 0) {
+        const maybePort = rest.slice(colon + 1);
+        if (!/^\d+$/.test(maybePort) || rest.indexOf(':', colon + 1) >= 0) return null;
+        host = rest.slice(0, colon).toLowerCase();
+        port = maybePort;
+      } else {
+        host = rest.toLowerCase();
+      }
+    }
+    if (!host) return null;
+    if (isHttp) {
+      let parsed;
+      try { parsed = new URL(`${scheme}://${rest}`); } catch { return null; }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      return {
+        scheme,
+        host: parsed.hostname.toLowerCase().replace(/^\[|\]$/g, ''),
+        port: parsed.port || null,
+        origin: parsed.origin.toLowerCase(),
+        isHttp: true,
+      };
+    }
+    const hostFmt = host.includes(':') ? `[${host}]` : host;
+    const origin = port ? `${scheme}://${hostFmt}:${port}` : `${scheme}://${hostFmt}`;
+    return { scheme, host, port, origin, isHttp: false };
   };
 
-  const isAppOriginAllowed = (origin, hostHeader, namedOrigins) => {
+  const normalizeAppNamedOrigin = (raw, { allowCustomScheme = false } = {}) => {
+    const parsed = parseAppOrigin(raw, allowCustomScheme);
+    if (!parsed) {
+      return {
+        error: allowCustomScheme
+          ? `Invalid origin for --cli-app-origin: ${raw} (expected <scheme>://host[:port])`
+          : `Invalid origin for --cli-app-origin: ${raw} (expected http(s)://host[:port])`,
+      };
+    }
+    return { value: parsed.origin };
+  };
+
+  const isAppOriginAllowed = (origin, hostHeader, namedOrigins, allowCustomScheme = false) => {
     if (typeof origin !== 'string' || origin === '' || origin === 'null') return false;
-    const trimmed = origin.trim();
-    let parsed;
-    try { parsed = new URL(trimmed); } catch { return false; }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    if (trimmed.toLowerCase() !== parsed.origin.toLowerCase()) return false;
-    const originHost = parsed.host.toLowerCase();
-    const expectedHost = String(hostHeader || '').trim().toLowerCase();
-    if (originHost === expectedHost) return true;
-    const normalizedOrigin = parsed.origin.toLowerCase();
-    return namedOrigins.some((one) => one.toLowerCase() === normalizedOrigin);
+    const parsed = parseAppOrigin(origin, allowCustomScheme);
+    if (!parsed) return false;
+    if (origin.trim().toLowerCase() !== parsed.origin) return false;
+    if (parsed.isHttp) {
+      const hostFmt = parsed.host.includes(':') ? `[${parsed.host}]` : parsed.host;
+      const originHost = parsed.port ? `${hostFmt}:${parsed.port}` : hostFmt;
+      const expectedHost = String(hostHeader || '').trim().toLowerCase();
+      if (originHost === expectedHost) return true;
+    }
+    return namedOrigins.some((one) => one.toLowerCase() === parsed.origin);
   };
 
-  const checkAppHostAndOrigin = (headers, isApiPath, isLoopback, namedOrigins) => {
+  const checkAppHostAndOrigin = (headers, isApiPath, isLoopback, namedOrigins, allowCustomScheme = false) => {
     const hostHeader = headers.get('host');
     if (typeof hostHeader !== 'string' || !hostHeader.trim()) {
       return appErrorResponse(421, 'host.unknown');
@@ -67,7 +115,11 @@
     if (isLoopback && !isAppLoopbackHostname(hostname)) {
       const hostLower = hostHeader.trim().toLowerCase();
       const namedMatch = namedOrigins.some((one) => {
-        try { return new URL(one).host.toLowerCase() === hostLower || new URL(one).hostname.toLowerCase() === hostname; } catch { return false; }
+        const p = parseAppOrigin(one, allowCustomScheme);
+        if (!p) return false;
+        const hostFmt = p.host.includes(':') ? `[${p.host}]` : p.host;
+        const norm = p.port ? `${hostFmt}:${p.port}` : hostFmt;
+        return norm === hostLower || p.host === hostname;
       });
       if (!namedMatch) {
         return appErrorResponse(421, 'host.unknown');
@@ -75,7 +127,7 @@
     }
     if (isApiPath) {
       if (headers.has('origin')) {
-        if (!isAppOriginAllowed(headers.get('origin'), hostHeader, namedOrigins)) {
+        if (!isAppOriginAllowed(headers.get('origin'), hostHeader, namedOrigins, allowCustomScheme)) {
           return appErrorResponse(403, 'request.forged');
         }
       } else if (headers.has('sec-fetch-site')) {

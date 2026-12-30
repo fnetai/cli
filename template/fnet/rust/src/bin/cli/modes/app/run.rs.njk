@@ -147,7 +147,7 @@ async fn run_app_server(host: Option<&str>, port: u16, cli_origins: Vec<String>)
         .filter(|s| !s.is_empty())
         .unwrap_or("127.0.0.1");
     let is_loopback = is_app_loopback_hostname(app_host);
-    let named_origins = resolve_app_named_origins(&cli_origins);
+    let named_origins = resolve_app_named_origins(&cli_origins, false);
 
     let listener = match bind_http_listener(Some(app_host), port).await {
         Ok(l) => l,
@@ -163,7 +163,7 @@ async fn run_app_server(host: Option<&str>, port: u16, cli_origins: Vec<String>)
         app_host.to_string()
     };
 
-    let state = build_app_server_state(is_loopback, named_origins);
+    let state = build_app_server_state(is_loopback, named_origins, false);
 
     // Install delegated SIGTERM/SIGINT handler BEFORE printing App ready.
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);

@@ -50,3 +50,101 @@ fn take_protocol_stdio_file() -> io::Result<std::fs::File> {
     let _ = unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
     Ok(unsafe { std::fs::File::from_raw_handle(h) })
 }
+{%- if rust.appEnabled %}
+
+#[cfg(unix)]
+fn take_protocol_stdin_file() -> io::Result<std::fs::File> {
+    use std::os::unix::io::FromRawFd;
+    let saved_fd = unsafe { libc::fcntl(0, libc::F_DUPFD_CLOEXEC, 3) };
+    if saved_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let devnull = unsafe {
+        libc::open(
+            b"/dev/null\0".as_ptr() as *const libc::c_char,
+            libc::O_RDONLY,
+        )
+    };
+    if devnull < 0 {
+        let err = io::Error::last_os_error();
+        unsafe { libc::close(saved_fd) };
+        return Err(err);
+    }
+    let dup_res = unsafe { libc::dup2(devnull, 0) };
+    if devnull != 0 {
+        unsafe { libc::close(devnull) };
+    }
+    if dup_res < 0 {
+        let err = io::Error::last_os_error();
+        unsafe { libc::close(saved_fd) };
+        return Err(err);
+    }
+    Ok(unsafe { std::fs::File::from_raw_fd(saved_fd) })
+}
+
+#[cfg(windows)]
+fn take_protocol_stdin_file() -> io::Result<std::fs::File> {
+    use std::os::windows::io::FromRawHandle;
+    #[repr(C)]
+    struct SecurityAttributes {
+        n_length: u32,
+        lp_security_descriptor: *mut std::ffi::c_void,
+        b_inherit_handle: i32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> *mut std::ffi::c_void;
+        fn SetStdHandle(n_std_handle: u32, h_handle: *mut std::ffi::c_void) -> i32;
+        fn SetHandleInformation(h_object: *mut std::ffi::c_void, dw_mask: u32, dw_flags: u32) -> i32;
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *const SecurityAttributes,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: *mut std::ffi::c_void,
+        ) -> *mut std::ffi::c_void;
+        fn CloseHandle(h_object: *mut std::ffi::c_void) -> i32;
+    }
+    const STD_INPUT_HANDLE: u32 = (-10i32) as u32;
+    const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const OPEN_EXISTING: u32 = 3;
+    let invalid = (-1isize) as *mut std::ffi::c_void;
+
+    let saved_handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    if saved_handle.is_null() || saved_handle == invalid {
+        return Err(io::Error::last_os_error());
+    }
+    let _ = unsafe { SetHandleInformation(saved_handle, HANDLE_FLAG_INHERIT, 0) };
+    let nul_name: [u16; 4] = [b'N' as u16, b'U' as u16, b'L' as u16, 0];
+    let sa = SecurityAttributes {
+        n_length: std::mem::size_of::<SecurityAttributes>() as u32,
+        lp_security_descriptor: std::ptr::null_mut(),
+        b_inherit_handle: 1,
+    };
+    let nul_handle = unsafe {
+        CreateFileW(
+            nul_name.as_ptr(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &sa,
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if nul_handle.is_null() || nul_handle == invalid {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { SetStdHandle(STD_INPUT_HANDLE, nul_handle) } == 0 {
+        let err = io::Error::last_os_error();
+        unsafe { CloseHandle(nul_handle) };
+        return Err(err);
+    }
+    Ok(unsafe { std::fs::File::from_raw_handle(saved_handle) })
+}
+{%- endif %}

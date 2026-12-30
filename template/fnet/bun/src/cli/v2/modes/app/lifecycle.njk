@@ -1,5 +1,24 @@
-{# Shared app mode origin resolution and graceful P15 shutdown helpers. #}
-  const resolveAppNamedOrigins = () => {
+{# Shared app mode transport, origin resolution, and graceful P15 shutdown helpers. #}
+  const resolveAppTransport = () => {
+    let transport = 'http';
+    const argv = process.argv.slice(2);
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--') break;
+      if (a === '--app-transport' || a === '--app_transport') {
+        if (i + 1 >= argv.length) {
+          writeStderrLineSync(`${a}: needs a transport type (http, stdio)`);
+          process.exit(1);
+        }
+        transport = String(argv[++i]).trim();
+      } else if (a.startsWith('--app-transport=') || a.startsWith('--app_transport=')) {
+        transport = a.slice(a.indexOf('=') + 1).trim();
+      }
+    }
+    return transport;
+  };
+
+  const resolveAppNamedOrigins = ({ allowCustomScheme = false } = {}) => {
     const rawList = [...APP_CONFIG_ORIGINS];
     const argv = process.argv.slice(2);
     for (let i = 0; i < argv.length; i++) {
@@ -14,7 +33,7 @@
     }
     const out = [];
     for (const raw of rawList) {
-      const res = normalizeAppNamedOrigin(raw);
+      const res = normalizeAppNamedOrigin(raw, { allowCustomScheme });
       if (res.error) {
         writeStderrLineSync(res.error);
         process.exit(1);
@@ -27,6 +46,15 @@
   let appShuttingDown = false;
 
   const isAppShuttingDown = () => appShuttingDown;
+
+  const stopAppSchedules = () => {
+    const tasks = globalThis[Symbol.for('fnet.schedules')];
+    if (!tasks) return;
+    for (const task of Array.from(tasks)) {
+      tasks.delete(task);
+      try { task.stop?.(); } catch {}
+    }
+  };
 
   const createAppShutdown = (onStop) => {
     let exiting = false;
@@ -47,6 +75,11 @@
         });
         await Promise.race([waitRuns, deadline]);
         clearTimeout(timer);
+      }
+      stopAppSchedules();
+      const endAll = globalThis[Symbol.for('fnet.endTree.endAll')];
+      if (typeof endAll === 'function') {
+        try { await endAll(); } catch {}
       }
       cleanupAllAppTempDirs();
       process.exit(0);

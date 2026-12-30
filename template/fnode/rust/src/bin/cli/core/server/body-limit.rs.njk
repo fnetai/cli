@@ -1,5 +1,6 @@
 {# Tag-free shared HTTP request body byte-limit reader; included by cli.rs.njk when rust.httpServerEnabled or rust.mcpEnabled or rust.a2aEnabled. #}
 
+#[allow(dead_code)]
 const DEFAULT_HTTP_MAX_BODY_BYTES: usize = 128 * 1024 * 1024;
 
 enum BodyLimitError {

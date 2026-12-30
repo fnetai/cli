@@ -1,0 +1,248 @@
+{# App mode framed stdio server loop (W5-W9, W10 origin) sharing handleAppRequest and lifecycle helpers. #}
+  const runAppStdioServer = async () => {
+    const protocolStdout = divertStdoutToStderr();
+    const protocolStdin = divertStdinToNull();
+    const appNamedOrigins = resolveAppNamedOrigins({ allowCustomScheme: true });
+    const appIsLoopback = true;
+
+    const incoming = new Map();
+    const inFlightResponses = new Set();
+    const responseTasks = new Set();
+    let framingFailed = false;
+    let writeBroken = false;
+    let writeChain = Promise.resolve();
+
+    const shutdownApp = createAppShutdown(async () => {
+      incoming.clear();
+      try { protocolStdin.destroy?.(); } catch {}
+      await Promise.allSettled(Array.from(responseTasks));
+      try { await writeChain; } catch {}
+    });
+
+    const failFraming = (msg) => {
+      if (framingFailed) return;
+      framingFailed = true;
+      writeStderrLineSync(`[app-stdio] ${msg}`);
+      void (async () => {
+        for (const run of Array.from(activeAppRuns)) {
+          try { run.controller.abort(); } catch {}
+        }
+        stopAppSchedules();
+        const endAll = globalThis[Symbol.for('fnet.endTree.endAll')];
+        if (typeof endAll === 'function') {
+          try { await endAll(); } catch {}
+        }
+        cleanupAllAppTempDirs();
+        process.exit(1);
+      })();
+    };
+
+    const writeFrame = async (reqId, kind, payload) => {
+      const frame = encodeAppStdioFrame(reqId, kind, payload);
+      const task = writeChain.then(async () => {
+        if (writeBroken) return;
+        try {
+          await protocolStdout.writeProtocol(frame);
+        } catch {
+          writeBroken = true;
+          void shutdownApp();
+        }
+      });
+      writeChain = task;
+      await task;
+    };
+
+    const sendResponse = async (reqId, resp, method) => {
+      const headersObj = {};
+      if (resp.headers && typeof resp.headers === 'object') {
+        if (typeof resp.headers.forEach === 'function') {
+          resp.headers.forEach((v, k) => { headersObj[String(k).toLowerCase()] = String(v); });
+        } else {
+          for (const [k, v] of Object.entries(resp.headers)) {
+            if (v !== undefined && v !== null) headersObj[String(k).toLowerCase()] = String(v);
+          }
+        }
+      }
+      const headBuf = Buffer.from(JSON.stringify({ status: resp.status, headers: headersObj }), 'utf8');
+      await writeFrame(reqId, APP_STDIO_KIND_HEAD, headBuf);
+      if (String(method || '').toUpperCase() !== 'HEAD') {
+        const bodyBuf = resp.body
+          ? (Buffer.isBuffer(resp.body) ? resp.body : Buffer.from(resp.body))
+          : Buffer.alloc(0);
+        for (let off = 0; off < bodyBuf.length; off += APP_STDIO_MAX_DATA) {
+          if (writeBroken) return;
+          await writeFrame(reqId, APP_STDIO_KIND_DATA, bodyBuf.subarray(off, Math.min(off + APP_STDIO_MAX_DATA, bodyBuf.length)));
+        }
+      }
+      if (!writeBroken) {
+        await writeFrame(reqId, APP_STDIO_KIND_END, null);
+      }
+    };
+
+    const launchResponseTask = (reqId, fn) => {
+      inFlightResponses.add(reqId);
+      let p;
+      p = (async () => {
+        try {
+          await fn();
+        } finally {
+          responseTasks.delete(p);
+          inFlightResponses.delete(reqId);
+        }
+      })();
+      responseTasks.add(p);
+    };
+
+    const handleFrame = (reqId, kind, payload) => {
+      if (kind === APP_STDIO_KIND_HEAD) {
+        if (incoming.has(reqId) || inFlightResponses.has(reqId)) {
+          failFraming(`duplicate head frame for active request ${reqId}`);
+          return;
+        }
+        const head = parseAppStdioHead(payload);
+        if (head.error) {
+          failFraming(head.error);
+          return;
+        }
+        const preface = checkAppApiPreface({
+          method: head.method,
+          path: head.path,
+          headers: head.headers,
+          isLoopback: appIsLoopback,
+          namedOrigins: appNamedOrigins,
+          shuttingDown: isAppShuttingDown(),
+          allowCustomScheme: true,
+        });
+        if (preface.error) {
+          incoming.set(reqId, { state: 'discarding' });
+          launchResponseTask(reqId, () => sendResponse(reqId, preface.error, head.method));
+          return;
+        }
+        if (preface.asset) {
+          if (preface.method !== 'GET' && preface.method !== 'HEAD') {
+            incoming.set(reqId, { state: 'discarding' });
+            launchResponseTask(reqId, async () => {
+              const resp = await serveAppAsset(preface.method, preface.path, head.headers);
+              await sendResponse(reqId, resp, head.method);
+            });
+            return;
+          }
+          incoming.set(reqId, { state: 'asset', head });
+          return;
+        }
+        incoming.set(reqId, {
+          state: 'collecting',
+          head,
+          chunks: [],
+          total: 0,
+          maxBytes: preface.maxBytes,
+        });
+        return;
+      }
+
+      if (kind === APP_STDIO_KIND_DATA) {
+        if (payload.length > APP_STDIO_MAX_DATA) {
+          failFraming(`data frame exceeds 256 KiB limit: ${payload.length}`);
+          return;
+        }
+        const entry = incoming.get(reqId);
+        if (!entry) {
+          failFraming(`data frame for unknown request ${reqId}`);
+          return;
+        }
+        if (entry.state !== 'collecting') return;
+        entry.total += payload.length;
+        if (entry.total > entry.maxBytes) {
+          entry.chunks = [];
+          entry.state = 'discarding';
+          launchResponseTask(reqId, () => sendResponse(reqId, appErrorResponse(413, 'request.too_large'), entry.head.method));
+          return;
+        }
+        if (payload.length > 0) entry.chunks.push(Buffer.from(payload));
+        return;
+      }
+
+      if (kind === APP_STDIO_KIND_END) {
+        if (payload.length !== 0) {
+          failFraming(`end frame must have length 0, got ${payload.length}`);
+          return;
+        }
+        const entry = incoming.get(reqId);
+        if (!entry) {
+          failFraming(`end frame for unknown request ${reqId}`);
+          return;
+        }
+        incoming.delete(reqId);
+        if (entry.state === 'discarding') return;
+        const bodyBytes = entry.state === 'collecting'
+          ? (entry.chunks.length === 1 ? entry.chunks[0] : Buffer.concat(entry.chunks))
+          : Buffer.alloc(0);
+        entry.chunks = [];
+        launchResponseTask(reqId, async () => {
+          const resp = await handleAppRequest({
+            method: entry.head.method,
+            path: entry.head.path,
+            headers: entry.head.headers,
+            body: bodyBytes,
+            isLoopback: appIsLoopback,
+            namedOrigins: appNamedOrigins,
+            allowCustomScheme: true,
+          });
+          await sendResponse(reqId, resp, entry.head.method);
+        });
+        return;
+      }
+
+      failFraming(`unknown frame kind: ${kind}`);
+    };
+
+    process.on('SIGTERM', shutdownApp);
+    process.on('SIGINT', shutdownApp);
+    writeStderrLineSync('App ready');
+
+    let rxBuf = Buffer.alloc(0);
+    protocolStdin.on('data', (chunk) => {
+      if (framingFailed || isAppShuttingDown()) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      rxBuf = rxBuf.length === 0 ? buf : Buffer.concat([rxBuf, buf]);
+      while (rxBuf.length >= 9 && !framingFailed && !isAppShuttingDown()) {
+        const reqId = rxBuf.readUInt32BE(0);
+        const kind = rxBuf.readUInt8(4);
+        const len = rxBuf.readUInt32BE(5);
+        if (kind === APP_STDIO_KIND_HEAD && (len === 0 || len > APP_STDIO_MAX_HEAD)) {
+          failFraming(`invalid head frame length: ${len}`);
+          return;
+        }
+        if (kind === APP_STDIO_KIND_DATA && len > APP_STDIO_MAX_DATA) {
+          failFraming(`data frame exceeds 256 KiB limit: ${len}`);
+          return;
+        }
+        if (kind === APP_STDIO_KIND_END && len !== 0) {
+          failFraming(`end frame must have length 0, got ${len}`);
+          return;
+        }
+        if (kind !== APP_STDIO_KIND_HEAD && kind !== APP_STDIO_KIND_DATA && kind !== APP_STDIO_KIND_END) {
+          failFraming(`unknown frame kind: ${kind}`);
+          return;
+        }
+        if (rxBuf.length < 9 + len) break;
+        const payload = rxBuf.subarray(9, 9 + len);
+        rxBuf = rxBuf.subarray(9 + len);
+        handleFrame(reqId, kind, payload);
+      }
+    });
+    protocolStdin.on('end', () => {
+      if (framingFailed) return;
+      if (rxBuf.length !== 0) {
+        failFraming(`truncated frame at EOF (${rxBuf.length} trailing bytes)`);
+        return;
+      }
+      void shutdownApp();
+    });
+    protocolStdin.on('error', () => {
+      if (framingFailed) return;
+      void shutdownApp();
+    });
+
+    await new Promise(() => {});
+  };

@@ -228,9 +228,17 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         false
     };
 {%- endif %}
+{%- if rust.appEnabled %}
+
+    let app_transport = if cli_mode == "app" {
+        extract_app_transport_opt(&raw_flag_map)?
+    } else {
+        String::from("http")
+    };
+{%- endif %}
 {%- if rust.anyServerEnabled %}
 
-    let (cli_port, cli_host) = if {% for m in rust.serverModes %}{% if not loop.first %} || {% endif %}{% if m == 'mcp' %}cli_mode == "mcp" && mcp_transport == "http"{% else %}cli_mode == "{{ m }}"{% endif %}{% endfor %} {
+    let (cli_port, cli_host) = if {% for m in rust.serverModes %}{% if not loop.first %} || {% endif %}{% if m == 'mcp' %}cli_mode == "mcp" && mcp_transport == "http"{% elif m == 'app' %}cli_mode == "app" && app_transport == "http"{% else %}cli_mode == "{{ m }}"{% endif %}{% endfor %} {
 {%- if rust.appEnabled %}
         if cli_mode == "app" {
             extract_app_bind_opts(&raw_flag_map)?
@@ -243,7 +251,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
     } else {
         (3000u16, None)
     };
-    let cli_max_body = if {% for m in rust.serverModes %}{% if not loop.first %} || {% endif %}{% if m == 'mcp' %}cli_mode == "mcp" && mcp_transport == "http"{% else %}cli_mode == "{{ m }}"{% endif %}{% endfor %} {
+    let cli_max_body = if {% for m in rust.serverModes %}{% if not loop.first %} || {% endif %}{% if m == 'mcp' %}cli_mode == "mcp" && mcp_transport == "http"{% elif m == 'app' %}cli_mode == "app" && app_transport == "http"{% else %}cli_mode == "{{ m }}"{% endif %}{% endfor %} {
         extract_cli_max_body_opt(&raw_flag_map)?.or({% if rust.cliMaxBody %}Some({{ rust.cliMaxBody }}usize){% else %}None{% endif %})
     } else {
         None
@@ -309,6 +317,7 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         cli_verbose,
 {%- endif %}
 {%- if rust.appEnabled %}
+        app_transport,
         app_origins,
 {%- endif %}
         input,

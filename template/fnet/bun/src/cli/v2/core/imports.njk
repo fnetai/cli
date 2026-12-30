@@ -33,6 +33,7 @@ import { redact, redactError } from '../default/secrets.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { divertStdinToNull } from './divert.js';
 import { APP_ASSETS } from './app-assets.js';
 {% for apiFlow in cliView.app.flows %}
 import { default as {{ apiFlow.module }} } from {{ ('../default/' + apiFlow.entryFile) | jsSingleString | safe }};

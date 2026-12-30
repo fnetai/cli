@@ -84,6 +84,11 @@ fn extract_app_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, Option<St
     Ok((port, host))
 }
 
+fn extract_app_transport_opt(raw_map: &Map<String, Value>) -> Result<String, String> {
+    Ok(extract_raw_opt(raw_map, OPT_APP_TRANSPORT)?
+        .unwrap_or_else(|| String::from("http")))
+}
+
 fn extract_app_origin_opts(raw_map: &Map<String, Value>) -> Vec<String> {
     let mut out = Vec::new();
     for key in ["cli-app-origin", "cli_app_origin"] {

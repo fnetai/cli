@@ -1,0 +1,244 @@
+{# App mode W6 stdio framing types, head parser, reader, and writer threads; included by modes/app/index.rs.njk #}
+
+const APP_STDIO_KIND_HEAD: u8 = 1;
+const APP_STDIO_KIND_DATA: u8 = 2;
+const APP_STDIO_KIND_END: u8 = 3;
+const APP_STDIO_MAX_HEAD: usize = 64 * 1024;
+const APP_STDIO_MAX_DATA: usize = 256 * 1024;
+
+enum AppStdioInFrame {
+    Head {
+        req_id: u32,
+        method: String,
+        raw_path: String,
+        headers: hyper::HeaderMap,
+    },
+    Data {
+        req_id: u32,
+        bytes: Vec<u8>,
+    },
+    End {
+        req_id: u32,
+    },
+}
+
+struct AppStdioOutFrame {
+    req_id: u32,
+    kind: u8,
+    payload: Vec<u8>,
+}
+
+fn parse_app_stdio_head(payload: &[u8]) -> Result<(String, String, hyper::HeaderMap), String> {
+    let val: Value = serde_json::from_slice(payload)
+        .map_err(|e| format!("invalid head JSON: {e}"))?;
+    let Some(obj) = val.as_object() else {
+        return Err(String::from("head frame must be a JSON object"));
+    };
+    let Some(method) = obj.get("method").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+        return Err(String::from("head frame requires non-empty string method"));
+    };
+    let Some(raw_path) = obj.get("path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+        return Err(String::from("head frame requires non-empty string path"));
+    };
+    let Some(hdr_obj) = obj.get("headers").and_then(|v| v.as_object()) else {
+        return Err(String::from("head frame requires a headers object"));
+    };
+    let mut headers = hyper::HeaderMap::new();
+    for (k, v) in hdr_obj {
+        let hname = hyper::header::HeaderName::from_bytes(k.as_bytes())
+            .map_err(|_| format!("invalid header name: {k}"))?;
+        match v {
+            Value::String(s) => {
+                let hval = hyper::header::HeaderValue::from_str(s)
+                    .map_err(|_| format!("invalid header value for {k}"))?;
+                headers.append(hname, hval);
+            }
+            Value::Array(arr) => {
+                for item in arr {
+                    let Some(s) = item.as_str() else {
+                        return Err(format!("invalid header value for {k}"));
+                    };
+                    let hval = hyper::header::HeaderValue::from_str(s)
+                        .map_err(|_| format!("invalid header value for {k}"))?;
+                    headers.append(hname.clone(), hval);
+                }
+            }
+            _ => return Err(format!("invalid header value for {k}")),
+        }
+    }
+    Ok((method.to_string(), raw_path.to_string(), headers))
+}
+
+fn spawn_app_stdio_reader(
+    proto_in: std::fs::File,
+) -> tokio::sync::mpsc::Receiver<Result<Option<AppStdioInFrame>, String>> {
+    let (tx, rx) = tokio::sync::mpsc::channel(32);
+    std::thread::spawn(move || {
+        let mut reader = io::BufReader::with_capacity(APP_STDIO_MAX_DATA, proto_in);
+        let mut hdr = [0u8; 9];
+        loop {
+            match reader.read(&mut hdr[..1]) {
+                Ok(0) => {
+                    let _ = tx.blocking_send(Ok(None));
+                    return;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    let _ = tx.blocking_send(Err(format!("stdin read error: {e}")));
+                    return;
+                }
+            }
+            if let Err(e) = reader.read_exact(&mut hdr[1..]) {
+                let msg = if e.kind() == io::ErrorKind::UnexpectedEof {
+                    String::from("truncated frame header at EOF")
+                } else {
+                    format!("stdin header read error: {e}")
+                };
+                let _ = tx.blocking_send(Err(msg));
+                return;
+            }
+            let req_id = u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+            let kind = hdr[4];
+            let len = u32::from_be_bytes([hdr[5], hdr[6], hdr[7], hdr[8]]) as usize;
+            let frame_res = match kind {
+                APP_STDIO_KIND_HEAD => {
+                    if len == 0 || len > APP_STDIO_MAX_HEAD {
+                        Err(format!("invalid head frame length: {len}"))
+                    } else {
+                        let mut payload = vec![0u8; len];
+                        match reader.read_exact(&mut payload) {
+                            Ok(()) => parse_app_stdio_head(&payload).map(|(method, raw_path, headers)| {
+                                Some(AppStdioInFrame::Head {
+                                    req_id,
+                                    method,
+                                    raw_path,
+                                    headers,
+                                })
+                            }),
+                            Err(_) => Err(String::from("truncated head frame payload at EOF")),
+                        }
+                    }
+                }
+                APP_STDIO_KIND_DATA => {
+                    if len > APP_STDIO_MAX_DATA {
+                        Err(format!("data frame exceeds 256 KiB limit: {len}"))
+                    } else {
+                        let mut bytes = vec![0u8; len];
+                        match reader.read_exact(&mut bytes) {
+                            Ok(()) => Ok(Some(AppStdioInFrame::Data { req_id, bytes })),
+                            Err(_) => Err(String::from("truncated data frame payload at EOF")),
+                        }
+                    }
+                }
+                APP_STDIO_KIND_END => {
+                    if len != 0 {
+                        Err(format!("end frame must have length 0, got {len}"))
+                    } else {
+                        Ok(Some(AppStdioInFrame::End { req_id }))
+                    }
+                }
+                other => Err(format!("unknown frame kind: {other}")),
+            };
+            let is_err = frame_res.is_err();
+            if tx.blocking_send(frame_res).is_err() || is_err {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+fn spawn_app_stdio_writer(
+    proto_out: std::fs::File,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
+) -> (tokio::sync::mpsc::Sender<AppStdioOutFrame>, std::thread::JoinHandle<()>) {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<AppStdioOutFrame>(16);
+    let handle = std::thread::spawn(move || {
+        let mut writer = io::BufWriter::with_capacity(APP_STDIO_MAX_DATA + 9, proto_out);
+        while let Some(frame) = rx.blocking_recv() {
+            let mut hdr = [0u8; 9];
+            hdr[0..4].copy_from_slice(&frame.req_id.to_be_bytes());
+            hdr[4] = frame.kind;
+            hdr[5..9].copy_from_slice(&(frame.payload.len() as u32).to_be_bytes());
+            if writer.write_all(&hdr).is_err()
+                || (!frame.payload.is_empty() && writer.write_all(&frame.payload).is_err())
+            {
+                let _ = shutdown_tx.send(true);
+                return;
+            }
+            if frame.kind == APP_STDIO_KIND_END || rx.is_empty() {
+                if writer.flush().is_err() {
+                    let _ = shutdown_tx.send(true);
+                    return;
+                }
+            }
+        }
+        let _ = writer.flush();
+    });
+    (tx, handle)
+}
+
+async fn send_app_stdio_response(
+    out_tx: &tokio::sync::mpsc::Sender<AppStdioOutFrame>,
+    req_id: u32,
+    resp: AppResponse,
+    method: &str,
+) {
+    let mut hdr_map = Map::new();
+    for (k, v) in resp.headers {
+        hdr_map.insert(k.to_ascii_lowercase(), Value::String(v));
+    }
+    let mut head_obj = Map::new();
+    head_obj.insert(String::from("status"), Value::Number(resp.status.into()));
+    head_obj.insert(String::from("headers"), Value::Object(hdr_map));
+    let head_bytes = serde_json::to_vec(&Value::Object(head_obj)).unwrap_or_default();
+    if out_tx
+        .send(AppStdioOutFrame {
+            req_id,
+            kind: APP_STDIO_KIND_HEAD,
+            payload: head_bytes,
+        })
+        .await
+        .is_err()
+    {
+        return;
+    }
+    if !method.eq_ignore_ascii_case("HEAD") {
+        for chunk in resp.body.chunks(APP_STDIO_MAX_DATA) {
+            if out_tx
+                .send(AppStdioOutFrame {
+                    req_id,
+                    kind: APP_STDIO_KIND_DATA,
+                    payload: chunk.to_vec(),
+                })
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+    let _ = out_tx
+        .send(AppStdioOutFrame {
+            req_id,
+            kind: APP_STDIO_KIND_END,
+            payload: Vec::new(),
+        })
+        .await;
+}
+
+async fn join_app_stdio_writer_until(
+    writer_handle: std::thread::JoinHandle<()>,
+    deadline: tokio::time::Instant,
+) {
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        return;
+    }
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = writer_handle.join();
+        let _ = done_tx.send(());
+    });
+    let _ = tokio::time::timeout(remaining, done_rx).await;
+}

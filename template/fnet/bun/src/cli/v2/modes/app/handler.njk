@@ -1,22 +1,29 @@
 {# P17: single handler function shared by --cli-mode app HTTP server and future window host. #}
   const activeAppRuns = new Set();
 
-  const checkAppApiPreface = ({ method, path: rawPath, headers, isLoopback, namedOrigins, shuttingDown = false }) => {
+  const stripAppQuery = (rawPath) => {
+    const text = String(rawPath || '/');
+    const q = text.indexOf('?');
+    return q >= 0 ? text.slice(0, q) : text;
+  };
+
+  const checkAppApiPreface = ({ method, path: rawPath, headers, isLoopback, namedOrigins, shuttingDown = false, allowCustomScheme = false }) => {
     if (shuttingDown) return { error: appErrorResponse(503, 'shutting.down') };
+    const cleanPath = stripAppQuery(rawPath);
     const upperMethod = String(method || 'GET').toUpperCase();
-    const isApiPrefix = rawPath === '/api' || rawPath.startsWith('/api/');
+    const isApiPrefix = cleanPath === '/api' || cleanPath.startsWith('/api/');
 
     // P6 check order: 1) Host (421), 2) Origin / Sec-Fetch-Site (403, api/ only)
-    const blocked = checkAppHostAndOrigin(headers, isApiPrefix, isLoopback, namedOrigins);
+    const blocked = checkAppHostAndOrigin(headers, isApiPrefix, isLoopback, namedOrigins, allowCustomScheme);
     if (blocked) return { error: blocked };
 
     if (!isApiPrefix) {
-      return { asset: true, method: upperMethod };
+      return { asset: true, method: upperMethod, path: cleanPath };
     }
 
     // 3) Address (404): exact /api/<flow>, no trailing slash, own-key Map lookup
-    if (!rawPath.startsWith('/api/')) return { error: appErrorResponse(404, 'address.unknown') };
-    const flowName = rawPath.slice(5);
+    if (!cleanPath.startsWith('/api/')) return { error: appErrorResponse(404, 'address.unknown') };
+    const flowName = cleanPath.slice(5);
     if (!flowName || flowName.includes('/') || !APP_FLOWS.has(flowName)) {
       return { error: appErrorResponse(404, 'address.unknown') };
     }
@@ -44,11 +51,11 @@
     return { flowName, media, boundary, maxBytes, isJson };
   };
 
-  const handleAppRequest = async ({ method, path: rawPath, headers, body, isLoopback, namedOrigins }) => {
-    const preface = checkAppApiPreface({ method, path: rawPath, headers, isLoopback, namedOrigins });
+  const handleAppRequest = async ({ method, path: rawPath, headers, body, isLoopback, namedOrigins, allowCustomScheme = false }) => {
+    const preface = checkAppApiPreface({ method, path: rawPath, headers, isLoopback, namedOrigins, allowCustomScheme });
     if (preface.error) return preface.error;
     if (preface.asset) {
-      return await serveAppAsset(preface.method, rawPath, headers);
+      return await serveAppAsset(preface.method, preface.path, headers);
     }
 
     const { flowName, boundary, maxBytes: bodyLimit, isJson } = preface;

@@ -11,6 +11,9 @@ struct CliOptions {
 {%- if rust.anyServerEnabled %}
     cli_port: u16,
     cli_host: Option<String>,
+{%- if rust.appEnabled and not (rust.httpEnabled or rust.webhookEnabled or rust.websocketEnabled or rust.mcpEnabled or rust.a2aEnabled) %}
+    #[allow(dead_code)]
+{%- endif %}
     cli_max_body: Option<usize>,
 {%- endif %}
 {%- if rust.webhookEnabled %}
@@ -28,6 +31,7 @@ struct CliOptions {
     cli_verbose: bool,
 {%- endif %}
 {%- if rust.appEnabled %}
+    app_transport: String,
     app_origins: Vec<String>,
 {%- endif %}
     input: Value,
