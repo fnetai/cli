@@ -471,8 +471,10 @@ class RustFlowBuilder {
     }
 
     await initFeaturesRust(this.#apiContext);
+    // Page flows run inside the Bun-built browser page; refuse features.back only for flows Rust runs itself.
+    const pageFlowSet = new Set(this.#appSplit?.enabled === true ? this.#appSplit.pageFlows : []);
     for (const flow of this.#frontend.root?.childs || []) {
-      if (flow?.definition?.features?.back === true) {
+      if (flow?.definition?.features?.back === true && !pageFlowSet.has(flow.name)) {
         evaluateCapability('feature-back', { runtime: 'rust', kind: 'flow' });
       }
     }

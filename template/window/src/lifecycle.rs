@@ -3,6 +3,7 @@ use crate::protocol::WINDOW_ORIGIN;
 use crate::stdio_client::StdioClient;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, ErrorKind, Write};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -20,6 +21,7 @@ pub struct ProgramSpec {
     pub cmd: String,
     pub args: Vec<String>,
     pub bundled: bool,
+    pub cwd: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -206,7 +208,7 @@ impl ProgramState {
     }
 }
 
-fn default_program_spec() -> ProgramSpec {
+fn default_program_spec(cwd: Option<PathBuf>) -> ProgramSpec {
     let mut args = Vec::new();
     if !config::PROGRAM_BUNDLED && !config::PROGRAM_ENTRY.is_empty() {
         args.push(config::PROGRAM_ENTRY.to_string());
@@ -223,6 +225,7 @@ fn default_program_spec() -> ProgramSpec {
         cmd: config::PROGRAM_CMD.to_string(),
         args,
         bundled: config::PROGRAM_BUNDLED,
+        cwd,
     }
 }
 
@@ -234,6 +237,12 @@ fn build_program_command(spec: &ProgramSpec) -> Result<Command, String> {
     } else {
         Command::new(&spec.cmd)
     };
+
+    if let Some(dir) = &spec.cwd {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("Failed to create app data directory '{}': {e}", dir.display()))?;
+        cmd.current_dir(dir);
+    }
 
     cmd.args(&spec.args)
         .stdin(Stdio::piped())
@@ -260,7 +269,7 @@ fn build_program_command(spec: &ProgramSpec) -> Result<Command, String> {
     Ok(cmd)
 }
 
-fn failed_state(summary: String) -> Arc<ProgramState> {
+pub fn failed_state(summary: String) -> Arc<ProgramState> {
     Arc::new(ProgramState {
         client: None,
         child_pid: 0,
@@ -445,8 +454,11 @@ fn spawn_exit_watcher(
     });
 }
 
-pub fn start_program(app_slot: Arc<std::sync::OnceLock<AppHandle>>) -> Arc<ProgramState> {
-    let spec = default_program_spec();
+pub fn start_program(
+    app_slot: Arc<std::sync::OnceLock<AppHandle>>,
+    cwd: Option<PathBuf>,
+) -> Arc<ProgramState> {
+    let spec = default_program_spec(cwd);
     start_program_with(
         spec,
         Arc::new(move |info| {
@@ -577,6 +589,7 @@ mod tests {
             cmd: String::from("definitely-nonexistent-fnet-window-binary-xyz"),
             args: Vec::new(),
             bundled: false,
+            cwd: None,
         };
         let state = start_program_with(spec, Arc::new(|_| {}));
         let err = state.wait_ready().expect_err("spawn failure should fail wait_ready");
@@ -602,6 +615,7 @@ mod tests {
             cmd: String::from("/bin/sh"),
             args: vec![String::from("-c"), script],
             bundled: false,
+            cwd: None,
         };
         let state = start_program_with(
             spec,
@@ -654,6 +668,7 @@ mod tests {
                 String::from("echo 'App ready' >&2; sleep 60"),
             ],
             bundled: false,
+            cwd: None,
         };
         let state = start_program_with(spec, Arc::new(|_| {}));
         state.wait_ready().expect("child should become ready");
@@ -691,6 +706,7 @@ mod tests {
                 String::from("printf '\\377\\376bad-bytes\\n' >&2; echo 'App ready' >&2; sleep 2"),
             ],
             bundled: false,
+            cwd: None,
         };
         let state = start_program_with(spec, Arc::new(|_| {}));
         state.wait_ready().expect("App ready after non-UTF-8 stderr should succeed");
@@ -712,6 +728,7 @@ mod tests {
                 String::from("echo 'boom-startup-detail' >&2; exit 7"),
             ],
             bundled: false,
+            cwd: None,
         };
         let state = start_program_with(spec, Arc::new(|_| {}));
         let err = state.wait_ready().expect_err("early exit should fail wait_ready");
@@ -723,5 +740,53 @@ mod tests {
         );
         let html = build_notice_html(&err.summary, &err.stderr_tail);
         assert!(html.contains("boom-startup-detail"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn w17_program_starts_in_configured_cwd_and_creates_it() {
+        let base = std::env::temp_dir().join(format!(
+            "fnet-win-w17-{}-{}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        ));
+        let data_dir = base.join("nested").join("app-data");
+        let marker = base.join("pwd.txt");
+        let script = format!(
+            "pwd -P > '{}'; echo 'App ready' >&2; sleep 2",
+            marker.display()
+        );
+        let spec = ProgramSpec {
+            cmd: String::from("/bin/sh"),
+            args: vec![String::from("-c"), script],
+            bundled: false,
+            cwd: Some(data_dir.clone()),
+        };
+        let state = start_program_with(spec, Arc::new(|_| {}));
+        state.wait_ready().expect("child should start in created data dir");
+        let got_pwd = std::fs::read_to_string(&marker).expect("pwd marker written");
+        let want_pwd = std::fs::canonicalize(&data_dir).expect("data dir exists");
+        assert_eq!(got_pwd.trim(), want_pwd.to_string_lossy().as_ref());
+        state.shutdown_sync(Duration::from_millis(500));
+
+        // When cwd sits under a regular file, creation fails clearly naming the path.
+        let blocker = base.join("not-a-dir");
+        std::fs::write(&blocker, b"x").expect("write blocker file");
+        let bad_dir = blocker.join("child");
+        let bad_spec = ProgramSpec {
+            cmd: String::from("/bin/sh"),
+            args: vec![String::from("-c"), String::from("echo 'App ready' >&2")],
+            bundled: false,
+            cwd: Some(bad_dir.clone()),
+        };
+        let bad_state = start_program_with(bad_spec, Arc::new(|_| {}));
+        let err = bad_state.wait_ready().expect_err("invalid cwd should fail");
+        assert!(
+            err.summary.contains(&bad_dir.display().to_string()),
+            "expected path in error, got: {}",
+            err.summary
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

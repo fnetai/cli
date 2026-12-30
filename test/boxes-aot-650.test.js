@@ -219,11 +219,12 @@ features:
     app:
       enabled: true
 `);
-      const pidFile = path.join(proj, 'kid.pid');
+      const pidFile1 = path.join(proj, 'kid1.pid');
+      const pidFile2 = path.join(proj, 'kid2.pid');
       fs.writeFileSync(path.join(proj, 'src', 'index.yml'), `main:
   steps:
     - hold:
-        shell: "sleep 60 & echo $! > ${pidFile}; wait"
+        shell: "sleep 60 & echo $! > ${pidFile1}; sleep 60 & echo $! > ${pidFile2}; wait"
 app:
   steps:
     - p:
@@ -268,28 +269,32 @@ ping:
         await new Promise((r) => srv.p.once('exit', r));
       }
 
-      // Process tree ended by SIGTERM and SIGINT
+      // Process tree (two children) ended by SIGTERM and SIGINT
       for (const sig of ['SIGTERM', 'SIGINT']) {
-        fs.rmSync(pidFile, { force: true });
+        fs.rmSync(pidFile1, { force: true });
+        fs.rmSync(pidFile2, { force: true });
         const p = spawn(exe, [], { cwd: ws, stdio: ['ignore', 'pipe', 'pipe'] });
-        let kidPid = 0;
+        const kidPids = [];
         for (let i = 0; i < 60; i++) {
-          if (fs.existsSync(pidFile)) {
-            const v = Number(fs.readFileSync(pidFile, 'utf8').trim());
-            if (v > 0) { kidPid = v; break; }
+          if (fs.existsSync(pidFile1) && fs.existsSync(pidFile2)) {
+            const v1 = Number(fs.readFileSync(pidFile1, 'utf8').trim());
+            const v2 = Number(fs.readFileSync(pidFile2, 'utf8').trim());
+            if (v1 > 0 && v2 > 0) { kidPids.push(v1, v2); break; }
           }
           await new Promise((r) => setTimeout(r, 100));
         }
-        expect(kidPid).toBeGreaterThan(0);
-        expect(isPidAlive(kidPid)).toBe(true);
+        expect(kidPids.length).toBe(2);
+        for (const kidPid of kidPids) expect(isPidAlive(kidPid)).toBe(true);
         p.kill(sig);
         await new Promise((r) => p.once('exit', r));
-        let alive = true;
-        for (let i = 0; i < 40; i++) {
-          if (!isPidAlive(kidPid)) { alive = false; break; }
-          await new Promise((r) => setTimeout(r, 100));
+        for (const kidPid of kidPids) {
+          let alive = true;
+          for (let i = 0; i < 40; i++) {
+            if (!isPidAlive(kidPid)) { alive = false; break; }
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          expect(alive, `child ${kidPid} survived ${sig}`).toBe(false);
         }
-        expect(alive, `child ${kidPid} survived ${sig}`).toBe(false);
       }
     } finally {
       fs.rmSync(proj, { recursive: true, force: true });

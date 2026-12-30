@@ -428,12 +428,18 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
       expect(rB8Exp.status).toBe(1);
       expect(rB8Exp.stderr).toContain('t::rust::s::features.play: false');
 
-      // flow-level features.back: true refuses build on Rust
+      // flow-level features.back: true refuses build on Rust when Rust runs the flow
       fs.writeFileSync(path.join(tmp, 'fnet.yml'), 'name: b-back\nfeatures:\n  s::runtime.type: rust\nflows: g::file://./src/index.yml\n', 'utf8');
       fs.writeFileSync(path.join(tmp, 'src/index.yml'), 'main:\n  features:\n    back: true\n  steps:\n    - r:\n        return: 1\n', 'utf8');
       const rBack = await runCli(FNET_ENTRY, tmp, ['build', '--mode', 'file']);
       expect(rBack.status).toBe(1);
       expect(rBack.stderr).toContain('features.back');
+
+      // W16: app.features.back: true is built by Bun for the embedded page and must NOT be refused on Rust
+      fs.writeFileSync(path.join(tmp, 'fnet.yml'), 'name: b-back-app\nfeatures:\n  s::runtime.type: rust\n  cli:\n    app:\n      enabled: true\nflows: g::file://./src/index.yml\n', 'utf8');
+      fs.writeFileSync(path.join(tmp, 'src/index.yml'), 'main:\n  steps:\n    - r:\n        return: 1\napp:\n  features:\n    back: true\n  steps:\n    - r:\n        return: 1\n', 'utf8');
+      const rBackApp = await runCli(FNET_ENTRY, tmp, ['build', '--mode', 'file']);
+      expect(rBackApp.status, rBackApp.stdout + rBackApp.stderr).toBe(0);
 
       // B9: invalid $schema on MCP tool refused on Rust
       fs.writeFileSync(path.join(tmp, 'fnet.yml'), 'name: b9\nfeatures:\n  s::runtime.type: rust\nflows: g::file://./src/index.yml\n', 'utf8');
