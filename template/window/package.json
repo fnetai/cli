@@ -1,0 +1,7 @@
+{
+  "name": "fnet-window",
+  "private": true,
+  "dependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

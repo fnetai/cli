@@ -17,6 +17,7 @@ import { buildHostView } from '../src/builder/common/views/host.js';
 import { assertTargetsCanRun } from '../src/builder/deploy/deploy-to/index.js';
 import { checkRustSecretReads } from '../src/builder/common/secrets.js';
 import { removeLegacyFlowBpmn } from '../src/builder/bpmn/index.js';
+import { getWindowConfig } from '../src/builder/common/window/index.js';
 
 const REPO_ROOT = path.resolve(import.meta.dir, '..');
 const FNODE_ENTRY = path.join(REPO_ROOT, 'src', 'fnode-cli', 'index.js');
@@ -333,6 +334,14 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
           return cli.a2aEnabled;
         },
         'cli-mode-app': async (val) => (await runBun({ cli: { app: val } })).cli.appEnabled,
+        'cli-app-window': async (val) => {
+          try {
+            getWindowConfig({ projectFileParsed: { features: { cli: { app: { enabled: true, window: val } } } } });
+            return true;
+          } catch {
+            return false;
+          }
+        },
         'host-bundle': async (val) => (await runBun({ host: val })).project.hostEnabled,
         'app-ux-layer': async (val) => (await runBun({ app: val })).atom.doc.features.app?.asked === true,
         'feature-form': async (val) => (await runBun({ form: val })).atom.doc.features.form_enabled === true,

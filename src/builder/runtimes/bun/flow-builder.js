@@ -268,7 +268,7 @@ class Builder {
     this.setProgress({ message: "Creating project directory." });
 
     prepareWorkspace(projectDir, {
-      keep: ['.cache', 'node_modules', '.conda', 'target', '.bin', '.dev'],
+      keep: ['.cache', 'node_modules', '.conda', 'target', '.bin', '.dev', '.window'],
       marker: {
         name: this.#context.workspaceName,
         kind: 'fnet',

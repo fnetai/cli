@@ -494,6 +494,7 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/fnet/core/',
       'template/fnet/project/',
       'template/fnode/project/',
+      'template/window/',
       // Whole blocks/ folders are dynamic-dispatch roots, so a dead block passes here;
       // scripts/verify-templates-baseline.mjs --coverage closes that hole by flagging unrendered blocks.
       'template/fnet/bun/src/default/blocks/',
