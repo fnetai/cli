@@ -11,11 +11,8 @@ const origWriteSync = fs.writeSync.bind(fs);
 
 const F_GETFD = 1;
 const F_SETFD = 2;
-const F_GETFL = 3;
-const F_SETFL = 4;
 const FD_CLOEXEC = 1;
 const O_RDONLY = 0x0000;
-const O_NONBLOCK = process.platform === 'linux' ? 0x800 : 0x0004;
 const DARWIN_O_RDONLY = 0x0000;
 const DARWIN_O_WRONLY = 0x0001;
 const DARWIN_O_CLOEXEC = 0x01000000;
@@ -418,18 +415,9 @@ export function divertStdinToNull() {
           const dupOk = libc.symbols.dup2(devnull, 0) >= 0;
           if (devnull !== 0) libc.symbols.close(devnull);
           if (dupOk) {
-            if (!libc.isDarwin) {
-              // Ensure blocking reads for fs.createReadStream when a parent passes an O_NONBLOCK pipe/socket.
-              const fl = libc.symbols.fcntl(savedFd, F_GETFL, 0);
-              if (fl >= 0 && (fl & O_NONBLOCK) !== 0) {
-                libc.symbols.fcntl(savedFd, F_SETFL, fl & ~O_NONBLOCK);
-              }
-              divertedProtocolStdin = fs.createReadStream('', { fd: savedFd, autoClose: true });
-              return divertedProtocolStdin;
-            }
-            // On Darwin arm64, 3-arg fcntl(F_SETFL) drops the variadic arg in bun:ffi.
-            // Bun.file(fd).stream() handles O_NONBLOCK natively on pipes/sockets, while
-            // fs.createReadStream preserves seek offsets on files and works on TTYs / /dev/null.
+            // Bun.file(fd).stream() handles O_NONBLOCK pipes/sockets natively without mutating
+            // shared file-description flags (and unblocks cleanly on destroy() on both macOS and
+            // Linux), while fs.createReadStream preserves seek offsets on files and works on TTYs.
             let isPipeOrSocket = false;
             try {
               const st = fs.fstatSync(savedFd);

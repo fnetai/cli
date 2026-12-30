@@ -2643,7 +2643,19 @@ const run = async () => {
           userOnError?.(err);
         };
 
+        const stopSchedules = () => {
+          const tasks = globalThis[Symbol.for("fnet.schedules")];
+          if (!tasks) return;
+          for (const task of Array.from(tasks)) {
+            tasks.delete(task);
+            try {
+              task.stop?.();
+            } catch {}
+          }
+        };
+
         stdoutMux.onBroken?.(() => {
+          if (draining) return;
           draining = true;
           try {
             input.unpipe(guardedInput);
@@ -2651,7 +2663,21 @@ const run = async () => {
             input.destroy?.();
             guardedInput.destroy();
           } catch {}
-          baseTransport.close?.().catch?.(() => {});
+          stopSchedules();
+          const finishBroken = async () => {
+            const endAll = globalThis[Symbol.for("fnet.endTree.endAll")];
+            if (typeof endAll === "function") {
+              try {
+                await endAll();
+              } catch {}
+            }
+            suppressClose = true;
+            try {
+              await baseTransport.close?.();
+            } catch {}
+            process.exit(0);
+          };
+          finishBroken();
         });
 
         const onOversized = (scan) => {
@@ -2664,17 +2690,6 @@ const run = async () => {
             stdoutMux.writeLine(
               `${JSON.stringify({ jsonrpc: "2.0", id: scan.id, error: { code: -32600, message: "Request too large" } })}\n`,
             );
-          }
-        };
-
-        const stopSchedules = () => {
-          const tasks = globalThis[Symbol.for("fnet.schedules")];
-          if (!tasks) return;
-          for (const task of Array.from(tasks)) {
-            tasks.delete(task);
-            try {
-              task.stop?.();
-            } catch {}
           }
         };
 
