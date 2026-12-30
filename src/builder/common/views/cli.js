@@ -1,7 +1,7 @@
 /**
  * Closed, pure, non-mutating CLI view shared by Bun and Rust CLI/play templates.
  */
-import { assertValidCliServes } from '../cli-serves.js';
+import { assertValidCliServes, cliServesEnvNames } from '../cli-serves.js';
 import { normalizeCliErrorFormat } from '../cli-error-format.js';
 import { buildProjectView } from './project.js';
 
@@ -14,14 +14,22 @@ export function buildCliView(atom, opts = {}) {
   const mcpSdk2 = cli.mcp?.enabled === true && cli.mcp?.sdk === 2;
   const rawA2aEnabled = cli.a2a?.enabled === true;
   const a2aEnabled = project.isFlow && rawA2aEnabled;
+  const appEnabled = project.isFlow && cli.app?.enabled === true;
   const httpEnabled = cli.http?.enabled === true;
   const webhookEnabled = cli.webhook?.enabled === true;
   const websocketEnabled = cli.websocket?.enabled === true;
   const pipelineEnabled = cli.pipeline?.enabled === true;
   const mcpEnabled = cli.mcp?.enabled === true;
-  const anyServerEnabled = Boolean(httpEnabled || webhookEnabled || websocketEnabled || mcpEnabled || a2aEnabled);
+  const anyServerEnabled = Boolean(httpEnabled || webhookEnabled || websocketEnabled || mcpEnabled || a2aEnabled || appEnabled);
   // Keep jsonDepthGuard on the raw flag so Bun node with cli.a2a.enabled: true stays byte-identical.
-  const jsonDepthGuard = httpEnabled || webhookEnabled || websocketEnabled || mcpSdk2 || rawA2aEnabled;
+  const jsonDepthGuard = httpEnabled || webhookEnabled || websocketEnabled || mcpSdk2 || rawA2aEnabled || appEnabled;
+  const rawAppOrigins = cli.app?.origin;
+  const appOrigins = Array.isArray(rawAppOrigins)
+    ? rawAppOrigins
+    : typeof rawAppOrigins === 'string' && rawAppOrigins.trim()
+      ? [rawAppOrigins.trim()]
+      : [];
+  const appEnv = cliServesEnvNames(cli.bin || doc.name || '');
   const rawMcpPath = String(cli.mcp?.path || 'mcp').replace(/^\/+/, '');
   const rawHttpPath = String(cli.http?.path || doc.name || '').replace(/^\/+/, '');
   let serves = null;
@@ -51,6 +59,7 @@ export function buildCliView(atom, opts = {}) {
     websocketEnabled,
     pipelineEnabled,
     a2aEnabled,
+    appEnabled,
     mcpEnabled,
     mcpSdk2,
     mcpBasePath: rawMcpPath || 'mcp',
@@ -80,6 +89,17 @@ export function buildCliView(atom, opts = {}) {
       provider: cli.a2a?.provider || null,
       hosts: cli.a2a?.hosts || null,
       origins: cli.a2a?.origins || null,
+    },
+    app: {
+      flows: features.app_api_flows ?? [],
+      origins: appOrigins,
+      maxBody: cli.app?.max_body ?? 33554432,
+      maxJson: cli.app?.max_json ?? 1048576,
+      portEnv: appEnv.port_env,
+      hostEnv: appEnv.host_env,
+      port: cli.port ?? null,
+      host: cli.host ?? null,
+      dir: features.app?.dir || './dist/app/esm',
     },
   };
 }

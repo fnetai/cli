@@ -46,6 +46,7 @@ import {
   checkJsSrcConflict,
   initEntryFiles,
   assignJsTriggerEntries,
+  assignAppApiEntries,
   initA2aRuntime,
   initHost,
   checkToolSchemas,
@@ -218,6 +219,14 @@ class Builder {
     }
     this.#ir = this.#frontend.buildIR({ runtime: project.runtime.type });
     warnMultiItemPromptSteps(this.#ir);
+    if (this.#context.pageOnly !== true && compiled.appSplit?.enabled === true) {
+      assignAppApiEntries({ root, features, appSplit: compiled.appSplit });
+    } else if (this.#context.pageOnly === true && compiled.appSplit?.enabled === true) {
+      const hasApiCall = Object.values(root.context?.index || {}).some(
+        (node) => node.type === 'call' && node.context?.isApiCall === true
+      );
+      if (hasApiCall) features.call_api_enabled = true;
+    }
     lowerTreeToBun(root);
 
     this.#root = root;
@@ -623,6 +632,13 @@ class Builder {
     await createAsk({ atom: this.#atom, projectDir: this.#context.projectDir });
     // The call/1 binary caller (src/default/call-bin.js), written only when a flow has call: bin:.
     await createCallBin({ atom: this.#atom, projectDir: this.#context.projectDir });
+    // The page-to-program API caller (src/default/call-api.js), written only when a page step has call: api:.
+    if (this.#atom.doc.features?.call_api_enabled === true) {
+      const src = path.resolve(this.#context.templateDir, 'src/default/call-api.js');
+      const dst = path.resolve(this.#context.projectDir, 'src/default/call-api.js');
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+    }
 
     const templateDir = this.#context.templateDir;
     const template = compilePartialFile(path.resolve(templateDir, `src/default/engine.js.njk`), this.#njEnv);
@@ -639,6 +655,10 @@ class Builder {
       if (offered) {
         const toolRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow, tool: true }), ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
         fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');
+      }
+      if (flow.apiEntry) {
+        const apiRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow, tool: true }), ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
+        fs.writeFileSync(path.resolve(projectDir, `src/default/${flow.apiEntry.entryFile}`), apiRender, 'utf8');
       }
 
       if (!flow.entryFile) continue;

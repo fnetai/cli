@@ -43,6 +43,11 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/bun/play/entries/mcp/steps.njk',
   'template/fnet/bun/play/entries/program.njk',
   'template/fnet/bun/src/cli/v2/modes/a2a/task-store.njk',
+  'template/fnet/bun/src/cli/v2/modes/app/assets.njk',
+  'template/fnet/bun/src/cli/v2/modes/app/body.njk',
+  'template/fnet/bun/src/cli/v2/modes/app/guards.njk',
+  'template/fnet/bun/src/cli/v2/modes/app/handler.njk',
+  'template/fnet/bun/src/cli/v2/modes/app/server.njk',
   'template/fnet/bun/src/cli/v2/modes/mcp/v2/imports.njk',
   'template/fnet/bun/src/cli/v2/modes/mcp/v2/register/completions.njk',
   'template/fnet/bun/src/cli/v2/modes/mcp/v2/register/subscriptions.njk',
@@ -501,6 +506,7 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/deploy/to-docker/.gitignore.njk',
       'template/fnet/bun/play/index.js.njk',
       'template/fnet/bun/src/app/index.js.njk',
+      'template/fnet/bun/src/default/call-api.js',
       'template/fnet/bun/src/default/engine.js.njk',
       'template/fnet/bun/src/default/workflow.js.njk',
       'template/fnode/bun/.gitignore.njk',
@@ -711,6 +717,7 @@ describe('Template include & git-tracking guard (#356)', () => {
     const FNODE_FLOW_ONLY_INCLUDES = {
       'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/a2a/imports.njk': 'cliView.a2aEnabled',
       'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/a2a/index.njk': 'cliView.a2aEnabled',
+      'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/app/index.njk': 'cliView.appEnabled',
       'template/fnode/bun/src/cli/v2/modes/mcp/v2/index.njk -> ./subscriptions.njk': 'mcpView.subscriptions',
       'template/fnode/rust/src/bin/cli.rs.njk -> ./cli/modes/a2a/index.rs.njk': 'rust.a2aEnabled',
     };

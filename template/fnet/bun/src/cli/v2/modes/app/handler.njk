@@ -1,0 +1,84 @@
+{# P17: single handler function shared by --cli-mode app HTTP server and future window host. #}
+  const activeAppRuns = new Set();
+
+  const handleAppRequest = async ({ method, path: rawPath, headers, body, isLoopback, namedOrigins }) => {
+    const upperMethod = String(method || 'GET').toUpperCase();
+    const isApiPrefix = rawPath === '/api' || rawPath.startsWith('/api/');
+
+    // P6 check order: 1) Host (421), 2) Origin / Sec-Fetch-Site (403, api/ only)
+    const blocked = checkAppHostAndOrigin(headers, isApiPrefix, isLoopback, namedOrigins);
+    if (blocked) return blocked;
+
+    if (!isApiPrefix) {
+      return await serveAppAsset(upperMethod, rawPath, headers);
+    }
+
+    // 3) Address (404): exact /api/<flow>, no trailing slash, own-key Map lookup
+    if (!rawPath.startsWith('/api/')) return appErrorResponse(404, 'address.unknown');
+    const flowName = rawPath.slice(5);
+    if (!flowName || flowName.includes('/') || !APP_FLOWS.has(flowName)) {
+      return appErrorResponse(404, 'address.unknown');
+    }
+
+    // 4) Method (405 with Allow: POST)
+    if (upperMethod !== 'POST') {
+      return appErrorResponse(405, 'method.unknown', { allow: 'POST' });
+    }
+
+    // 5) Content-Type (400), 6) Size (413), 7) Body (400)
+    const { media, boundary } = parseAppContentType(headers.get('content-type') || '');
+    const isJson = media === 'application/json';
+    const isMultipart = media === 'multipart/form-data';
+    if (!isJson && !isMultipart) {
+      return appErrorResponse(400, 'input.invalid');
+    }
+
+    const bodyLimit = isJson ? APP_MAX_JSON : APP_MAX_BODY;
+    const rawBytes = body instanceof Uint8Array
+      ? (body.byteLength > bodyLimit ? { tooLarge: true } : { bytes: Buffer.from(body) })
+      : await body();
+    if (rawBytes.tooLarge) return appErrorResponse(413, 'request.too_large');
+    if (rawBytes.error) return appErrorResponse(400, 'input.invalid');
+
+    let flowArgs;
+    let tempDir = null;
+    if (isJson) {
+      const parsed = parseAppJsonObject(rawBytes.bytes, APP_MAX_JSON);
+      if (parsed.tooLarge) return appErrorResponse(413, 'request.too_large');
+      if (parsed.error) return appErrorResponse(400, 'input.invalid');
+      flowArgs = parsed.value;
+    } else {
+      const parsed = parseAppMultipart(rawBytes.bytes, boundary, APP_MAX_JSON);
+      if (parsed.tooLarge) return appErrorResponse(413, 'request.too_large');
+      if (parsed.error) return appErrorResponse(400, 'input.invalid');
+      flowArgs = parsed.value;
+      tempDir = parsed.tempDir;
+    }
+
+    // P16: flow execution is detached from the client socket abort; only server shutdown aborts it.
+    const entry = APP_FLOWS.get(flowName);
+    const controller = new AbortController();
+    const runRecord = { controller, done: null };
+    activeAppRuns.add(runRecord);
+
+    const runPromise = (async () => {
+      try {
+        const engine = new entry.Engine({ signal: controller.signal, interactive: false });
+        const result = await engine.run(flowArgs);
+        if (result === undefined) return appNoContentResponse();
+        try {
+          return appJsonResponse(200, result);
+        } catch (serErr) {
+          logAppError(`flow '${flowName}' returned non-JSON value`, serErr);
+          return appErrorResponse(502, 'flow.failed');
+        }
+      } catch (err) {
+        return mapAppFlowError(flowName, err);
+      } finally {
+        cleanupAppTempDir(tempDir);
+        activeAppRuns.delete(runRecord);
+      }
+    })();
+    runRecord.done = runPromise;
+    return await runPromise;
+  };

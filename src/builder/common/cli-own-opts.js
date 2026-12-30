@@ -9,6 +9,7 @@ const MODE_OWN_OPT_SPECS = [
   { constName: 'OPT_CLI_MAX_BODY', hyphen: 'cli-max-body', underscore: 'cli_max_body', when: (f) => Boolean(f.anyServerEnabled) },
   { constName: 'OPT_MCP_TRANSPORT', hyphen: 'mcp-transport', underscore: 'mcp_transport', when: (f) => Boolean(f.mcpEnabled) },
   { constName: 'OPT_CLI_VERBOSE', hyphen: 'cli-verbose', underscore: 'cli_verbose', when: (f) => Boolean(f.mcpEnabled || f.a2aEnabled) },
+  { constName: 'OPT_CLI_APP_ORIGIN', hyphen: 'cli-app-origin', underscore: 'cli_app_origin', when: (f) => Boolean(f.appEnabled) },
   { constName: 'OPT_WEBHOOK_PATH', hyphen: 'webhook-path', underscore: 'webhook_path', when: (f) => Boolean(f.webhookEnabled) },
   { constName: 'OPT_WEBHOOK_SECRET', hyphen: 'webhook-secret', underscore: 'webhook_secret', when: (f) => Boolean(f.webhookEnabled) },
   { constName: 'OPT_WEBHOOK_SIGNATURE_HEADER', hyphen: 'webhook-signature-header', underscore: 'webhook_signature_header', when: (f) => Boolean(f.webhookEnabled) },
@@ -30,6 +31,7 @@ export function buildAvailableModes({
   websocketEnabled = false,
   mcpEnabled = false,
   a2aEnabled = false,
+  appEnabled = false,
 } = {}) {
   const modes = ['default'];
   if (httpEnabled) modes.push('http');
@@ -38,6 +40,7 @@ export function buildAvailableModes({
   if (websocketEnabled) modes.push('websocket');
   if (mcpEnabled) modes.push('mcp');
   if (a2aEnabled) modes.push('a2a');
+  if (appEnabled) modes.push('app');
   modes.push('call');
   return modes;
 }

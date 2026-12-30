@@ -33,6 +33,7 @@ export function buildBuildView(atom, opts = {}) {
     // Guaranteed array by runtimes/bun/js-frontend-hooks.js:235.
     hostFlows: Array.isArray(features.host_flows) ? features.host_flows : [],
     appEnabled: features.app?.enabled === true,
+    cliAppEnabled: project.isFlow && features.cli?.app?.enabled === true,
     appDir: features.app?.dir || './dist/app/esm',
     appAsked: features.app?.asked === true,
     appIconFrom: features.app_icon?.from ?? null,

@@ -751,7 +751,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
 
     // Closed nested sub-objects whose keys must also match bidirectionally.
     const CLOSED_NESTED = {
-      cliView: ['a2a', 'serves'],
+      cliView: ['a2a', 'app', 'serves'],
       mcpView: ['projectTool'],
       appView: ['icon'],
       inputArgsView: ['cliFargs'],

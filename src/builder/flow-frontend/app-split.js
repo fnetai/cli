@@ -298,54 +298,59 @@ export function splitAppGraph({
     return null;
   }
 
-  // Build program-side reachability BEFORE P3 so we catch a flow reachable on both sides
-  // (allowed on Bun) that itself calls `api:<flow>` (#640).
-  const initialApiTargets = new Map();
+  // Build program-side reachability ONCE before P3 so we catch a flow reachable on both sides
+  // (allowed on Bun) that itself calls `api:<flow>` (#640), and reuse it for P4.
+  const walkProgramSide = (targetMap) => {
+    const reached = new Set();
+    const callers = new Map();
+    const seed = (name, reason) => {
+      if (!byName.has(name) || reached.has(name)) return;
+      reached.add(name);
+      callers.set(name, { rootReason: reason });
+    };
+    seed('main', "entry flow 'main'");
+    seed('cli', "entry flow 'cli'");
+    for (const flow of flows) {
+      if (isTriggerFlow(flow)) {
+        seed(flow.name, `trigger flow '${flow.name}'`);
+      }
+    }
+    for (const [target, caller] of targetMap.entries()) {
+      if (target === 'app') continue;
+      seed(target, `api:${target} (from ${caller})`);
+    }
+    const queue = Array.from(reached);
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      const info = edgesByFlow.get(cur);
+      if (!info) continue;
+      for (const edge of info.flowEdges) {
+        if (!byName.has(edge.target)) continue;
+        if (!reached.has(edge.target)) {
+          reached.add(edge.target);
+          callers.set(edge.target, { fromFlow: cur, stepKey: edge.stepKey, via: edge.via });
+          queue.push(edge.target);
+        }
+      }
+    }
+    return { reached, callers };
+  };
+
+  const apiTargets = new Map();
   for (const flow of flows) {
+    if (!pageSet.has(flow.name)) continue;
     for (const edge of edgesByFlow.get(flow.name).apiEdges) {
-      if (!initialApiTargets.has(edge.target)) {
-        initialApiTargets.set(edge.target, `step ${edge.stepKey}`);
+      if (!apiTargets.has(edge.target)) {
+        apiTargets.set(edge.target, `step ${edge.stepKey}`);
       }
     }
   }
   for (const name of cliApp?.flows || []) {
-    if (!initialApiTargets.has(name)) {
-      initialApiTargets.set(name, 'features.cli.app.flows');
+    if (!apiTargets.has(name)) {
+      apiTargets.set(name, 'features.cli.app.flows');
     }
   }
-
-  const programReachedEarly = new Set();
-  const programCallersEarly = new Map();
-  const seedEarly = (name, reason) => {
-    if (!byName.has(name) || programReachedEarly.has(name)) return;
-    programReachedEarly.add(name);
-    programCallersEarly.set(name, { rootReason: reason });
-  };
-  seedEarly('main', "entry flow 'main'");
-  seedEarly('cli', "entry flow 'cli'");
-  for (const flow of flows) {
-    if (isTriggerFlow(flow)) {
-      seedEarly(flow.name, `trigger flow '${flow.name}'`);
-    }
-  }
-  for (const [target, caller] of initialApiTargets.entries()) {
-    if (pageSet.has(target) && target === 'app') continue;
-    seedEarly(target, `api:${target} (from ${caller})`);
-  }
-  const eQueue = Array.from(programReachedEarly);
-  while (eQueue.length > 0) {
-    const cur = eQueue.shift();
-    const info = edgesByFlow.get(cur);
-    if (!info) continue;
-    for (const edge of info.flowEdges) {
-      if (!byName.has(edge.target)) continue;
-      if (!programReachedEarly.has(edge.target)) {
-        programReachedEarly.add(edge.target);
-        programCallersEarly.set(edge.target, { fromFlow: cur, stepKey: edge.stepKey, via: edge.via });
-        eQueue.push(edge.target);
-      }
-    }
-  }
+  const { reached: programReached, callers: programCallers } = walkProgramSide(apiTargets);
 
   // P3 check: runs even when cli.app is disabled so stray `call: api:` is always refused.
   const allApiEdges = [];
@@ -358,8 +363,8 @@ export function splitAppGraph({
           `call: api:<flow> can only be used in the 'app' flow or a flow it calls.`
         );
       }
-      if (!isSecondCompile && programReachedEarly.has(flow.name)) {
-        const progFrom = describeCaller(programCallersEarly.get(flow.name));
+      if (!isSecondCompile && programReached.has(flow.name)) {
+        const progFrom = describeCaller(programCallers.get(flow.name));
         throw new Error(
           `Step ${edge.stepKey} in flow '${flow.name}' uses 'call: ${edge.raw}', ` +
           `but '${flow.name}' is also reached from the program (${progFrom}). ` +
@@ -385,19 +390,6 @@ export function splitAppGraph({
     throw new Error(
       `features.cli.app.enabled is true, but the project has no page: neither an 'app' flow nor features.app.extend: true (with app/index.js).`
     );
-  }
-
-  // Collect ordered deduplicated api targets and their callers.
-  const apiTargets = new Map(); // targetName -> first caller description
-  for (const edge of allApiEdges) {
-    if (!apiTargets.has(edge.target)) {
-      apiTargets.set(edge.target, `step ${edge.stepKey}`);
-    }
-  }
-  for (const name of cliApp?.flows || []) {
-    if (!apiTargets.has(name)) {
-      apiTargets.set(name, 'features.cli.app.flows');
-    }
   }
 
   const pageFlows = flows.filter((f) => pageSet.has(f.name)).map((f) => f.name);
@@ -472,42 +464,7 @@ export function splitAppGraph({
     }
   }
 
-  // Program side roots: main, cli, trigger flows, and every api target.
-  const programReached = new Set();
-  const programCallers = new Map();
-  const seedProgramRoot = (name, reason) => {
-    if (!byName.has(name) || programReached.has(name)) return;
-    programReached.add(name);
-    programCallers.set(name, { rootReason: reason });
-  };
-
-  seedProgramRoot('main', "entry flow 'main'");
-  seedProgramRoot('cli', "entry flow 'cli'");
-  for (const flow of flows) {
-    if (isTriggerFlow(flow)) {
-      seedProgramRoot(flow.name, `trigger flow '${flow.name}'`);
-    }
-  }
-  for (const [target, caller] of apiTargets.entries()) {
-    seedProgramRoot(target, `api:${target} (from ${caller})`);
-  }
-
-  const pQueue = Array.from(programReached);
-  while (pQueue.length > 0) {
-    const cur = pQueue.shift();
-    const info = edgesByFlow.get(cur);
-    if (!info) continue;
-    for (const edge of info.flowEdges) {
-      if (!byName.has(edge.target)) continue;
-      if (!programReached.has(edge.target)) {
-        programReached.add(edge.target);
-        programCallers.set(edge.target, { fromFlow: cur, stepKey: edge.stepKey, via: edge.via });
-        pQueue.push(edge.target);
-      }
-    }
-  }
-
-  // P4 (Rust only): page side and program side must be disjoint.
+  // P4 (Rust only): page side and program side must be disjoint (reuses walkProgramSide result).
   if (runtime === 'rust') {
     for (const name of pageFlows) {
       if (programReached.has(name)) {

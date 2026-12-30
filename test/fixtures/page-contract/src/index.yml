@@ -1,0 +1,101 @@
+main:
+  steps:
+    - done:
+        return: a program with a page
+
+# The page asks for these. Those in features.cli.app.flows are asked by nothing here.
+app:
+  steps:
+    - ask-echo:
+        call: api:echo
+        args:
+          a: 1
+        result: echoed
+    - ask-slow:
+        call: api:slow
+        args:
+          ms: 1
+    - ask-file:
+        try:
+          call: api:file
+          args:
+            file: null
+        except:
+          return: no file
+
+echo:
+  params:
+    - note
+  steps:
+    - done:
+        return: v::$params
+
+nothing:
+  steps:
+    - work:
+        assign:
+          - x: 1
+
+none:
+  steps:
+    - done:
+        return: null
+
+boom:
+  steps:
+    - fail:
+        raise: SECRET-TEXT
+
+refuse:
+  params:
+    - status
+    - name
+  steps:
+    - fail:
+        raise:
+          message: no
+          name: v::name
+          status: v::status
+
+slow:
+  params:
+    - ms
+    - mark
+  steps:
+    - work:
+        call: wait-and-mark
+        args:
+          ms: v::ms
+          mark: v::mark
+    - done:
+        return: done
+
+file:
+  params:
+    - file
+    - mark
+    - then
+  steps:
+    - look:
+        call: look-at-file
+        args:
+          file: v::file
+          mark: v::mark
+          then: v::then
+        result: seen
+    - done:
+        return: v::seen
+
+hidden:
+  steps:
+    - done:
+        return: not for the page
+
+# A value JSON cannot write. Every value of a Rust flow is JSON, so only Bun has it.
+t::bun::circle:
+  steps:
+    - make:
+        call: make-circle
+        result: circle
+    - done:
+        return: v::circle

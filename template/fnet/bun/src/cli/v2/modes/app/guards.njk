@@ -1,0 +1,62 @@
+{# App mode Host and Origin / Sec-Fetch-Site guards (P6, P9). Never trusts X-Forwarded-*. #}
+  const parseAppHostname = (hostHeader) => {
+    if (typeof hostHeader !== 'string' || !hostHeader.trim()) return null;
+    const raw = hostHeader.trim();
+    if (raw.startsWith('[')) {
+      const end = raw.indexOf(']');
+      if (end < 0) return null;
+      return raw.slice(1, end).toLowerCase();
+    }
+    const colon = raw.indexOf(':');
+    return (colon >= 0 ? raw.slice(0, colon) : raw).toLowerCase();
+  };
+
+  const isAppLoopbackHostname = (name) => {
+    if (!name) return false;
+    return name === 'localhost' || name.endsWith('.localhost') || name === '127.0.0.1' || name === '::1';
+  };
+
+  const isAppOriginAllowed = (origin, hostHeader, namedOrigins) => {
+    if (typeof origin !== 'string' || origin === '' || origin === 'null') return false;
+    let parsed;
+    try { parsed = new URL(origin); } catch { return false; }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const originHost = parsed.host.toLowerCase();
+    const expectedHost = String(hostHeader || '').trim().toLowerCase();
+    if (originHost === expectedHost) return true;
+    const normalizedOrigin = parsed.origin.toLowerCase();
+    return namedOrigins.some((one) => one.toLowerCase() === normalizedOrigin);
+  };
+
+  const checkAppHostAndOrigin = (headers, isApiPath, isLoopback, namedOrigins) => {
+    const hostHeader = headers.get('host');
+    if (typeof hostHeader !== 'string' || !hostHeader.trim()) {
+      return appErrorResponse(421, 'host.unknown');
+    }
+    const hostname = parseAppHostname(hostHeader);
+    if (!hostname) {
+      return appErrorResponse(421, 'host.unknown');
+    }
+    if (isLoopback && !isAppLoopbackHostname(hostname)) {
+      const hostLower = hostHeader.trim().toLowerCase();
+      const namedMatch = namedOrigins.some((one) => {
+        try { return new URL(one).host.toLowerCase() === hostLower || new URL(one).hostname.toLowerCase() === hostname; } catch { return false; }
+      });
+      if (!namedMatch) {
+        return appErrorResponse(421, 'host.unknown');
+      }
+    }
+    if (isApiPath) {
+      if (headers.has('origin')) {
+        if (!isAppOriginAllowed(headers.get('origin'), hostHeader, namedOrigins)) {
+          return appErrorResponse(403, 'request.forged');
+        }
+      } else if (headers.has('sec-fetch-site')) {
+        const site = String(headers.get('sec-fetch-site') || '').trim().toLowerCase();
+        if (site !== 'same-origin' && site !== 'none') {
+          return appErrorResponse(403, 'request.forged');
+        }
+      }
+    }
+    return null;
+  };

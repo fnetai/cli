@@ -145,7 +145,7 @@ export function checkSecretReads({ flows, names }) {
 }
 
 // context.secret where context is a name of its own (not mycontext, not a.context).
-const CONTEXT_SECRET_READS = /(?<![\w$.])context\s*\??\.\s*secret\b/g;
+const CONTEXT_SECRET_READS = /(?<![\w$.])context\s*\??\.\s*secret\b/;
 
 function hasContextSecretRead(text) {
   const at = text.indexOf('e::');
@@ -162,10 +162,7 @@ export function checkPageSecretReads({ flows, declaredNames }) {
   for (const [flowName, flowDef] of Object.entries(flows || {})) {
     const texts = textsOf(flowDef);
     const engineReads = texts.flatMap(readsOf);
-    const contextHit = texts.some((t) => {
-      CONTEXT_SECRET_READS.lastIndex = 0;
-      return hasContextSecretRead(t);
-    });
+    const contextHit = texts.some(hasContextSecretRead);
     if (engineReads.length === 0 && !contextHit) continue;
 
     if (declaredNames === undefined && engineReads.length > 0) {
