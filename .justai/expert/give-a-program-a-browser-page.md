@@ -174,7 +174,8 @@ fnet cli --cli-mode app --app-transport stdio --cli-app-origin fnet://localhost
 - **Custom scheme origin (stdio only):** `--cli-app-origin` accepts custom schemes such as
   `fnet://localhost` (or `http://fnet.localhost` on Windows) only with `--app-transport stdio`.
   HTTP mode still refuses non-`http(s)` origins at startup.
-- **Shutdown:** closing stdin triggers the same graceful shutdown as `SIGTERM` / `SIGINT`
+- **Shutdown:** keep stdin open as long as you wait for an answer; closing stdin is the
+  signal to shut down. Closing stdin triggers the same graceful shutdown as `SIGTERM` / `SIGINT`
   (cancel active runs, stop schedules, clean temp dirs, kill child trees, exit `0`) under one
   shared 10 s deadline — even if the host stops reading stdout. An unreadable or truncated
   frame prints one line on stderr, cleans up, and exits `1`.
@@ -198,19 +199,22 @@ Responses to `HEAD` send `head` and `end` with zero `data` frames. Query strings
 #### Example exchange
 
 ```js
+// ask.mjs — run as:
+//   bun ask.mjs ./.bin/my-program
+//   bun ask.mjs bun dist/cli/esm/index.js
 import { spawn } from 'node:child_process';
+const [command, ...args] = process.argv.slice(2);
 const frame = (id, kind, data = Buffer.alloc(0)) => {
   const b = Buffer.allocUnsafe(9 + data.length);
   b.writeUInt32BE(id, 0); b.writeUInt8(kind, 4); b.writeUInt32BE(data.length, 5);
   data.copy(b, 9); return b;
 };
-const p = spawn(process.execPath, [process.argv[2], '--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'], { stdio: ['pipe', 'pipe', 'inherit'] });
+const p = spawn(command, [...args, '--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const head = Buffer.from(JSON.stringify({ method: 'POST', path: '/api/echo', headers: { host: 'localhost', origin: 'fnet://localhost', 'content-type': 'application/json' } }));
 const body = Buffer.from(JSON.stringify({ note: 'hello' }));
 p.stdin.write(frame(1, 1, head));
 p.stdin.write(frame(1, 2, body));
 p.stdin.write(frame(1, 3));
-p.stdin.end();
 let buf = Buffer.alloc(0);
 p.stdout.on('data', (d) => {
   buf = Buffer.concat([buf, d]);
@@ -220,6 +224,7 @@ p.stdout.on('data', (d) => {
     const payload = buf.subarray(9, 9 + len).toString('utf8');
     buf = buf.subarray(9 + len);
     if (kind === 1 || kind === 2) console.log({ kind, payload });
+    if (kind === 3) p.stdin.end();
   }
 });
 ```

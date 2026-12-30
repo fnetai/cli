@@ -97,7 +97,7 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | `--cli-mode mcp` (tools: `tools/list`, `tools/call`) | `mcp-tools` | **yes** *(run)* | **yes** *(run)* | **Bun:** MCP SDK v2 stdio server lists and invokes tool · **Rust:** MCP stdio + Streamable HTTP server (rmcp 3.15) lists and invokes tool, validates input/output schemas, maps FlowError to _meta['ai.flownet/error'] |
 | `--cli-mode mcp` (project resources: `cli.mcp.resources: true`) | `mcp-resources` | **yes** *(run)* | **yes** *(run)* | **Bun:** Serves flownet://<name>/readme & /input over MCP resources/list and resources/read · **Rust:** Serves flownet://<name>/readme & /input over MCP resources/list and resources/read |
 | `--cli-mode a2a` (on `fnode`) | `a2a` | no *(run)* | no *(run)* | **Bun:** A2A is currently fnet flow-only (via skill:) · **Rust:** Unknown CLI mode: a2a |
-| `--cli-mode app` (embedded page + `call: api:<flow>`) | `app` | no *(run)* | no *(run)* | **Bun:** Works in a flow project (`fnet`): serves embedded `dist/app` and `POST /api/<flow>` from one handler over `--app-transport http|stdio` · **Rust:** Works in a flow project (`fnet`): builds the page via Bun in `.page/`, embeds it in the binary, and serves `POST /api/<flow>` over `--app-transport http|stdio` |
+| `--cli-mode app` (embedded page + `call: api:<flow>`) | `app` | no *(run)* | no *(run)* | **Bun:** Works in a flow project (`fnet`): serves embedded `dist/app` and `POST /api/<flow>` from one handler over `--app-transport http` or `stdio` · **Rust:** Works in a flow project (`fnet`): builds the page via Bun in `.page/`, embeds it in the binary, and serves `POST /api/<flow>` over `--app-transport http` or `stdio` |
 
 ## Runtime Primitives & Types
 
