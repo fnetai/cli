@@ -423,7 +423,8 @@ function buildFixtures({ skipReal = false } = {}) {
     const isRefuse = false; // conformance/flows/refuse-* build cleanly on Bun; Rust refuses them.
     // Check if it builds as rust or bun by scanning yml (don't assume, check non-refuse cases)
     const ymlTxt = fs.readFileSync(ymlAbs, 'utf8');
-    const isRust = /runtime\.type:\s*rust\b|type:\s*rust\b/.test(ymlTxt);
+    const untaggedYml = ymlTxt.replace(/^\s*t::[^\n]*$/gm, '');
+    const isRust = /runtime\.type:\s*rust\b|type:\s*rust\b/.test(untaggedYml);
     addRef(`REPO:${relDir}`, kind, relDir, [], {
       expectedExit: 0,
       expectedRuntime: isRust ? 'rust' : 'bun',
