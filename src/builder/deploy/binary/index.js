@@ -5,18 +5,16 @@ import semver from 'semver';
 
 import which from '../../common/which.js';
 import { assertSingleDeployBin } from '../../common/deploy-bin.js';
-import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
-import { sha256 } from '../../../utils/fbin/compile.js';
+import { splitCopyTargetsForApp, findSources } from '../../common/copy-targets.js';
+import { findBun, compileBinary, sha256 } from '../../../utils/fbin/compile.js';
+import { checkName } from '../../../utils/fbin/install.js';
+import { resolveProjectBinName, resolveCliEntry } from '../../../utils/fbin/install-project.js';
+import { resolveTargets } from '../../../utils/fbin/targets.js';
 import { cargoTargetDirOf, projectRootOf } from '../../../utils/workspace.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { findBuiltExecutable, getHostTarget } from '../../runtimes/rust/api/run-cargo-build.js';
-import {
-  resolveSafeOutDir,
-  resolveCoreFilePath,
-  readDependenciesFromCargoToml,
-  stageRustCoreSources,
-  rewriteStagedCliSource,
-} from '../crates/index.js';
+import { resolveSafeOutDir } from '../crates/index.js';
+import { stageRustBoxCrate } from '../rust-stage.js';
 
 const CANONICAL_TARGETS = [
   { label: 'darwin-arm64', os: 'darwin', arch: 'arm64', musl: false, exe: false, rustTarget: 'aarch64-apple-darwin' },
@@ -207,11 +205,11 @@ export function resolveBinaryVersion({ target, atom }) {
     return { version: nextVersion, tracksTargetVersion: true };
   }
 
+  const runtimeType = atom?.doc?.features?.runtime?.type || 'bun';
   const rootVersion = String(
-    atom?.doc?.['cargo::version'] ||
-    atom?.doc?.features?.rust?.version ||
-    atom?.doc?.version ||
-    '0.1.0'
+    runtimeType === 'rust'
+      ? (atom?.doc?.['cargo::version'] || atom?.doc?.features?.rust?.version || atom?.doc?.version || '0.1.0')
+      : (atom?.doc?.['npm::version'] || atom?.doc?.version || '0.1.0')
   ).trim();
   if (!semver.valid(rootVersion)) {
     throw new Error(
@@ -244,20 +242,224 @@ function isZipMagic(filePath) {
   }
 }
 
+function listFilesRecursive(dir, baseDir = dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listFilesRecursive(full, baseDir));
+    else if (entry.isFile()) out.push(path.relative(baseDir, full).split(path.sep).join('/'));
+  }
+  return out;
+}
+
+function isInsideOrSame(rootDir, targetPath) {
+  const rel = path.relative(path.resolve(rootDir), path.resolve(targetPath));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+function isBlockedCopiedFolderEntry(name) {
+  const lower = String(name || '').toLowerCase();
+  if (lower === '.env' || lower === '.npmrc' || lower === '.git') return true;
+  if (lower.startsWith('.env.') && lower !== '.env.example') return true;
+  if (lower.endsWith('.fnet')) return true;
+  return false;
+}
+
+function copyEntryDereferenced(
+  srcPath,
+  destPath,
+  {
+    projectRealRoot,
+    workspaceDir,
+    targetName,
+    displayPath,
+    without = [],
+    activeDirs = new Set(),
+    insideCopiedFolder = false,
+  }
+) {
+  if (insideCopiedFolder && isBlockedCopiedFolderEntry(path.basename(srcPath))) {
+    throw new Error(
+      `The target '${targetName}' (binary) refuses '${displayPath}' inside a copied folder or wildcard match ` +
+      `because it may contain secrets or repository metadata. Exclude it with a '!' pattern ` +
+      `in features.copy (for example '!${displayPath}') or list the file directly in src if you intend to ship it.`
+    );
+  }
+  let lstat;
+  try {
+    lstat = fs.lstatSync(srcPath);
+  } catch {
+    throw new Error(`The target '${targetName}' (binary) could not read copied path '${displayPath}'.`);
+  }
+  let resolved;
+  if (lstat.isSymbolicLink()) {
+    try {
+      resolved = fs.realpathSync(srcPath);
+    } catch {
+      throw new Error(`The target '${targetName}' (binary) refuses dangling symlink '${displayPath}' in features.copy.`);
+    }
+    if (!isInsideOrSame(projectRealRoot, resolved)) {
+      throw new Error(
+        `The target '${targetName}' (binary) refuses symlink '${displayPath}' in features.copy because it points outside the project root.`
+      );
+    }
+  } else {
+    resolved = fs.realpathSync(srcPath);
+    if (!isInsideOrSame(projectRealRoot, resolved)) {
+      throw new Error(
+        `The target '${targetName}' (binary) refuses copied path '${displayPath}' because it resolves outside the project root.`
+      );
+    }
+  }
+  if (insideCopiedFolder && isBlockedCopiedFolderEntry(path.basename(resolved))) {
+    throw new Error(
+      `The target '${targetName}' (binary) refuses '${displayPath}' inside a copied folder or wildcard match ` +
+      `because it may contain secrets or repository metadata. Exclude it with a '!' pattern ` +
+      `in features.copy (for example '!${displayPath}') or list the file directly in src if you intend to ship it.`
+    );
+  }
+
+  const stat = fs.statSync(resolved);
+  if (stat.isFile()) {
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.copyFileSync(resolved, destPath);
+    return;
+  }
+  if (stat.isDirectory()) {
+    if (activeDirs.has(resolved)) {
+      throw new Error(
+        `The target '${targetName}' (binary) refuses symlink cycle '${displayPath}' in features.copy because it points to an ancestor folder.`
+      );
+    }
+    activeDirs.add(resolved);
+    try {
+      fs.mkdirSync(destPath, { recursive: true });
+      for (const entry of fs.readdirSync(resolved)) {
+        const childSrc = path.join(srcPath, entry);
+        const childWsRel = path.relative(workspaceDir, childSrc).split(path.sep).join('/');
+        if (without.some((glob) => glob.match(childWsRel) || glob.match(`./${childWsRel}`))) continue;
+        copyEntryDereferenced(childSrc, path.join(destPath, entry), {
+          projectRealRoot,
+          workspaceDir,
+          targetName,
+          displayPath: `${displayPath}/${entry}`,
+          without,
+          activeDirs,
+          insideCopiedFolder: true,
+        });
+      }
+    } finally {
+      activeDirs.delete(resolved);
+    }
+  }
+}
+
 /**
- * Package a single staged binary into `.tar.gz` (Unix) or `.zip` (Windows).
- * For `.zip`, uses `zip` first, then `tar -a -cf` (bsdtar on macOS and Windows 10+),
- * and otherwise fails with an actionable error.
+ * Stage non-page `features.copy` files safely for `type: binary`:
+ * - Refuses any `dest` escaping the archive root (`../...` or absolute path), naming it.
+ * - Dereferences symlinks pointing inside the project root into real files/dirs.
+ * - Refuses dangling, out-of-project, and ancestor-cycle symlinks, naming the path.
+ * - Refuses `.env`, `.env.*` (except `.env.example`), `*.fnet`, `.npmrc`, and `.git` inside
+ *   copied folders (unless excluded with `!`), naming the path.
+ * - Refuses any top-level entry colliding case-insensitively with the program name
+ *   (and `<name>.exe`), naming the file.
+ */
+async function stageBinaryExtraFiles({
+  copyTargetsList,
+  workspaceDir,
+  projectRootDir,
+  destDir,
+  archiveBinName,
+  targetName,
+}) {
+  if (!Array.isArray(copyTargetsList) || copyTargetsList.length === 0) return [];
+  fs.mkdirSync(destDir, { recursive: true });
+  const projectRealRoot = fs.realpathSync(projectRootDir);
+  const blockedTopNames = new Set([
+    archiveBinName.toLowerCase(),
+    `${archiveBinName}.exe`.toLowerCase(),
+  ]);
+
+  for (const copyTarget of copyTargetsList) {
+    const all = [].concat(copyTarget.src ?? []).map(String);
+    const sources = all.filter((pattern) => !pattern.startsWith('!'));
+    const without = all
+      .filter((pattern) => pattern.startsWith('!'))
+      .map((pattern) => new Bun.Glob(pattern.slice(1)));
+    const dests = [].concat(copyTarget.dest ?? []).map(String);
+    const dot = copyTarget.dot === true;
+
+    for (const rawDest of dests) {
+      if (path.isAbsolute(rawDest) || path.win32.isAbsolute(rawDest)) {
+        throw new Error(
+          `The target '${targetName}' (binary) refuses absolute features.copy dest '${rawDest}': it must stay inside the archive.`
+        );
+      }
+      const resolvedDest = path.resolve(destDir, rawDest);
+      if (!isInsideOrSame(destDir, resolvedDest)) {
+        throw new Error(
+          `The target '${targetName}' (binary) refuses features.copy dest '${rawDest}': it leaves the archive folder.`
+        );
+      }
+    }
+
+    for (const pattern of sources) {
+      const found = await findSources(pattern, dot, workspaceDir, { includeDangling: true });
+      if (found.length === 0) console.warn(`Warning: copy: nothing is at ${pattern}`);
+      for (const from of found) {
+        if (without.some((glob) => glob.match(from))) continue;
+        const absFrom = path.resolve(workspaceDir, from);
+        const displayPath = path.relative(projectRootDir, absFrom).split(path.sep).join('/') || from;
+        for (const rawDest of dests) {
+          const leafName = typeof copyTarget.rename === 'string' ? copyTarget.rename : path.basename(from);
+          const to = path.resolve(destDir, rawDest, leafName);
+          if (!isInsideOrSame(destDir, to)) {
+            throw new Error(
+              `The target '${targetName}' (binary) refuses features.copy destination '${rawDest}/${leafName}': it leaves the archive folder.`
+            );
+          }
+          const relFromDest = path.relative(destDir, to);
+          const topName = relFromDest.split(path.sep)[0];
+          if (topName && blockedTopNames.has(topName.toLowerCase()) && relFromDest.split(path.sep).length === 1) {
+            throw new Error(
+              `The target '${targetName}' (binary) refuses copied file '${displayPath}' because '${topName}' collides with the program's own name '${archiveBinName}'.`
+            );
+          }
+          copyEntryDereferenced(absFrom, to, {
+            projectRealRoot,
+            workspaceDir,
+            targetName,
+            displayPath,
+            without,
+            insideCopiedFolder: from !== pattern,
+          });
+        }
+      }
+    }
+  }
+
+  return listFilesRecursive(destDir);
+}
+
+/**
+ * Package a staged release folder (binary plus optional non-page `features.copy` files)
+ * into `.tar.gz` (Unix) or `.zip` (Windows). Single-file stages keep the exact layout
+ * existing Rust node releases produce.
  */
 export async function createArchive({ stageDir, entryName, archivePath, isZip }) {
+  const rootEntries = fs.readdirSync(stageDir).sort();
+  const singleFile = rootEntries.length === 1 && rootEntries[0] === entryName;
   if (isZip) {
     if (which('zip')) {
-      const res = await runProcess('zip', ['-q', '-j', archivePath, path.join(stageDir, entryName)]);
+      const res = singleFile
+        ? await runProcess('zip', ['-q', '-j', archivePath, path.join(stageDir, entryName)])
+        : await runProcess('zip', ['-q', '-r', archivePath, '.'], { cwd: stageDir });
       if (res.code === 0 && isZipMagic(archivePath)) return;
       if (fs.existsSync(archivePath)) fs.rmSync(archivePath, { force: true });
     }
     if (which('tar')) {
-      const res = await runProcess('tar', ['-a', '-cf', archivePath, '-C', stageDir, entryName], {
+      const res = await runProcess('tar', ['-a', '-cf', archivePath, '-C', stageDir, ...rootEntries], {
         env: { COPYFILE_DISABLE: '1' },
       });
       if (res.code === 0 && isZipMagic(archivePath)) return;
@@ -271,7 +473,7 @@ export async function createArchive({ stageDir, entryName, archivePath, isZip })
 
   // Unix .tar.gz: set COPYFILE_DISABLE=1 so macOS never embeds AppleDouble `._*` junk files.
   if (which('tar')) {
-    const res = await runProcess('tar', ['-czf', archivePath, '-C', stageDir, entryName], {
+    const res = await runProcess('tar', ['-czf', archivePath, '-C', stageDir, ...rootEntries], {
       env: { COPYFILE_DISABLE: '1' },
     });
     if (res.code !== 0) {
@@ -281,8 +483,11 @@ export async function createArchive({ stageDir, entryName, archivePath, isZip })
   }
 
   if (typeof globalThis.Bun?.Archive === 'function') {
-    const data = fs.readFileSync(path.join(stageDir, entryName));
-    const archive = new globalThis.Bun.Archive({ [entryName]: data }, { compress: 'gzip' });
+    const payload = {};
+    for (const rel of listFilesRecursive(stageDir)) {
+      payload[rel] = fs.readFileSync(path.join(stageDir, rel));
+    }
+    const archive = new globalThis.Bun.Archive(payload, { compress: 'gzip' });
     const bytes = await archive.bytes();
     fs.writeFileSync(archivePath, bytes);
     return;
@@ -400,133 +605,30 @@ export function renderHomebrewFormula({ binName, version, description, homepage,
   return lines.join('\n');
 }
 
-/**
- * Stage a temporary Rust build crate with the bumped release `version` written into both
- * `Cargo.toml` and `src/bin/cli.rs` (`VERSION`), so `--version`, archive name, manifest,
- * and Homebrew formula all agree.
- */
-function stageBinaryBuildCrate({
-  atom,
-  workspaceDir,
-  crateDir,
-  crateName,
-  libIdent,
-  workspaceBinName,
-  version,
-  targetName,
-}) {
-  const wsLibRsPath = path.join(workspaceDir, 'src', 'lib.rs');
-  const wsCliRsPath = path.join(workspaceDir, 'src', 'bin', 'cli.rs');
-  if (!fs.existsSync(wsLibRsPath) || !fs.existsSync(wsCliRsPath)) {
-    throw new Error(
-      `The target '${targetName}' (binary) could not find built Rust workspace sources under ${workspaceDir}/src. Run fnode build first.`
-    );
-  }
-  const coreFilePath = resolveCoreFilePath(atom, workspaceDir);
-  if (!coreFilePath || !fs.existsSync(coreFilePath)) {
-    throw new Error(`The target '${targetName}' (binary) could not locate the Rust Core source file.`);
-  }
-
-  fs.mkdirSync(path.join(crateDir, 'src', 'bin'), { recursive: true });
-  stageRustCoreSources(coreFilePath, path.join(crateDir, 'src', 'core'), {
-    crateRootDir: crateDir,
-    projectRootDir: projectRootOf(workspaceDir) || workspaceDir,
-    targetName,
-  });
-
-  const wsLibRs = fs.readFileSync(wsLibRsPath, 'utf8');
-  const stagedLibRs = wsLibRs.replace(
-    /^#\[path\s*=\s*"(?:[^"\\]|\\.)*"\]\r?\n(pub\s+mod\s+core;)/m,
-    '$1'
-  );
-  fs.writeFileSync(path.join(crateDir, 'src', 'lib.rs'), stagedLibRs, 'utf8');
-
-  stageRustBinDir({
-    workspaceDir,
-    destBinDir: path.join(crateDir, 'src', 'bin'),
-    rewriteCli: (raw) => rewriteStagedCliSource(raw, {
-      version,
-      workspaceLibIdent: libIdent,
-      stagedLibIdent: libIdent,
-    }),
-  });
-
-  const rust = atom?.doc?.features?.rust || {};
-  const edition = String(rust.edition || '2021');
-  const depLines = Array.isArray(atom?.rustDependencies) && atom.rustDependencies.length > 0
-    ? atom.rustDependencies.map(d => d.tomlLine)
-    : readDependenciesFromCargoToml(path.join(workspaceDir, 'Cargo.toml'));
-  const unixDepLines = Array.isArray(atom?.rustUnixDependencies)
-    ? atom.rustUnixDependencies.map(d => d.tomlLine)
-    : readDependenciesFromCargoToml(path.join(workspaceDir, 'Cargo.toml'), "[target.'cfg(unix)'.dependencies]");
-
-  const cargoTomlLines = [
-    '[package]',
-    `name = ${JSON.stringify(crateName)}`,
-    `version = ${JSON.stringify(version)}`,
-    `edition = ${JSON.stringify(edition)}`,
-    '',
-    '[lib]',
-    `name = ${JSON.stringify(libIdent)}`,
-    'path = "src/lib.rs"',
-    '',
-    '[[bin]]',
-    `name = ${JSON.stringify(workspaceBinName)}`,
-    'path = "src/bin/cli.rs"',
-    '',
-    '[dependencies]',
-    ...depLines,
-  ];
-  if (unixDepLines.length > 0) {
-    cargoTomlLines.push(
-      '',
-      "[target.'cfg(unix)'.dependencies]",
-      ...unixDepLines,
-    );
-  }
-  if (atom?.doc?.features?.cli?.trim !== false) {
-    cargoTomlLines.push(
-      '',
-      '[profile.dist]',
-      'inherits = "release"',
-      'strip = true',
-      'codegen-units = 1',
-    );
-  }
-  cargoTomlLines.push('');
-  fs.writeFileSync(path.join(crateDir, 'Cargo.toml'), cargoTomlLines.join('\n'), 'utf8');
-
-  // Copy Cargo.lock if present so Cargo reuses the exact resolved dependency graph.
-  const wsLock = path.join(workspaceDir, 'Cargo.lock');
-  if (fs.existsSync(wsLock)) {
-    fs.copyFileSync(wsLock, path.join(crateDir, 'Cargo.lock'));
-  }
-}
-
 export default async function deployToBinary({
   atom,
   target,
   onProgress,
   projectDir,
+  context,
   deploymentProject,
   yamlTarget,
 }) {
   const targetName = target?.name || 'binary';
-  const runtimeType = atom?.doc?.features?.runtime?.type;
-  if (runtimeType !== 'rust') {
+  const runtimeType = atom?.doc?.features?.runtime?.type || 'bun';
+  if (runtimeType !== 'rust' && runtimeType !== 'bun') {
     throw new Error(
-      `The target '${targetName}' (binary) currently supports Rust nodes (features.runtime.type: rust); ` +
-      `this project uses runtime '${runtimeType || 'bun'}'.`
+      `The target '${targetName}' (binary) supports 'bun' and 'rust' runtimes; this project uses '${runtimeType}'.`
     );
   }
 
-  if (atom?.doc?.features?.cli?.enabled === false) {
+  if (atom?.doc?.features?.cli?.enabled === false || atom?.doc?.features?.cli === false) {
     throw new Error(
       `The target '${targetName}' (binary) requires a CLI binary (features.cli cannot be false).`
     );
   }
 
-  if (!which('cargo')) {
+  if (runtimeType === 'rust' && !which('cargo')) {
     throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
   }
 
@@ -534,24 +636,41 @@ export default async function deployToBinary({
   if (onProgress) {
     await onProgress({
       message: dryRun
-        ? 'Staging Rust release binaries and checksums (dry-run; no version bumped).'
-        : 'Building Rust release binaries and checksums.',
+        ? `Staging ${runtimeType === 'rust' ? 'Rust' : 'Bun'} release binaries and checksums (dry-run; no version bumped).`
+        : `Building ${runtimeType === 'rust' ? 'Rust' : 'Bun'} release binaries and checksums.`,
     });
   }
 
   const params = target?.params || {};
   assertSingleDeployBin(params.bin, targetName, 'binary');
+  const projectRootDir = projectRootOf(projectDir) || projectDir;
   const rust = atom?.doc?.features?.rust || {};
   const crateName = rust.crateName || toCrateName(atom?.doc?.['cargo::name'] || atom?.doc?.name || atom?.id);
-  const libIdent = rust.libIdent || crateName.replace(/-/g, '_');
-  const workspaceBinName = rust.binName || atom?.doc?.features?.cli?.bin || crateName;
-  const archiveBinName = (
+  const binContext = {
+    projectDir,
+    project: {
+      runtime: { type: runtimeType },
+      projectFileParsed: context?.project?.projectFileParsed || atom?.doc || {},
+      projectDir: projectRootDir,
+    },
+  };
+  const explicitBinName = (
     (typeof params.bin === 'string' && params.bin.trim()) ||
     (typeof params.name === 'string' && params.name.trim()) ||
-    workspaceBinName
+    undefined
   );
+  // Keep Rust archive names identical to main/cli:compile (ignore npm::bin).
+  const workspaceBinName = runtimeType === 'rust'
+    ? (rust.binName || crateName)
+    : resolveProjectBinName(binContext).binaryName;
+  const archiveBinName = runtimeType === 'rust'
+    ? (explicitBinName || workspaceBinName)
+    : resolveProjectBinName(binContext, explicitBinName).binaryName;
+  // Check the binary name before compiling anything (refuses scoped names like @scope/pkg, ../, etc.).
+  checkName(archiveBinName);
+  const aot = runtimeType === 'bun' && atom?.doc?.features?.cli?.aot === true;
   const defaultProfile = atom?.doc?.features?.cli?.trim === false ? 'release' : 'dist';
-  const profile = String(params.profile || defaultProfile);
+  const profile = runtimeType === 'rust' ? String(params.profile || defaultProfile) : (aot ? 'aot' : 'bun');
   const versionInFilename = params.versionInFilename === true || params.version_in_filename === true;
   const { version, tracksTargetVersion } = resolveBinaryVersion({ target, atom });
 
@@ -564,114 +683,224 @@ export default async function deployToBinary({
     'binary'
   );
 
-  const [hostRustTarget, rustcVersion] = await Promise.all([
-    getHostTarget(projectDir),
-    getRustcVersion(projectDir),
-  ]);
-  const buildTargets = resolveRustBinaryTargets(params.targets, hostRustTarget);
-
-  const sharedTargetDir = cargoTargetDirOf({ workspaceDir: projectDir });
-  const cargoEnv = { CARGO_TARGET_DIR: sharedTargetDir };
-
-  // Stage temporary build crate and outputs inside `.workspace/<name>/.out/` so Cargo's normal
-  // parent-directory `.cargo/config.toml` lookup (including monorepo configs and relative
-  // paths) continues to work identically to the workspace build.
+  // Stage temporary build root inside `.workspace/<name>/.out/` so Cargo's normal
+  // parent-directory `.cargo/config.toml` lookup continues to work identically.
   const outRoot = path.resolve(projectDir, '.out');
   fs.mkdirSync(outRoot, { recursive: true });
   const artifacts = [];
   const tmpRoot = fs.mkdtempSync(path.join(outRoot, '.bin-stage-'));
-  const stagedCrateDir = path.join(tmpRoot, 'crate');
   const stagedOutDir = path.join(tmpRoot, 'out');
   fs.mkdirSync(stagedOutDir, { recursive: true });
 
   let formulaRelative = null;
+  let rustcVersion = null;
+  let bunVersion = null;
 
   try {
-    stageBinaryBuildCrate({
-      atom,
+    // X4a: non-page features.copy files travel beside the program in every archive.
+    const rawCopyTargets = atom?.doc?.features?.copy_enabled === true
+      ? (Array.isArray(atom?.doc?.features?.copy_targets) ? atom.doc.features.copy_targets : [])
+      : [];
+    const appDir = atom?.doc?.features?.app?.dir || './dist/app/esm';
+    const otherCopyTargets = rawCopyTargets.length > 0
+      ? splitCopyTargetsForApp(rawCopyTargets, appDir).otherTargets
+      : [];
+    const copyStageDir = path.join(tmpRoot, 'copy-files');
+    const extraFiles = await stageBinaryExtraFiles({
+      copyTargetsList: otherCopyTargets,
       workspaceDir: projectDir,
-      crateDir: stagedCrateDir,
-      crateName,
-      libIdent,
-      workspaceBinName,
-      version,
+      projectRootDir,
+      destDir: copyStageDir,
+      archiveBinName,
       targetName,
     });
+    if (extraFiles.length > 0 && params.homebrew) {
+      throw new Error(
+        `The target '${targetName}' (binary) refuses params.homebrew when features.copy copies non-page files ` +
+        `(${extraFiles.length} file(s)): a Homebrew formula installs the program alone.`
+      );
+    }
 
-    for (const t of buildTargets) {
-      const cargoArgs = ['build', '--message-format=json-render-diagnostics'];
-      if (profile === 'release') {
-        cargoArgs.push('--release');
-      } else if (profile !== 'debug' && profile !== 'dev') {
-        cargoArgs.push('--profile', profile);
+    const copyExtraFilesInto = (destDir) => {
+      for (const rel of extraFiles) {
+        const src = path.join(copyStageDir, rel);
+        const dst = path.join(destDir, rel);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.copyFileSync(src, dst);
       }
-      if (!t.host) {
-        cargoArgs.push('--target', t.rustTarget);
-      }
-      if (Array.isArray(params.cargoArgs) && params.cargoArgs.length > 0) {
-        cargoArgs.push(...params.cargoArgs.map(String));
-      }
+    };
 
-      const res = await runProcess('cargo', cargoArgs, {
-        cwd: stagedCrateDir,
-        env: cargoEnv,
-        streamStderr: true,
+    if (runtimeType === 'rust') {
+      const [hostRustTarget, resolvedRustcVersion] = await Promise.all([
+        getHostTarget(projectDir),
+        getRustcVersion(projectDir),
+      ]);
+      rustcVersion = resolvedRustcVersion;
+      const buildTargets = resolveRustBinaryTargets(params.targets, hostRustTarget);
+
+      const sharedTargetDir = cargoTargetDirOf({ workspaceDir: projectDir });
+      const cargoEnv = { CARGO_TARGET_DIR: sharedTargetDir };
+      const stagedCrateDir = path.join(tmpRoot, 'crate');
+
+      stageRustBoxCrate({
+        atom,
+        workspaceDir: projectDir,
+        crateDir: stagedCrateDir,
+        version,
+        targetName,
       });
-      if (res.code !== 0) {
-        const summary = summarizeCargoError(res.stderr, res.stdout);
-        const hint = !t.host
-          ? `\nHint: install the target with \`rustup target add ${t.rustTarget}\` (and configure a cross-linker if cross-compiling).`
-          : '';
+
+      for (const t of buildTargets) {
+        const cargoArgs = ['build', '--message-format=json-render-diagnostics'];
+        if (profile === 'release') {
+          cargoArgs.push('--release');
+        } else if (profile !== 'debug' && profile !== 'dev') {
+          cargoArgs.push('--profile', profile);
+        }
+        if (!t.host) {
+          cargoArgs.push('--target', t.rustTarget);
+        }
+        if (Array.isArray(params.cargoArgs) && params.cargoArgs.length > 0) {
+          cargoArgs.push(...params.cargoArgs.map(String));
+        }
+
+        const res = await runProcess('cargo', cargoArgs, {
+          cwd: stagedCrateDir,
+          env: cargoEnv,
+          streamStderr: true,
+        });
+        if (res.code !== 0) {
+          const summary = summarizeCargoError(res.stderr, res.stdout);
+          const hint = !t.host
+            ? `\nHint: install the target with \`rustup target add ${t.rustTarget}\` (and configure a cross-linker if cross-compiling).`
+            : '';
+          throw new Error(
+            `cargo build failed for target '${t.rustTarget}' (exit ${res.code})${summary ? `:\n${summary}` : '.'}${hint}`
+          );
+        }
+
+        const builtPath = findBuiltExecutable(res.stdout, workspaceBinName);
+        if (!builtPath || !fs.existsSync(builtPath)) {
+          throw new Error(`Cargo succeeded for '${t.rustTarget}' but produced no binary named '${workspaceBinName}'.`);
+        }
+
+        const targetStageDir = path.join(tmpRoot, 'bins', t.rustTarget);
+        fs.mkdirSync(targetStageDir, { recursive: true });
+        const entryName = `${archiveBinName}${t.exe ? '.exe' : ''}`;
+        const stagedExe = path.join(targetStageDir, entryName);
+        fs.copyFileSync(builtPath, stagedExe);
+        if (!t.exe && process.platform !== 'win32') {
+          fs.chmodSync(stagedExe, 0o755);
+        }
+        await ensureMacOsSignature(stagedExe, t);
+        copyExtraFilesInto(targetStageDir);
+
+        const archiveName = formatArchiveFilename({
+          binName: archiveBinName,
+          version,
+          target: t,
+          versionInFilename,
+        });
+        const archivePath = path.join(stagedOutDir, archiveName);
+        await createArchive({
+          stageDir: targetStageDir,
+          entryName,
+          archivePath,
+          isZip: t.exe,
+        });
+
+        const [hash, stat] = await Promise.all([
+          sha256(archivePath),
+          Promise.resolve(fs.statSync(archivePath)),
+        ]);
+
+        artifacts.push({
+          target: t.label,
+          rustTarget: t.rustTarget,
+          os: t.os,
+          arch: t.arch,
+          musl: t.musl,
+          host: t.host,
+          archive: archiveName,
+          sha256: hash,
+          size: stat.size,
+        });
+      }
+    } else {
+      const bunEntry = resolveCliEntry(binContext);
+      if (!fs.existsSync(bunEntry)) {
         throw new Error(
-          `cargo build failed for target '${t.rustTarget}' (exit ${res.code})${summary ? `:\n${summary}` : '.'}${hint}`
+          `The target '${targetName}' (binary) could not find the built Bun CLI entry at ${bunEntry}. Run build first.`
         );
       }
-
-      const builtPath = findBuiltExecutable(res.stdout, workspaceBinName);
-      if (!builtPath || !fs.existsSync(builtPath)) {
-        throw new Error(`Cargo succeeded for '${t.rustTarget}' but produced no binary named '${workspaceBinName}'.`);
+      const bun = findBun();
+      bunVersion = (await runProcess(bun.file, ['--version'], { env: bun.env })).stdout.trim() || null;
+      const bunTargets = resolveTargets(params.targets);
+      if (aot) {
+        const cross = bunTargets.find((t) => !t.host);
+        if (cross) {
+          throw new Error(
+            `The target '${targetName}' (binary) has features.cli.aot: true, which compiles only for the system it runs on and cannot build '${cross.name}'.`
+          );
+        }
       }
+      const cfgTrim = atom?.doc?.features?.cli?.trim;
 
-      const targetStageDir = path.join(tmpRoot, 'bins', t.rustTarget);
-      fs.mkdirSync(targetStageDir, { recursive: true });
-      const entryName = `${archiveBinName}${t.exe ? '.exe' : ''}`;
-      const stagedExe = path.join(targetStageDir, entryName);
-      fs.copyFileSync(builtPath, stagedExe);
-      if (!t.exe && process.platform !== 'win32') {
-        fs.chmodSync(stagedExe, 0o755);
+      for (const t of bunTargets) {
+        const label = `${t.os}-${t.arch}${t.musl ? '-musl' : ''}${t.cpu ? `-${t.cpu}` : ''}`;
+        const targetStageDir = path.join(tmpRoot, 'bins', t.name);
+        fs.mkdirSync(targetStageDir, { recursive: true });
+        const entryName = `${archiveBinName}${t.exe ? '.exe' : ''}`;
+        const stagedExe = path.join(targetStageDir, entryName);
+
+        // Compile directly into the stage folder (never into .bin/) with --define __FNET_VERSION__.
+        // Never run strip or patchelf on a Bun-compiled executable (X4b).
+        await compileBinary({
+          entry: bunEntry,
+          outfile: stagedExe,
+          targets: t.name,
+          cwd: projectDir,
+          trim: cfgTrim,
+          aot,
+          define: { __FNET_VERSION__: JSON.stringify(version) },
+          protocols: ['call/1'],
+          runtime: 'bun',
+          inherit: true,
+        });
+        fs.rmSync(`${stagedExe}.fbin.json`, { force: true });
+        copyExtraFilesInto(targetStageDir);
+
+        const targetDesc = { ...t, label };
+        const archiveName = formatArchiveFilename({
+          binName: archiveBinName,
+          version,
+          target: targetDesc,
+          versionInFilename,
+        });
+        const archivePath = path.join(stagedOutDir, archiveName);
+        await createArchive({
+          stageDir: targetStageDir,
+          entryName,
+          archivePath,
+          isZip: t.exe,
+        });
+
+        const [hash, stat] = await Promise.all([
+          sha256(archivePath),
+          Promise.resolve(fs.statSync(archivePath)),
+        ]);
+
+        artifacts.push({
+          target: label,
+          os: t.os,
+          arch: t.arch,
+          musl: t.musl,
+          host: t.host,
+          archive: archiveName,
+          sha256: hash,
+          size: stat.size,
+        });
       }
-      await ensureMacOsSignature(stagedExe, t);
-
-      const archiveName = formatArchiveFilename({
-        binName: archiveBinName,
-        version,
-        target: t,
-        versionInFilename,
-      });
-      const archivePath = path.join(stagedOutDir, archiveName);
-      await createArchive({
-        stageDir: targetStageDir,
-        entryName,
-        archivePath,
-        isZip: t.exe,
-      });
-
-      const [hash, stat] = await Promise.all([
-        sha256(archivePath),
-        Promise.resolve(fs.statSync(archivePath)),
-      ]);
-
-      artifacts.push({
-        target: t.label,
-        rustTarget: t.rustTarget,
-        os: t.os,
-        arch: t.arch,
-        musl: t.musl,
-        host: t.host,
-        archive: archiveName,
-        sha256: hash,
-        size: stat.size,
-      });
     }
 
     // Deterministic checksums.txt matching `sha256sum * > checksums.txt`
@@ -680,17 +909,30 @@ export default async function deployToBinary({
     fs.writeFileSync(path.join(stagedOutDir, 'checksums.txt'), checksumsContent, 'utf8');
 
     // Machine-readable release manifest
-    const manifest = {
-      name: atom?.doc?.name || crateName,
-      bin: archiveBinName,
-      version,
-      runtime: 'rust',
-      profile,
-      rustc: rustcVersion,
-      cli: process.env.FNET_CLI_VERSION ?? null,
-      builtAt: new Date().toISOString(),
-      artifacts: sortedArtifacts,
-    };
+    const manifest = runtimeType === 'rust'
+      ? {
+          name: atom?.doc?.name || crateName,
+          bin: archiveBinName,
+          version,
+          runtime: 'rust',
+          profile,
+          rustc: rustcVersion,
+          cli: process.env.FNET_CLI_VERSION ?? null,
+          builtAt: new Date().toISOString(),
+          artifacts: sortedArtifacts,
+        }
+      : {
+          name: atom?.doc?.name || workspaceBinName,
+          bin: archiveBinName,
+          version,
+          runtime: 'bun',
+          profile,
+          bun: bunVersion,
+          ...(aot ? { aot: true } : {}),
+          cli: process.env.FNET_CLI_VERSION ?? null,
+          builtAt: new Date().toISOString(),
+          artifacts: sortedArtifacts,
+        };
     fs.writeFileSync(path.join(stagedOutDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
     // Optional Homebrew formula matching `fnetai/homebrew-tap` layout

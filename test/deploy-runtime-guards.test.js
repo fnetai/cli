@@ -32,7 +32,7 @@ afterAll(() => {
 describe('deploy runtime guards and unsupported runtime rejection (fnetai/cli#253)', () => {
   test('assertTargetsCanRun refuses enabled type: npm for rust up front and refuses unsupported target types generically', () => {
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'npm' } }, { runtime: 'rust' }))
-      .toThrow(/cannot publish a rust node.*type: npm/i);
+      .toThrow(/cannot publish a rust (?:node|project).*type: npm/i);
 
     expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'pypi' } }))
       .toThrow(/Unsupported deploy target type 'pypi'.*Supported: atom, npm, crates, binary, docker, gcs, rust-warp/);
@@ -238,7 +238,7 @@ describe('deploy runtime guards and unsupported runtime rejection (fnetai/cli#25
       timeout: 180_000,
     });
     expect(r.status).not.toBe(0);
-    expect(r.stderr + r.stdout).toMatch(/cannot publish a rust node.*type: npm/i);
+    expect(r.stderr + r.stdout).toMatch(/cannot publish a rust (?:node|project).*type: npm/i);
 
     const pkgPath = path.join(dir, '.workspace', 'rust', 'package.json');
     expect(fs.existsSync(pkgPath)).toBe(false);

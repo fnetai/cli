@@ -9,7 +9,7 @@ struct A2aSkillDef {
 const A2A_PATH: &str = {{ rust.a2aPathLiteral | safe }};
 const A2A_NAME: &str = {{ rust.a2aNameLiteral | safe }};
 const A2A_DESCRIPTION: &str = {{ rust.a2aDescriptionLiteral | safe }};
-const A2A_VERSION: &str = {{ rust.a2aVersionLiteral | safe }};
+const A2A_VERSION: &str = VERSION;
 {%- if rust.a2aNamedUrlLiteral %}
 const A2A_NAMED_URL: Option<&str> = Some({{ rust.a2aNamedUrlLiteral | safe }});
 {%- else %}

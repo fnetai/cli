@@ -206,8 +206,10 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(supports('cli-mode-app', 'rust', 'flow')).toBe('yes');
     expect(supports('deploy-target-crates', 'rust', 'node')).toBe('yes');
     expect(supports('deploy-target-crates', 'rust', 'flow')).toBe('no');
+    expect(supports('deploy-target-binary', 'bun', 'node')).toBe('yes');
+    expect(supports('deploy-target-binary', 'bun', 'flow')).toBe('yes');
     expect(supports('deploy-target-binary', 'rust', 'node')).toBe('yes');
-    expect(supports('deploy-target-binary', 'rust', 'flow')).toBe('no');
+    expect(supports('deploy-target-binary', 'rust', 'flow')).toBe('yes');
     expect(supports('ir-receive', 'rust', 'flow')).toBe('yes');
     expect(supports('ir-receive-no-ask', 'bun', 'flow')).toBe('yes');
     expect(supports('ir-receive-no-ask', 'rust', 'flow')).toBe('no');

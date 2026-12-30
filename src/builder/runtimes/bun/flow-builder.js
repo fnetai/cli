@@ -28,7 +28,7 @@ import installNpmPackages from '../../api/install-npm-packages/index.js';
 import runBunCheck from '../../api/run-bun-check/index.js';
 import runNpmBuild from '../../api/run-npm-build/index.js';
 import pickNpmVersions from '../../api/common/pick-npm-versions.js';
-import deployTo, { assertTargetsCanRun } from '../../deploy/deploy-to/index.js';
+import { assertTargetsCanRun, runDeployTargets } from '../../deploy/deploy-to/index.js';
 import { resolveAllTargetSecrets } from '../../common/deploy-secret.js';
 import fnetParseNodeUrl from '@fnet/parse-node-url';
 import fnetParseImports from '@fnet/parse-imports-js';
@@ -868,30 +868,15 @@ class Builder {
   }
 
   async deployProject(context) {
-    const { deploymentProject } = context;
-    const { yamlDocument } = deploymentProject;
-
-    if (deploymentProject.doc.targets && Array.isArray(deploymentProject.doc.targets))
-      throw new Error("Deployment project targets are deprecated. Please update targets in the yaml file.");
-
-    const targetKeys = Object.keys(deploymentProject.doc || {});
-    const yamlTargets = yamlDocument || {};
-    // Before any target runs: one that cannot run stops the deploy with nothing published.
-    assertTargetsCanRun(deploymentProject.doc, { runtime: this.#atom?.doc?.features?.runtime?.type || 'bun', kind: 'flow' });
-    if (!this.#resolvedTargetSecrets) {
-      this.#resolvedTargetSecrets = await resolveAllTargetSecrets(deploymentProject.doc, {
-        projectDir: this.#context.project?.projectDir || this.#context.projectDir,
-        hostSecret: this.#context.secret,
-      });
-    }
-    for (let i = 0; i < targetKeys.length; i++) {
-      const targetName = targetKeys[i];
-      const deploymentProjectTarget = deploymentProject.doc[targetName];
-      deploymentProjectTarget.name = targetName;
-      const yamlTarget = yamlTargets.get(targetName);
-      const resolvedSecret = this.#resolvedTargetSecrets.get(targetName);
-      await deployTo({ ...this.#apiContext, deploymentProject, deploymentProjectTarget, yamlTarget, resolvedSecret });
-    }
+    this.#resolvedTargetSecrets = await runDeployTargets({
+      deploymentProject: context.deploymentProject,
+      apiContext: this.#apiContext,
+      runtime: this.#atom?.doc?.features?.runtime?.type || 'bun',
+      kind: 'flow',
+      projectRoot: this.#context.project?.projectDir || this.#context.projectDir,
+      hostSecret: this.#context.secret,
+      resolvedTargetSecrets: this.#resolvedTargetSecrets,
+    });
   }
 
   async setProgress(args) {

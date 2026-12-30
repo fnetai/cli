@@ -125,8 +125,7 @@ describe('Phase 5: deploy guards and legacy type: rust -> rust-warp cleanup (#25
     for (const rt of ['bun', undefined]) {
       expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'crates' } }, { runtime: rt }))
         .toThrow(/can only publish a Rust node/i);
-      expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'binary' } }, { runtime: rt }))
-        .toThrow(/supports Rust nodes/i);
+      expect(() => assertTargetsCanRun({ pub: { enabled: true, type: 'binary' } }, { runtime: rt })).not.toThrow();
     }
 
     for (const rt of ['bun', undefined]) {
@@ -447,15 +446,15 @@ describe('Phase 5: crates.io target unit tests (validation, staging, leak guards
     expect(fs.existsSync(path.join(staged.outDir, 'assets', '.fnet'))).toBe(false);
     expect(fs.existsSync(path.join(staged.outDir, 'assets', 'secret.fnet'))).toBe(false);
 
-    // Staged cli.rs rewrites BOTH libIdent AND bumped VERSION
+    // Staged cli.rs rewrites libIdent; version comes from Cargo.toml via env!("CARGO_PKG_VERSION").
     const stagedCli = fs.readFileSync(path.join(staged.outDir, 'src', 'bin', 'cli.rs'), 'utf8');
     expect(stagedCli).toContain('use renamed_crate::CallError;');
     expect(stagedCli).toContain('renamed_crate::call');
-    expect(stagedCli).toContain('const VERSION: &str = "0.1.1";');
     expect(stagedCli).not.toContain('orig_node::');
 
     const stagedCargo = fs.readFileSync(path.join(staged.outDir, 'Cargo.toml'), 'utf8');
     expect(stagedCargo).toContain('name = "renamed-crate"');
+    expect(stagedCargo).toContain('version = "0.1.1"');
     expect(stagedCargo).toContain('license-file = "LICENSE"');
     expect(stagedCargo).toContain('readme = "README.md"');
     expect(stagedCargo).toContain('include = ["Cargo.toml", "src/**", "README.md", "LICENSE", "assets/**"]');

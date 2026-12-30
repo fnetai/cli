@@ -1,7 +1,7 @@
 {# MCP server mode orchestrator and constants; included by cli.rs.njk when rust.mcpEnabled #}
 
 const MCP_SERVER_NAME: &str = {{ rust.mcpServerNameLiteral | safe }};
-const MCP_SERVER_VERSION: &str = {{ rust.mcpServerVersionLiteral | safe }};
+const MCP_SERVER_VERSION: &str = VERSION;
 {%- if not rust.mcpFlowTools %}
 const MCP_TOOL_NAME: &str = {{ rust.mcpToolNameLiteral | safe }};
 {%- if rust.mcpToolTitleLiteral %}

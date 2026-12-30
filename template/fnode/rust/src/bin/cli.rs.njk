@@ -13,7 +13,7 @@ mod app_assets;
 {%- endif %}
 
 const NAME: &str = {{ (atom.doc.name or rust.crateName) | dump | safe }};
-const VERSION: &str = {{ rust.version | dump | safe }};
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DESCRIPTION: &str = {{ rust.description | dump | safe }};
 const DEFAULT_CLI_ERROR_FORMAT: &str = {{ rust.cliErrorFormat | dump | safe }};
 {%- include "./cli/core/text-safe.rs.njk" %}

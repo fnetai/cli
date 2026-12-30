@@ -356,7 +356,7 @@ function copyRustTree(srcDir, destDir, { skipRootNames = new Set() } = {}) {
     if (
       entry.isSymbolicLink() ||
       entry.name.startsWith('.') ||
-      entry.name === 'target' ||
+      (entry.name === 'target' && fs.existsSync(path.join(srcDir, 'Cargo.toml'))) ||
       entry.name === 'node_modules' ||
       skipRootNames.has(entry.name)
     ) {
@@ -490,24 +490,15 @@ export function stageRustCoreSources(coreFilePath, destCoreDir, { crateRootDir, 
 }
 
 /**
- * Rewrite `VERSION` (and `MCP_SERVER_VERSION` if present) and optional library crate identifier
- * in staged `src/bin/cli.rs` so the compiled binary reports the exact published/release version.
+ * Rewrite optional library crate identifier in staged `src/bin/cli.rs`.
+ * Version constants (`VERSION`, `MCP_SERVER_VERSION`, `A2A_VERSION`) now read
+ * `env!("CARGO_PKG_VERSION")` from the staged `Cargo.toml` directly.
  */
-export function rewriteStagedCliSource(cliSource, { version, workspaceLibIdent, stagedLibIdent }) {
+export function rewriteStagedCliSource(cliSource, { workspaceLibIdent, stagedLibIdent }) {
   let out = cliSource;
   if (stagedLibIdent && workspaceLibIdent && stagedLibIdent !== workspaceLibIdent) {
     const identRe = new RegExp(`\\b${escapeRegExp(workspaceLibIdent)}::`, 'g');
     out = out.replace(identRe, `${stagedLibIdent}::`);
-  }
-  if (version) {
-    out = out.replace(
-      /^const VERSION: &str = "(?:[^"\\]|\\.)*";/m,
-      `const VERSION: &str = ${JSON.stringify(version)};`
-    );
-    out = out.replace(
-      /^const MCP_SERVER_VERSION: &str = "(?:[^"\\]|\\.)*";/m,
-      `const MCP_SERVER_VERSION: &str = ${JSON.stringify(version)};`
-    );
   }
   return out;
 }

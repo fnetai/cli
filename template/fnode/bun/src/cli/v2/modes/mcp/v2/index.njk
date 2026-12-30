@@ -33,7 +33,7 @@ if (cliMode === 'mcp') {
   const createMcpServer = ({% if mcpView.subscriptions %}context{% endif %}) => {
     const server = new McpServer({
       name: {{ mcpView.serverName | dump | safe }},
-      version: {{ mcpView.serverVersion | dump | safe }}
+      version: (typeof __FNET_VERSION__ === 'string' && __FNET_VERSION__) ? __FNET_VERSION__ : {{ mcpView.serverVersion | dump | safe }}
     }, { {% if mcpView.subscriptions %}capabilities: { resources: { subscribe: true, listChanged: true } }, {% endif %}jsonSchemaValidator: mcpFlatValidator });
 
     {% include "./register.njk" %}

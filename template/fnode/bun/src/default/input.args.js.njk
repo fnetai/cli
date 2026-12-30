@@ -46,6 +46,10 @@ const handleMetaFlags = async (res) => {
     process.exit(0);
   }
   if (res.version) {
+    if (typeof __FNET_VERSION__ === 'string' && __FNET_VERSION__) {
+      console.log(__FNET_VERSION__);
+      process.exit(0);
+    }
     const pkg = await readPackageMeta();
     console.log(pkg.version);
     process.exit(0);

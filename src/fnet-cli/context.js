@@ -212,6 +212,7 @@ async function loadProject({ tags, flowsPath, report }) {
   const workflowAtom = {
     doc: {
       ...projectFileParsed,
+      ...(projectFileParsed.features && typeof projectFileParsed.features === 'object' ? { features: structuredClone(projectFileParsed.features) } : {}),
       content: flowsContent
     }
   };

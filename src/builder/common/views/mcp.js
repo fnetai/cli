@@ -34,7 +34,7 @@ export function buildMcpView(atom, { kind = 'node' } = {}) {
     wsEnabled: mcp.ws === true,
     wsRaw: mcp.ws || false,
     serverName: mcp.name || doc.name || '',
-    serverVersion: doc.version || '0.0.1',
+    serverVersion: doc['npm::version'] || doc.version || '0.1.0',
     hosts: mcp.hosts || null,
     origins: mcp.origins || null,
     sessionIdle: mcp.session_idle || 1800,

@@ -100,6 +100,7 @@ export async function runWindowCommand({ context, compile = false }) {
   }
 
   const triple = await getHostTargetTriple();
+  const aot = parsed?.features?.cli?.aot === true;
   const { sidecarExternalBin, bundledName } = await prepareBundledProgram({
     windowDir,
     workspaceDir,
@@ -107,6 +108,7 @@ export async function runWindowCommand({ context, compile = false }) {
     rustBinPath,
     bunEntryPath,
     triple,
+    aot,
   });
 
   await renderWindowProject({

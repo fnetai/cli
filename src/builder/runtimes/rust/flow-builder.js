@@ -9,6 +9,8 @@ import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { evaluateCapability } from '../../common/capabilities.js';
+import { resolveAllTargetSecrets } from '../../common/deploy-secret.js';
+import { assertTargetsCanRun, runDeployTargets } from '../../deploy/deploy-to/index.js';
 import { checkRustSecretReads, checkPageSecretReads } from '../../common/secrets.js';
 import { checkToolSchemas } from '../../common/tool-schemas.js';
 import { removeLegacyFlowBpmn } from '../../bpmn/index.js';
@@ -313,6 +315,7 @@ class RustFlowBuilder {
   #referencedSrcModules;
   #pathCrates;
   #flowReqs;
+  #resolvedTargetSecrets;
 
   constructor(context) {
     this.#context = context;
@@ -353,6 +356,13 @@ class RustFlowBuilder {
 
     if (this.#deployMode) {
       evaluateCapability('fnet-deploy', { runtime: 'rust', kind: 'flow' });
+      if (this.#context.project?.devops?.doc) {
+        assertTargetsCanRun(this.#context.project.devops.doc, { runtime: 'rust', kind: 'flow' });
+        this.#resolvedTargetSecrets = await resolveAllTargetSecrets(this.#context.project.devops.doc, {
+          projectDir: this.#context.project?.projectDir || this.#context.projectDir,
+          hostSecret: this.#context.secret,
+        });
+      }
     }
 
     const compiled = await this.#frontend.compile({
@@ -871,8 +881,37 @@ class RustFlowBuilder {
             await copyTargets(targets, { cwd: this.#context.projectDir });
           }
         }
+        if (this.#deployMode) {
+          await this.deploy();
+        }
       }
     }
+  }
+
+  async deploy() {
+    await this.setProgress({ message: 'Deploying.' });
+    if (this.#context.project?.devops) {
+      const deploymentProject = this.#context.project.devops;
+      try {
+        await this.deployProject({ deploymentProject });
+      } finally {
+        if (deploymentProject.isDirty === true) {
+          await deploymentProject.save();
+        }
+      }
+    }
+  }
+
+  async deployProject({ deploymentProject }) {
+    this.#resolvedTargetSecrets = await runDeployTargets({
+      deploymentProject,
+      apiContext: this.#apiContext,
+      runtime: 'rust',
+      kind: 'flow',
+      projectRoot: this.#context.project?.projectDir || this.#context.projectDir,
+      hostSecret: this.#context.secret,
+      resolvedTargetSecrets: this.#resolvedTargetSecrets,
+    });
   }
 
   async createNetwork() {

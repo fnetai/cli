@@ -110,6 +110,7 @@ export async function prepareBundledProgram({
   rustBinPath,
   bunEntryPath,
   triple,
+  aot = false,
 }) {
   const ext = process.platform === 'win32' ? '.exe' : '';
   const binDir = path.join(windowDir, 'binaries');
@@ -132,6 +133,7 @@ export async function prepareBundledProgram({
     entry: bunEntryPath,
     outfile: outPath,
     cwd: workspaceDir,
+    aot: aot === true,
     windows: { hideConsole: true },
     inherit: true,
   });

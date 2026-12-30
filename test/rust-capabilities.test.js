@@ -182,7 +182,7 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
     try {
       const rDep = await runCli(FNET_ENTRY, tmp, ['deploy']);
       expect(rDep.status).toBe(1);
-      expect(rDep.stderr).toContain('fnet deploy cannot publish a Rust flow yet (fnetai/cli#532). fnet cli:install installs its program on this machine.');
+      expect(rDep.stderr).toContain("The target 'c' (crates) publishes Rust nodes to crates.io; a Rust flow cannot use it. Use type: binary (native release archives).");
 
       const rBuild = await runCli(FNET_ENTRY, tmp, ['build']);
       expect(rBuild.status).toBe(0);
@@ -451,17 +451,21 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
       expect(() => assertTargetsCanRun({ t: { type, enabled: true, params: { name: '@s/n' } } }, { runtime: 'rust' })).toThrow();
       expect(() => assertTargetsCanRun({ t: { type, enabled: true, params: { name: '@s/n' } } }, { runtime: 'bun' })).not.toThrow();
     }
-    for (const type of ['crates', 'binary']) {
-      expect(() => assertTargetsCanRun({ t: { type, enabled: true } }, { runtime: 'bun' })).toThrow();
-      expect(() => assertTargetsCanRun({ t: { type, enabled: true } }, { runtime: 'rust' })).not.toThrow();
-      expect(() => assertTargetsCanRun({ t: { type, enabled: true } }, { runtime: 'rust', kind: 'flow' })).toThrow(
-        'fnet deploy cannot publish a Rust flow yet (fnetai/cli#532). fnet cli:install installs its program on this machine.'
-      );
-    }
+    expect(() => assertTargetsCanRun({ t: { type: 'crates', enabled: true } }, { runtime: 'bun' })).toThrow();
+    expect(() => assertTargetsCanRun({ t: { type: 'crates', enabled: true } }, { runtime: 'rust' })).not.toThrow();
+    expect(() => assertTargetsCanRun({ t: { type: 'crates', enabled: true } }, { runtime: 'rust', kind: 'flow' })).toThrow(
+      'The target \'t\' (crates) publishes Rust nodes to crates.io; a Rust flow cannot use it. Use type: binary (native release archives).'
+    );
+    expect(() => assertTargetsCanRun({ t: { type: 'binary', enabled: true } }, { runtime: 'bun', kind: 'node' })).not.toThrow();
+    expect(() => assertTargetsCanRun({ t: { type: 'binary', enabled: true } }, { runtime: 'bun', kind: 'flow' })).not.toThrow();
+    expect(() => assertTargetsCanRun({ t: { type: 'binary', enabled: true } }, { runtime: 'rust', kind: 'node' })).not.toThrow();
+    expect(() => assertTargetsCanRun({ t: { type: 'binary', enabled: true } }, { runtime: 'rust', kind: 'flow' })).not.toThrow();
     expect(supports('deploy-target-crates', 'rust', 'node')).toBe('yes');
     expect(supports('deploy-target-crates', 'rust', 'flow')).toBe('no');
+    expect(supports('deploy-target-binary', 'bun', 'node')).toBe('yes');
+    expect(supports('deploy-target-binary', 'bun', 'flow')).toBe('yes');
     expect(supports('deploy-target-binary', 'rust', 'node')).toBe('yes');
-    expect(supports('deploy-target-binary', 'rust', 'flow')).toBe('no');
+    expect(supports('deploy-target-binary', 'rust', 'flow')).toBe('yes');
     expect(supports('ir-receive', 'rust', 'flow')).toBe('yes');
     expect(supports('ir-receive-no-ask', 'bun', 'flow')).toBe('yes');
     expect(supports('ir-receive-no-ask', 'rust', 'flow')).toBe('no');

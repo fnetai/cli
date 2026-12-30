@@ -1944,7 +1944,10 @@ const run = async () => {
       const server = new McpServer(
         {
           name: "completer-order",
-          version: "0.0.1",
+          version:
+            typeof __FNET_VERSION__ === "string" && __FNET_VERSION__
+              ? __FNET_VERSION__
+              : "0.1.0",
         },
         { jsonSchemaValidator: mcpFlatValidator },
       );
