@@ -121,7 +121,8 @@ async function formatPipelineText(value) {
   return format(value);
 }
 
-export async function runPipelineMode({ args, argv = process.argv.slice(2), protocolStdout, validate, invoke, errorFormat = 'text', formatErrorJson, writeStderrLine }) {
+export async function runPipelineMode({ args, argv = process.argv.slice(2), protocolStdout, protocolStdin, validate, invoke, errorFormat = 'text', formatErrorJson, writeStderrLine }) {
+  const stdin = protocolStdin || process.stdin;
   const isJsonErr = errorFormat === 'json' && typeof formatErrorJson === 'function';
   const emitJsonLine = (line) => {
     if (typeof writeStderrLine === 'function') writeStderrLine(line);
@@ -304,17 +305,17 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
         const shouldPause = pendingHead < pendingLines.length || windowUsed() >= pipelineConcurrency;
         if (shouldPause && !stdinPaused) {
           stdinPaused = true;
-          process.stdin.pause();
+          stdin.pause();
         } else if (!shouldPause && stdinPaused) {
           stdinPaused = false;
-          process.stdin.resume();
+          stdin.resume();
         }
       }
 
       maybeExit();
     }
 
-    process.stdin.on('data', (chunk) => {
+    stdin.on('data', (chunk) => {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       let start = 0;
       let nl = buf.indexOf(0x0a, start);
@@ -332,12 +333,12 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
       pump();
     });
 
-    process.stdin.on('error', (error) => {
+    stdin.on('error', (error) => {
       writePipelineError('Error reading stdin: ', error);
       process.exit(1);
     });
 
-    process.stdin.on('end', () => {
+    stdin.on('end', () => {
       stdinEnded = true;
       if (pendingChunks.length > 0) {
         pendingLines.push({ buf: Buffer.concat(pendingChunks), hadNewline: false });
@@ -348,16 +349,16 @@ export async function runPipelineMode({ args, argv = process.argv.slice(2), prot
   } else if (pipelineMode === 'full') {
     const inputChunks = [];
 
-    process.stdin.on('data', (chunk) => {
+    stdin.on('data', (chunk) => {
       inputChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     });
 
-    process.stdin.on('error', (error) => {
+    stdin.on('error', (error) => {
       writePipelineError('Error processing input: ', error);
       process.exit(1);
     });
 
-    process.stdin.on('end', async () => {
+    stdin.on('end', async () => {
       try {
         const inputData = Buffer.concat(inputChunks).toString('utf8');
         let input;

@@ -19,6 +19,7 @@ function makeDeepArr(depth) {
 }
 
 import { reserveFreePort } from './helpers/server-port.js';
+import { spawnWithClosableStdout } from './helpers/broken-stdout.js';
 
 const getFreePort = reserveFreePort;
 
@@ -358,45 +359,23 @@ features:
 
         // 4c. MCP stdio exits promptly when transport closes (e.g. stdout EPIPE) while stdin stays open
         {
-          const epipeChild = spawn(process.execPath, [cli, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], {
-            stdio: ['pipe', 'pipe', 'pipe'],
-          });
+          const epipeProc = spawnWithClosableStdout(
+            process.execPath,
+            [cli, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'],
+            { waitLines: 1 }
+          );
           try {
-            let epipeOut = '';
-            const gotInit = new Promise((resolve, reject) => {
-              const t = setTimeout(() => reject(new Error('epipeChild init timeout')), 10_000);
-              epipeChild.stdout.on('data', (d) => {
-                epipeOut += d.toString('utf8');
-                if (epipeOut.includes('\n')) {
-                  clearTimeout(t);
-                  resolve();
-                }
-              });
-            });
-            epipeChild.stdin.write(initReq + '\n');
-            await gotInit;
+            epipeProc.stdin.write(initReq + '\n');
+            await epipeProc.waitStdoutLines(10_000);
 
-            const exitP = new Promise((resolve, reject) => {
-              const t = setTimeout(() => reject(new Error('MCP stdio hung after stdout EPIPE with stdin open')), 5_000);
-              epipeChild.once('exit', (code, signal) => {
-                clearTimeout(t);
-                resolve({ code, signal });
-              });
-            });
-            // The pipe must be closed before the request is sent: an answer written into a pipe that is
-            // still open gives no EPIPE, and the program rightly waits for the next request.
-            const closed = new Promise((resolve) => epipeChild.stdout.once('close', resolve));
-            epipeChild.stdout.destroy();
-            await closed;
-            epipeChild.stdin.on('error', () => {});
-            epipeChild.stdin.write(listReq + '\n');
-            const res = await exitP;
-            expect(res.code).toBe(0);
+            // Close the pipe read end in a separate reader process before sending the next request,
+            // so the write hits a real EPIPE instead of racing parent destroy/close on Linux.
+            await epipeProc.closeStdout(5_000);
+            epipeProc.stdin.write(listReq + '\n');
+            const code = await epipeProc.waitExit(5_000, 'MCP stdio hung after stdout EPIPE with stdin open');
+            expect(code).toBe(0);
           } finally {
-            if (epipeChild.exitCode === null) {
-              epipeChild.kill('SIGTERM');
-              await new Promise((r) => epipeChild.once('exit', r));
-            }
+            epipeProc.kill();
           }
         }
       } finally {

@@ -162,13 +162,7 @@ const createDrainingStdioTransport = (baseTransport, input, guardedInput, stdout
   };
 
   stdoutMux.onBroken?.(() => {
-    draining = true;
-    try {
-      input.unpipe(guardedInput);
-      input.pause();
-      guardedInput.destroy();
-    } catch {}
-    baseTransport.close?.().catch?.(() => {});
+    onEof();
   });
 
   const onOversized = (scan) => {
@@ -197,6 +191,7 @@ const createDrainingStdioTransport = (baseTransport, input, guardedInput, stdout
     try {
       input.unpipe(guardedInput);
       input.pause();
+      input.destroy?.();
     } catch {}
 
     // Fail pending server->client elicitations immediately so waiting tools do not hang 5 s.
@@ -238,6 +233,7 @@ const createDrainingStdioTransport = (baseTransport, input, guardedInput, stdout
     }
     try { await stdoutMux.flush(); } catch {}
     suppressClose = true;
+    try { guardedInput.destroy(); } catch {}
     try { await baseTransport.close?.(); } catch {}
     process.exit(0);
   };

@@ -25,11 +25,11 @@ async fn invoke_pipeline_line_safe(parsed: Value) -> Result<Value, CliErrorFacts
 
 async fn run_pipeline_lines_sequential(
     proto_out: &mut CallStdout,
+    proto_in: std::fs::File,
     pipeline_format: &str,
     error_format: &str,
 ) {
-    let stdin = io::stdin();
-    let mut reader = stdin.lock();
+    let mut reader = io::BufReader::new(proto_in);
     let mut buf = Vec::with_capacity(256);
     loop {
         buf.clear();
@@ -60,13 +60,14 @@ async fn run_pipeline_lines_sequential(
 
 async fn run_pipeline_lines_async(
     proto_out: &mut CallStdout,
+    proto_in: std::fs::File,
     pipeline_format: &str,
     pipeline_order: &str,
     concurrency: usize,
     error_format: &str,
 ) {
     if concurrency == 1 {
-        run_pipeline_lines_sequential(proto_out, pipeline_format, error_format).await;
+        run_pipeline_lines_sequential(proto_out, proto_in, pipeline_format, error_format).await;
         return;
     }
 
@@ -110,7 +111,7 @@ async fn run_pipeline_lines_async(
     }
 
     let init_cap = concurrency.min(256);
-    let mut reader = tokio::io::BufReader::with_capacity(64 * 1024, tokio::io::stdin());
+    let mut reader = tokio::io::BufReader::with_capacity(64 * 1024, tokio::fs::File::from_std(proto_in));
     let mut buf = Vec::with_capacity(256);
     let wake_state = Arc::new(Mutex::new(ReadyState {
         queued: Vec::with_capacity(init_cap),
@@ -352,7 +353,14 @@ async fn run_pipeline_mode(
                     std::process::exit(1);
                 }
             };
-            run_pipeline_lines_async(&mut proto_out, pipeline_format, order, concurrency, error_format).await;
+            let proto_in = match take_protocol_stdin_file() {
+                Ok(f) => f,
+                Err(e) => {
+                    write_pipeline_error_msg("Error: Failed to initialize pipeline stdin: ", &e.to_string(), error_format);
+                    std::process::exit(1);
+                }
+            };
+            run_pipeline_lines_async(&mut proto_out, proto_in, pipeline_format, order, concurrency, error_format).await;
         }
         "full" => {
             std::panic::set_hook(Box::new(|_| {}));
@@ -363,8 +371,15 @@ async fn run_pipeline_mode(
                     std::process::exit(1);
                 }
             };
+            let mut proto_in = match take_protocol_stdin_file() {
+                Ok(f) => f,
+                Err(e) => {
+                    write_pipeline_error_msg("Error: Failed to initialize pipeline stdin: ", &e.to_string(), error_format);
+                    std::process::exit(1);
+                }
+            };
             let mut buf = Vec::new();
-            if let Err(e) = io::stdin().read_to_end(&mut buf) {
+            if let Err(e) = proto_in.read_to_end(&mut buf) {
                 write_pipeline_error_msg("Error processing input: ", &e.to_string(), error_format);
                 std::process::exit(1);
             }

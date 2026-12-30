@@ -4,7 +4,7 @@
 // falls back to full JS-level diversion (Console, fs.write*, Bun.write, process.stdout.*).
 
 import fs from 'node:fs';
-import { Writable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 
 const origWrite = fs.write.bind(fs);
 const origWriteSync = fs.writeSync.bind(fs);
@@ -298,7 +298,105 @@ export function divertStdoutToStderr() {
   return divertedProtocolStdout;
 }
 
+let divertedProtocolStdin = null;
+let win32SpawnPatched = false;
+
+function isInheritedWin32Stdin(value) {
+  return (
+    value === 'inherit' ||
+    value === 0 ||
+    value === process.stdin ||
+    (typeof globalThis.Bun !== 'undefined' && value === globalThis.Bun.stdin)
+  );
+}
+
+function divertBunSpawnOptions(opts) {
+  if (!opts || typeof opts !== 'object') return opts;
+  let next = opts;
+  if (opts.stdio === 'inherit') {
+    next = { ...next, stdio: [null, 'inherit', 'inherit'] };
+  } else if (Array.isArray(opts.stdio) && opts.stdio.length > 0 && isInheritedWin32Stdin(opts.stdio[0])) {
+    const stdio = opts.stdio.slice();
+    stdio[0] = null;
+    next = { ...next, stdio };
+  }
+  if (isInheritedWin32Stdin(opts.stdin)) {
+    next = next === opts ? { ...opts, stdin: null } : { ...next, stdin: null };
+  }
+  return next;
+}
+
+function divertBunSpawnArgs(args) {
+  if (!args || args.length === 0) return args;
+  const first = args[0];
+  if (Array.isArray(first)) {
+    const nextOpts = divertBunSpawnOptions(args[1]);
+    if (nextOpts === args[1]) return args;
+    const out = args.slice();
+    out[1] = nextOpts;
+    return out;
+  }
+  if (first && typeof first === 'object') {
+    const nextOpts = divertBunSpawnOptions(first);
+    if (nextOpts === first) return args;
+    const out = args.slice();
+    out[0] = nextOpts;
+    return out;
+  }
+  return args;
+}
+
+function patchWin32BunSpawn() {
+  if (win32SpawnPatched) return;
+  win32SpawnPatched = true;
+  try {
+    if (typeof globalThis.Bun === 'undefined') return;
+    if (typeof globalThis.Bun.spawn === 'function') {
+      const origSpawn = globalThis.Bun.spawn.bind(globalThis.Bun);
+      globalThis.Bun.spawn = (...args) => origSpawn(...divertBunSpawnArgs(args));
+    }
+    if (typeof globalThis.Bun.spawnSync === 'function') {
+      const origSpawnSync = globalThis.Bun.spawnSync.bind(globalThis.Bun);
+      globalThis.Bun.spawnSync = (...args) => origSpawnSync(...divertBunSpawnArgs(args));
+    }
+  } catch {
+    // Non-writable Bun.spawn / Bun.spawnSync.
+  }
+}
+
+function divertWin32StdinToNull() {
+  // On Windows, Bun keeps its own initial stdin handle instead of reading
+  // GetStdHandle/ucrtbase fd 0, so route inherited stdin in Bun.spawn/spawnSync to null
+  // and let process.stdin keep reading the protocol stream natively (zero polling).
+  patchWin32BunSpawn();
+  try {
+    const ffi = process.getBuiltinModule?.('bun:ffi');
+    if (ffi && typeof ffi.dlopen === 'function' && ffi.FFIType) {
+      const k32 = ffi.dlopen('kernel32.dll', {
+        GetStdHandle: { args: [ffi.FFIType.u32], returns: ffi.FFIType.u64 },
+        SetHandleInformation: { args: [ffi.FFIType.u64, ffi.FFIType.u32, ffi.FFIType.u32], returns: ffi.FFIType.i32 },
+      });
+      const STD_INPUT_HANDLE = 0xfffffff6;
+      const INVALID_HANDLE = 0xffffffffffffffffn;
+      const HANDLE_FLAG_INHERIT = 1;
+      const savedStd = k32.symbols.GetStdHandle(STD_INPUT_HANDLE);
+      if (savedStd !== 0n && savedStd !== INVALID_HANDLE) {
+        k32.symbols.SetHandleInformation(savedStd, HANDLE_FLAG_INHERIT, 0);
+      }
+    }
+  } catch {
+    // Best effort; Bun.spawn/spawnSync are already wrapped.
+  }
+  return null;
+}
+
 export function divertStdinToNull() {
+  if (divertedProtocolStdin) return divertedProtocolStdin;
+  if (process.platform === 'win32') {
+    divertWin32StdinToNull();
+    divertedProtocolStdin = process.stdin;
+    return divertedProtocolStdin;
+  }
   const libc = openLibc();
   if (libc) {
     const savedFd = libc.isDarwin
@@ -317,14 +415,30 @@ export function divertStdinToNull() {
           const dupOk = libc.symbols.dup2(devnull, 0) >= 0;
           if (devnull !== 0) libc.symbols.close(devnull);
           if (dupOk) {
-            return fs.createReadStream('', { fd: savedFd, autoClose: true });
+            // Bun.file(fd).stream() handles O_NONBLOCK pipes/sockets natively without mutating
+            // shared file-description flags (and unblocks cleanly on destroy() on both macOS and
+            // Linux), while fs.createReadStream preserves seek offsets on files and works on TTYs.
+            let isPipeOrSocket = false;
+            try {
+              const st = fs.fstatSync(savedFd);
+              isPipeOrSocket = st.isFIFO() || st.isSocket();
+            } catch {
+              isPipeOrSocket = false;
+            }
+            if (isPipeOrSocket && typeof globalThis.Bun !== 'undefined' && typeof globalThis.Bun.file === 'function') {
+              divertedProtocolStdin = Readable.fromWeb(globalThis.Bun.file(savedFd).stream());
+              return divertedProtocolStdin;
+            }
+            divertedProtocolStdin = fs.createReadStream('', { fd: savedFd, autoClose: true });
+            return divertedProtocolStdin;
           }
         }
       }
       libc.symbols.close(savedFd);
     }
   }
-  return process.stdin;
+  divertedProtocolStdin = process.stdin;
+  return divertedProtocolStdin;
 }
 
 function shouldDivertEarly(argv) {

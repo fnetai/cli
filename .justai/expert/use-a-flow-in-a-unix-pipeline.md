@@ -88,6 +88,7 @@ of JSON.
 - `--pipeline-mode full` reads the whole input as one JSON value and runs once.
 - `--pipeline-format text` takes a line as it is, as the param `data`. In a pipe, text, numbers, and booleans print the same on Bun and Rust; objects use each runtime's human display (`Bun.inspect` on Bun, pretty JSON on Rust). Any script parsing structured output should use the default JSON format (`--pipeline-format json`).
 - Standard output carries only pipeline results. Flow `print:` steps, `print_steps`, Core logs (`console.log`, `process.stdout.write`, Rust `println!`), and inherited child-process stdout are diverted to standard error on Bun and Rust so downstream pipes (`jq`, etc.) never see log noise.
+- Standard input given to steps (`shell:` commands and child processes spawned by your own code) is diverted to empty input (`/dev/null` on Unix, `null`/`NUL` on Windows) in `pipeline` mode (`lines` and `full`) so a step cannot swallow lines meant for later runs. On Windows under Bun, diversion wraps `Bun.spawn` and `Bun.spawnSync` (covering `node:child_process`); `Bun.$` and references captured via `import { spawn } from "bun"` or `const { spawn } = Bun` before CLI mode starts still see the parent stdin.
 
 Up to the Flownet CLI 1.37.0 the program ended as soon as its input ended, and a run that
 was still going then printed nothing: always for a flow that takes time, now and then for one

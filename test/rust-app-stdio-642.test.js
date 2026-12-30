@@ -13,6 +13,7 @@ import {
   runStdioContractChecks,
   runOddFramingCase,
 } from './helpers/app-stdio-642.js';
+import { spawnWithClosableStdout } from './helpers/broken-stdout.js';
 
 const CLI_BIN = path.resolve(import.meta.dir, '..', 'dist', 'fnet', 'index.js');
 const FIXTURE_DIR = path.resolve(import.meta.dir, 'fixtures', 'page-contract');
@@ -135,26 +136,23 @@ describe('#642 Step 1: Rust --cli-mode app --app-transport stdio', () => {
       expect(badHeadJson.stderr).toContain('invalid head JSON');
 
       // Broken stdout exits 0 without panic
-      const broken = spawn(bin, ['--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'], {
-        cwd: wsDir,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      let brokenErr = '';
-      broken.stderr.on('data', (d) => { brokenErr += d.toString('utf8'); });
-      await new Promise((res) => {
-        const check = setInterval(() => { if (/(?:^|\n)App ready(?:\r?\n|$)/.test(brokenErr)) { clearInterval(check); res(); } }, 20);
-        setTimeout(() => { clearInterval(check); res(); }, 5000);
-      });
-      broken.stdout.destroy();
-      const head = Buffer.from(JSON.stringify({ method: 'GET', path: '/', headers: { host: 'localhost' } }), 'utf8');
-      broken.stdin.write(encodeFrame(1, KIND_HEAD, head));
-      broken.stdin.write(encodeFrame(1, KIND_END));
-      const brokenCode = await new Promise((res) => {
-        const t = setTimeout(() => { try { broken.kill('SIGKILL'); } catch {} res(-1); }, 10_000);
-        broken.on('close', (c) => { clearTimeout(t); res(c); });
-      });
-      expect(brokenCode).toBe(0);
-      expect(brokenErr).not.toContain('panicked');
+      const broken = spawnWithClosableStdout(
+        bin,
+        ['--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'],
+        { cwd: wsDir, waitLines: 0 }
+      );
+      try {
+        await broken.waitStderr(/(?:^|\n)App ready(?:\r?\n|$)/, 5_000);
+        await broken.closeStdout(5_000);
+        const head = Buffer.from(JSON.stringify({ method: 'GET', path: '/', headers: { host: 'localhost' } }), 'utf8');
+        broken.stdin.write(encodeFrame(1, KIND_HEAD, head));
+        broken.stdin.write(encodeFrame(1, KIND_END));
+        const brokenCode = await broken.waitExit(10_000);
+        expect(brokenCode).toBe(0);
+        expect(broken.getStderr()).not.toContain('panicked');
+      } finally {
+        broken.kill();
+      }
 
       // SIGTERM cleanly exits 0
       const sigApp = startStdioApp(bin, ['--cli-mode', 'app', '--app-transport', 'stdio', '--cli-app-origin', 'fnet://localhost'], { cwd: wsDir });

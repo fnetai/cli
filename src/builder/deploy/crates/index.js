@@ -295,10 +295,10 @@ export function findProjectLicenseFile(projectRootDir) {
 }
 
 /**
- * Extract the `[dependencies]` section lines from `.workspace/<name>/Cargo.toml` when
- * `atom.rustDependencies` is not populated (e.g. direct deployer invocations in tests).
+ * Extract the `[dependencies]` (or `[target.'cfg(unix)'.dependencies]`) section lines from
+ * `.workspace/<name>/Cargo.toml` when `atom.rustDependencies` is not populated.
  */
-export function readDependenciesFromCargoToml(cargoTomlPath) {
+export function readDependenciesFromCargoToml(cargoTomlPath, sectionHeader = '[dependencies]') {
   if (!fs.existsSync(cargoTomlPath)) return [];
   const lines = fs.readFileSync(cargoTomlPath, 'utf8').split(/\r?\n/);
   const out = [];
@@ -306,7 +306,7 @@ export function readDependenciesFromCargoToml(cargoTomlPath) {
   for (const line of lines) {
     const trimmed = line.trim();
     if (/^\[.*\]$/.test(trimmed)) {
-      inDeps = trimmed === '[dependencies]';
+      inDeps = trimmed === sectionHeader;
       continue;
     }
     if (inDeps && trimmed && !trimmed.startsWith('#')) {
@@ -901,6 +901,15 @@ export function stageCrate({
   tomlLines.push('', '[dependencies]');
   for (const depLine of depLines) {
     tomlLines.push(depLine);
+  }
+  const unixDepLines = Array.isArray(atom?.rustUnixDependencies)
+    ? atom.rustUnixDependencies.map(d => d.tomlLine)
+    : readDependenciesFromCargoToml(path.join(workspaceDir, 'Cargo.toml'), "[target.'cfg(unix)'.dependencies]");
+  if (unixDepLines.length > 0) {
+    tomlLines.push('', "[target.'cfg(unix)'.dependencies]");
+    for (const depLine of unixDepLines) {
+      tomlLines.push(depLine);
+    }
   }
   tomlLines.push('');
 

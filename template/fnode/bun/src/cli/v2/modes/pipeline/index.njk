@@ -5,6 +5,7 @@ if (cliMode === 'pipeline') {
   await runPipelineMode({
     args,
     protocolStdout: divertStdoutToStderr(),
+    protocolStdin: divertStdinToNull(),
     errorFormat: cliErrorFormat,
     formatErrorJson: formatCliErrorJson,
     writeStderrLine: writeStderrLineSync,

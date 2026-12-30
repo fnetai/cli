@@ -15,7 +15,11 @@ path = "src/bin/cli.rs"
 {% endif %}
 [dependencies]
 {% for dep in atom.rustDependencies %}{{ dep.tomlLine | safe }}
-{% endfor %}{%- if rust.cliTrim %}
+{% endfor %}{%- if atom.rustUnixDependencies and atom.rustUnixDependencies.length %}
+
+[target.'cfg(unix)'.dependencies]
+{% for dep in atom.rustUnixDependencies %}{{ dep.tomlLine | safe }}
+{% endfor %}{%- endif %}{%- if rust.cliTrim %}
 
 [profile.dist]
 inherits = "release"
