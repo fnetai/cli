@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "No Tauri permissions exposed to the page.",
+  "windows": ["main"],
+  "permissions": []
+}

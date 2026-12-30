@@ -26,6 +26,7 @@ import {
   buildPlayView,
   buildFlowView,
   buildDockerView,
+  buildWindowView,
 } from '../src/builder/common/views/index.js';
 import {
   assertMatrixCapabilitiesSync,
@@ -147,6 +148,7 @@ describe('Shared template views (Design II Step 2)', () => {
     ['play', (a) => buildPlayView(a)],
     ['flow', (a) => buildFlowView(a, { flow: { name: 'main', definition: {} } })],
     ['docker', (a) => buildDockerView(a)],
+    ['window', (a, o) => buildWindowView(a, o)],
   ];
 
   for (const [name, fn] of VIEW_BUILDERS) {
@@ -751,6 +753,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       inputArgsView: buildInputArgsView(richAtom, { kind: 'flow', runtime: 'bun' }),
       hostView: buildHostView(richAtom, { kind: 'flow', runtime: 'bun' }),
       playView: buildPlayView(richAtom),
+      windowView: buildWindowView(richAtom, { kind: 'flow', runtime: 'bun' }),
       flowView: buildFlowView(richAtom, { flow: { name: 'main', definition: {} } }),
       dockerView: buildDockerView(richAtom),
     };
@@ -872,6 +875,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       'fnode/project': new Set(['name', 'npm', 'runtime']),
       'fnode/rust/validate': new Set(['schemaView', 'emitInputFn']),
       'fnode/rust': new Set(['atom', 'cliCompileDevScript', 'cliCompileScript', 'content', 'exeExt', 'howto', 'input', 'mcpSchemaView', 'output', 'rust']),
+      'window': new Set(['windowView']),
     };
 
     const collectFreeSymbols = (src) => {
@@ -997,6 +1001,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       if (rel.startsWith('template/fnet/rust/')) return 'fnet/rust';
       if (rel.startsWith('template/fnode/rust/src/bin/cli/core/validate/')) return 'fnode/rust/validate';
       if (rel.startsWith('template/fnode/rust/')) return 'fnode/rust';
+      if (rel.startsWith('template/window/')) return 'window';
       throw new Error(`Unmapped template tree for ${rel}`);
     };
 

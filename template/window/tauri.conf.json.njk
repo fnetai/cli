@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": {{ windowView.productName | dump | safe }},
+  "version": {{ windowView.version | dump | safe }},
+  "identifier": {{ windowView.identifier | dump | safe }},
+  "build": {
+    "frontendDist": "./assets"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": {{ "true" if windowView.bundleActive else "false" }},
+    "icon": ["icons/icon.png", "icons/icon.ico"]{% if windowView.sidecarExternalBin %},
+    "externalBin": [{{ windowView.sidecarExternalBin | dump | safe }}]{% endif %}
+  }
+}

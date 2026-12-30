@@ -9,3 +9,4 @@ export { buildHostView } from './host.js';
 export { buildPlayView } from './play.js';
 export { buildFlowView } from './flow.js';
 export { buildDockerView } from './docker.js';
+export { buildWindowView } from './window.js';

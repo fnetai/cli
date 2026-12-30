@@ -115,6 +115,42 @@ export function normalizeCliApp(features) {
     }
   }
 
+  if (raw.window !== undefined && raw.window !== null) {
+    const rw = raw.window;
+    if (rw === false) {
+      out.window = { enabled: false };
+    } else if (rw === true) {
+      out.window = { enabled: true };
+    } else if (typeof rw === 'object' && !Array.isArray(rw)) {
+      const win = { ...rw, enabled: rw.enabled === true };
+      for (const strKey of ['title', 'identifier', 'icon']) {
+        if (win[strKey] === null || win[strKey] === undefined) {
+          delete win[strKey];
+          continue;
+        }
+        if (typeof win[strKey] !== 'string' || !win[strKey].trim()) {
+          throw new Error(`features.cli.app.window.${strKey} must be a non-empty string, not ${JSON.stringify(win[strKey])}.`);
+        }
+        win[strKey] = win[strKey].trim();
+      }
+      for (const numKey of ['width', 'height']) {
+        if (win[numKey] === null || win[numKey] === undefined) {
+          delete win[numKey];
+          continue;
+        }
+        if (typeof win[numKey] !== 'number' || !Number.isFinite(win[numKey]) || win[numKey] <= 0) {
+          throw new Error(`features.cli.app.window.${numKey} must be a positive finite number, not ${JSON.stringify(win[numKey])}.`);
+        }
+      }
+      out.window = win;
+    } else {
+      throw new Error(`features.cli.app.window must be a boolean or an object (such as { enabled: true }), not ${JSON.stringify(rw)}.`);
+    }
+    if (out.window.enabled === true && !enabled) {
+      throw new Error('features.cli.app.window.enabled is true, but features.cli.app.enabled is not true. Enable features.cli.app.enabled: true to use a window.');
+    }
+  }
+
   cli.app = out;
   return out;
 }

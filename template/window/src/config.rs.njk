@@ -1,0 +1,6 @@
+pub const TITLE: &str = {{ windowView.titleRust | safe }};
+pub const WIDTH: f64 = {{ windowView.width }};
+pub const HEIGHT: f64 = {{ windowView.height }};
+pub const PROGRAM_CMD: &str = {{ windowView.programCmdRust | safe }};
+pub const PROGRAM_ENTRY: &str = {{ windowView.programEntryRust | safe }};
+pub const PROGRAM_BUNDLED: bool = {{ "true" if windowView.programBundled else "false" }};

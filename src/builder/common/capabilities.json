@@ -388,6 +388,35 @@
       }
     },
     {
+      "id": "cli-app-window",
+      "kind": "feature",
+      "inMatrix": false,
+      "support": {
+        "bun": {
+          "node": "no",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "no",
+          "flow": "yes"
+        }
+      },
+      "configPath": "cli.app.window",
+      "on": "enabled",
+      "whenUnsupported": {
+        "bun": {
+          "node": "warn"
+        },
+        "rust": {
+          "node": "refuse"
+        }
+      },
+      "message": {
+        "bun": "Warning: features.cli.app.window has no effect on a node project: the desktop window wraps a flow project's app mode.",
+        "rust": "Feature 'cli.app.window' (desktop window) is not supported on a node project. For the Rust build only, turn it off: t::rust::s::features.cli.app.window: false"
+      }
+    },
+    {
       "id": "secrets",
       "kind": "feature",
       "inMatrix": true,
