@@ -114,7 +114,8 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
         ['host: true', 't::rust::s::features.host: false'],
         ['app: true', 't::rust::s::features.app: false'],
         ['form: true', 't::rust::s::features.form: false'],
-        ['cli:\n    extend: true', 't::rust::s::features.cli.extend: false'],
+        ['cli:\n    extend: true', 'call: src:<mod>'],
+        ['cli:\n    fargs: true', '--json'],
         ['cli:\n    a2a: true', 't::rust::s::features.cli.a2a: false'],
         ['back: true', 't::rust::s::features.back: false'],
       ]) {
@@ -378,7 +379,7 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
     }
   });
 
-  test('B5, B6, B8, B9: Rust flow refuses call+new/context/libExp, cli: flow, explicit play: true, flow back: true, bad tool $schema; warns on $play', async () => {
+  test('B5, B6, B8, B9: Rust flow refuses call+new/context/libExp, explicit play: true, flow back: true, bad tool $schema; supports cli: flow; warns on $play', async () => {
     const tmp = mkTemp('fnet-g2-flow-');
     try {
       // B5
@@ -388,6 +389,12 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
       const rB5 = await runCli(FNET_ENTRY, tmp, ['build', '--mode', 'file']);
       expect(rB5.status).toBe(1);
       expect(rB5.stderr).toContain("new:");
+
+      // B5b: context: alone gives sharper Rust receiver hint
+      fs.writeFileSync(path.join(tmp, 'src/index.yml'), 'main:\n  steps:\n    - s1:\n        call: sub\n        context: v::x\nsub:\n  steps:\n    - r:\n        return: 1\n', 'utf8');
+      const rB5Ctx = await runCli(FNET_ENTRY, tmp, ['build', '--mode', 'file']);
+      expect(rB5Ctx.status).toBe(1);
+      expect(rB5Ctx.stderr).toContain("no 'this' receiver");
 
       // B6: cli: flow is now supported on Rust
       fs.writeFileSync(path.join(tmp, 'src/index.yml'), 'main:\n  steps:\n    - r:\n        return: 1\ncli:\n  steps:\n    - r:\n        return: 2\n', 'utf8');

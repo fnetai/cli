@@ -143,8 +143,10 @@ fnet cli --name Ada --stdout-format json  # the result as JSON, for a program th
   initial input from `@fnet/config` when `--fargs <name>` or `--fargs=<name>` is passed (with
   optional `--ftag <tag>` or `--ftag=<tag>`). `--fargs` and `--ftag` are stripped before schema
   validation and never appear in the node/flow input (so closed schemas work cleanly).
-  `features.cli.fargs` is not supported on the Rust runtime yet and is refused at build time;
-  for a dual-runtime project, turn it off for Rust with `t::rust::s::features.cli.fargs: false`.
+  `features.cli.fargs` is not supported on the Rust runtime (it relies on `@fnet/config` and
+  `@fnet/yaml`); pass input with `--json` and override individual flags (for example:
+  `--json '{"name":"Ada","count":1}' --name Bob`). For a dual-runtime project, turn it off for
+  Rust with `t::rust::s::features.cli.fargs: false`.
 - **Two dashes on CLI flags:** Flownet's own flags are `--ftag`, `--fargs`, and `--fworkspace`.
   Single-dash `-ftag`, `-fargs`, or `-fworkspace` before `--` exits `1` on Flownet's own commands
   (`build`, `deploy`, `yml`, `file`, etc.). On pass-through commands that hand arguments to a

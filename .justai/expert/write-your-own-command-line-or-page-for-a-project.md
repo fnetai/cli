@@ -104,7 +104,8 @@ features:
 each of these settings. They are built on every compare of the generated code.
 
 This is for the Bun runtime. The Rust runtime does not read these files: with `cli.extend: true` its
-build stops, with `app.extend: true` it warns.
+build stops (put custom Rust logic in `src/<mod>.rs` called with `call: src:<mod>`, add a `cli:`
+flow, or wrap the compiled binary); with `app.extend: true` it warns.
 
 ## Related
 

@@ -815,7 +815,7 @@
         }
       },
       "message": {
-        "rust": "Feature 'cli.fargs' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.fargs: false"
+        "rust": "Feature 'cli.fargs' is not supported on the Rust runtime (it relies on @fnet/config and @fnet/yaml). Pass input with --json and override individual flags (for example: --json '{\"name\":\"Ada\",\"count\":1}' --name Bob). For the Rust build only, turn it off: t::rust::s::features.cli.fargs: false"
       }
     },
     {
@@ -843,7 +843,7 @@
         "rust": { "node": "refuse", "flow": "refuse" }
       },
       "message": {
-        "rust": "Feature 'features.cli.extend' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.cli.extend: false"
+        "rust": "Feature 'features.cli.extend' is not supported on the Rust runtime. Put custom Rust logic in src/<mod>.rs (called with call: src:<mod>), add a 'cli:' flow, or wrap the compiled binary. For the Rust build only, turn it off: t::rust::s::features.cli.extend: false"
       }
     },
     {
@@ -1284,7 +1284,7 @@
         "rust": { "flow": "refuse" }
       },
       "message": {
-        "rust": "Step {key} uses 'call:' with 'context:', which is not supported in the Rust runtime."
+        "rust": "Step {key} uses 'call:' with 'context:', which is not supported in the Rust runtime (Rust functions have no 'this' receiver; pass it in 'args:' instead)."
       }
     },
     {
