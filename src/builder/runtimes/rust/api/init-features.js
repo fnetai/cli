@@ -156,7 +156,9 @@ export default async function initFeaturesRust(apiContext) {
     warn: console.warn,
     skipIds: appEnabled ? ['app-ux-layer', 'feature-app-extend', 'feature-form', 'flow-play'] : null,
   });
-  initCopyFeature(apiContext, { runtime: 'rust' });
+  if (Object.hasOwn(features, 'copy') || Object.hasOwn(features, 'copy_options')) {
+    initCopyFeature(apiContext, { runtime: 'rust' });
+  }
 
   // Project resources (cli.mcp.resources): for workflows, FlowFrontend.compile() already ran
   // readProjectResources(..., kind: 'flow') preserving readme/input/flows/bpmn. Only invoke
