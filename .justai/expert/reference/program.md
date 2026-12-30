@@ -263,6 +263,14 @@ allowlisted `call: api:<flow>` endpoints from one handler:
   cleaned up from a per-run temp directory as soon as the flow finishes).
 - **Shutdown:** on `SIGTERM` / `SIGINT`, stops accepting new connections, cancels active runs,
   lets in-flight responses finish (up to 10 s), cleans up temp dirs, and exits `0`.
+- **Transport without a port (`--app-transport stdio`):** default is `http`. With
+  `--app-transport stdio` no port is bound, stdout carries binary frames
+  (`id u32 BE`, `kind u8` — `1` head <= 64 KiB, `2` data <= 256 KiB, `3` end len 0, `len u32 BE`,
+  `payload`), `App ready` and all flow prints go to stderr, and child processes never inherit
+  protocol stdin. `--cli-app-origin` accepts custom schemes such as `fnet://localhost` (or
+  `http://fnet.localhost`) on `stdio` only. Closing stdin triggers the same graceful shutdown as
+  `SIGTERM` within one 10 s deadline even if stdout is not read. See
+  `give-a-program-a-browser-page.md` for the frame format and a runnable example.
 - **Rust:** builds only the page subgraph via Bun inside `.workspace/<ws>/.page/` and embeds the
   output with `include_bytes!` (SHA-256 ETags computed on the exact bytes).
 
