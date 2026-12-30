@@ -73,22 +73,6 @@ async function writeAppAssetsManifest(appDir, cliDir) {
 {%- endif %}
 async function main() {
   try {
-    {%- if buildView.cliAppEnabled and buildView.copyEnabled === true %}
-    const __appNorm = String({{ buildView.appDir | jsDoubleString | safe }}).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-    const __isPageDest = (d) => {
-      const n = String(d).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-      return n === __appNorm || n.startsWith(__appNorm + '/');
-    };
-    const __pageCopyTargets = [];
-    const __otherCopyTargets = [];
-    for (const __t of COPY_TARGETS) {
-      const __dests = [].concat(__t.dest ?? []);
-      const __p = __dests.filter(__isPageDest);
-      const __o = __dests.filter((d) => !__isPageDest(d));
-      if (__p.length > 0) __pageCopyTargets.push({ ...__t, dest: __p.length === 1 ? __p[0] : __p });
-      if (__o.length > 0) __otherCopyTargets.push({ ...__t, dest: __o.length === 1 ? __o[0] : __o });
-    }
-    {%- endif %}
     {# A CommonJS project gets the ES module library too, unless the project file turns it off:
        its package.json names that one as main and the CommonJS one as require (fnetai/cli#106). #}
     {% if not buildView.pageOnly and (buildView.projectFormat === 'esm' or buildView.esmEnabled === true) %}
@@ -142,7 +126,7 @@ async function main() {
         console.log('App not found, skipping App build');
       }
       {%- if buildView.copyEnabled === true %}
-      await copyTargets(__pageCopyTargets);
+      await copyTargets(PAGE_COPY_TARGETS);
       {%- endif %}
       await writeAppAssetsManifest({{ buildView.appDir | jsDoubleString | safe }}, {{ buildView.cliDir | jsDoubleString | safe }});
     {% endif %}
@@ -224,7 +208,7 @@ async function main() {
     {% endif %}
 
     {% if buildView.copyEnabled === true %}
-      await copyTargets({%- if buildView.cliAppEnabled %}__otherCopyTargets{%- endif %});
+      await copyTargets({% if buildView.cliAppEnabled %}COPY_TARGETS{% endif %});
     {% endif %}
 
     console.log('Build completed successfully!');

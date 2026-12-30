@@ -2,6 +2,7 @@
  * Closed, pure, non-mutating build view for Bun `build.js.njk` and `build/<part>.njk`.
  */
 import { buildProjectView } from './project.js';
+import { splitCopyTargetsForApp } from '../copy-targets.js';
 
 export function buildBuildView(atom, opts = {}) {
   const wsPaths = opts.workspacePaths;
@@ -18,6 +19,13 @@ export function buildBuildView(atom, opts = {}) {
   }
   const project = opts.projectView || buildProjectView(atom, opts);
   const features = atom?.doc?.features || {};
+  const appDir = features.app?.dir || './dist/app/esm';
+  const appEnabled = features.app?.enabled === true;
+  const cliAppEnabled = project.isFlow && features.cli?.app?.enabled === true;
+  const rawCopyTargets = Array.isArray(features.copy_targets) ? features.copy_targets : [];
+  const split = cliAppEnabled && features.app?.enabled !== false && project.copyEnabled
+    ? splitCopyTargetsForApp(rawCopyTargets, appDir)
+    : { pageTargets: [], otherTargets: rawCopyTargets };
   return {
     isFlow: project.isFlow,
     target: features.runtime?.target ?? '',
@@ -27,14 +35,15 @@ export function buildBuildView(atom, opts = {}) {
     cssEnabled: project.cssEnabled,
     sourcemapBun: features.sourcemap_bun ?? 'external',
     copyEnabled: project.copyEnabled,
-    // Guaranteed array by init-features/copy.js:32.
-    copyTargets: Array.isArray(features.copy_targets) ? features.copy_targets : [],
+    // Guaranteed arrays by init-features/copy.js:32 and splitCopyTargetsForApp.
+    copyTargets: split.otherTargets,
+    pageCopyTargets: split.pageTargets,
     hostEnabled: project.hostEnabled,
     // Guaranteed array by runtimes/bun/js-frontend-hooks.js:235.
     hostFlows: Array.isArray(features.host_flows) ? features.host_flows : [],
-    appEnabled: features.app?.enabled === true,
-    cliAppEnabled: project.isFlow && features.cli?.app?.enabled === true,
-    appDir: features.app?.dir || './dist/app/esm',
+    appEnabled,
+    cliAppEnabled,
+    appDir,
     appAsked: features.app?.asked === true,
     appIconFrom: features.app_icon?.from ?? null,
     appIconName: features.app_icon?.name ?? null,

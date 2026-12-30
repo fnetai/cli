@@ -9,6 +9,9 @@ import { cp } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 const COPY_TARGETS = {{ buildView.copyTargets | dump | safe }};
+{%- if buildView.cliAppEnabled %}
+const PAGE_COPY_TARGETS = {{ buildView.pageCopyTargets | dump | safe }};
+{%- endif %}
 
 const hasWildcard = (text) => /[*?[\]{}]/.test(text);
 
