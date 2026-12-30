@@ -29,6 +29,7 @@ queries:
   - "How do I make the server of a flow listen on localhost only?"
   - "Which exit code does the program of a flow end with?"
   - "Does the http mode check the input schema?"
+  - "Which modes of a program run the flow named cli instead of main?"
 
   # Noun/keyword phrases
   - "--cli-mode http"
@@ -66,8 +67,10 @@ queries:
 A build gives a project a command line program, `dist/cli/esm/index.js` in the workspace.
 `fnet cli` (a flow project) and `fnode cli` (a node project) run it from the project folder,
 and a published package has it as its `bin`. It runs the flow named `cli`, or `main` when
-there is none (`reference/forms.md`, "The flows a project is entered through"); in a node
-project it runs the function.
+there is none (`reference/forms.md`, "The flows a project is entered through") — on both Bun
+and Rust in the default run, `call`, `pipeline`, `http`, `webhook`, `websocket`, and the MCP
+tool of the project; importing the project as a library still runs `main`. In a node project
+it runs the function.
 
 ## The modes of the program: `--cli-mode`
 

@@ -27,6 +27,7 @@ queries:
   - "How do I return a 409 refusal error from an api flow?"
   - "How do I test a page flow that calls api:<flow> with fnet play?"
   - "Can a program with a page be used without a port?"
+  - "How do I put an image or another file next to the page of my program?"
   - "--cli-mode app"
   - "--app-transport stdio"
   - "features.cli.app.enabled"
@@ -59,7 +60,9 @@ features:
 On a Rust flow project, `features.cli.app.enabled: true` tells the build to compile only the
 page subgraph (`app` and flows it reaches) via Bun inside `.workspace/<ws>/.page/`, then embed
 the built files (`*.map` excluded) directly into the Rust binary with `include_bytes!` and zero
-extra crates.
+extra crates. To put images or other static files next to the page so `--cli-mode app` embeds
+and serves them on both Bun and Rust, copy them into `./dist/app/esm/…` with
+`features.copy.options.targets` (`ship-files-that-are-not-code-with-the-build.md`).
 
 ## 2. Call program flows from the page with `call: api:<flow>`
 
