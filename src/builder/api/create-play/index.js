@@ -72,10 +72,17 @@ export default async function createPlay({ atom, setProgress, context, playLists
   const playTemplateDir = path.resolve(context.templateDir, 'play');
   const env = createPartialEnv(playTemplateDir);
   const templatePath = path.resolve(playTemplateDir, 'index.js.njk');
+  const playView = context?.playRustRuntime === true
+    ? buildPlayView(atom, {
+        program: context.playProgramBinary ?? null,
+        rustRuntime: true,
+        cliAppEnabled: true,
+      })
+    : buildPlayView(atom);
   const rendered = await renderPartialFile(
     templatePath,
     env,
-    { atom, playView: buildPlayView(atom) },
+    { atom, playView },
     'play/index.js.njk',
   );
   fs.writeFileSync(path.resolve(outDir, 'index.js'), rendered, 'utf8');

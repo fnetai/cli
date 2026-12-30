@@ -30,7 +30,6 @@ const TAG_FREE_PARTIALS = [
   'template/common/call-bin/sha-cache.js.njk',
   'template/common/call-bin/step-process.js.njk',
   'template/common/pipeline.js.njk',
-  'template/fnet/bun/play/core/bootstrap.njk',
   'template/fnet/bun/play/core/env.njk',
   'template/fnet/bun/play/core/header.njk',
   'template/fnet/bun/play/core/secrets.njk',

@@ -169,6 +169,10 @@ old form is now a hard error naming the new form and `fnode migrate` / `fnet mig
   app's `index.html`: the app was built without its page (fnetai/cli#86). A project that
   worked around it by copying the page itself keeps working.
 
+## Rust runtime
+
+On Rust `fnode` and `fnet` builds, `features.copy.options.targets` runs the same build-time copy step (`src`, globs, `!` negations, `dot`, `rename`). The copied files lie **beside the program in the workspace** (under `.workspace/<name>/<dest>`) — they are **not** embedded inside the compiled Rust binary. Unsupported target options such as `transform` warn and are skipped, matching Bun.
+
 ## Related
 
 - `upgrade-a-node-project-written-for-an-older-cli.md`

@@ -14,6 +14,7 @@ import { checkToolSchemas } from '../../common/tool-schemas.js';
 import { removeLegacyFlowBpmn } from '../../bpmn/index.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
 import createProjectReadme from '../../common/create-project-readme.js';
+import copyTargets from '../../common/copy-targets.js';
 import { fillProjectResources } from '../../api/project-resources/index.js';
 import FlowFrontend from '../../flow-frontend/index.js';
 
@@ -464,7 +465,7 @@ class RustFlowBuilder {
         evaluateCapability('feature-back', { runtime: 'rust', kind: 'flow' });
       }
     }
-    if (this.#apiContext.hasPlayLists && !this.#apiContext.explicitPlay && this.#atom.doc.features.play !== false && this.#atom.doc.features.play?.enabled !== false) {
+    if (this.#appSplit?.enabled !== true && this.#apiContext.hasPlayLists && !this.#apiContext.explicitPlay && this.#atom.doc.features.play !== false && this.#atom.doc.features.play?.enabled !== false) {
       console.warn("Note: $play lists are ignored on the Rust runtime; run 'fnet play' on the Bun runtime.");
     }
     checkToolSchemas({ features: this.#atom.doc.features, runtime: 'rust' });
@@ -621,7 +622,11 @@ class RustFlowBuilder {
     const pageWorkspaceDir = path.join(this.#context.projectDir, '.page');
     const flowsAsWritten = this.#frontend.flowsAsWritten;
     const pageWorkflow = {};
-    for (const key of ['$meta', '$project']) {
+    const rustPlayEnabled =
+      this.#apiContext.hasPlayLists === true &&
+      this.#atom.doc.features.play !== false &&
+      this.#atom.doc.features.play?.enabled !== false;
+    for (const key of rustPlayEnabled ? ['$meta', '$project', '$play'] : ['$meta', '$project']) {
       if (Object.hasOwn(this.#frontend.workflow || {}, key)) {
         pageWorkflow[key] = structuredClone(this.#frontend.workflow[key]);
       }
@@ -645,7 +650,7 @@ class RustFlowBuilder {
       runtime: { type: 'bun' },
       cli: false,
       bpmn: false,
-      play: false,
+      play: rustPlayEnabled ? { enabled: true } : false,
       host: false,
       dts: false,
       esm: false,
@@ -674,6 +679,8 @@ class RustFlowBuilder {
       },
     };
 
+    const exeExt = process.platform === 'win32' ? '.exe' : '';
+    const rustBinName = srcFeatures.cli?.bin;
     const templateDir = resolveTemplatePath('./template/fnet/bun');
     const nodeTemplateDir = resolveTemplatePath('./template/fnode/bun');
     const pageContext = {
@@ -682,6 +689,10 @@ class RustFlowBuilder {
       protocol: 'src:',
       pageOnly: true,
       allowedApiFlows: this.#appSplit.apiFlows,
+      ...(rustPlayEnabled ? {
+        playRustRuntime: true,
+        playProgramBinary: rustBinName ? `../.bin/${rustBinName}${exeExt}` : null,
+      } : {}),
       templateDir,
       templateDirs: [templateDir, nodeTemplateDir],
       runtimeTemplateDir: templateDir,
@@ -827,6 +838,9 @@ class RustFlowBuilder {
             err.message = `${hintLine}\n${err.message}`;
           }
           throw err;
+        }
+        if (this.#atom.doc.features?.copy_enabled === true) {
+          await copyTargets(this.#atom.doc.features.copy_targets, { cwd: this.#context.projectDir });
         }
       }
     }

@@ -260,6 +260,7 @@ describe('cli-views (#386)', () => {
       mcpSdk: 2,
       program: './dist/cli/esm/index.js',
       secretsEnabled: false,
+      rustRuntime: false,
     });
 
     // Empty output.file stays '' (uses ??, not ||)
@@ -280,6 +281,7 @@ describe('cli-views (#386)', () => {
       mcpSdk: 0,
       program: '',
       secretsEnabled: false,
+      rustRuntime: false,
     });
 
     const disabled = {
@@ -303,6 +305,7 @@ describe('cli-views (#386)', () => {
       mcpSdk: 0,
       program: null,
       secretsEnabled: false,
+      rustRuntime: false,
     });
 
     const mcpNoSdk = {

@@ -636,6 +636,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
         mcpSdk: 2,
         program: flowAtom.doc.features.cli.output.file,
         secretsEnabled: true,
+        rustRuntime: false,
       });
 
       // 3. buildHostView through real initFeatures (with and without top-level secrets)

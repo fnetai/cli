@@ -997,7 +997,7 @@ class Builder {
           await createCli(this.#apiContext);
         }
         await createApp(this.#apiContext);
-        if (this.#context.pageOnly !== true) {
+        if (this.#context.pageOnly !== true || this.#context.playRustRuntime === true) {
           await createPlay(this.#apiContext);
         }
 

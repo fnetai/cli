@@ -52,8 +52,11 @@ const command = {
     try {
       const context = await createContext({ ...argv, mode: 'build' }, { build: argv.build });
 
-      if (context.project?.runtime?.type === 'rust') {
-        console.error('fnet play is not supported on the Rust runtime yet; run fnet play on the Bun runtime.');
+      const isRust = context.project?.runtime?.type === 'rust';
+      const rawCliApp = context.project?.projectFileParsed?.features?.cli?.app;
+      const rustAppEnabled = rawCliApp === true || (rawCliApp !== null && typeof rawCliApp === 'object' && rawCliApp.enabled === true);
+      if (isRust && !rustAppEnabled) {
+        console.error('fnet play on the Rust runtime requires features.cli.app.enabled: true.');
         process.exit(1);
       }
 
@@ -73,8 +76,8 @@ const command = {
         });
       }
 
-      const { projectDir } = context;
-      if (!fs.existsSync(path.join(projectDir, 'play', 'index.js'))) {
+      const playDir = isRust ? path.join(context.projectDir, '.page') : context.projectDir;
+      if (!fs.existsSync(path.join(playDir, 'play', 'index.js'))) {
         const said = context.project?.projectFileParsed?.features?.play;
         const off = said === false || said?.enabled === false;
         console.error(off
@@ -86,7 +89,7 @@ const command = {
       }
 
       await runInPlace(needBun('to play the project'), ['run', 'play', '--', ...(argv.lists || [])], {
-        cwd: projectDir,
+        cwd: playDir,
         processManager: getCliProcessManager(),
       });
       exitCode = process.exitCode ?? 0;

@@ -826,13 +826,7 @@
       "on": "written",
       "support": {
         "bun": { "node": "yes", "flow": "yes" },
-        "rust": { "node": "no", "flow": "no" }
-      },
-      "whenUnsupported": {
-        "rust": { "node": "refuse", "flow": "refuse" }
-      },
-      "message": {
-        "rust": "Feature 'features.copy' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.copy: false"
+        "rust": { "node": "yes", "flow": "yes" }
       }
     },
     {
@@ -900,7 +894,7 @@
         "rust": { "flow": "refuse" }
       },
       "message": {
-        "rust": "Feature 'features.play' is not supported on the Rust runtime yet. For the Rust build only, turn it off: t::rust::s::features.play: false"
+        "rust": "Feature 'features.play' requires features.cli.app.enabled: true on the Rust runtime. For the Rust build only, turn it off: t::rust::s::features.play: false"
       }
     },
     {
@@ -1072,18 +1066,23 @@
           "flow": "no"
         },
         "rust": {
-          "node": "n/a",
-          "flow": "n/a"
+          "node": "no",
+          "flow": "no"
         }
       },
       "whenUnsupported": {
         "bun": {
           "node": "warn",
           "flow": "warn"
+        },
+        "rust": {
+          "node": "warn",
+          "flow": "warn"
         }
       },
       "message": {
-        "bun": "Warning: copy: \"{option}\" of a target is not applied by the bun runtime (target {target})."
+        "bun": "Warning: copy: \"{option}\" of a target is not applied by the bun runtime (target {target}).",
+        "rust": "Warning: copy: \"{option}\" of a target is not applied by the rust runtime (target {target})."
       }
     },
     {

@@ -105,7 +105,7 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
     }
   });
 
-  test('A7 & B10: Rust refuses host/app/copy/cli.extend/back, warns on removed/symlinks/mcp.sdk/print_runners, and honors t::rust::s::features.<k>: false', async () => {
+  test('A7 & B10: Rust refuses host/app/form/cli.extend/back, warns on removed/symlinks/mcp.sdk/print_runners, and honors t::rust::s::features.<k>: false', async () => {
     const tmp = mkTemp('fnet-g2-features-', {
       'src/index.rs': 'pub fn default(v: serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> { Ok(v) }\n',
     });
@@ -114,7 +114,6 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
         ['host: true', 't::rust::s::features.host: false'],
         ['app: true', 't::rust::s::features.app: false'],
         ['form: true', 't::rust::s::features.form: false'],
-        ['copy:\n    options:\n      targets: [{ src: a, dest: b }]', 't::rust::s::features.copy: false'],
         ['cli:\n    extend: true', 't::rust::s::features.cli.extend: false'],
         ['cli:\n    a2a: true', 't::rust::s::features.cli.a2a: false'],
         ['back: true', 't::rust::s::features.back: false'],
@@ -405,7 +404,7 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
       // B8: fnet play refuses BEFORE Cargo
       const rB8Play = await runCli(FNET_ENTRY, tmp, ['play']);
       expect(rB8Play.status).toBe(1);
-      expect(rB8Play.stderr).toContain('fnet play is not supported on the Rust runtime');
+      expect(rB8Play.stderr).toContain('fnet play on the Rust runtime requires features.cli.app.enabled: true.');
       expect(rB8Play.stderr).not.toContain('Updating crates.io');
 
       // B8: explicit features.play: true refuses build

@@ -14,3 +14,6 @@ const MCP_SDK = {{ playView.mcpSdk | dump | safe }};
 // The same file the cli script of package.json starts.
 const PROGRAM = {{ playView.program | dump | safe }};
 const CLI_APP_ENABLED = {{ 'true' if playView.cliAppEnabled else 'false' }};
+{%- if playView.rustRuntime %}
+const PLAY_RUST_UNSUPPORTED_ENTRIES = ['library', 'host', 'mcp', 'a2a'];
+{%- endif %}

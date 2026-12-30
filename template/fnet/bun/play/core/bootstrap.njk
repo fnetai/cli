@@ -67,7 +67,13 @@ const playMarks = new WeakMap();
 const startPlayChild = (argv, options = {}) => {
   const mark = newMark();
   trackPlayChildStart();
+{%- if playView.rustRuntime %}
+  const child = startIn(mark, options, (opts) => (
+    PROGRAM && argv[0] === PROGRAM ? spawn(argv[0], argv.slice(1), opts) : spawn(process.execPath, argv, opts)
+  ));
+{%- else %}
   const child = startIn(mark, options, (opts) => spawn(process.execPath, argv, opts));
+{%- endif %}
   let tracked = true;
   const done = () => {
     if (!tracked) return;
@@ -119,16 +125,34 @@ if (given[0] !== '--one') {
   // program for it, the list is not a list).
   let differ = 0;
   let unplayed = 0;
+{%- if playView.rustRuntime %}
+  let played = 0;
+  let skipped = 0;
+{%- endif %}
   for (const name of names) {
     if (names.length > 1) console.log(`\n── ${name} ──`);
+{%- if playView.rustRuntime %}
+    if (PLAY_RUST_UNSUPPORTED_ENTRIES.includes(lists[name]?.entry)) {
+      console.log(`Skipping play list '${name}' (entry: ${lists[name].entry} is not played on the Rust runtime; only app page and program lists run here).`);
+      skipped += 1;
+      continue;
+    }
+    played += 1;
+{%- endif %}
     // Sequential await keeps output order between play lists strictly identical to spawnSync.
     const child = startPlayChild([self, '--one', name], { stdio: 'inherit' });
     const status = await new Promise((done) => child.on('close', (code) => done(code ?? 1)));
     if (status === 2) unplayed += 1;
     else if (status !== 0) differ += 1;
   }
+{%- if playView.rustRuntime %}
+  if (played === 0) {
+    console.error(`No play lists were played (${skipped} skipped: entries not supported on the Rust runtime).`);
+    process.exit(2);
+  }
+{%- endif %}
   if (names.length > 1) {
-    const wrong = [differ ? `${differ} differ` : null, unplayed ? `${unplayed} could not be played` : null].filter(Boolean).join(', ');
+    const wrong = [differ ? `${differ} differ` : null, unplayed ? `${unplayed} could not be played` : null{%- if playView.rustRuntime %}, skipped ? `${skipped} skipped` : null{%- endif %}].filter(Boolean).join(', ');
     console.log(wrong ? `\nOf ${names.length} lists, ${wrong}` : `\nAll ${names.length} lists as written`);
   }
   process.exit(unplayed ? 2 : (differ ? 1 : 0));
@@ -140,6 +164,12 @@ if (!play) {
   console.error(`No play list named ${given[1]}`);
   process.exit(2);
 }
+{%- if playView.rustRuntime %}
+if (PLAY_RUST_UNSUPPORTED_ENTRIES.includes(play.entry)) {
+  console.error(`Play list '${given[1]}' uses entry: ${play.entry}, which is not played on the Rust runtime.`);
+  process.exit(2);
+}
+{%- endif %}
 if (play.format !== undefined && play.entry !== 'library') {
   console.error('format: says which library of the build a list of entry: library plays (esm or cjs); this list plays something else.');
   process.exit(2);
