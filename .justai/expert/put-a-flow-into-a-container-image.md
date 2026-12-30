@@ -244,10 +244,14 @@ leaving `detached: true` children alone.
 - **`dryRun` / `dry_run`:** builds the image locally, never pushes (even if `push: true`),
   and does not write back the bumped version. Works as `dryRun: true`, `dry_run: true`,
   `params.dryRun: true`, or `params.dry_run: true`.
-- **`platforms`:** multi-platform builds (`[linux/amd64, linux/arm64]`) require `podman
-  manifest` or a pre-configured `docker buildx` builder (with `push: true` for the
-  `docker-container` driver or classic `docker` driver without containerd). The CLI never
-  runs `docker buildx create --use`.
+- **`platforms`:** building for a different architecture than the host (for example
+  `platforms: [linux/amd64]` on an arm64 Mac) with `docker` requires `docker buildx`
+  (BuildKit) — the legacy Docker builder cannot cross-build platforms, so `type: image`
+  refuses upfront when `buildx` is missing. Multi-platform builds
+  (`[linux/amd64, linux/arm64]`) require `podman manifest` or a pre-configured
+  `docker buildx` builder (with `push: true` for the `docker-container` driver or classic
+  `docker` driver without containerd). The CLI never runs `docker buildx create --use`.
+  For Rust flows, building on a matching native runner avoids slow emulated `cargo build`.
 
 ## 9. Approximate image sizes
 
