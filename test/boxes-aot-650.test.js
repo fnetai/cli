@@ -73,6 +73,8 @@ describe('#650 PR 1: --aot (X5-X8)', () => {
 
       const rec = JSON.parse(fs.readFileSync(`${out}.fbin.json`, 'utf8'));
       expect(rec.aot).toBe(true);
+      expect(rec.sourcemap).toBe(false);
+      expect(res.stderr + res.stdout).not.toMatch(/sourcemap.*no effect/i);
 
       const run = spawnSync(out, [], { cwd: dir, encoding: 'utf8' });
       expect(run.status, run.stderr).toBe(0);
@@ -82,30 +84,47 @@ describe('#650 PR 1: --aot (X5-X8)', () => {
     }
   }, 120_000);
 
-  test('X8: features.cli.aot: true is an accepted no-op on Rust node', () => {
-    const proj = mkTemp('fnet-650-aot-rust-');
+  test('review #8: --aot with --no-trim preserves bunfig.toml autoload (unlike --trim)', () => {
+    const buildDir = mkTemp('fnet-650-aot-bunfig-build-');
+    const emptyRunDir = mkTemp('fnet-650-aot-bunfig-empty-');
+    const badBunfigDir = mkTemp('fnet-650-aot-bunfig-bad-');
     try {
-      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
-      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-aot-rust
-version: 1.0.0
-features:
-  runtime:
-    type: rust
-  cli:
-    enabled: true
-    aot: true
-`);
-      fs.writeFileSync(path.join(proj, 'src', 'index.rs'), `use serde_json::{json, Value};
-pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
-    Ok(json!({ "ok": true, "in": input }))
-}
-`);
-      const build = runCli(FNODE_BIN, ['build', '--mode', 'file', '--ftag', 'rust'], proj);
-      expect(build.status, build.stdout + build.stderr).toBe(0);
+      fs.writeFileSync(path.join(buildDir, 'index.js'), 'console.log("ran");\n');
+      fs.writeFileSync(path.join(badBunfigDir, 'bunfig.toml'), '[[[ invalid toml\n');
+
+      const outNoTrim = path.join(buildDir, 'aot-notrim');
+      const resNoTrim = runCli(FBIN_BIN, ['compile', './index.js', '-o', outNoTrim, '--aot', '--no-trim', '-y'], buildDir);
+      expect(resNoTrim.status, resNoTrim.stdout + resNoTrim.stderr).toBe(0);
+      expect(resNoTrim.stderr + resNoTrim.stdout).not.toMatch(/sourcemap.*no effect/i);
+
+      const recNoTrim = JSON.parse(fs.readFileSync(`${outNoTrim}.fbin.json`, 'utf8'));
+      expect(recNoTrim.sourcemap).toBe(false);
+      expect(recNoTrim.autoload?.bunfig).toBe('on (preserved with --aot)');
+
+      const cleanRun = spawnSync(outNoTrim, [], { cwd: emptyRunDir, encoding: 'utf8' });
+      expect(cleanRun.status, cleanRun.stderr).toBe(0);
+      expect(cleanRun.stdout.trim()).toBe('ran');
+
+      const badRunNoTrim = spawnSync(outNoTrim, [], { cwd: badBunfigDir, encoding: 'utf8' });
+      expect(badRunNoTrim.status).not.toBe(0);
+      expect(badRunNoTrim.stderr + badRunNoTrim.stdout).toMatch(/bunfig\.toml/i);
+
+      const outTrim = path.join(buildDir, 'aot-trim');
+      const resTrim = runCli(FBIN_BIN, ['compile', './index.js', '-o', outTrim, '--aot', '-y'], buildDir);
+      expect(resTrim.status, resTrim.stdout + resTrim.stderr).toBe(0);
+
+      const recTrim = JSON.parse(fs.readFileSync(`${outTrim}.fbin.json`, 'utf8'));
+      expect(recTrim.autoload?.bunfig).toBe('bun default with --trim (off)');
+
+      const badRunTrim = spawnSync(outTrim, [], { cwd: badBunfigDir, encoding: 'utf8' });
+      expect(badRunTrim.status, badRunTrim.stderr).toBe(0);
+      expect(badRunTrim.stdout.trim()).toBe('ran');
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(buildDir, { recursive: true, force: true });
+      fs.rmSync(emptyRunDir, { recursive: true, force: true });
+      fs.rmSync(badBunfigDir, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 120_000);
 
   test('Bun MCP server compiled with features.cli.aot: true + binary version define answers initialize with bumped version', async () => {
     const proj = mkTemp('fnet-650-aot-mcp-');

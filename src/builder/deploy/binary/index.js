@@ -5,10 +5,12 @@ import semver from 'semver';
 
 import which from '../../common/which.js';
 import { assertSingleDeployBin } from '../../common/deploy-bin.js';
-import copyTargets, { splitCopyTargetsForApp } from '../../common/copy-targets.js';
+import { splitCopyTargetsForApp } from '../../common/copy-targets.js';
 import { findBun, compileBinary, sha256 } from '../../../utils/fbin/compile.js';
+import { checkName } from '../../../utils/fbin/install.js';
+import { resolveProjectBinName, resolveCliEntry } from '../../../utils/fbin/install-project.js';
 import { resolveTargets } from '../../../utils/fbin/targets.js';
-import { cargoTargetDirOf } from '../../../utils/workspace.js';
+import { cargoTargetDirOf, projectRootOf } from '../../../utils/workspace.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { findBuiltExecutable, getHostTarget } from '../../runtimes/rust/api/run-cargo-build.js';
 import { resolveSafeOutDir } from '../crates/index.js';
@@ -251,6 +253,163 @@ function listFilesRecursive(dir, baseDir = dir) {
   return out;
 }
 
+const hasGlobWildcard = (text) => /[*?[\]{}]/.test(text);
+
+function isInsideOrSame(rootDir, targetPath) {
+  const rel = path.relative(path.resolve(rootDir), path.resolve(targetPath));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+function copyEntryDereferenced(srcPath, destPath, { projectRealRoot, targetName, displayPath }) {
+  let lstat;
+  try {
+    lstat = fs.lstatSync(srcPath);
+  } catch {
+    throw new Error(`The target '${targetName}' (binary) could not read copied path '${displayPath}'.`);
+  }
+  if (lstat.isSymbolicLink()) {
+    let resolved;
+    try {
+      resolved = fs.realpathSync(srcPath);
+    } catch {
+      throw new Error(`The target '${targetName}' (binary) refuses dangling symlink '${displayPath}' in features.copy.`);
+    }
+    if (!isInsideOrSame(projectRealRoot, resolved)) {
+      throw new Error(
+        `The target '${targetName}' (binary) refuses symlink '${displayPath}' in features.copy because it points outside the project root.`
+      );
+    }
+    srcPath = resolved;
+  } else {
+    const resolved = fs.realpathSync(srcPath);
+    if (!isInsideOrSame(projectRealRoot, resolved)) {
+      throw new Error(
+        `The target '${targetName}' (binary) refuses copied path '${displayPath}' because it resolves outside the project root.`
+      );
+    }
+  }
+
+  const stat = fs.statSync(srcPath);
+  if (stat.isFile()) {
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.copyFileSync(srcPath, destPath);
+    return;
+  }
+  if (stat.isDirectory()) {
+    fs.mkdirSync(destPath, { recursive: true });
+    for (const entry of fs.readdirSync(srcPath)) {
+      copyEntryDereferenced(path.join(srcPath, entry), path.join(destPath, entry), {
+        projectRealRoot,
+        targetName,
+        displayPath: `${displayPath}/${entry}`,
+      });
+    }
+  }
+}
+
+/**
+ * Stage non-page `features.copy` files safely for `type: binary`:
+ * - Refuses any `dest` escaping the archive root (`../...` or absolute path), naming it.
+ * - Dereferences symlinks pointing inside the project root into real files/dirs.
+ * - Refuses dangling or out-of-project symlinks, naming the path.
+ * - Refuses any top-level entry colliding case-insensitively with the program name
+ *   (and `<name>.exe`), naming the file.
+ */
+async function stageBinaryExtraFiles({
+  copyTargetsList,
+  workspaceDir,
+  projectRootDir,
+  destDir,
+  archiveBinName,
+  targetName,
+}) {
+  if (!Array.isArray(copyTargetsList) || copyTargetsList.length === 0) return [];
+  fs.mkdirSync(destDir, { recursive: true });
+  const projectRealRoot = fs.realpathSync(projectRootDir);
+  const blockedTopNames = new Set([
+    archiveBinName.toLowerCase(),
+    `${archiveBinName}.exe`.toLowerCase(),
+  ]);
+
+  const findMatches = async (pattern, dot) => {
+    const full = path.resolve(workspaceDir, pattern);
+    if (fs.existsSync(full)) return [pattern];
+    // lstat catches dangling symlinks that fs.existsSync reports as false.
+    try {
+      fs.lstatSync(full);
+      return [pattern];
+    } catch {}
+    if (!hasGlobWildcard(pattern)) return [];
+    const parts = pattern.split('/');
+    const first = parts.findIndex(hasGlobWildcard);
+    const baseRel = parts.slice(0, first).join('/') || '.';
+    const baseDir = path.resolve(workspaceDir, baseRel);
+    if (!fs.existsSync(baseDir)) return [];
+    const found = [];
+    for await (const entry of new Bun.Glob(parts.slice(first).join('/')).scan({
+      cwd: baseDir,
+      onlyFiles: false,
+      dot,
+    })) {
+      found.push(baseRel === '.' ? entry : `${baseRel}/${entry}`);
+    }
+    return found.sort();
+  };
+
+  for (const copyTarget of copyTargetsList) {
+    const all = [].concat(copyTarget.src ?? []).map(String);
+    const sources = all.filter((pattern) => !pattern.startsWith('!'));
+    const without = all
+      .filter((pattern) => pattern.startsWith('!'))
+      .map((pattern) => new Bun.Glob(pattern.slice(1)));
+    const dests = [].concat(copyTarget.dest ?? []).map(String);
+    const dot = copyTarget.dot === true;
+
+    for (const rawDest of dests) {
+      if (path.isAbsolute(rawDest) || path.win32.isAbsolute(rawDest)) {
+        throw new Error(
+          `The target '${targetName}' (binary) refuses absolute features.copy dest '${rawDest}': it must stay inside the archive.`
+        );
+      }
+      const resolvedDest = path.resolve(destDir, rawDest);
+      if (!isInsideOrSame(destDir, resolvedDest)) {
+        throw new Error(
+          `The target '${targetName}' (binary) refuses features.copy dest '${rawDest}': it leaves the archive folder.`
+        );
+      }
+    }
+
+    for (const pattern of sources) {
+      const found = await findMatches(pattern, dot);
+      if (found.length === 0) console.warn(`Warning: copy: nothing is at ${pattern}`);
+      for (const from of found) {
+        if (without.some((glob) => glob.match(from))) continue;
+        const absFrom = path.resolve(workspaceDir, from);
+        const displayPath = path.relative(projectRootDir, absFrom).split(path.sep).join('/') || from;
+        for (const rawDest of dests) {
+          const leafName = typeof copyTarget.rename === 'string' ? copyTarget.rename : path.basename(from);
+          const to = path.resolve(destDir, rawDest, leafName);
+          if (!isInsideOrSame(destDir, to)) {
+            throw new Error(
+              `The target '${targetName}' (binary) refuses features.copy destination '${rawDest}/${leafName}': it leaves the archive folder.`
+            );
+          }
+          const relFromDest = path.relative(destDir, to);
+          const topName = relFromDest.split(path.sep)[0];
+          if (topName && blockedTopNames.has(topName.toLowerCase()) && relFromDest.split(path.sep).length === 1) {
+            throw new Error(
+              `The target '${targetName}' (binary) refuses copied file '${displayPath}' because '${topName}' collides with the program's own name '${archiveBinName}'.`
+            );
+          }
+          copyEntryDereferenced(absFrom, to, { projectRealRoot, targetName, displayPath });
+        }
+      }
+    }
+  }
+
+  return listFilesRecursive(destDir);
+}
+
 /**
  * Package a staged release folder (binary plus optional non-page `features.copy` files)
  * into `.tar.gz` (Unix) or `.zip` (Windows). Single-file stages keep the exact layout
@@ -419,6 +578,7 @@ export default async function deployToBinary({
   target,
   onProgress,
   projectDir,
+  context,
   deploymentProject,
   yamlTarget,
 }) {
@@ -451,16 +611,28 @@ export default async function deployToBinary({
 
   const params = target?.params || {};
   assertSingleDeployBin(params.bin, targetName, 'binary');
+  const projectRootDir = projectRootOf(projectDir) || projectDir;
   const rust = atom?.doc?.features?.rust || {};
   const crateName = rust.crateName || toCrateName(atom?.doc?.['cargo::name'] || atom?.doc?.name || atom?.id);
-  const workspaceBinName = runtimeType === 'rust'
-    ? (rust.binName || atom?.doc?.features?.cli?.bin || crateName)
-    : (atom?.doc?.features?.cli?.bin || atom?.doc?.name || path.basename(projectDir));
-  const archiveBinName = (
+  const binContext = {
+    projectDir,
+    project: {
+      runtime: { type: runtimeType },
+      projectFileParsed: context?.project?.projectFileParsed || atom?.doc || {},
+      projectDir: projectRootDir,
+    },
+  };
+  const explicitBinName = (
     (typeof params.bin === 'string' && params.bin.trim()) ||
     (typeof params.name === 'string' && params.name.trim()) ||
-    workspaceBinName
+    undefined
   );
+  const { binaryName: archiveBinName } = resolveProjectBinName(binContext, explicitBinName);
+  const { binaryName: workspaceBinName } = runtimeType === 'rust'
+    ? { binaryName: rust.binName || resolveProjectBinName(binContext).binaryName }
+    : resolveProjectBinName(binContext);
+  // Check the binary name before compiling anything (refuses scoped names like @scope/pkg, ../, etc.).
+  checkName(archiveBinName);
   const aot = runtimeType === 'bun' && atom?.doc?.features?.cli?.aot === true;
   const defaultProfile = atom?.doc?.features?.cli?.trim === false ? 'release' : 'dist';
   const profile = runtimeType === 'rust' ? String(params.profile || defaultProfile) : (aot ? 'aot' : 'bun');
@@ -499,12 +671,14 @@ export default async function deployToBinary({
       ? splitCopyTargetsForApp(rawCopyTargets, appDir).otherTargets
       : [];
     const copyStageDir = path.join(tmpRoot, 'copy-files');
-    let extraFiles = [];
-    if (otherCopyTargets.length > 0) {
-      fs.mkdirSync(copyStageDir, { recursive: true });
-      await copyTargets(otherCopyTargets, { cwd: projectDir, destRoot: copyStageDir });
-      extraFiles = listFilesRecursive(copyStageDir);
-    }
+    const extraFiles = await stageBinaryExtraFiles({
+      copyTargetsList: otherCopyTargets,
+      workspaceDir: projectDir,
+      projectRootDir,
+      destDir: copyStageDir,
+      archiveBinName,
+      targetName,
+    });
     if (extraFiles.length > 0 && params.homebrew) {
       throw new Error(
         `The target '${targetName}' (binary) refuses params.homebrew when features.copy copies non-page files ` +
@@ -618,7 +792,7 @@ export default async function deployToBinary({
         });
       }
     } else {
-      const bunEntry = path.join(projectDir, 'dist', 'cli', 'esm', 'index.js');
+      const bunEntry = resolveCliEntry(binContext);
       if (!fs.existsSync(bunEntry)) {
         throw new Error(
           `The target '${targetName}' (binary) could not find the built Bun CLI entry at ${bunEntry}. Run build first.`

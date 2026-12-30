@@ -356,7 +356,7 @@ function copyRustTree(srcDir, destDir, { skipRootNames = new Set() } = {}) {
     if (
       entry.isSymbolicLink() ||
       entry.name.startsWith('.') ||
-      entry.name === 'target' ||
+      (entry.name === 'target' && fs.existsSync(path.join(srcDir, 'Cargo.toml'))) ||
       entry.name === 'node_modules' ||
       skipRootNames.has(entry.name)
     ) {

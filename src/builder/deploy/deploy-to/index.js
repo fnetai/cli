@@ -1,6 +1,6 @@
 import { askedOf } from '../atom/asked.js';
 import { evaluateDeployTargetCapability } from '../../common/capabilities.js';
-import { validateTargetTokenConfig } from '../../common/deploy-secret.js';
+import { resolveAllTargetSecrets, validateTargetTokenConfig } from '../../common/deploy-secret.js';
 
 // Target types that are no longer in the CLI, and what each one's message says.
 // - The five that published to the earlier Atom (gone since 1.36.0): that Atom is not run any
@@ -58,7 +58,52 @@ export function assertTargetsCanRun(targets, { runtime = 'bun', kind = 'node' } 
   }
 }
 
-export default async (apiContext) => {
+/**
+ * Shared target runner for Bun/Rust node and flow builders.
+ * Validates all enabled targets up front, pre-resolves target secrets, runs each target
+ * in order, and persists `deploymentProject` in `finally` even if a later target fails.
+ */
+export async function runDeployTargets({
+  deploymentProject,
+  apiContext,
+  runtime = 'bun',
+  kind = 'node',
+  projectRoot,
+  hostSecret,
+  resolvedTargetSecrets,
+}) {
+  if (!deploymentProject) return resolvedTargetSecrets;
+  const { yamlDocument } = deploymentProject;
+  if (deploymentProject.doc.targets && Array.isArray(deploymentProject.doc.targets)) {
+    throw new Error('Deployment project targets are deprecated. Please update targets in the yaml file.');
+  }
+  const targetKeys = Object.keys(deploymentProject.doc || {});
+  const yamlTargets = yamlDocument || {};
+  assertTargetsCanRun(deploymentProject.doc, { runtime, kind });
+  const secrets = resolvedTargetSecrets || await resolveAllTargetSecrets(deploymentProject.doc, {
+    projectDir: projectRoot,
+    hostSecret,
+  });
+  try {
+    for (let i = 0; i < targetKeys.length; i++) {
+      const targetName = targetKeys[i];
+      const deploymentProjectTarget = deploymentProject.doc[targetName];
+      deploymentProjectTarget.name = targetName;
+      const yamlTarget = yamlTargets.get(targetName);
+      const resolvedSecret = secrets.get(targetName);
+      await deployTo({ ...apiContext, deploymentProject, deploymentProjectTarget, yamlTarget, resolvedSecret });
+    }
+  } finally {
+    if (deploymentProject.isDirty === true) {
+      await deploymentProject.save();
+    }
+  }
+  return secrets;
+}
+
+export default deployTo;
+
+async function deployTo(apiContext) {
 
   // Destructure the apiContext to get needed variables
   const {
@@ -150,4 +195,4 @@ export default async (apiContext) => {
     // Re-throw the error or handle it as appropriate for your application
     throw error;
   }
-};
+}

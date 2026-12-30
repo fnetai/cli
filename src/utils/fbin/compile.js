@@ -213,10 +213,14 @@ export const compileBinary = async (options) => {
   const bytecode = options.bytecode === true;
   const trimOption = options.trim === undefined ? true : options.trim;
   const trim = trimArgs(trimOption);
-  // Bun's --aot disables .env autoload by default; keep it on unless explicitly turned off.
+  // Bun's --aot ignores --sourcemap (printing a warning) and disables .env and bunfig.toml autoload by default.
+  const effectiveSourcemap = aot ? false : sourcemap;
   const effectiveAutoloadDotenv = options.autoloadDotenv !== undefined
     ? options.autoloadDotenv
     : (aot ? true : undefined);
+  const effectiveAutoloadBunfig = options.autoloadBunfig !== undefined
+    ? options.autoloadBunfig
+    : (aot && trim.length === 0 ? true : undefined);
   const defineEntries = options.define && typeof options.define === 'object'
     ? Object.entries(options.define).filter(([k, v]) => typeof k === 'string' && k && v !== undefined)
     : [];
@@ -230,14 +234,14 @@ export const compileBinary = async (options) => {
     const file = outputFor(outfile, target, several);
     const args = ['build', entry, '--compile', `--outfile=${file}`];
     if (!target.host) args.push(`--target=${target.name}`);
-    if (sourcemap) args.push('--sourcemap');
+    if (effectiveSourcemap) args.push('--sourcemap');
     if (bytecode) args.push('--bytecode');
     if (aot) args.push('--aot');
     args.push(...trim);
     if (effectiveAutoloadDotenv === false) args.push('--no-compile-autoload-dotenv');
     if (effectiveAutoloadDotenv === true) args.push('--compile-autoload-dotenv');
-    if (options.autoloadBunfig === false) args.push('--no-compile-autoload-bunfig');
-    if (options.autoloadBunfig === true) args.push('--compile-autoload-bunfig');
+    if (effectiveAutoloadBunfig === false) args.push('--no-compile-autoload-bunfig');
+    if (effectiveAutoloadBunfig === true) args.push('--compile-autoload-bunfig');
     for (const [k, v] of defineEntries) args.push(`--define=${k}=${String(v)}`);
     for (const asset of options.assets ?? []) args.push(`--asset=${path.resolve(cwd, asset)}`);
     if (options.execArgv) args.push(`--compile-exec-argv=${options.execArgv}`);
@@ -264,13 +268,13 @@ export const compileBinary = async (options) => {
         entry,
         outfile: file,
         target,
-        sourcemap,
+        sourcemap: effectiveSourcemap,
         bytecode,
         aot,
         define: defineMap,
         trimOption,
         autoloadDotenv: effectiveAutoloadDotenv,
-        autoloadBunfig: options.autoloadBunfig,
+        autoloadBunfig: effectiveAutoloadBunfig,
         assets: options.assets,
         execArgv: options.execArgv,
         external: options.external,
@@ -292,7 +296,7 @@ export const compileBinary = async (options) => {
     }
     // The map is in the binary; the copy Bun writes beside it is not needed. Only that copy,
     // written by this build, is removed.
-    if (sourcemap) {
+    if (effectiveSourcemap) {
       for (const map of [`${file}.map`, `${file.replace(/\.exe$/i, '')}.map`]) {
         try {
           if (fs.statSync(map).mtimeMs >= started - 1000) fs.rmSync(map, { force: true });
@@ -319,14 +323,14 @@ export const compileBinary = async (options) => {
       size: stat.size,
       sha256: await sha256(file),
       builtAt: new Date().toISOString(),
-      sourcemap,
+      sourcemap: effectiveSourcemap,
       bytecode,
       ...(aot ? { aot: true } : {}),
       ...(trim.length ? { trim: trimOption?.locales ? { locales: trimOption.locales.map(String) } : true } : {}),
       autoload: {
         dotenv: options.autoloadDotenv ?? (aot ? 'on (preserved with --aot)' : 'bun default (on)'),
         // Bun loads bunfig.toml by default, but not from a binary compiled with --trim or --aot.
-        bunfig: options.autoloadBunfig ?? (trim.length || aot ? `bun default with ${trim.length ? '--trim' : '--aot'} (off)` : 'bun default (on)')
+        bunfig: options.autoloadBunfig ?? (trim.length ? 'bun default with --trim (off)' : aot ? 'on (preserved with --aot)' : 'bun default (on)')
       },
       ...(Array.isArray(options.protocols) && options.protocols.length > 0 ? { protocols: options.protocols } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),

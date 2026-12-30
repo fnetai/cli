@@ -93,6 +93,7 @@ features:
 
 ## Related
 
+- `give-a-compiled-program-to-someone-without-bun-or-rust.md` — `type: binary` release archives for all four project kinds and `features.cli.aot`
 - `what-is-fbin.md`
 - `reference/fbin.md`
 - `build-a-node-and-run-the-built-program.md`

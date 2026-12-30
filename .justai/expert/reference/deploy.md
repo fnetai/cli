@@ -507,11 +507,12 @@ designed again, as templates and agents together; until then the older ones stay
 
 - **`type: npm`** packages a JavaScript build (`bun`/`node` runtime) and refuses `rust`
   projects up front before any target runs. `type: atom`, `type: docker`, `type: gcs`, and
-  `type: rust-warp` also refuse `rust` projects; `type: crates` and `type: binary` refuse
-  `bun` projects and Rust flows (they apply to Rust nodes only). All deploy-target checks read
-  from the single capability table (`src/builder/common/capabilities.json`).
-- **`fnet deploy` on Rust flows** is refused up front (`fnet deploy cannot publish a Rust flow
-  yet (fnetai/cli#532). fnet cli:install installs its program on this machine.`).
+  `type: rust-warp` also refuse `rust` projects; `type: crates` refuses `bun` projects and
+  Rust flows (nodes only). **`type: binary`** supports all four project kinds (Bun node, Bun
+  flow, Rust node, Rust flow). All deploy-target checks read from the single capability table
+  (`src/builder/common/capabilities.json`).
+- **`fnet deploy` on Rust flows** runs `type: binary` and refuses `npm`, `crates`, `atom`,
+  `docker`, `gcs`, and `rust-warp` before any target runs.
 - **`type: crates`** publishes a Rust node (`features.runtime.type: rust`) to crates.io (or a
   custom Cargo `params.registry`). It stages a self-contained crate under
   `.workspace/<name>/.out/<crateName>/` (any `params.outDir` must also stay inside `.workspace/<name>/.out/`),
@@ -533,18 +534,24 @@ designed again, as templates and agents together; until then the older ones stay
   `config:` or `params.credentials: cargo`. Version follows `npm`/`atom`: if
   `target.version` is set it is patch-bumped and persisted on live publish; if omitted the
   project's `cargo::version` / `version` is used verbatim without touching `fnode.yml`.
-- **`type: binary`** compiles and stages release binaries for a Rust node (`features.runtime.type:
-  rust`, `features.cli.enabled !== false`) into `.workspace/<name>/.out/<bin>-binary/` (any
-  `params.outDir` must stay inside `.workspace/<name>/.out/`). Builds from a temporary staged crate
-  carrying the bumped target version so `--version`, archive name, `manifest.json`, and
-  `Formula/<bin>.rb` all agree. Accepts Flownet/`fbin` shorthands (`auto`, `darwin-arm64`,
-  `darwin-x64`, `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `windows-x64`,
-  `windows-arm64`) and standard Rust target triples. Archives default to Flownet's
-  `release-binaries.yml` naming (`<bin>-<os>-<arch>[-musl].tar.gz` on Unix, `.zip` via `zip` or
-  bsdtar `tar -a` on Windows; set `params.versionInFilename: true` for `<bin>-v<version>-...`)
-  alongside `checksums.txt`, `manifest.json`, and an optional `Formula/<bin>.rb`
-  (`params.homebrew`). Local/CI staging only (no network upload, no partial `outDir` on failure);
-  `dryRun: true` skips bumping `version:` in `targets.yaml`.
+- **`type: binary`** compiles and stages release archives for all four project kinds (Bun node,
+  Bun flow, Rust node, Rust flow; `features.cli.enabled !== false`) into
+  `.workspace/<name>/.out/<bin>-binary/` (any `params.outDir` must stay inside
+  `.workspace/<name>/.out/`). Rust builds from a self-contained staged crate carrying the
+  release version in `Cargo.toml` (`env!("CARGO_PKG_VERSION")`); Bun builds via `fbin` with
+  `--define __FNET_VERSION__` (beating any nearby `package.json`) and never runs `strip` or
+  `patchelf`. Binary names match `cli:compile` and are validated before compiling. Non-page
+  `features.copy` files travel inside the archive beside the binary (dereferencing in-project
+  symlinks, refusing escaping paths and name collisions, and refusing `params.homebrew`).
+  Accepts Flownet/`fbin` shorthands (`auto`, `darwin-arm64`, `darwin-x64`, `linux-x64`,
+  `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `windows-x64`, `windows-arm64`) and
+  standard Rust target triples. Archives default to Flownet's `release-binaries.yml` naming
+  (`<bin>-<os>-<arch>[-musl].tar.gz` on Unix, `.zip` via `zip` or bsdtar `tar -a` on Windows;
+  set `params.versionInFilename: true` for `<bin>-v<version>-...`) alongside `checksums.txt`,
+  `manifest.json`, and an optional `Formula/<bin>.rb` (`params.homebrew`). Local/CI staging
+  only (no network upload, no partial `outDir` on failure); `dryRun: true` skips bumping
+  `version:` in `targets.yaml`. See
+  `give-a-compiled-program-to-someone-without-bun-or-rust.md` for details and `features.cli.aot`.
 - **`type: docker`** renders a `Dockerfile` (`docker`, `gcloud`, `podman`, or `aws` template),
   a `.gitignore` (packed as `.gitignore.njk` so npm packing preserves it), and runs `build.sh`
   (with `dryRun: true`, it stages `.out/<name>` without running `build.sh` or bumping `version:`).

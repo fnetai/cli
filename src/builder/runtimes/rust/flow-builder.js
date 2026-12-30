@@ -10,7 +10,7 @@ import { getProjectFileName } from '../../../utils/project-file.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { evaluateCapability } from '../../common/capabilities.js';
 import { resolveAllTargetSecrets } from '../../common/deploy-secret.js';
-import deployTo, { assertTargetsCanRun } from '../../deploy/deploy-to/index.js';
+import { assertTargetsCanRun, runDeployTargets } from '../../deploy/deploy-to/index.js';
 import { checkRustSecretReads, checkPageSecretReads } from '../../common/secrets.js';
 import { checkToolSchemas } from '../../common/tool-schemas.js';
 import { removeLegacyFlowBpmn } from '../../bpmn/index.js';
@@ -903,27 +903,15 @@ class RustFlowBuilder {
   }
 
   async deployProject({ deploymentProject }) {
-    const { yamlDocument } = deploymentProject;
-    if (deploymentProject.doc.targets && Array.isArray(deploymentProject.doc.targets)) {
-      throw new Error('Deployment project targets are deprecated. Please update targets in the yaml file.');
-    }
-    const targetKeys = Object.keys(deploymentProject.doc || {});
-    const yamlTargets = yamlDocument || {};
-    assertTargetsCanRun(deploymentProject.doc, { runtime: 'rust', kind: 'flow' });
-    if (!this.#resolvedTargetSecrets) {
-      this.#resolvedTargetSecrets = await resolveAllTargetSecrets(deploymentProject.doc, {
-        projectDir: this.#context.project?.projectDir || this.#context.projectDir,
-        hostSecret: this.#context.secret,
-      });
-    }
-    for (let i = 0; i < targetKeys.length; i++) {
-      const targetName = targetKeys[i];
-      const deploymentProjectTarget = deploymentProject.doc[targetName];
-      deploymentProjectTarget.name = targetName;
-      const yamlTarget = yamlTargets.get(targetName);
-      const resolvedSecret = this.#resolvedTargetSecrets.get(targetName);
-      await deployTo({ ...this.#apiContext, deploymentProject, deploymentProjectTarget, yamlTarget, resolvedSecret });
-    }
+    this.#resolvedTargetSecrets = await runDeployTargets({
+      deploymentProject,
+      apiContext: this.#apiContext,
+      runtime: 'rust',
+      kind: 'flow',
+      projectRoot: this.#context.project?.projectDir || this.#context.projectDir,
+      hostSecret: this.#context.secret,
+      resolvedTargetSecrets: this.#resolvedTargetSecrets,
+    });
   }
 
   async createNetwork() {

@@ -67,17 +67,15 @@ function startAppAndReadUrl(exe, cwd, extraArgs = []) {
         reject(new Error(`Timed out waiting for App ready.\nstdout:\n${out}\nstderr:\n${err}`));
       }
     }, 20_000);
-    const onData = (d) => {
-      const s = d.toString();
-      out += s;
+    proc.stdout.on('data', (d) => {
+      out += d.toString();
       const m = /App ready at (http:\/\/127\.0\.0\.1:\d+\/)/.exec(out);
       if (m && !settled) {
         settled = true;
         clearTimeout(timer);
         resolve({ proc, url: m[1], origin: m[1].replace(/\/$/, '') });
       }
-    };
-    proc.stdout.on('data', onData);
+    });
     proc.stderr.on('data', (d) => { err += d.toString(); });
     proc.on('exit', (code) => {
       if (!settled) {
@@ -101,7 +99,7 @@ async function stopProc(proc) {
   });
 }
 
-describe('#650 PR 1: type: binary across all 4 project kinds, X2 version, X4a copy, X16 Rust flow deploy', () => {
+describe('#650 PR 1 (Bun): type: binary, X2 version, X4a copy, and review fixes', () => {
   test('Bun node: binary target bumps version (beating nearby package.json), includes copy file, checks dryRun & homebrew refusal', () => {
     const proj = mkTemp('fnet-650-bun-node-');
     const unpackDir = mkTemp('fnet-650-bun-node-unpack-');
@@ -138,14 +136,13 @@ targets:
     type: binary
     enabled: true
     version: 2.3.4
+    params:
+      homebrew: true
 `);
-      // First verify X4a: homebrew + non-page copy is refused before building
-      fs.writeFileSync(path.join(proj, 'fnode.yml'), fs.readFileSync(path.join(proj, 'fnode.yml'), 'utf8') + '    params:\n      homebrew: true\n');
       const refused = runCli(FNODE_BIN, ['deploy'], proj);
       expect(refused.status).toBe(1);
       expect(refused.stderr + refused.stdout).toMatch(/homebrew/i);
 
-      // Remove homebrew and verify dryRun bumps nothing and leaves .bin untouched
       fs.writeFileSync(
         path.join(proj, 'fnode.yml'),
         fs.readFileSync(path.join(proj, 'fnode.yml'), 'utf8').replace('    params:\n      homebrew: true\n', '') + '    dryRun: true\n'
@@ -156,7 +153,6 @@ targets:
       const ws = findWorkspace(proj);
       expect(fs.existsSync(path.join(ws, '.bin'))).toBe(false);
 
-      // Live deploy -> bumps target.version to 2.3.5
       fs.writeFileSync(
         path.join(proj, 'fnode.yml'),
         fs.readFileSync(path.join(proj, 'fnode.yml'), 'utf8').replace('    dryRun: true\n', '')
@@ -180,7 +176,6 @@ targets:
       expect(fs.existsSync(exe)).toBe(true);
       expect(fs.readFileSync(path.join(unpackDir, 'data', 'hello.txt'), 'utf8')).toBe('copied-bun-node');
 
-      // Distracting package.json near cwd must lose to __FNET_VERSION__
       fs.writeFileSync(path.join(fakePkgDir, 'package.json'), JSON.stringify({ name: 'trap', version: '0.0.9' }));
       const ver = runExe(exe, ['--version'], fakePkgDir);
       expect(ver.status, ver.stderr).toBe(0);
@@ -269,195 +264,13 @@ echo:
     }
   }, 180_000);
 
-  test('Rust flow with page + include_str! sibling asset + copy file: fnet deploy runs binary and refuses npm/crates/atom (X16)', async () => {
-    const proj = mkTemp('fnet-650-rust-flow-');
-    const unpackDir = mkTemp('fnet-650-rust-flow-unpack-');
+  test('review #1: copied file colliding with program name (case-insensitive) is refused', () => {
+    const proj = mkTemp('fnet-650-rev1-');
     try {
       fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
-      fs.mkdirSync(path.join(proj, 'assets'), { recursive: true });
-      fs.writeFileSync(path.join(proj, 'assets', 'side.txt'), 'copied-rust-flow');
-      fs.writeFileSync(path.join(proj, 'src', 'embedded.txt'), 'from-include-str');
-      fs.writeFileSync(path.join(proj, 'src', 'greet-fn.rs'), `use serde_json::{json, Value};
-
-const EMBEDDED: &str = include_str!("embedded.txt");
-
-pub async fn default(input: Value) -> Result<Value, crate::FlowError> {
-    let msg = input.get("msg").and_then(|v| v.as_str()).unwrap_or("");
-    Ok(json!({ "msg": msg, "embedded": EMBEDDED.trim() }))
-}
-`);
-      fs.writeFileSync(path.join(proj, 'src', 'index.yml'), `main:
-  steps:
-    - done:
-        return: ok
-app:
-  steps:
-    - ask:
-        call: api:greet
-        args:
-          msg: hi
-greet:
-  params:
-    - msg
-  steps:
-    - run:
-        call: greet-fn
-        args:
-          msg: v::msg
-        result: out
-    - done:
-        return: v::out
-`);
-      // X16: refused targets stop before any target runs
-      for (const badType of ['npm', 'crates', 'atom']) {
-        const extra = badType === 'atom' ? '\n    params:\n      name: "@s/n"' : '';
-        fs.writeFileSync(path.join(proj, 'fnet.yml'), `name: b650-rust-flow
-version: 1.0.0
-features:
-  runtime:
-    type: rust
-  cli:
-    enabled: true
-    trim: false
-    app:
-      enabled: true
-targets:
-  bad:
-    type: ${badType}
-    enabled: true${extra}
-`);
-        const bad = runCli(FNET_BIN, ['deploy', '--ftag', 'rust'], proj);
-        expect(bad.status).toBe(1);
-        expect(bad.stderr + bad.stdout).toContain(badType);
-      }
-
-      // Now deploy type: binary with non-page copy file
-      fs.writeFileSync(path.join(proj, 'fnet.yml'), `name: b650-rust-flow
-version: 1.0.0
-features:
-  runtime:
-    type: rust
-  cli:
-    enabled: true
-    trim: false
-    app:
-      enabled: true
-  copy:
-    enabled: true
-    options:
-      targets:
-        - src: ./assets/side.txt
-          dest: ./assets
-targets:
-  rel:
-    type: binary
-    enabled: true
-    version: 4.2.0
-`);
-      const dep = runCli(FNET_BIN, ['deploy', '--ftag', 'rust'], proj);
-      expect(dep.status, dep.stdout + dep.stderr).toBe(0);
-      expect(fs.readFileSync(path.join(proj, 'fnet.yml'), 'utf8')).toContain('version: 4.2.1');
-
-      const ws = findWorkspace(proj);
-      const outDir = path.join(ws, '.out', 'b650-rust-flow-binary');
-      const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
-      expect(manifest.runtime).toBe('rust');
-      expect(manifest.version).toBe('4.2.1');
-      unpackArchive(path.join(outDir, manifest.artifacts[0].archive), unpackDir);
-      const exe = path.join(unpackDir, process.platform === 'win32' ? 'b650-rust-flow.exe' : 'b650-rust-flow');
-      expect(fs.readFileSync(path.join(unpackDir, 'assets', 'side.txt'), 'utf8')).toBe('copied-rust-flow');
-
-      const ver = runExe(exe, ['--version'], unpackDir);
-      expect(ver.status, ver.stderr).toBe(0);
-      expect(ver.stdout.trim()).toBe('b650-rust-flow 4.2.1');
-
-      const srv = await startAppAndReadUrl(exe, unpackDir);
-      try {
-        const html = await fetch(srv.url);
-        expect(html.status).toBe(200);
-        const api = await fetch(`${srv.origin}/api/greet`, {
-          method: 'POST',
-          headers: { origin: srv.origin, 'content-type': 'application/json' },
-          body: JSON.stringify({ msg: 'rust-box' }),
-        });
-        expect(api.status).toBe(200);
-        expect(await api.json()).toEqual({ msg: 'rust-box', embedded: 'from-include-str' });
-      } finally {
-        await stopProc(srv.proc);
-      }
-    } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
-      fs.rmSync(unpackDir, { recursive: true, force: true });
-    }
-  }, 240_000);
-
-  test('Rust node MCP and Bun flow A2A both report the bumped binary version (X2)', async () => {
-    // 1. Rust node MCP serverInfo.version follows Cargo.toml -> VERSION -> MCP_SERVER_VERSION
-    const rProj = mkTemp('fnet-650-rust-mcp-ver-');
-    const rUnpack = mkTemp('fnet-650-rust-mcp-unpack-');
-    try {
-      fs.mkdirSync(path.join(rProj, 'src'), { recursive: true });
-      fs.writeFileSync(path.join(rProj, 'fnode.yml'), `name: b650-rust-mcp
-version: 1.0.0
-features:
-  runtime:
-    type: rust
-  cli:
-    enabled: true
-    trim: false
-    mcp:
-      enabled: true
-targets:
-  rel:
-    type: binary
-    enabled: true
-    version: 6.2.0
-`);
-      fs.writeFileSync(path.join(rProj, 'src', 'index.rs'), `use serde_json::{json, Value};
-pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
-    Ok(json!({ "ok": true, "v": env!("CARGO_PKG_VERSION"), "in": input }))
-}
-`);
-      const rDep = runCli(FNODE_BIN, ['deploy', '--ftag', 'rust'], rProj);
-      expect(rDep.status, rDep.stdout + rDep.stderr).toBe(0);
-      const rWs = findWorkspace(rProj);
-      const rOut = path.join(rWs, '.out', 'b650-rust-mcp-binary');
-      const rManifest = JSON.parse(fs.readFileSync(path.join(rOut, 'manifest.json'), 'utf8'));
-      expect(rManifest.version).toBe('6.2.1');
-      unpackArchive(path.join(rOut, rManifest.artifacts[0].archive), rUnpack);
-      const rExe = path.join(rUnpack, process.platform === 'win32' ? 'b650-rust-mcp.exe' : 'b650-rust-mcp');
-
-      const initMsg = JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } },
-      }) + '\n';
-      const rMcp = spawnSync(rExe, ['--cli-mode', 'mcp', '--mcp-transport', 'stdio'], {
-        cwd: rUnpack,
-        input: initMsg,
-        encoding: 'utf8',
-        timeout: 20_000,
-      });
-      const rLine = (rMcp.stdout || '').split('\n').find((l) => l.trim().startsWith('{'));
-      expect(rLine, `stdout:\n${rMcp.stdout}\nstderr:\n${rMcp.stderr}`).toBeTruthy();
-      expect(JSON.parse(rLine).result?.serverInfo?.version).toBe('6.2.1');
-
-      // Core reading env!("CARGO_PKG_VERSION") directly also sees the bumped version.
-      const rCall = runExe(rExe, ['--stdout-format', 'json'], rUnpack);
-      expect(rCall.status, rCall.stderr).toBe(0);
-      expect(JSON.parse(rCall.stdout).v).toBe('6.2.1');
-    } finally {
-      fs.rmSync(rProj, { recursive: true, force: true });
-      fs.rmSync(rUnpack, { recursive: true, force: true });
-    }
-
-    // 2. Bun flow A2A agent card version follows __FNET_VERSION__
-    const aProj = mkTemp('fnet-650-bun-a2a-ver-');
-    const aUnpack = mkTemp('fnet-650-bun-a2a-unpack-');
-    try {
-      fs.mkdirSync(path.join(aProj, 'src'), { recursive: true });
-      fs.writeFileSync(path.join(aProj, 'fnet.yml'), `name: b650-bun-a2a
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), 'export default () => ({ ok: true });\n');
+      fs.writeFileSync(path.join(proj, 'src', 'LABC'), 'not-a-binary');
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: labc
 version: 1.0.0
 features:
   runtime:
@@ -465,13 +278,261 @@ features:
   cli:
     enabled: true
     trim: false
-    a2a:
-      enabled: true
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src: ./src/LABC
+          dest: .
 targets:
   rel:
     type: binary
     enabled: true
-    version: 7.0.0
+    dryRun: true
+`);
+      const r = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(r.status).toBe(1);
+      expect(r.stderr + r.stdout).toMatch(/LABC/i);
+      expect(r.stderr + r.stdout).toMatch(/collid|same name|program/i);
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test('review #2: in-project symlink is dereferenced into archive; escaping symlink and ../ dest are refused', () => {
+    const proj = mkTemp('fnet-650-rev2-');
+    const outsideDir = mkTemp('fnet-650-rev2-out-');
+    const unpackDir = mkTemp('fnet-650-rev2-unpack-');
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(proj, 'data'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), 'export default () => ({ ok: true });\n');
+      fs.writeFileSync(path.join(proj, 'data', 'real.txt'), 'from-inside-link');
+      fs.symlinkSync(path.join(proj, 'data', 'real.txt'), path.join(proj, 'data', 'link.txt'));
+      fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'outside');
+      fs.symlinkSync(path.join(outsideDir, 'secret.txt'), path.join(proj, 'data', 'escape.txt'));
+
+      // (a) In-project symlink -> dereferenced real file in archive
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-rev2
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src: ./data/link.txt
+          dest: ./data
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+      const ok = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(ok.status, ok.stdout + ok.stderr).toBe(0);
+      const ws = findWorkspace(proj);
+      const outDir = path.join(ws, '.out', 'b650-rev2-binary');
+      const man = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
+      unpackArchive(path.join(outDir, man.artifacts[0].archive), unpackDir);
+      const unpackedLink = path.join(unpackDir, 'data', 'link.txt');
+      expect(fs.existsSync(unpackedLink)).toBe(true);
+      expect(fs.lstatSync(unpackedLink).isSymbolicLink()).toBe(false);
+      expect(fs.readFileSync(unpackedLink, 'utf8')).toBe('from-inside-link');
+
+      // (b) Out-of-project symlink -> refused naming path
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), fs.readFileSync(path.join(proj, 'fnode.yml'), 'utf8').replace('link.txt', 'escape.txt'));
+      const esc = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(esc.status).toBe(1);
+      expect(esc.stderr + esc.stdout).toContain('escape.txt');
+
+      // (c) dest escaping folder (../beside) -> refused naming ../beside
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), fs.readFileSync(path.join(proj, 'fnode.yml'), 'utf8').replace('escape.txt', 'real.txt').replace('dest: ./data', 'dest: ../beside'));
+      const badDest = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(badDest.status).toBe(1);
+      expect(badDest.stderr + badDest.stdout).toContain('../beside');
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+      fs.rmSync(unpackDir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  test('review #3: binary target uses resolveProjectBinName (npm::bin wins over project name)', () => {
+    const proj = mkTemp('fnet-650-rev3-');
+    const unpackDir = mkTemp('fnet-650-rev3-unpack-');
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), 'export default () => ({ ok: true });\n');
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-projname
+npm::bin: labtool
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+      const r = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      const ws = findWorkspace(proj);
+      const outDir = path.join(ws, '.out', 'labtool-binary');
+      const man = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
+      expect(man.bin).toBe('labtool');
+      expect(man.artifacts[0].archive).toContain('labtool-');
+      unpackArchive(path.join(outDir, man.artifacts[0].archive), unpackDir);
+      expect(fs.existsSync(path.join(unpackDir, process.platform === 'win32' ? 'labtool.exe' : 'labtool'))).toBe(true);
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(unpackDir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test('review #4: scoped name "@lab/bun-node" and bad params.bin are refused before compiling via checkName', () => {
+    const proj = mkTemp('fnet-650-rev4-');
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), 'export default () => ({ ok: true });\n');
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: "@lab/bun-node"
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+      const r1 = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(r1.status).toBe(1);
+      expect(r1.stderr + r1.stdout).toContain("cannot be a binary's name");
+      expect(r1.stderr + r1.stdout).not.toContain('tar: Failed to open');
+
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-ok
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+    params:
+      bin: "../bad"
+`);
+      const r2 = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(r2.status).toBe(1);
+      expect(r2.stderr + r2.stdout).toContain("cannot be a binary's name");
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test('review #6: Bun binary uses resolveCliEntry (custom features.cli.folder)', () => {
+    const proj = mkTemp('fnet-650-rev6-');
+    const unpackDir = mkTemp('fnet-650-rev6-unpack-');
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), 'export default () => ({ customFolder: true });\n');
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-rev6
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+    folder: custom
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+      const r = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      const ws = findWorkspace(proj);
+      const outDir = path.join(ws, '.out', 'b650-rev6-binary');
+      const man = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
+      unpackArchive(path.join(outDir, man.artifacts[0].archive), unpackDir);
+      const exe = path.join(unpackDir, process.platform === 'win32' ? 'b650-rev6.exe' : 'b650-rev6');
+      const call = runExe(exe, ['--stdout-format', 'json'], unpackDir);
+      expect(call.status, call.stderr).toBe(0);
+      expect(JSON.parse(call.stdout)).toEqual({ customFolder: true });
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(unpackDir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test('review #7: unversioned Bun MCP and A2A report 0.1.0 matching --version (not 0.0.1)', async () => {
+    // 1. Unversioned Bun node MCP
+    const mProj = mkTemp('fnet-650-rev7-mcp-');
+    try {
+      fs.mkdirSync(path.join(mProj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(mProj, 'src', 'index.js'), 'export default () => ({ ok: true });\n');
+      fs.writeFileSync(path.join(mProj, 'fnode.yml'), `name: b650-rev7-mcp
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    mcp:
+      enabled: true
+`);
+      const b = runCli(FNODE_BIN, ['build'], mProj);
+      expect(b.status, b.stdout + b.stderr).toBe(0);
+      const ws = findWorkspace(mProj);
+      const entry = path.join(ws, 'dist', 'cli', 'esm', 'index.js');
+      const initMsg = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+      }) + '\n';
+      const rMcp = spawnSync(process.execPath, [entry, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], {
+        cwd: ws,
+        input: initMsg,
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+      const line = (rMcp.stdout || '').split('\n').find((l) => l.trim().startsWith('{'));
+      expect(line, rMcp.stderr).toBeTruthy();
+      expect(JSON.parse(line).result?.serverInfo?.version).toBe('0.1.0');
+    } finally {
+      fs.rmSync(mProj, { recursive: true, force: true });
+    }
+
+    // 2. Unversioned Bun flow A2A
+    const aProj = mkTemp('fnet-650-rev7-a2a-');
+    try {
+      fs.mkdirSync(path.join(aProj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(aProj, 'fnet.yml'), `name: b650-rev7-a2a
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    a2a:
+      enabled: true
 `);
       fs.writeFileSync(path.join(aProj, 'src', 'index.yml'), `main:
   skill:
@@ -480,18 +541,13 @@ targets:
     - done:
         return: ok
 `);
-      const aDep = runCli(FNET_BIN, ['deploy'], aProj);
-      expect(aDep.status, aDep.stdout + aDep.stderr).toBe(0);
-      const aWs = findWorkspace(aProj);
-      const aOut = path.join(aWs, '.out', 'b650-bun-a2a-binary');
-      const aManifest = JSON.parse(fs.readFileSync(path.join(aOut, 'manifest.json'), 'utf8'));
-      expect(aManifest.version).toBe('7.0.1');
-      unpackArchive(path.join(aOut, aManifest.artifacts[0].archive), aUnpack);
-      const aExe = path.join(aUnpack, process.platform === 'win32' ? 'b650-bun-a2a.exe' : 'b650-bun-a2a');
-
+      const b = runCli(FNET_BIN, ['build'], aProj);
+      expect(b.status, b.stdout + b.stderr).toBe(0);
+      const ws = findWorkspace(aProj);
+      const entry = path.join(ws, 'dist', 'cli', 'esm', 'index.js');
       const a2a = await new Promise((resolve, reject) => {
-        const p = spawn(aExe, ['--cli-mode', 'a2a', '--cli-port', '0', '--cli-host', '127.0.0.1'], {
-          cwd: aUnpack,
+        const p = spawn(process.execPath, [entry, '--cli-mode', 'a2a', '--cli-port', '0', '--cli-host', '127.0.0.1'], {
+          cwd: ws,
           stdio: ['ignore', 'pipe', 'pipe'],
         });
         let buf = '';
@@ -505,16 +561,13 @@ targets:
         p.stderr.on('data', check);
       });
       try {
-        const cardRes = await fetch(`${a2a.base}/.well-known/agent-card.json`);
-        expect(cardRes.status).toBe(200);
-        const card = await cardRes.json();
-        expect(card.version).toBe('7.0.1');
+        const card = await (await fetch(`${a2a.base}/.well-known/agent-card.json`)).json();
+        expect(card.version).toBe('0.1.0');
       } finally {
         await stopProc(a2a.p);
       }
     } finally {
       fs.rmSync(aProj, { recursive: true, force: true });
-      fs.rmSync(aUnpack, { recursive: true, force: true });
     }
-  }, 240_000);
+  }, 180_000);
 });

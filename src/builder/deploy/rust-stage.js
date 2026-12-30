@@ -29,6 +29,10 @@ function isInsideDir(rootDir, targetPath) {
   return Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
+function isCargoTargetDir(parentDir, entryName) {
+  return entryName === 'target' && fs.existsSync(path.join(parentDir, 'Cargo.toml'));
+}
+
 function assertSafeProjectAsset(filePath, { projectRootDir, targetName, label }) {
   const resolvedRoot = path.resolve(projectRootDir);
   const resolvedFile = path.resolve(filePath);
@@ -40,8 +44,12 @@ function assertSafeProjectAsset(filePath, { projectRootDir, targetName, label })
     throw new Error(`The target '${targetName}' refuses ${label} resolving outside project root: ${resolvedFile}`);
   }
   const segments = rel.split(path.sep);
-  if (segments.some((seg) => isBlockedSecretName(seg) || seg === 'node_modules' || seg === 'target')) {
-    throw new Error(`The target '${targetName}' refuses dotfile, secret, or build-artifact ${label}: ${rel}`);
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const parent = path.join(resolvedRoot, ...segments.slice(0, i));
+    if (isBlockedSecretName(seg) || seg === 'node_modules' || isCargoTargetDir(parent, seg)) {
+      throw new Error(`The target '${targetName}' refuses dotfile, secret, or build-artifact ${label}: ${rel}`);
+    }
   }
   let cur = resolvedRoot;
   for (const seg of segments) {
@@ -61,7 +69,7 @@ function copyTreeFiltered(srcDir, destDir, { skipSymlinks = true, skipBlocked = 
   fs.mkdirSync(destDir, { recursive: true });
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
     if (skipSymlinks && entry.isSymbolicLink()) continue;
-    if (skipBlocked && (isBlockedSecretName(entry.name) || entry.name === 'target' || entry.name === 'node_modules')) {
+    if (skipBlocked && (isBlockedSecretName(entry.name) || entry.name === 'node_modules' || isCargoTargetDir(srcDir, entry.name))) {
       continue;
     }
     const srcPath = path.join(srcDir, entry.name);
@@ -154,7 +162,7 @@ function copyRustTreeTracked(srcDir, destDir, tracked, { skipRootNames = new Set
     if (
       entry.isSymbolicLink() ||
       entry.name.startsWith('.') ||
-      entry.name === 'target' ||
+      isCargoTargetDir(srcDir, entry.name) ||
       entry.name === 'node_modules' ||
       skipRootNames.has(entry.name)
     ) {
@@ -340,8 +348,8 @@ export function stageRustBoxCrate({ atom, workspaceDir, crateDir, version, targe
   fs.mkdirSync(path.join(crateDir, 'src', 'bin'), { recursive: true });
 
   if (isFlow) {
-    // Copy workspace src/ (except symlinks/dotfiles/target/node_modules)
-    copyTreeFiltered(wsSrcDir, path.join(crateDir, 'src'), { skipSymlinks: true, skipBlocked: true });
+    // Generated workspace src/ is ours: copy without name filtering (symlinks still skipped).
+    copyTreeFiltered(wsSrcDir, path.join(crateDir, 'src'), { skipSymlinks: true, skipBlocked: false });
     // Stage user_src #[path] targets inside crateDir and track original file locations
     const trackedUserFiles = stageFlowUserSrcTargets({ workspaceDir, crateDir, projectRootDir, targetName });
     for (const pair of trackedUserFiles) {
