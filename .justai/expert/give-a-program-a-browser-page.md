@@ -8,8 +8,6 @@ tags:
   - forms
   - bun
   - rust
-  - window
-  - desktop
   - how-to
 
 summary: |
@@ -18,9 +16,8 @@ summary: |
   `app` flow, and call program-side flows with `call: api:<flow>`. The build embeds `dist/app`
   inside the compiled binary (Bun `$bunfs` or Rust `include_bytes!`), serves it on `127.0.0.1`
   with Host/Origin protection, supports `File`/`Blob` uploads via multipart, and shuts down
-  gracefully on `SIGTERM`/`SIGINT`. `fnet window` opens the page in a small Tauri 2 window without
-  a port, and `fnet window:compile` makes the file to give away (`.app`, `.exe` installer, `.deb`,
-  AppImage).
+  gracefully on `SIGTERM`/`SIGINT`. To open the page in a desktop window without a port, see
+  `open-the-page-of-a-flow-in-a-desktop-window.md`.
 
 queries:
   - "How do I give a Flownet program a browser page?"
@@ -32,19 +29,9 @@ queries:
   - "How do I test a page flow that calls api:<flow> with fnet play?"
   - "Can a program with a page be used without a port?"
   - "How do I put an image or another file next to the page of my program?"
-  - "How do I open my flow's page in a desktop window?"
-  - "How do I make a desktop app from a Flownet project?"
-  - "Why is the window a program of its own?"
-  - "What do I need to install for fnet window?"
-  - "Why does a link in my window open in the browser?"
-  - "Why is there no AppImage for a Bun project?"
   - "--cli-mode app"
   - "--app-transport stdio"
   - "features.cli.app.enabled"
-  - "features.cli.app.window.enabled"
-  - "fnet window"
-  - "fnet window:compile"
-  - "Tauri"
   - "call: api:"
   - "App ready at http://127.0.0.1:"
 ---
@@ -260,64 +247,12 @@ App ready
 }
 ```
 
-## 4. Show the page in a desktop window (`fnet window`)
+## 4. Show the page in a desktop window
 
-The window is a program of its own so one window serves both Bun and Rust, nothing of Tauri enters
-a program that goes to a server, and no local TCP port is opened. When the window is gone for
-whatever reason, the program sees the end of its input and ends with everything below it.
-
-To open the page inside a small Tauri 2 window that talks to the program over
-`--app-transport stdio` (no local TCP port, no Tauri globals exposed to the page), turn on
-`features.cli.app.window.enabled: true` alongside `features.cli.app.enabled: true`:
-
-```yaml
-name: my-app
-features:
-  runtime:
-    type: bun   # or rust
-  cli:
-    app:
-      enabled: true
-      window:
-        enabled: true
-        title: Damage report              # default: project name
-        identifier: com.example.damage    # default: ai.flownet.local.<name>
-        width: 960                        # default: 960
-        height: 720                       # default: 720
-        icon: ./icon.png                  # optional PNG icon relative to project root
-```
-
-- **Zero change to the program:** `window.enabled: true` does not alter a single byte of the
-  built program. Turning it on without `features.cli.app.enabled: true` stops the build.
-- **Commands:**
-  - `fnet window` builds the program and the window crate inside `.workspace/<ws>/.window/`,
-    then opens the window.
-  - `fnet window:compile` prepares an unsigned distributable bundle (`.app` on macOS, NSIS `.exe`
-    installer on Windows, `.deb` and AppImage for Rust on Linux using `APPIMAGE_EXTRACT_AND_RUN=1`,
-    or `.deb` for Bun on Linux because `linuxdeploy` corrupts Bun standalone executables) using
-    `@tauri-apps/cli` installed locally inside `.workspace/<ws>/.window/`.
-- **Identifier:** `identifier` determines where the WebView stores `localStorage`; keep it
-  stable across releases and set your own reverse-DNS ID before distributing (`window:compile`
-  warns when using the default `ai.flownet.local.<name>`).
-- **Prerequisites:** Cargo with `rustc` 1.92.0 or newer, and on Linux `pkg-config` plus the
-  `webkit2gtk-4.1` development headers. Missing tools are reported before building.
-- **Lifecycle:** closing the window hides it immediately, closes stdin to trigger graceful
-  shutdown, waits up to 10.5 s, and terminates any leftover process tree (process group on
-  Unix, Job Object on Windows). If the program fails to start or exits on its own, the window
-  terminates any leftover child processes, displays a notice with its exit code and recent
-  stderr lines, and stays open until you close it. Links to external sites (`http:`, `https:`,
-  `mailto:`) open in the system browser. Pages of other sites cannot be shown in a frame.
-- **Known desktop behavior:** when launched from Finder or a desktop menu, the program has a
-  minimal `PATH`, a different working directory, and no interactive shell environment; stderr
-  written by the program is not shown in a GUI launch. On Windows the program is started
-  without a console window of its own.
-
-  | Behavior | macOS | Linux | Windows |
-  | --- | --- | --- | --- |
-  | Cookies | Not kept (`fnet://` scheme); use `localStorage` | Not kept (`fnet://` scheme); use `localStorage` | Kept (`http://fnet.localhost/`) |
-  | Foreign page in `<iframe>` | Not shown; gets `403` from program | Not shown; gets `403` from program | Shown (WebView2 does not ask about frames); gets `403` from program |
-  | `window.open` without a click | Opens in browser | Blocked | Opens in browser |
-  | Covered window timers | Keep running on macOS 14+ (`Throttle`); may pause on older macOS | Keep running | Keep running |
+To open the embedded page inside a small Tauri 2 desktop window without a local TCP port, turn
+on `features.cli.app.window.enabled: true` and use `fnet window` or `fnet window:compile`. See
+`open-the-page-of-a-flow-in-a-desktop-window.md` for prerequisites, configuration, packaging,
+lifecycle, and OS differences.
 
 ## 5. Test it with `fnet play`
 
@@ -334,6 +269,7 @@ $play:
 
 ## Related
 
+- `open-the-page-of-a-flow-in-a-desktop-window.md` — `fnet window` and `fnet window:compile`
 - `reference/program.md` — all `--cli-mode` options
 - `reference/forms.md` — forms, `app` flow, and `call: api:<flow>`
 - `reference/rust.md` — Rust flows with an embedded page

@@ -1,4 +1,4 @@
-(() => {
+(isMac) => {
   if (globalThis.__fnetBodies) return;
   Object.defineProperty(globalThis, '__fnetBodies', { value: true });
   // The webview itself turns a Blob, File or FormData into bytes; only its request path loses them.
@@ -40,10 +40,10 @@
     if (isMailto || isExternalHttp) {
       const targetAttr = (a.getAttribute('target') || '').trim().toLowerCase();
       const staysInWindow = !targetAttr || targetAttr === '_self' || targetAttr === '_top' || targetAttr === '_parent';
-      if (!globalThis.__fnetIsMac && !staysInWindow) return;
+      if (!isMac && !staysInWindow) return;
       setTimeout(() => {
         if (!event.defaultPrevented) window.open(url.href, '_blank');
       });
     }
   }, true);
-})();
+}

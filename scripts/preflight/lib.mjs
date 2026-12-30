@@ -39,6 +39,7 @@ export function compareFoundDifferences(output) {
 export const ALL_SUITES = [
   'fast',
   'rust-e2e',
+  'window',
   'conformance',
   'compares',
   'play',
@@ -47,12 +48,47 @@ export const ALL_SUITES = [
   'fbin',
   'install-no-node',
 ];
-export const LANE1_SUITES = ['fast', 'conformance', 'examples', 'matrix', 'rust-e2e'];
+export const LANE1_SUITES = ['fast', 'conformance', 'examples', 'matrix', 'rust-e2e', 'window'];
 export const LANE2_SUITES = ['fbin', 'play', 'compares'];
-export const RUST_SUITES = ['rust-e2e', 'conformance', 'examples', 'matrix'];
+export const RUST_SUITES = ['rust-e2e', 'window', 'conformance', 'examples', 'matrix'];
 
 export const PLAY_GROUPS = ['all', 'probes', 'a2a', 'mcp', 'form'];
 export const SOLO_PLAY_TARGETS = ['mcp-15'];
+export const EXTRA_WINDOWS_PREFLIGHT_TESTS = ['test/rust-window-642.test.js'];
+export const LINUX_STANDALONE_RUST_TESTS = ['test/rust-window-642.test.js'];
+
+/**
+ * Extracts skipped test names printed by `bun test` (`(skip) <name>` or `» <name>`) in order, deduplicated.
+ */
+export function parseSkippedTestNames(text) {
+  const seen = new Set();
+  const names = [];
+  for (const rawLine of String(text || '').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/)) {
+    const m = rawLine.match(/^\s*(?:\(skip\)|»)\s+(.+?)\s*$/);
+    if (!m) continue;
+    const name = m[1].trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Formats every skipped test reported across OS legs so skips are never hidden behind counts.
+ */
+export function formatSkippedTestLines(results = []) {
+  const lines = [];
+  for (const r of results || []) {
+    const skipped = Array.isArray(r?.skippedTests) ? r.skippedTests : [];
+    for (const entry of skipped) {
+      for (const name of entry?.names || []) {
+        lines.push(`  SKIP [${String(r.os).padEnd(7)}] ${entry.suite} ${entry.file}: ${name}`);
+      }
+    }
+  }
+  return lines;
+}
 
 /**
  * Removes `- frun <target>` step lines for targets that preflight runs solo after the lanes.
@@ -855,6 +891,10 @@ export function formatOsSummaryLine(result) {
     const r = result.suites['rust-e2e'];
     parts.push(`rust-e2e=${r.pass}/${r.pass + r.fail}`);
   }
+  if (result.suites?.window) {
+    const w = result.suites.window;
+    parts.push(`window=${w.pass}/${w.pass + w.fail}`);
+  }
   if (result.suites?.conformance) {
     const c = result.suites.conformance;
     const sub = [];
@@ -934,6 +974,7 @@ export function formatPrPreflightLine(results, { headSha = 'HEAD', baseSha = 'ma
     if (r.suites?.['windows-ci']) counts.push(`win ${r.suites['windows-ci'].pass}/${r.suites['windows-ci'].pass + r.suites['windows-ci'].fail}`);
     if (r.suites?.fast) counts.push(`fast ${r.suites.fast.pass}/${r.suites.fast.pass + r.suites.fast.fail}`);
     if (r.suites?.['rust-e2e']) counts.push(`rust ${r.suites['rust-e2e'].pass}/${r.suites['rust-e2e'].pass + r.suites['rust-e2e'].fail}`);
+    if (r.suites?.window) counts.push(`win-crate ${r.suites.window.pass}/${r.suites.window.pass + r.suites.window.fail}`);
     if (r.suites?.conformance) {
       const c = r.suites.conformance;
       const totP = (c.bun?.pass || 0) + (c.rust?.pass || 0);
