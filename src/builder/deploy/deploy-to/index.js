@@ -190,9 +190,11 @@ async function deployTo(apiContext) {
       throw new Error(`Unsupported deploy target type '${type}'. Supported: ${SUPPORTED_TYPES_LABEL}.`);
     }
   } catch (error) {
-    // Add error handling for require failures or execution errors
-    console.error(`Error during deployment for type "${type}":`, error);
-    // Re-throw the error or handle it as appropriate for your application
+    // Print the full error (including stack) only when debugging is requested;
+    // callers report error.message cleanly once.
+    if (process.env.DEBUG || process.env.FNET_DEBUG) {
+      console.error(`Error during deployment for type "${type}":`, error);
+    }
     throw error;
   }
 }

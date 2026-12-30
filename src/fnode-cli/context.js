@@ -135,7 +135,10 @@ async function loadProject({ tags, allowEntry = false, entryPath }) {
   // Create project object
   const project = {
     libraryAtom: {
-      doc: structuredClone(parsed),
+      doc: {
+        ...parsed,
+        ...(parsed.features && typeof parsed.features === 'object' ? { features: structuredClone(parsed.features) } : {}),
+      },
       fileName: 'index',
       ...(resolvedEntryPath ? { entryPath: resolvedEntryPath } : {})
     },

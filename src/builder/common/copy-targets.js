@@ -44,9 +44,16 @@ export function splitCopyTargetsForApp(targets, appDir, { writtenSrcKey } = {}) 
   return { pageTargets, otherTargets };
 }
 
-async function findSources(pattern, dot, cwd) {
+export async function findSources(pattern, dot, cwd, { includeDangling = false } = {}) {
   const full = path.resolve(cwd, pattern);
   if (fs.existsSync(full)) return [pattern];
+  if (includeDangling) {
+    // lstat catches dangling symlinks that fs.existsSync reports as false.
+    try {
+      fs.lstatSync(full);
+      return [pattern];
+    } catch {}
+  }
   if (!hasWildcard(pattern)) return [];
   const parts = pattern.split('/');
   const first = parts.findIndex(hasWildcard);

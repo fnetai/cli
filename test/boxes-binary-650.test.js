@@ -570,4 +570,143 @@ features:
       fs.rmSync(aProj, { recursive: true, force: true });
     }
   }, 180_000);
+
+  test('copied folder refuses secrets and repo metadata (allows .env.example, explicit src, and ! exclusion)', () => {
+    const proj = mkTemp('fnet-650-copy-secrets-');
+    const unpackDir = mkTemp('fnet-650-copy-secrets-unpack-');
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(proj, 'data', '.git'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), 'export default () => ({ ok: true });\n');
+      fs.writeFileSync(path.join(proj, 'data', 'ok.txt'), 'hello');
+      fs.writeFileSync(path.join(proj, 'data', '.env.example'), 'FOO=bar');
+      fs.writeFileSync(path.join(proj, 'data', '.env'), 'SECRET=1');
+      fs.writeFileSync(path.join(proj, 'data', '.env.local'), 'SECRET=2');
+      fs.writeFileSync(path.join(proj, 'data', 'npm.fnet'), 'token: secret');
+      fs.writeFileSync(path.join(proj, 'data', '.npmrc'), '//reg/:_authToken=x');
+      fs.writeFileSync(path.join(proj, 'data', '.git', 'HEAD'), 'ref: refs/heads/main\n');
+
+      for (const [name, excludeRest] of [
+        ['.env', ['!data/.env.local', '!data/npm.fnet', '!data/.npmrc', '!data/.git']],
+        ['.env.local', ['!data/.env', '!data/npm.fnet', '!data/.npmrc', '!data/.git']],
+        ['npm.fnet', ['!data/.env', '!data/.env.local', '!data/.npmrc', '!data/.git']],
+        ['.npmrc', ['!data/.env', '!data/.env.local', '!data/npm.fnet', '!data/.git']],
+        ['.git', ['!data/.env', '!data/.env.local', '!data/npm.fnet', '!data/.npmrc']],
+      ]) {
+        const srcList = ['./data', ...excludeRest].map((s) => `          - "${s}"`).join('\n');
+        fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-sec
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src:
+${srcList}
+          dest: .
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+        const r = runCli(FNODE_BIN, ['deploy'], proj);
+        expect(r.status).toBe(1);
+        const out = r.stderr + r.stdout;
+        expect(out).toContain(`data/${name}`);
+        expect(out).toContain('!');
+        // No bundled stack dump / duplicate message on user refusal.
+        expect(out).not.toContain('Error during deployment for type "binary":');
+        expect(out).not.toContain('// @bun');
+        expect(out.split(`refuses 'data/${name}'`).length - 1).toBe(1);
+      }
+
+      // Excluding all blocked entries allows .env.example + ok.txt; explicit src ships .env by user choice.
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-sec
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src:
+            - ./data
+            - "!data/.env"
+            - "!data/.env.local"
+            - "!data/npm.fnet"
+            - "!data/.npmrc"
+            - "!data/.git"
+          dest: .
+        - src: ./data/.env
+          dest: ./explicit
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+      const ok = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(ok.status, ok.stdout + ok.stderr).toBe(0);
+      const ws = findWorkspace(proj);
+      const outDir = path.join(ws, '.out', 'b650-sec-binary');
+      const man = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
+      unpackArchive(path.join(outDir, man.artifacts[0].archive), unpackDir);
+      expect(fs.existsSync(path.join(unpackDir, 'data', 'ok.txt'))).toBe(true);
+      expect(fs.existsSync(path.join(unpackDir, 'data', '.env.example'))).toBe(true);
+      expect(fs.existsSync(path.join(unpackDir, 'data', '.env'))).toBe(false);
+      expect(fs.existsSync(path.join(unpackDir, 'data', 'npm.fnet'))).toBe(false);
+      expect(fs.existsSync(path.join(unpackDir, 'explicit', '.env'))).toBe(true);
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(unpackDir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  test('ancestor symlink cycle in copied folder is refused cleanly naming the path', () => {
+    const proj = mkTemp('fnet-650-copy-cycle-');
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(proj, 'data'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), 'export default () => ({ ok: true });\n');
+      fs.symlinkSync('.', path.join(proj, 'data', 'self'));
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-cycle
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    trim: false
+  copy:
+    enabled: true
+    options:
+      targets:
+        - src: ./data
+          dest: .
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+      const r = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(r.status).toBe(1);
+      const out = r.stderr + r.stdout;
+      expect(out).toContain('data/self');
+      expect(out).toMatch(/cycle/i);
+      expect(out).not.toContain('Error during deployment for type "binary":');
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

@@ -5,7 +5,7 @@ import semver from 'semver';
 
 import which from '../../common/which.js';
 import { assertSingleDeployBin } from '../../common/deploy-bin.js';
-import { splitCopyTargetsForApp } from '../../common/copy-targets.js';
+import { splitCopyTargetsForApp, findSources } from '../../common/copy-targets.js';
 import { findBun, compileBinary, sha256 } from '../../../utils/fbin/compile.js';
 import { checkName } from '../../../utils/fbin/install.js';
 import { resolveProjectBinName, resolveCliEntry } from '../../../utils/fbin/install-project.js';
@@ -253,22 +253,47 @@ function listFilesRecursive(dir, baseDir = dir) {
   return out;
 }
 
-const hasGlobWildcard = (text) => /[*?[\]{}]/.test(text);
-
 function isInsideOrSame(rootDir, targetPath) {
   const rel = path.relative(path.resolve(rootDir), path.resolve(targetPath));
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-function copyEntryDereferenced(srcPath, destPath, { projectRealRoot, targetName, displayPath }) {
+function isBlockedCopiedFolderEntry(name) {
+  const lower = String(name || '').toLowerCase();
+  if (lower === '.env' || lower === '.npmrc' || lower === '.git') return true;
+  if (lower.startsWith('.env.') && lower !== '.env.example') return true;
+  if (lower.endsWith('.fnet')) return true;
+  return false;
+}
+
+function copyEntryDereferenced(
+  srcPath,
+  destPath,
+  {
+    projectRealRoot,
+    workspaceDir,
+    targetName,
+    displayPath,
+    without = [],
+    activeDirs = new Set(),
+    insideCopiedFolder = false,
+  }
+) {
+  if (insideCopiedFolder && isBlockedCopiedFolderEntry(path.basename(srcPath))) {
+    throw new Error(
+      `The target '${targetName}' (binary) refuses '${displayPath}' inside a copied folder ` +
+      `because it may contain secrets or repository metadata. Exclude it with a '!' pattern ` +
+      `in features.copy (for example '!${displayPath}') or list the file directly in src if you intend to ship it.`
+    );
+  }
   let lstat;
   try {
     lstat = fs.lstatSync(srcPath);
   } catch {
     throw new Error(`The target '${targetName}' (binary) could not read copied path '${displayPath}'.`);
   }
+  let resolved;
   if (lstat.isSymbolicLink()) {
-    let resolved;
     try {
       resolved = fs.realpathSync(srcPath);
     } catch {
@@ -279,30 +304,53 @@ function copyEntryDereferenced(srcPath, destPath, { projectRealRoot, targetName,
         `The target '${targetName}' (binary) refuses symlink '${displayPath}' in features.copy because it points outside the project root.`
       );
     }
-    srcPath = resolved;
   } else {
-    const resolved = fs.realpathSync(srcPath);
+    resolved = fs.realpathSync(srcPath);
     if (!isInsideOrSame(projectRealRoot, resolved)) {
       throw new Error(
         `The target '${targetName}' (binary) refuses copied path '${displayPath}' because it resolves outside the project root.`
       );
     }
   }
+  if (insideCopiedFolder && isBlockedCopiedFolderEntry(path.basename(resolved))) {
+    throw new Error(
+      `The target '${targetName}' (binary) refuses '${displayPath}' inside a copied folder ` +
+      `because it may contain secrets or repository metadata. Exclude it with a '!' pattern ` +
+      `in features.copy (for example '!${displayPath}') or list the file directly in src if you intend to ship it.`
+    );
+  }
 
-  const stat = fs.statSync(srcPath);
+  const stat = fs.statSync(resolved);
   if (stat.isFile()) {
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
-    fs.copyFileSync(srcPath, destPath);
+    fs.copyFileSync(resolved, destPath);
     return;
   }
   if (stat.isDirectory()) {
-    fs.mkdirSync(destPath, { recursive: true });
-    for (const entry of fs.readdirSync(srcPath)) {
-      copyEntryDereferenced(path.join(srcPath, entry), path.join(destPath, entry), {
-        projectRealRoot,
-        targetName,
-        displayPath: `${displayPath}/${entry}`,
-      });
+    if (activeDirs.has(resolved)) {
+      throw new Error(
+        `The target '${targetName}' (binary) refuses symlink cycle '${displayPath}' in features.copy because it points to an ancestor folder.`
+      );
+    }
+    activeDirs.add(resolved);
+    try {
+      fs.mkdirSync(destPath, { recursive: true });
+      for (const entry of fs.readdirSync(resolved)) {
+        const childSrc = path.join(srcPath, entry);
+        const childWsRel = path.relative(workspaceDir, childSrc).split(path.sep).join('/');
+        if (without.some((glob) => glob.match(childWsRel) || glob.match(`./${childWsRel}`))) continue;
+        copyEntryDereferenced(childSrc, path.join(destPath, entry), {
+          projectRealRoot,
+          workspaceDir,
+          targetName,
+          displayPath: `${displayPath}/${entry}`,
+          without,
+          activeDirs,
+          insideCopiedFolder: true,
+        });
+      }
+    } finally {
+      activeDirs.delete(resolved);
     }
   }
 }
@@ -311,7 +359,9 @@ function copyEntryDereferenced(srcPath, destPath, { projectRealRoot, targetName,
  * Stage non-page `features.copy` files safely for `type: binary`:
  * - Refuses any `dest` escaping the archive root (`../...` or absolute path), naming it.
  * - Dereferences symlinks pointing inside the project root into real files/dirs.
- * - Refuses dangling or out-of-project symlinks, naming the path.
+ * - Refuses dangling, out-of-project, and ancestor-cycle symlinks, naming the path.
+ * - Refuses `.env`, `.env.*` (except `.env.example`), `*.fnet`, `.npmrc`, and `.git` inside
+ *   copied folders (unless excluded with `!`), naming the path.
  * - Refuses any top-level entry colliding case-insensitively with the program name
  *   (and `<name>.exe`), naming the file.
  */
@@ -330,31 +380,6 @@ async function stageBinaryExtraFiles({
     archiveBinName.toLowerCase(),
     `${archiveBinName}.exe`.toLowerCase(),
   ]);
-
-  const findMatches = async (pattern, dot) => {
-    const full = path.resolve(workspaceDir, pattern);
-    if (fs.existsSync(full)) return [pattern];
-    // lstat catches dangling symlinks that fs.existsSync reports as false.
-    try {
-      fs.lstatSync(full);
-      return [pattern];
-    } catch {}
-    if (!hasGlobWildcard(pattern)) return [];
-    const parts = pattern.split('/');
-    const first = parts.findIndex(hasGlobWildcard);
-    const baseRel = parts.slice(0, first).join('/') || '.';
-    const baseDir = path.resolve(workspaceDir, baseRel);
-    if (!fs.existsSync(baseDir)) return [];
-    const found = [];
-    for await (const entry of new Bun.Glob(parts.slice(first).join('/')).scan({
-      cwd: baseDir,
-      onlyFiles: false,
-      dot,
-    })) {
-      found.push(baseRel === '.' ? entry : `${baseRel}/${entry}`);
-    }
-    return found.sort();
-  };
 
   for (const copyTarget of copyTargetsList) {
     const all = [].concat(copyTarget.src ?? []).map(String);
@@ -380,7 +405,7 @@ async function stageBinaryExtraFiles({
     }
 
     for (const pattern of sources) {
-      const found = await findMatches(pattern, dot);
+      const found = await findSources(pattern, dot, workspaceDir, { includeDangling: true });
       if (found.length === 0) console.warn(`Warning: copy: nothing is at ${pattern}`);
       for (const from of found) {
         if (without.some((glob) => glob.match(from))) continue;
@@ -401,7 +426,13 @@ async function stageBinaryExtraFiles({
               `The target '${targetName}' (binary) refuses copied file '${displayPath}' because '${topName}' collides with the program's own name '${archiveBinName}'.`
             );
           }
-          copyEntryDereferenced(absFrom, to, { projectRealRoot, targetName, displayPath });
+          copyEntryDereferenced(absFrom, to, {
+            projectRealRoot,
+            workspaceDir,
+            targetName,
+            displayPath,
+            without,
+          });
         }
       }
     }
@@ -627,10 +658,13 @@ export default async function deployToBinary({
     (typeof params.name === 'string' && params.name.trim()) ||
     undefined
   );
-  const { binaryName: archiveBinName } = resolveProjectBinName(binContext, explicitBinName);
-  const { binaryName: workspaceBinName } = runtimeType === 'rust'
-    ? { binaryName: rust.binName || resolveProjectBinName(binContext).binaryName }
-    : resolveProjectBinName(binContext);
+  // Keep Rust archive names identical to main/cli:compile (ignore npm::bin).
+  const workspaceBinName = runtimeType === 'rust'
+    ? (rust.binName || crateName)
+    : resolveProjectBinName(binContext).binaryName;
+  const archiveBinName = runtimeType === 'rust'
+    ? (explicitBinName || workspaceBinName)
+    : resolveProjectBinName(binContext, explicitBinName).binaryName;
   // Check the binary name before compiling anything (refuses scoped names like @scope/pkg, ../, etc.).
   checkName(archiveBinName);
   const aot = runtimeType === 'bun' && atom?.doc?.features?.cli?.aot === true;

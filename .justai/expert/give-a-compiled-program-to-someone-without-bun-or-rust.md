@@ -121,13 +121,17 @@ live deploys; `dryRun: true` does not write it back) or, when omitted, from the 
   `env!("CARGO_PKG_VERSION")`, so user code reading `CARGO_PKG_VERSION` sees it too.
 - `--version` keeps each runtime's existing format: `<version>` on Bun, `<name> <version>` on
   Rust.
-- Dry runs and `type: binary` builds never overwrite `.workspace/<name>/.bin/`.
+- Dry runs and `type: binary` builds keep the **project's** version in `.workspace/<name>/.bin/`
+  (the raised target version never lands there). On Rust, the build that runs as part of every
+  deploy still writes `.workspace/<name>/.bin/<bin>` with the project's version, just like
+  `fnode build`.
 
 ## 4. Names, `targets`, and `features.copy`
 
-- **Binary name:** resolved the same way as `cli:compile` (`params.bin` / `params.name` >
-  `features.cli.bin` > `npm::bin` > project name > folder name) and checked before compiling
-  (scoped names like `@scope/pkg` or `../` are refused up front).
+- **Binary name:** resolved the same way as `cli:compile` (on Bun: `params.bin` / `params.name` >
+  `features.cli.bin` > `npm::bin` > project name > folder name; on Rust: `params.bin` /
+  `params.name` > `features.cli.bin` > crate name, ignoring `npm::bin`) and checked before
+  compiling (scoped names like `@scope/pkg` or `../` are refused up front).
 - **`params.targets`:** accepts `auto`, Flownet shorthands (`darwin-arm64`, `darwin-x64`,
   `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `windows-x64`,
   `windows-arm64`), or standard Rust triples. Bun cross-compiles by itself; Rust needs the
@@ -135,10 +139,12 @@ live deploys; `dryRun: true` does not write it back) or, when omitted, from the 
 - **`features.copy`:** page files under `dist/app/esm` are embedded inside the program.
   Non-page files go into the archive beside the program at the `dest` path the project gave
   them. Symlinks pointing inside the project are dereferenced into real files; symlinks
-  pointing outside, dangling symlinks, `dest` leaving the archive (`../`), and filenames
-  colliding with the program's own name (case-insensitive; also `.exe`) are refused.
-  `params.homebrew` is refused when non-page copied files are present because a Homebrew
-  formula installs the executable alone.
+  pointing outside, dangling symlinks, ancestor symlink cycles, `dest` leaving the archive
+  (`../`), and filenames colliding with the program's own name (case-insensitive; also `.exe`)
+  are refused. Inside copied folders, `.env`, `.env.*` (except `.env.example`), `*.fnet`,
+  `.npmrc`, and `.git` are refused unless excluded with a `!` pattern or listed directly by
+  file path in `src`. `params.homebrew` is refused when non-page copied files are present
+  because a Homebrew formula installs the executable alone.
 
 ## 5. `features.cli.aot: true` (experimental)
 
@@ -164,7 +170,16 @@ features:
   This usually comes from dynamic `process.getBuiltinModule(name)` calls inside generated
   helpers (for example stdout diversion). Built-in modules already linked into the executable
   still work; if your own code dynamically imports a module from disk at runtime, import it by
-  a constant name or pass `--aot-allow-code-from-disk`.
+  a constant name.
+
+## 6. What the other computer needs
+
+- **Linux (Rust):** a Rust binary compiled on a newer glibc system will not start on an older
+  Linux distribution (`GLIBC_… not found`). Build on the oldest Linux you intend to support,
+  or target `linux-x64-musl` / `linux-arm64-musl`.
+- **Linux Alpine (Bun):** Bun binaries need `libstdc++` and `libgcc` installed on Alpine.
+- **macOS:** binaries downloaded through a browser are blocked by Gatekeeper unless signed
+  and notarized with an Apple Developer ID. Flownet's default build is ad-hoc signed only.
 
 ## Related
 

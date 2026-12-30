@@ -328,4 +328,46 @@ targets:
       fs.rmSync(unpackDir, { recursive: true, force: true });
     }
   }, 240_000);
+
+  test('Rust node with scoped name and npm::bin keeps crate archive name (ignores npm::bin)', () => {
+    const proj = mkTemp('fnet-650-rust-npmbin-');
+    const unpackDir = mkTemp('fnet-650-rust-npmbin-unpack-');
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.rs'), `use serde_json::{json, Value};
+
+pub fn default(_input: Value) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(json!({ "ok": true }))
+}
+`);
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: "@lab/rusty"
+npm::bin: rtool
+version: 1.0.0
+features:
+  runtime:
+    type: rust
+  cli:
+    enabled: true
+    trim: false
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+`);
+      const dep = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(dep.status, dep.stdout + dep.stderr).toBe(0);
+      const ws = findWorkspace(proj);
+      const outDir = path.join(ws, '.out', 'lab-rusty-binary');
+      expect(fs.existsSync(path.join(ws, '.out', 'rtool-binary'))).toBe(false);
+      const man = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
+      expect(man.bin).toBe('lab-rusty');
+      expect(man.artifacts[0].archive).toContain('lab-rusty-');
+      unpackArchive(path.join(outDir, man.artifacts[0].archive), unpackDir);
+      expect(fs.existsSync(path.join(unpackDir, process.platform === 'win32' ? 'lab-rusty.exe' : 'lab-rusty'))).toBe(true);
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+      fs.rmSync(unpackDir, { recursive: true, force: true });
+    }
+  }, 240_000);
 });
