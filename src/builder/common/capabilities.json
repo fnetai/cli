@@ -572,13 +572,15 @@
       "deployTarget": "crates",
       "support": {
         "bun": { "node": "no", "flow": "no" },
-        "rust": { "node": "yes", "flow": "yes" }
+        "rust": { "node": "yes", "flow": "no" }
       },
       "whenUnsupported": {
-        "bun": { "node": "refuse", "flow": "refuse" }
+        "bun": { "node": "refuse", "flow": "refuse" },
+        "rust": { "flow": "refuse" }
       },
       "message": {
-        "bun": "The target '{name}' (crates) can only publish a Rust node (features.runtime.type: rust); this project uses runtime '{runtime}'."
+        "bun": "The target '{name}' (crates) can only publish a Rust node (features.runtime.type: rust); this project uses runtime '{runtime}'.",
+        "rust": "fnet deploy cannot publish a Rust flow yet (fnetai/cli#532). fnet cli:install installs its program on this machine."
       }
     },
     {
@@ -588,13 +590,15 @@
       "deployTarget": "binary",
       "support": {
         "bun": { "node": "no", "flow": "no" },
-        "rust": { "node": "yes", "flow": "yes" }
+        "rust": { "node": "yes", "flow": "no" }
       },
       "whenUnsupported": {
-        "bun": { "node": "refuse", "flow": "refuse" }
+        "bun": { "node": "refuse", "flow": "refuse" },
+        "rust": { "flow": "refuse" }
       },
       "message": {
-        "bun": "The target '{name}' (binary) currently supports Rust nodes (features.runtime.type: rust); this project uses runtime '{runtime}'."
+        "bun": "The target '{name}' (binary) currently supports Rust nodes (features.runtime.type: rust); this project uses runtime '{runtime}'.",
+        "rust": "fnet deploy cannot publish a Rust flow yet (fnetai/cli#532). fnet cli:install installs its program on this machine."
       }
     },
     {
@@ -1146,6 +1150,54 @@
           "node": "n/a",
           "flow": "yes"
         }
+      }
+    },
+    {
+      "id": "ir-receive-no-ask",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "receive:no-ask",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key} of flow {flowName} uses 'receive:' without 'ask:'. Waiting for a keyed message or a time alone needs a host that keeps runs (such as an Atom), which the Rust flow runtime does not have yet; use a Bun project to run it there."
+      }
+    },
+    {
+      "id": "shell-filemap",
+      "kind": "ir_construct",
+      "inMatrix": false,
+      "irConstruct": "shell:filemap",
+      "support": {
+        "bun": {
+          "node": "n/a",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "n/a",
+          "flow": "no"
+        }
+      },
+      "whenUnsupported": {
+        "rust": {
+          "flow": "refuse"
+        }
+      },
+      "message": {
+        "rust": "Step {key}: shell: 'filemap:' is not supported in Rust flows yet; use a Bun flow, or call a shell-flow binary via call: bin:."
       }
     },
     {

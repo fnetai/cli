@@ -207,6 +207,11 @@ export function evaluateIrNodeCapabilities({ runtime, kind = 'flow', key, node, 
   for (const cap of CAPABILITIES) {
     if (cap.irConstruct === `step:${node.kind}`) {
       enforceCapability(cap, { runtime, kind, vars: { key }, warn });
+    } else if (cap.irConstruct === 'receive:no-ask' && node.kind === 'receive') {
+      if (node.payload?.ask === undefined) {
+        const flowName = String(key).split('/')[1] || 'main';
+        enforceCapability(cap, { runtime, kind, vars: { key, flowName }, warn });
+      }
     } else if (cap.irConstruct?.startsWith('call:') && node.kind === 'call') {
       const propName = cap.irConstruct.slice('call:'.length);
       if (node.payload && node.payload[propName] !== undefined) {

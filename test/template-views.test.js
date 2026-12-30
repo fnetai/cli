@@ -198,6 +198,15 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(supports('cli-mode-a2a', 'bun', 'flow')).toBe('yes');
     expect(supports('cli-mode-a2a', 'rust', 'node')).toBe('no');
     expect(supports('cli-mode-a2a', 'rust', 'flow')).toBe('yes');
+    expect(supports('deploy-target-crates', 'rust', 'node')).toBe('yes');
+    expect(supports('deploy-target-crates', 'rust', 'flow')).toBe('no');
+    expect(supports('deploy-target-binary', 'rust', 'node')).toBe('yes');
+    expect(supports('deploy-target-binary', 'rust', 'flow')).toBe('no');
+    expect(supports('ir-receive', 'rust', 'flow')).toBe('yes');
+    expect(supports('ir-receive-no-ask', 'bun', 'flow')).toBe('yes');
+    expect(supports('ir-receive-no-ask', 'rust', 'flow')).toBe('no');
+    expect(supports('shell-filemap', 'bun', 'flow')).toBe('yes');
+    expect(supports('shell-filemap', 'rust', 'flow')).toBe('no');
     expect(() => supports('does-not-exist', 'bun')).toThrow(/Unknown capability id/);
 
     expect(isDisablingOnlyFeatureValue(false)).toBe(true);

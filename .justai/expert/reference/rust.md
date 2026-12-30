@@ -421,7 +421,7 @@ Declare an `output:` JSON Schema inline in `fnode.yml` or in `fnet/output.yaml` 
 
 ## Publishing (`type: crates` and `type: binary`)
 
-Rust nodes support two native deploy targets in `fnet/targets.yaml` or `targets:` of `fnode.yml` (run with `fnode deploy`):
+Rust nodes support two native deploy targets in `fnet/targets.yaml` or `targets:` of `fnode.yml` (run with `fnode deploy`; `fnet deploy` on Rust flows is refused):
 
 ### Publishing a crate to crates.io (`type: crates`)
 
