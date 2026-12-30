@@ -63,6 +63,24 @@ fn app_response_to_hyper(resp: AppResponse, guard: Option<AppInFlightGuard>) -> 
         })
 }
 
+async fn drain_app_small_body(headers: &hyper::HeaderMap, incoming: hyper::body::Incoming) {
+    use http_body_util::BodyExt;
+    const MAX_DRAIN_BYTES: u64 = 64 * 1024;
+    if headers
+        .get(hyper::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .is_some_and(|n| n > MAX_DRAIN_BYTES)
+    {
+        return;
+    }
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_millis(100),
+        http_body_util::Limited::new(incoming, MAX_DRAIN_BYTES as usize).collect(),
+    )
+    .await;
+}
+
 async fn app_hyper_service(
     req: hyper::Request<hyper::body::Incoming>,
     state: std::sync::Arc<AppServerState>,
@@ -74,9 +92,21 @@ async fn app_hyper_service(
     let headers = parts.headers;
 
     // P6/P10: refuse Host/Origin/Address/Method/Content-Type and oversized Content-Length BEFORE reading body.
+    // On non-413/503 early refusals and non-GET/HEAD asset requests, drain a small bounded body so Windows
+    // Winsock sends clean FIN instead of TCP RST while unread bytes sit in the receive buffer.
     let body = match check_app_api_preface(&method, &raw_path, &headers, &state) {
-        Err(resp) => return Ok(app_response_to_hyper(resp, None)),
-        Ok(None) => hyper::body::Bytes::new(),
+        Err(resp) => {
+            if resp.status != 413 && resp.status != 503 {
+                drain_app_small_body(&headers, incoming).await;
+            }
+            return Ok(app_response_to_hyper(resp, None));
+        }
+        Ok(None) => {
+            if method != "GET" && method != "HEAD" {
+                drain_app_small_body(&headers, incoming).await;
+            }
+            hyper::body::Bytes::new()
+        }
         Ok(Some((_flow, _media, _boundary, max_bytes))) => {
             match collect_http_body_limited(&headers, incoming, max_bytes).await {
                 Ok(b) => b,
