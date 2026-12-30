@@ -125,11 +125,11 @@ where
                 async move {
                     match flow_name {
                         Some(name) => {{ rust.libIdent }}::call_flow_checked_with_cancel(name, input, cancel_for_task).await,
-                        None => {{ rust.libIdent }}::call_checked_with_cancel(input, cancel_for_task).await,
+                        None => {{ rust.libIdent }}::{% if rust.hasCliFlow %}call_cli_checked_with_cancel{% else %}call_checked_with_cancel{% endif %}(input, cancel_for_task).await,
                     }
                 },
 {%- else %}
-                {{ rust.libIdent }}::call_checked_with_cancel(input, cancel_for_task),
+                {{ rust.libIdent }}::{% if rust.hasCliFlow %}call_cli_checked_with_cancel{% else %}call_checked_with_cancel{% endif %}(input, cancel_for_task),
 {%- endif %}
             )
             .await

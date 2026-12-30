@@ -389,11 +389,10 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
       expect(rB5.status).toBe(1);
       expect(rB5.stderr).toContain("new:");
 
-      // B6
+      // B6: cli: flow is now supported on Rust
       fs.writeFileSync(path.join(tmp, 'src/index.yml'), 'main:\n  steps:\n    - r:\n        return: 1\ncli:\n  steps:\n    - r:\n        return: 2\n', 'utf8');
       const rB6 = await runCli(FNET_ENTRY, tmp, ['build', '--mode', 'file']);
-      expect(rB6.status).toBe(1);
-      expect(rB6.stderr).toContain("Flow 'cli:'");
+      expect(rB6.status).toBe(0);
 
       // B8: $play on plain fnet build warns and continues
       fs.writeFileSync(path.join(tmp, 'src/index.yml'), '$play:\n  steps:\n    - screen: hi\nmain:\n  steps:\n    - r:\n        return: 1\n', 'utf8');

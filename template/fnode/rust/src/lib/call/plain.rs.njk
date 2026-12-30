@@ -44,6 +44,32 @@ pub async fn call_checked_with_cancel(
         .map_err(|e| CallError::Core({{ callMacros.core_err('e.into()', rust.needsRedaction) }}))
 }
 {%- endif %}
+{%- if rust.hasCliFlow %}
+
+/// Checked optional JSON entry point for a flow project's `cli:` entry flow.
+pub async fn call_cli_checked_opt(input: serde_json::Value) -> Result<Option<serde_json::Value>, CallError> {
+    core::cli_default_opt(input)
+        .await
+        .map_err(|e| CallError::Core({{ callMacros.core_err('e.into()', rust.needsRedaction) }}))
+}
+
+/// Checked JSON entry point for a flow project's `cli:` entry flow.
+pub async fn call_cli_checked(input: serde_json::Value) -> Result<serde_json::Value, CallError> {
+    Ok(call_cli_checked_opt(input).await?.unwrap_or(serde_json::Value::Null))
+}
+{%- if rust.flowNeedsCancel %}
+
+/// Checked JSON entry point for a flow project's `cli:` entry flow carrying a cancellation token.
+pub async fn call_cli_checked_with_cancel(
+    input: serde_json::Value,
+    cancel: core::flow_engine::CancelToken,
+) -> Result<serde_json::Value, CallError> {
+    core::cli_default_with_cancel(input, cancel)
+        .await
+        .map_err(|e| CallError::Core({{ callMacros.core_err('e.into()', rust.needsRedaction) }}))
+}
+{%- endif %}
+{%- endif %}
 {%- if rust.needsCallFlow %}
 
 /// Checked JSON entry point invoking a named flow (used by MCP `tool:` flows).

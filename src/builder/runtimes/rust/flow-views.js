@@ -934,6 +934,7 @@ export function buildModView(flowEntries, flowNameToMod, opts = {}) {
       nameLit: toRustStringLiteral(flowNode.name),
     })),
     mainMod: flowNameToMod.get('main') || flowEntries[0]?.modIdent || null,
+    cliMod: flowNameToMod.get('cli') || null,
   };
 }
 

@@ -1252,13 +1252,7 @@
       "irConstruct": "flow:cli",
       "support": {
         "bun": { "node": "n/a", "flow": "yes" },
-        "rust": { "node": "n/a", "flow": "no" }
-      },
-      "whenUnsupported": {
-        "rust": { "flow": "refuse" }
-      },
-      "message": {
-        "rust": "Flow 'cli:' is not supported in the Rust flow runtime yet (Rust flows always run 'main:'). Rename it or use the Bun runtime."
+        "rust": { "node": "n/a", "flow": "yes" }
       }
     },
     {

@@ -266,6 +266,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
     needsRedaction,
     needsPanicHook,
     shellNeedsProcs,
+    hasCliFlow: Boolean(base.hasCliFlow),
   };
 }
 

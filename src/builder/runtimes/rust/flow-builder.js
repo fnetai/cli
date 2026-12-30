@@ -412,12 +412,12 @@ class RustFlowBuilder {
     // Mirror Bun's `create-input-args`: disable `--json '<object>'` hijack when `input.properties`
     // or `main.params` declares a `json` parameter. Never synthesize `atom.doc.input` from
     // `main.params` — flows without an explicit `input:` schema keep an empty schema, matching Bun.
-    const mainFlow = this.#ir.nodes['/main'];
-    const mainParams = Array.isArray(mainFlow?.params) ? mainFlow.params : [];
+    const cliEntryFlow = this.#ir.nodes['/cli'] || this.#ir.nodes['/main'];
+    const cliEntryParams = Array.isArray(cliEntryFlow?.params) ? cliEntryFlow.params : [];
     const schemaDeclaresJson = Boolean(
       this.#atom.doc.input?.properties && Object.hasOwn(this.#atom.doc.input.properties, 'json')
     );
-    const flowParamDeclaresJson = mainParams.some((p) => p && p.key === 'json');
+    const flowParamDeclaresJson = cliEntryParams.some((p) => p && p.key === 'json');
     if (schemaDeclaresJson || flowParamDeclaresJson) {
       this.#apiContext.flowDisableJsonFlag = true;
     }
@@ -477,6 +477,9 @@ class RustFlowBuilder {
       });
     }
     this.#atom.doc.features.rust.isFlow = true;
+    if (this.#programIr.nodes['/cli']) {
+      this.#atom.doc.features.rust.hasCliFlow = true;
+    }
     if (this.#flowReqs.needsProcess) {
       this.#atom.doc.features.rust.flowNeedsProcess = true;
     }

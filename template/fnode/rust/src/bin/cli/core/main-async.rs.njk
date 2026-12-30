@@ -127,7 +127,7 @@ async fn run_async_node_main() {
 {%- endif %}
                 }));
                 match CatchUnwindFuture(async {
-                    {{ mainMacros.call_default_flow(rust.libIdent, rust.flowNeedsReceiveAsk, rust.libIdent + '::call_checked_opt(opts.input)') }}
+                    {{ mainMacros.call_default_flow(rust.libIdent, rust.flowNeedsReceiveAsk, rust.libIdent + ('::call_cli_checked_opt(opts.input)' if rust.hasCliFlow else '::call_checked_opt(opts.input)')) }}
                 })
                 .await
                 {
@@ -142,7 +142,7 @@ async fn run_async_node_main() {
                     }
                 }
             } else {
-                {{ mainMacros.call_default_flow(rust.libIdent, rust.flowNeedsReceiveAsk, rust.libIdent + '::call_checked_opt(opts.input)') }}
+                {{ mainMacros.call_default_flow(rust.libIdent, rust.flowNeedsReceiveAsk, rust.libIdent + ('::call_cli_checked_opt(opts.input)' if rust.hasCliFlow else '::call_checked_opt(opts.input)')) }}
             };
             match __flow_res {
                 Ok(opt_result) => {

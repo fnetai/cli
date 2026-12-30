@@ -2,7 +2,7 @@
 
 async fn invoke_pipeline_line_safe(parsed: Value) -> Result<Value, CliErrorFacts> {
     match CatchUnwindFuture(async move {
-        match {{ rust.libIdent }}::call_checked(parsed).await {
+        match {{ rust.libIdent }}::{% if rust.hasCliFlow %}call_cli_checked{% else %}call_checked{% endif %}(parsed).await {
             Ok(val) => Ok(val),
             Err(e) => {
                 let facts = extract_call_error_facts(&e);
