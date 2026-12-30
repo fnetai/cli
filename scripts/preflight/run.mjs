@@ -27,6 +27,7 @@ import {
   formatDuration,
   formatOsSummaryLine,
   formatPrPreflightLine,
+  formatSoloPlaySummaryLines,
   computeSlowestFiles,
   needsTwoLanes,
   parsePmsetBatteryOutput,
@@ -419,7 +420,7 @@ function checkParallelsVmRunning(vmName) {
   return { available: false, reason: `Parallels VM '${vmName}' not found` };
 }
 
-async function runMacOs(opts, stageDir) {
+async function runMacOs(opts, stageDir, { skipSoloPlay = false } = {}) {
   const t0 = performance.now();
   const prDir = path.join(stageDir, 'macos-pr');
   const baseDir = path.join(stageDir, 'macos-base');
@@ -462,6 +463,7 @@ async function runMacOs(opts, stageDir) {
   ];
   if (opts.suites.includes('compares')) args.push('--base-dir', baseDir);
   if (opts.strictCompares) args.push('--strict-compares');
+  if (skipSoloPlay) args.push('--skip-solo-play');
 
   const env = {
     ...process.env,
@@ -486,6 +488,34 @@ async function runMacOs(opts, stageDir) {
     fileTimes: [],
     error: `inner runner exited ${res.status} without JSON report`,
     failures: [{ suite: 'runner', target: 'macos', tail: `${res.stdout}\n${res.stderr}`.slice(-2000) }],
+  };
+}
+
+async function runMacOsSoloPlay(opts, stageDir) {
+  const t0 = performance.now();
+  const prBunDir = path.join(stageDir, 'macos-pr-bun');
+  const prDir = fs.existsSync(prBunDir) ? prBunDir : path.join(stageDir, 'macos-pr');
+  const args = [
+    path.join(prDir, 'scripts', 'preflight', 'inner.mjs'),
+    '--os', 'macos',
+    '--repo-dir', prDir,
+    '--solo-play-only',
+  ];
+  const res = await spawnAsync(process.execPath, args, {
+    cwd: prDir,
+    env: process.env,
+    streamStderrPrefix: 'macos',
+  });
+  const parsed = extractPreflightJson(res.stdout);
+  if (parsed) return parsed;
+  return {
+    os: 'macos',
+    ok: false,
+    wallMs: Math.round(performance.now() - t0),
+    suites: { 'play-solo': { pass: 0, fail: 1, results: [], ms: Math.round(performance.now() - t0), ok: false } },
+    fileTimes: [],
+    error: `solo play runner exited ${res.status} without JSON report`,
+    failures: [{ suite: 'play-solo', target: 'mcp-15 (solo)', tail: `${res.stdout}\n${res.stderr}`.slice(-2000) }],
   };
 }
 
@@ -1038,15 +1068,29 @@ async function main() {
     }, 5000);
     if (typeof hostLoadTimer.unref === 'function') hostLoadTimer.unref();
 
+    const deferMacOsSoloPlay =
+      opts.oses.includes('macos') && opts.suites.includes('play') && opts.oses.length > 1;
     let results;
     try {
       const tasks = opts.oses.map((osName) => {
-        if (osName === 'macos') return runMacOs(opts, stageDir);
+        if (osName === 'macos') return runMacOs(opts, stageDir, { skipSoloPlay: deferMacOsSoloPlay });
         if (osName === 'linux') return runLinuxDocker(opts, stageDir, runId);
         if (osName === 'windows') return runWindowsVm(opts, stageDir, runId);
         throw new Error(`Unsupported OS: ${osName}`);
       });
       results = await Promise.all(tasks);
+      if (deferMacOsSoloPlay) {
+        const solo = await runMacOsSoloPlay(opts, stageDir);
+        const macRes = results.find((r) => r.os === 'macos');
+        if (macRes) {
+          if (solo.suites?.['play-solo']) macRes.suites['play-solo'] = solo.suites['play-solo'];
+          macRes.ok = macRes.ok && solo.ok;
+          macRes.wallMs = (Number(macRes.wallMs) || 0) + (Number(solo.wallMs) || 0);
+          macRes.fileTimes = [...(macRes.fileTimes || []), ...(solo.fileTimes || [])];
+          macRes.failures = [...(macRes.failures || []), ...(solo.failures || [])];
+          macRes.warnings = [...(macRes.warnings || []), ...(solo.warnings || [])];
+        }
+      }
     } finally {
       clearInterval(hostLoadTimer);
       sleepMonitor?.measure();
@@ -1095,6 +1139,9 @@ async function main() {
       console.log('\n=== Preflight Summary ===');
       for (const res of results) {
         console.log(formatOsSummaryLine(res));
+      }
+      for (const line of formatSoloPlaySummaryLines(results)) {
+        console.log(line);
       }
 
       if (timeoutWarnings.length > 0) {

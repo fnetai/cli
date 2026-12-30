@@ -18,6 +18,7 @@ import {
   COMPARES,
   CONFORMANCE_RUNTIMES,
   PLAY_GROUPS,
+  SOLO_PLAY_TARGETS,
   EXAMPLE_COMMANDS,
   FBIN_CHECKS,
   RUST_WINDOWS_TARGET_SCRIPT,
@@ -28,6 +29,7 @@ import {
   parseBunTestCounts,
   parseConformanceCounts,
   runCmdAsync,
+  stripSoloPlaySteps,
 } from './lib.mjs';
 
 const IS_WIN = process.platform === 'win32';
@@ -42,6 +44,8 @@ function parseArgs(argv) {
     suites: [...ALL_SUITES],
     strictCompares: false,
     quiet: false,
+    skipSoloPlay: false,
+    soloPlayOnly: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -52,6 +56,8 @@ function parseArgs(argv) {
     else if (a === '--suites' && argv[i + 1]) opts.suites = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--strict-compares') opts.strictCompares = true;
     else if (a === '--quiet') opts.quiet = true;
+    else if (a === '--skip-solo-play') opts.skipSoloPlay = true;
+    else if (a === '--solo-play-only') opts.soloPlayOnly = true;
   }
   if (!opts.bunRepoDir) opts.bunRepoDir = opts.repoDir;
   return opts;
@@ -164,37 +170,44 @@ async function runPlay(opts, repoDir, collector) {
   return withEmptyHome('play', repoDir, async (env) => {
     const frunPath = path.join(repoDir, 'bin', 'frun');
     const playCwd = path.join(repoDir, 'fnet-reference');
+    const fnetYmlPath = path.join(playCwd, 'fnet.yml');
+    const origFnetYml = fs.readFileSync(fnetYmlPath, 'utf8');
     let pass = 0;
     let fail = 0;
     let suiteMs = 0;
-    log(opts.quiet, opts.os, `running play groups (${PLAY_GROUPS.join(', ')})...`);
-    for (const group of PLAY_GROUPS) {
-      const r = await execCheck(opts, collector, 'play', `play ${group}`, process.execPath, [frunPath, group], {
-        cwd: playCwd,
-        env,
-        timeout: 1_500_000,
-      });
-      suiteMs += r.ms;
-      const pCount = r.ok ? 1 : 0;
-      const fCount = r.ok ? 0 : 1;
-      pass += pCount;
-      fail += fCount;
-      collector.fileTimes.push({
-        suite: 'play',
-        file: `play ${group}`,
-        ms: r.ms,
-        pass: pCount,
-        fail: fCount,
-        ok: r.ok,
-      });
-      if (!r.ok) {
-        collector.ok = false;
-        collector.failures.push({ suite: 'play', target: `play ${group}`, tail: tailLines(r.combined) });
-        log(opts.quiet, opts.os, `FAIL play ${group} (${formatDuration(r.ms)})`);
+    fs.writeFileSync(fnetYmlPath, stripSoloPlaySteps(origFnetYml, SOLO_PLAY_TARGETS), 'utf8');
+    try {
+      log(opts.quiet, opts.os, `running play groups (${PLAY_GROUPS.join(', ')}; solo deferred: ${SOLO_PLAY_TARGETS.join(', ')})...`);
+      for (const group of PLAY_GROUPS) {
+        const r = await execCheck(opts, collector, 'play', `play ${group}`, process.execPath, [frunPath, group], {
+          cwd: playCwd,
+          env,
+          timeout: 1_500_000,
+        });
+        suiteMs += r.ms;
+        const pCount = r.ok ? 1 : 0;
+        const fCount = r.ok ? 0 : 1;
+        pass += pCount;
+        fail += fCount;
+        collector.fileTimes.push({
+          suite: 'play',
+          file: `play ${group}`,
+          ms: r.ms,
+          pass: pCount,
+          fail: fCount,
+          ok: r.ok,
+        });
+        if (!r.ok) {
+          collector.ok = false;
+          collector.failures.push({ suite: 'play', target: `play ${group}`, tail: tailLines(r.combined) });
+          log(opts.quiet, opts.os, `FAIL play ${group} (${formatDuration(r.ms)})`);
+        }
       }
+      collector.suites.play = { pass, fail, groups: PLAY_GROUPS.length, ms: suiteMs, ok: fail === 0 };
+      log(opts.quiet, opts.os, `play: ${pass}/${pass + fail} (${formatDuration(suiteMs)})`);
+    } finally {
+      fs.writeFileSync(fnetYmlPath, origFnetYml, 'utf8');
     }
-    collector.suites.play = { pass, fail, groups: PLAY_GROUPS.length, ms: suiteMs, ok: fail === 0 };
-    log(opts.quiet, opts.os, `play: ${pass}/${pass + fail} (${formatDuration(suiteMs)})`);
   });
 }
 
@@ -265,6 +278,46 @@ async function runCompares(opts, repoDir, collector) {
     }
     collector.suites.compares = { pass, fail, differ, ms: suiteMs, ok: fail === 0 };
     log(opts.quiet, opts.os, `compares: ${pass}/${pass + fail}${differ ? `, ${differ} differ` : ''} (${formatDuration(suiteMs)})`);
+  });
+}
+
+async function runSoloPlay(opts, repoDir, collector) {
+  return withEmptyHome('play-solo', repoDir, async (env) => {
+    const frunPath = path.join(repoDir, 'bin', 'frun');
+    const playCwd = path.join(repoDir, 'fnet-reference');
+    let pass = 0;
+    let fail = 0;
+    let suiteMs = 0;
+    const results = [];
+    log(opts.quiet, opts.os, `running solo play (${SOLO_PLAY_TARGETS.join(', ')}) after lanes...`);
+    for (const target of SOLO_PLAY_TARGETS) {
+      const r = await execCheck(opts, collector, 'play-solo', `play ${target} (solo)`, process.execPath, [frunPath, target], {
+        cwd: playCwd,
+        env,
+        timeout: 300_000,
+      });
+      suiteMs += r.ms;
+      const pCount = r.ok ? 1 : 0;
+      const fCount = r.ok ? 0 : 1;
+      pass += pCount;
+      fail += fCount;
+      results.push({ target, ok: r.ok, ms: r.ms });
+      collector.fileTimes.push({
+        suite: 'play-solo',
+        file: `play ${target} (solo)`,
+        ms: r.ms,
+        pass: pCount,
+        fail: fCount,
+        ok: r.ok,
+      });
+      if (!r.ok) {
+        collector.ok = false;
+        collector.failures.push({ suite: 'play-solo', target: `play ${target} (solo)`, tail: tailLines(r.combined) });
+        log(opts.quiet, opts.os, `FAIL play ${target} (solo) (${formatDuration(r.ms)})`);
+      }
+    }
+    collector.suites['play-solo'] = { pass, fail, results, ms: suiteMs, ok: fail === 0 };
+    log(opts.quiet, opts.os, `play-solo: ${pass}/${pass + fail} (${formatDuration(suiteMs)})`);
   });
 }
 
@@ -583,7 +636,28 @@ async function main() {
   try {
     let report;
 
-    if (opts.os === 'windows') {
+    if (opts.soloPlayOnly) {
+      const solo = makeCollector();
+      await runSoloPlay(opts, opts.repoDir, solo);
+      const [end1m, end5m, end15m] = os.loadavg();
+      const wallMs = Math.round(performance.now() - startedAt);
+      report = {
+        os: opts.os,
+        ok: solo.ok,
+        wallMs,
+        suites: solo.suites,
+        fileTimes: solo.fileTimes,
+        failures: solo.failures,
+        warnings: solo.warnings,
+        load: {
+          peak1m: Number(peakLoad1m.toFixed(2)),
+          end1m: Number(end1m.toFixed(2)),
+          end5m: Number(end5m.toFixed(2)),
+          end15m: Number(end15m.toFixed(2)),
+          cpus: os.cpus().length,
+        },
+      };
+    } else if (opts.os === 'windows') {
       const collector = makeCollector();
       const runWinTests = suiteSet.has('fast') || suiteSet.has('rust-e2e') || !suiteSet.has('fbin');
       if (runWinTests) {
@@ -663,12 +737,18 @@ async function main() {
 
       await Promise.all([runLane1(), runLane2()]);
 
+      const solo = makeCollector();
+      if (suiteSet.has('play') && !opts.skipSoloPlay) {
+        await runSoloPlay(opts, opts.bunRepoDir, solo);
+      }
+
       const mergedSuites = {};
       for (const name of ALL_SUITES) {
         if (lane1.suites[name]) mergedSuites[name] = lane1.suites[name];
         else if (lane2.suites[name]) mergedSuites[name] = lane2.suites[name];
       }
-      const allOk = lane1.ok && lane2.ok;
+      if (solo.suites['play-solo']) mergedSuites['play-solo'] = solo.suites['play-solo'];
+      const allOk = lane1.ok && lane2.ok && solo.ok;
       const [end1m, end5m, end15m] = os.loadavg();
       const wallMs = Math.round(performance.now() - startedAt);
       report = {
@@ -676,9 +756,9 @@ async function main() {
         ok: allOk,
         wallMs,
         suites: mergedSuites,
-        fileTimes: [...lane1.fileTimes, ...lane2.fileTimes],
-        failures: [...lane1.failures, ...lane2.failures],
-        warnings: [...lane1.warnings, ...lane2.warnings],
+        fileTimes: [...lane1.fileTimes, ...lane2.fileTimes, ...solo.fileTimes],
+        failures: [...lane1.failures, ...lane2.failures, ...solo.failures],
+        warnings: [...lane1.warnings, ...lane2.warnings, ...solo.warnings],
         load: {
           peak1m: Number(peakLoad1m.toFixed(2)),
           end1m: Number(end1m.toFixed(2)),

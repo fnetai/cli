@@ -52,6 +52,38 @@ export const LANE2_SUITES = ['fbin', 'play', 'compares'];
 export const RUST_SUITES = ['rust-e2e', 'conformance', 'examples', 'matrix'];
 
 export const PLAY_GROUPS = ['all', 'probes', 'a2a', 'mcp', 'form'];
+export const SOLO_PLAY_TARGETS = ['mcp-15'];
+
+/**
+ * Removes `- frun <target>` step lines for targets that preflight runs solo after the lanes.
+ * Preserves the `<target>:` command definition itself so `frun <target>` still works standalone.
+ */
+export function stripSoloPlaySteps(fnetYmlText, targets = SOLO_PLAY_TARGETS) {
+  if (!targets || targets.length === 0) return String(fnetYmlText || '');
+  const escaped = targets.map((t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = new RegExp(`^\\s*-\\s+frun\\s+(?:${escaped.join('|')})\\s*$`);
+  return String(fnetYmlText || '')
+    .split('\n')
+    .filter((line) => !re.test(line))
+    .join('\n');
+}
+
+/**
+ * Formats dedicated summary lines for solo play checks run after the parallel lanes.
+ */
+export function formatSoloPlaySummaryLines(results = []) {
+  const lines = [];
+  for (const r of results || []) {
+    const ps = r?.suites?.['play-solo'];
+    if (!ps) continue;
+    const status = ps.ok ? 'PASS' : 'FAIL';
+    const targetParts = Array.isArray(ps.results) && ps.results.length > 0
+      ? ps.results.map((t) => `${t.target}=${t.ok ? '1/1' : '0/1'}`)
+      : [`${ps.pass}/${ps.pass + ps.fail}`];
+    lines.push(`play-solo (${r.os}): ${status}  ${targetParts.join('  ')}  (${formatDuration(ps.ms)})`);
+  }
+  return lines;
+}
 export const RUST_E2E_PATTERNS = ['test/rust-*.test.js', 'test/default-loopback-host.test.js'];
 export const CONFORMANCE_RUNTIMES = ['bun', 'rust'];
 export const RUST_WINDOWS_TARGET_SCRIPT = '.github/scripts/check-rust-windows-target.mjs';
@@ -838,6 +870,10 @@ export function formatOsSummaryLine(result) {
     const p = result.suites.play;
     parts.push(`play=${p.pass}/${p.pass + p.fail}`);
   }
+  if (result.suites?.['play-solo']) {
+    const ps = result.suites['play-solo'];
+    parts.push(`play-solo=${ps.pass}/${ps.pass + ps.fail}`);
+  }
   if (result.suites?.examples) {
     const ex = result.suites.examples;
     parts.push(`examples=${ex.pass}/${ex.pass + ex.fail}`);
@@ -906,6 +942,7 @@ export function formatPrPreflightLine(results, { headSha = 'HEAD', baseSha = 'ma
     }
     if (r.suites?.compares) counts.push(`cmp ${r.suites.compares.pass}/${r.suites.compares.pass + r.suites.compares.fail}${r.suites.compares.differ ? ` (${r.suites.compares.differ} differ)` : ''}`);
     if (r.suites?.play) counts.push(`play ${r.suites.play.pass}/${r.suites.play.pass + r.suites.play.fail}`);
+    if (r.suites?.['play-solo']) counts.push(`play-solo ${r.suites['play-solo'].pass}/${r.suites['play-solo'].pass + r.suites['play-solo'].fail}`);
     if (r.suites?.examples) counts.push(`ex ${r.suites.examples.pass}/${r.suites.examples.pass + r.suites.examples.fail}`);
     if (r.suites?.matrix) counts.push(`mx ${r.suites.matrix.pass}/${r.suites.matrix.pass + r.suites.matrix.fail}`);
     if (r.suites?.fbin) counts.push(`fbin ${r.suites.fbin.pass}/${r.suites.fbin.pass + r.suites.fbin.fail}`);
