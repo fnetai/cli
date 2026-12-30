@@ -67,6 +67,17 @@ fn program_failed_html(summary: &str, stderr_tail: &[String]) -> Response<Vec<u8
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
+pub fn respond_unavailable(request: Request<Vec<u8>>, responder: UriSchemeResponder, detail: &str) {
+    let path_only = request.uri().path();
+    let is_api = path_only == "/api" || path_only.starts_with("/api/");
+    let response = if is_api {
+        bad_gateway(detail)
+    } else {
+        program_failed_html(detail, &[])
+    };
+    responder.respond(response);
+}
+
 pub fn handle_request(state: Arc<ProgramState>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let method = request.method().as_str().to_string();
     let pq = request

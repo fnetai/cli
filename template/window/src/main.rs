@@ -10,23 +10,40 @@ mod stdio_frames;
 use std::sync::{Arc, OnceLock};
 use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 fn main() {
     let app_slot: Arc<OnceLock<AppHandle>> = Arc::new(OnceLock::new());
-    let state = lifecycle::start_program(Arc::clone(&app_slot));
+    let state_slot: Arc<OnceLock<Arc<lifecycle::ProgramState>>> = Arc::new(OnceLock::new());
 
-    let state_proto = Arc::clone(&state);
-    let state_win = Arc::clone(&state);
-    let state_run = Arc::clone(&state);
+    let state_proto_slot = Arc::clone(&state_slot);
+    let state_run_slot = Arc::clone(&state_slot);
     let setup_slot = Arc::clone(&app_slot);
+    let setup_state_slot = Arc::clone(&state_slot);
 
     let app = tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("fnet", move |_ctx, request, responder| {
-            protocol::handle_request(Arc::clone(&state_proto), request, responder);
+            if let Some(state) = state_proto_slot.get().cloned() {
+                protocol::handle_request(state, request, responder);
+            } else {
+                protocol::respond_unavailable(request, responder, "program is starting");
+            }
         })
         .setup(move |app| {
             let _ = setup_slot.set(app.handle().clone());
+            let state = if config::PROGRAM_BUNDLED {
+                match app.path().app_data_dir() {
+                    Ok(dir) => lifecycle::start_program(Arc::clone(&setup_slot), Some(dir)),
+                    Err(err) => lifecycle::failed_state(format!(
+                        "Failed to resolve app data directory: {err}"
+                    )),
+                }
+            } else {
+                lifecycle::start_program(Arc::clone(&setup_slot), None)
+            };
+            let _ = setup_state_slot.set(Arc::clone(&state));
+            let state_win = Arc::clone(&state);
+
             let url: tauri::Url = protocol::WINDOW_URL.parse().expect("valid window URL");
             let init_script = format!(
                 "({})({});",
@@ -81,9 +98,11 @@ fn main() {
 
     app.run(move |handle, event| {
         if let RunEvent::ExitRequested { api, .. } = event {
-            if !state_run.exit_ready.load(std::sync::atomic::Ordering::SeqCst) {
-                api.prevent_exit();
-                lifecycle::begin_shutdown(Arc::clone(&state_run), handle.clone());
+            if let Some(state_run) = state_run_slot.get() {
+                if !state_run.exit_ready.load(std::sync::atomic::Ordering::SeqCst) {
+                    api.prevent_exit();
+                    lifecycle::begin_shutdown(Arc::clone(state_run), handle.clone());
+                }
             }
         }
     });

@@ -141,7 +141,7 @@ echo:
         env: cargoEnv,
       });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);
-      const expectedPassed = process.platform === 'win32' ? '8 passed' : '12 passed';
+      const expectedPassed = process.platform === 'win32' ? '8 passed' : '13 passed';
       expect(res.stdout).toContain(`test result: ok. ${expectedPassed}`);
       expect(res.stderr).not.toContain('warning:');
     } finally {
