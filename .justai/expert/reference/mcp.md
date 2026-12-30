@@ -676,7 +676,8 @@ notes:
   save that replaces it (as many editors do) is seen too. The path is read from where the program
   runs: in `.workspace/<name>/`, the project root is `../../`. A leading `../` prints a warning. A file or folder that is not there yet is waited
   for in the nearest folder that is (not the root of the disk); a folder watched so holds many
-  folders, so keep it near.
+  folders, so keep it near. On macOS a change may be told seconds late while many files are
+  written elsewhere on the disk; add `every:` alongside `watch:` when you need a bound.
 - **A resource read again does not ask**; one that fails is said on standard error and keeps its
   last content.
 - **BPMN.** The `resource:` start event says it: `resource: clock://now (updates: every 1 s)`.
