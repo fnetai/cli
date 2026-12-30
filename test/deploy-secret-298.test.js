@@ -338,7 +338,7 @@ describe('deploy secret token support (fnetai/cli#298)', () => {
   }, 60_000);
 
   test('assertTargetsCanRun validates token: support, mutual exclusions, and atom params.url', () => {
-    expect(() => assertTargetsCanRun({ d: { enabled: true, type: 'docker', token: 'secret:tok' } }))
+    expect(() => assertTargetsCanRun({ d: { enabled: true, type: 'image', token: 'secret:tok' } }))
       .toThrow(/does not support token:/i);
     expect(() => assertTargetsCanRun({ n: { enabled: true, type: 'npm', token: 'secret:tok', config: 'custom' } }))
       .toThrow(/both token: and config:/i);

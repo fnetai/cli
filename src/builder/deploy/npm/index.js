@@ -15,12 +15,13 @@ import {
   validateTargetTokenConfig,
 } from '../../common/deploy-secret.js';
 import { resolveNpmBinNames } from '../../common/deploy-bin.js';
+import { isTargetDryRun } from '../../common/deploy-dry-run.js';
 
 import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cwd = process.cwd();
 
-export default async function deployToNpm({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, resolvedSecret }) {
+export default async function deployToNpm({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, resolvedSecret, dryRun }) {
 
   const runtimeType = atom?.doc?.features?.runtime?.type;
   if (atom?.type !== 'workflow' && runtimeType === 'rust') {
@@ -64,7 +65,8 @@ export default async function deployToNpm({ atom, setProgress, context, deployme
 
   const secretRoot = context?.project?.projectDir || context?.projectDir;
 
-  if (target.dryRun === true) {
+  const isDryRun = typeof dryRun === 'boolean' ? dryRun : isTargetDryRun(target);
+  if (isDryRun) {
     if (secretName && !resolvedSecret) {
       try {
         await resolveDeploySecret({ name: secretName, projectDir: secretRoot, hostSecret: context?.secret });
@@ -76,6 +78,7 @@ export default async function deployToNpm({ atom, setProgress, context, deployme
         }
       }
     }
+    console.log(`Dry run: ${packageJSON.name} ${packageJSON.version} would be published to npm. Nothing was sent.`);
     return;
   }
 

@@ -3,6 +3,9 @@ import path from 'node:path';
 import { askedOf } from '../atom/asked.js';
 import { evaluateDeployTargetCapability } from '../../common/capabilities.js';
 import { resolveAllTargetSecrets, validateTargetTokenConfig } from '../../common/deploy-secret.js';
+import { isTargetDryRun } from '../../common/deploy-dry-run.js';
+
+export { isTargetDryRun };
 
 // Target types that are no longer in the CLI, and what each one's message says.
 // - The five that published to the earlier Atom (gone since 1.36.0): that Atom is not run any
@@ -47,19 +50,6 @@ const REMOVED_TYPES = {
 
 const SUPPORTED_TYPES = ['atom', 'npm', 'crates', 'binary', 'image', 'gcs'];
 const SUPPORTED_TYPES_LABEL = 'atom, npm, crates, binary, image, gcs';
-
-/**
- * Single dry-run check shared across deploy targets so `dryRun` and `dry_run`
- * (on either the target or `target.params`) always behave identically.
- */
-export function isTargetDryRun(target) {
-  return (
-    target?.dryRun === true ||
-    target?.dry_run === true ||
-    target?.params?.dryRun === true ||
-    target?.params?.dry_run === true
-  );
-}
 
 /**
  * Stops a deploy before any of its targets runs when an enabled one cannot run: nothing is
@@ -110,9 +100,14 @@ export async function runDeployTargets({
   const targetKeys = Object.keys(deploymentProject.doc || {});
   const yamlTargets = yamlDocument || {};
   assertTargetsCanRun(deploymentProject.doc, { runtime, kind, projectRoot });
+  const dryRuns = new Map();
+  for (const targetName of targetKeys) {
+    dryRuns.set(targetName, isTargetDryRun(deploymentProject.doc[targetName]));
+  }
   const secrets = resolvedTargetSecrets || await resolveAllTargetSecrets(deploymentProject.doc, {
     projectDir: projectRoot,
     hostSecret,
+    dryRuns,
   });
   try {
     for (let i = 0; i < targetKeys.length; i++) {
@@ -121,7 +116,8 @@ export async function runDeployTargets({
       deploymentProjectTarget.name = targetName;
       const yamlTarget = yamlTargets.get(targetName);
       const resolvedSecret = secrets.get(targetName);
-      await deployTo({ ...apiContext, deploymentProject, deploymentProjectTarget, yamlTarget, resolvedSecret });
+      const dryRun = dryRuns.get(targetName);
+      await deployTo({ ...apiContext, deploymentProject, deploymentProjectTarget, yamlTarget, resolvedSecret, dryRun });
     }
   } finally {
     if (deploymentProject.isDirty === true) {
@@ -151,15 +147,16 @@ async function deployTo(apiContext) {
   if (deploymentProjectTarget.enabled !== true) return;
 
   const type = deploymentProjectTarget.type;
+  const dryRun = typeof apiContext.dryRun === 'boolean' ? apiContext.dryRun : isTargetDryRun(deploymentProjectTarget);
 
   try {
     // Handle the first set of deployment types
     if (type === "atom") {
-      await (await import('../atom/index.js')).default({ ...apiContext });
+      await (await import('../atom/index.js')).default({ ...apiContext, dryRun });
     } else if (type === "npm") {
-      await (await import('../npm/index.js')).default({ ...apiContext });
+      await (await import('../npm/index.js')).default({ ...apiContext, dryRun });
     } else if (type === "gcs") {
-      await (await import('../gcs/index.js')).default({ ...apiContext });
+      await (await import('../gcs/index.js')).default({ ...apiContext, dryRun });
     }
     // Handle the second set of deployment types
     else if (type === 'crates') {
@@ -172,7 +169,8 @@ async function deployTo(apiContext) {
         context,
         deploymentProject,
         yamlTarget,
-        resolvedSecret
+        resolvedSecret,
+        dryRun,
       });
     } else if (type === 'binary') {
       await (await import('../binary/index.js')).default({
@@ -183,7 +181,8 @@ async function deployTo(apiContext) {
         dependencies: packageDependencies,
         context,
         deploymentProject,
-        yamlTarget
+        yamlTarget,
+        dryRun,
       });
     } else if (type === 'image') {
       await (await import('../image/index.js')).default({
@@ -194,7 +193,8 @@ async function deployTo(apiContext) {
         dependencies: packageDependencies,
         context,
         deploymentProject,
-        yamlTarget
+        yamlTarget,
+        dryRun,
       });
     } else {
       throw new Error(`Unsupported deploy target type '${type}'. Supported: ${SUPPORTED_TYPES_LABEL}.`);

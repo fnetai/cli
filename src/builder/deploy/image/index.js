@@ -12,7 +12,7 @@ import { projectRootOf } from '../../../utils/workspace.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { resolveBinaryVersion } from '../binary/index.js';
 import { stageCopiedFiles } from '../copied-files.js';
-import { isTargetDryRun } from '../deploy-to/index.js';
+import { isTargetDryRun } from '../../common/deploy-dry-run.js';
 import { stageRustBoxCrate } from '../rust-stage.js';
 
 const DEFAULT_DEBIAN_BASE = 'debian:trixie-slim';
@@ -396,6 +396,7 @@ export default async function deployToImage({
   context,
   deploymentProject,
   yamlTarget,
+  dryRun: dryRunArg,
 }) {
   const targetName = target?.name || 'image';
   const runtimeType = atom?.doc?.features?.runtime?.type || 'bun';
@@ -446,7 +447,7 @@ export default async function deployToImage({
   const envEntries = validateEnvMap(params.env, targetName);
   const { port, cmd } = resolveImageServerCmd({ atom, kind: context?.kind || 'node', params, targetName });
 
-  const dryRun = isTargetDryRun(target);
+  const dryRun = typeof dryRunArg === 'boolean' ? dryRunArg : isTargetDryRun(target);
   const wantsPush = params.push === true;
   const shouldPush = wantsPush && !dryRun;
   const { version, tracksTargetVersion } = resolveBinaryVersion({ target, atom });

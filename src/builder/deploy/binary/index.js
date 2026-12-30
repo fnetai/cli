@@ -5,6 +5,7 @@ import semver from 'semver';
 
 import which from '../../common/which.js';
 import { assertSingleDeployBin } from '../../common/deploy-bin.js';
+import { isTargetDryRun } from '../../common/deploy-dry-run.js';
 import { splitCopyTargetsForApp } from '../../common/copy-targets.js';
 import { listFilesRecursive, stageCopiedFiles } from '../copied-files.js';
 export { stageCopiedFiles as stageBinaryExtraFiles } from '../copied-files.js';
@@ -426,6 +427,7 @@ export default async function deployToBinary({
   context,
   deploymentProject,
   yamlTarget,
+  dryRun: dryRunArg,
 }) {
   const targetName = target?.name || 'binary';
   const runtimeType = atom?.doc?.features?.runtime?.type || 'bun';
@@ -445,7 +447,7 @@ export default async function deployToBinary({
     throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
   }
 
-  const dryRun = target?.dryRun === true;
+  const dryRun = typeof dryRunArg === 'boolean' ? dryRunArg : isTargetDryRun(target);
   if (onProgress) {
     await onProgress({
       message: dryRun

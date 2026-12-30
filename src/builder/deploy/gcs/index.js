@@ -6,16 +6,16 @@ import fnetConfig from '@fnet/config';
 import { splitCopyTargetsForApp } from '../../common/copy-targets.js';
 import { projectRootOf } from '../../../utils/workspace.js';
 import { copyTreeDereferenced, listFilesRecursive, stageCopiedFiles } from '../copied-files.js';
-import { isTargetDryRun } from '../deploy-to/index.js';
+import { isTargetDryRun } from '../../common/deploy-dry-run.js';
 
-export default async function deployToGcs({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget }) {
+export default async function deployToGcs({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, dryRun: dryRunArg }) {
   await setProgress({ message: "Deploying it as gcs package." });
 
   const projectDir = context.projectDir;
   const projectRootDir = context?.project?.projectDir || projectRootOf(projectDir) || projectDir;
   const targetName = target?.name || 'gcs';
   const runtimeType = atom?.doc?.features?.runtime?.type || 'bun';
-  const dryRun = isTargetDryRun(target);
+  const dryRun = typeof dryRunArg === 'boolean' ? dryRunArg : isTargetDryRun(target);
   const pkgName = target.params.name;
   const nextVersion = semver.inc(target.version, "patch");
 
@@ -134,7 +134,10 @@ export default async function deployToGcs({ atom, setProgress, context, deployme
     cleanup();
   }
 
-  if (dryRun) return;
+  if (dryRun) {
+    console.log(`Dry run: ${targetName} (${pkgName} ${nextVersion}) previewed with --dryRun. Version was not bumped.`);
+    return;
+  }
 
   deploymentProject.isDirty = true;
   target.version = nextVersion;

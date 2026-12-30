@@ -24,6 +24,7 @@ import { runProcess } from '../../../utils/run-process.js';
 import fnetConfig from '@fnet/config';
 import fnetYaml from '@fnet/yaml';
 import { assertSingleDeployBin } from '../../common/deploy-bin.js';
+import { isTargetDryRun } from '../../common/deploy-dry-run.js';
 import Registry from '@fnet/atom-registry';
 
 import needBun from '../../common/need-bun.js';
@@ -247,7 +248,7 @@ function givesNow(served, { version, letRun }) {
 // Re-exported for callers/tests (single source of truth lives in builder/common/secrets.js).
 export { pack, secretsSaidOf };
 
-export default async function deployToAtom({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, hostFlows, resolvedSecret }) {
+export default async function deployToAtom({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, hostFlows, resolvedSecret, dryRun }) {
 
   await setProgress({ message: "Deploying it to the registry of an Atom." });
 
@@ -311,7 +312,8 @@ export default async function deployToAtom({ atom, setProgress, context, deploym
   const packed = await pack({ projectDir: context.projectDir, name, version, bin });
 
   try {
-    if (target.dryRun === true) {
+    const isDryRun = typeof dryRun === 'boolean' ? dryRun : isTargetDryRun(target);
+    if (isDryRun) {
       console.log(`Dry run: ${name} ${version} (${kind}) would be published into ${url}, with an archive of ${fs.statSync(packed.file).size} bytes.`
         + (plan.runs ? ` It would then be let run: ${plan.runs.flows.join(', ')} of ${plan.runs.file}${plan.runs.roles ? `, its asks answered by ${Object.entries(plan.runs.roles).map(([role, targets]) => `${role} (${targets.join(', ')})`).join(', ')}` : ''}${plan.runs.secrets ? `, its secrets bound: ${Object.entries(plan.runs.secrets).map(([secret, to]) => `${secret} to ${typeof to === 'string' ? to : `${to.secret} version ${to.version}`}`).join(', ') || 'none (every binding taken back)'}` : ''}.` : '')
         + plan.addresses.map(one => ` The address ${one.at} would be written: it ${one.what}.`).join('')
