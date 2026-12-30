@@ -4,7 +4,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runInPlace } from '../../../utils/cli-utils.js';
+import { compileBinary } from '../../../utils/fbin/compile.js';
 import { getCliProcessManager, runProcess } from '../../../utils/run-process.js';
+
+export function windowBundleTargetsForPlatform(platform = process.platform) {
+  if (platform === 'darwin') return 'app';
+  if (platform === 'win32') return 'nsis';
+  if (platform === 'linux') return 'deb,appimage';
+  throw new Error(`fnet window:compile does not support platform "${platform}".`);
+}
 
 export async function getHostTargetTriple() {
   const res = await runProcess('rustc', ['-vV'], {
@@ -32,7 +40,7 @@ function resolveWindowBinary(windowDir) {
   throw new Error(`Compiled window binary not found under ${targetRoot}.`);
 }
 
-export async function buildAndRunWindow({ windowDir }) {
+export async function buildAndRunWindow({ windowDir, cwd = windowDir }) {
   const pm = getCliProcessManager();
   await runInPlace('cargo', ['build', '--locked'], {
     cwd: windowDir,
@@ -42,17 +50,17 @@ export async function buildAndRunWindow({ windowDir }) {
 
   const binPath = resolveWindowBinary(windowDir);
   await runInPlace(binPath, [], {
-    cwd: windowDir,
+    cwd,
     processManager: pm,
   });
 }
 
 export async function prepareBundledProgram({
   windowDir,
+  workspaceDir = path.dirname(windowDir),
   isRust,
   rustBinPath,
   bunEntryPath,
-  bunPath,
   triple,
 }) {
   const ext = process.platform === 'win32' ? '.exe' : '';
@@ -72,44 +80,32 @@ export async function prepareBundledProgram({
   if (!fs.existsSync(bunEntryPath)) {
     throw new Error(`Built Bun CLI entry not found at ${bunEntryPath}. Run fnet build first.`);
   }
-  const pm = getCliProcessManager();
-  await runInPlace(bunPath, ['build', '--compile', bunEntryPath, '--outfile', outPath], {
-    cwd: windowDir,
-    processManager: pm,
+  await compileBinary({
+    entry: bunEntryPath,
+    outfile: outPath,
+    cwd: workspaceDir,
+    windows: { hideConsole: true },
+    inherit: true,
   });
-  if ((process.exitCode ?? 0) !== 0) {
-    throw new Error('Failed to compile Bun program binary for window bundle.');
-  }
+  fs.rmSync(`${outPath}.fbin.json`, { force: true });
   return { sidecarExternalBin: 'binaries/fnet-program', bundledName: `fnet-program${ext}` };
 }
 
-export async function compileWindowBundle({ windowDir, bunPath }) {
+export async function compileWindowBundle({ windowDir, bunPath, platform = process.platform }) {
   const pm = getCliProcessManager();
   await runInPlace(bunPath, ['install', '--frozen-lockfile'], {
     cwd: windowDir,
     processManager: pm,
   });
-  // First install has no bun.lock yet; fall back to normal install inside .window/.
-  if ((process.exitCode ?? 0) !== 0) {
-    process.exitCode = 0;
-    await runInPlace(bunPath, ['install'], {
-      cwd: windowDir,
-      processManager: pm,
-    });
-    if ((process.exitCode ?? 0) !== 0) return;
+  if ((process.exitCode ?? 0) !== 0) return;
+
+  const tauriScript = path.join(windowDir, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
+  if (!fs.existsSync(tauriScript)) {
+    throw new Error(`Local @tauri-apps/cli entry missing at ${tauriScript}.`);
   }
 
-  const tauriBin = path.join(
-    windowDir,
-    'node_modules',
-    '.bin',
-    process.platform === 'win32' ? 'tauri.cmd' : 'tauri',
-  );
-  if (!fs.existsSync(tauriBin)) {
-    throw new Error(`Local @tauri-apps/cli binary missing at ${tauriBin}.`);
-  }
-
-  await runInPlace(bunPath, [tauriBin, 'build'], {
+  const bundles = windowBundleTargetsForPlatform(platform);
+  await runInPlace(bunPath, [tauriScript, 'build', '--bundles', bundles], {
     cwd: windowDir,
     processManager: pm,
   });

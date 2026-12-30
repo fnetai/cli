@@ -97,6 +97,14 @@ echo:
         if (!buf.equals(snapOn.get(rel))) diffs.push(rel);
       }
       expect(diffs).toEqual([]);
+
+      // Rebuilding must preserve .window/ so Cargo target cache is not wiped.
+      const sentinel = path.join(wsOn, '.window', 'sentinel.txt');
+      fs.mkdirSync(path.dirname(sentinel), { recursive: true });
+      fs.writeFileSync(sentinel, 'keep-me');
+      const bOnAgain = runCmd(process.execPath, [CLI_BIN, 'build', '--mode', 'file', '--ftag', 'rust'], dirOn, { timeout: 120_000 });
+      expect(bOnAgain.status, bOnAgain.stderr).toBe(0);
+      expect(fs.existsSync(sentinel)).toBe(true);
     } finally {
       fs.rmSync(dirOff, { recursive: true, force: true });
       fs.rmSync(dirOn, { recursive: true, force: true });
@@ -120,7 +128,8 @@ echo:
         env: { RUSTFLAGS: '-Dwarnings' },
       });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);
-      expect(res.stdout).toContain('test result: ok. 5 passed');
+      const expectedPassed = process.platform === 'win32' ? '8 passed' : '12 passed';
+      expect(res.stdout).toContain(`test result: ok. ${expectedPassed}`);
       expect(res.stderr).not.toContain('warning:');
     } finally {
       fs.rmSync(outDir, { recursive: true, force: true });

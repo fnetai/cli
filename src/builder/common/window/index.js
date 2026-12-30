@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import needBun from '../need-bun.js';
-import { defaultWindowIdentifier } from '../views/window.js';
+import { buildWindowView, defaultWindowIdentifier } from '../views/window.js';
 import { checkWindowPrereqs } from './prereqs.js';
 import { renderWindowProject } from './render.js';
 import {
@@ -13,6 +13,7 @@ import {
   getHostTargetTriple,
   prepareBundledProgram,
 } from './run.js';
+import { loadValidatedWindowIcon, validateWindowVersion } from './validate.js';
 
 export function getWindowConfig(project) {
   const parsed = project?.projectFileParsed || {};
@@ -58,6 +59,10 @@ export async function runWindowCommand({ context, compile = false }) {
   const workspaceDir = context.projectDir;
   const windowDir = path.join(workspaceDir, '.window');
 
+  // Validate version and icon before compiling either the program sidecar or Cargo crate.
+  validateWindowVersion(buildWindowView(atom).version);
+  loadValidatedWindowIcon(parsed, project.projectDir);
+
   const { bunPath } = await checkWindowPrereqs({ needTauriCli: compile });
 
   const binName = parsed.name || 'app';
@@ -80,7 +85,7 @@ export async function runWindowCommand({ context, compile = false }) {
       programEntry,
       programBundled: false,
     });
-    await buildAndRunWindow({ windowDir });
+    await buildAndRunWindow({ windowDir, cwd: workspaceDir });
     return;
   }
 
@@ -95,10 +100,10 @@ export async function runWindowCommand({ context, compile = false }) {
   const triple = await getHostTargetTriple();
   const { sidecarExternalBin, bundledName } = await prepareBundledProgram({
     windowDir,
+    workspaceDir,
     isRust,
     rustBinPath,
     bunEntryPath,
-    bunPath,
     triple,
   });
 

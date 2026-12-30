@@ -284,9 +284,10 @@ features:
   `webkit2gtk-4.1` development headers. Missing tools are reported before building.
 - **Lifecycle:** closing the window hides it immediately, closes stdin to trigger graceful
   shutdown, waits up to 10.5 s, and terminates any leftover process tree (process group on
-  Unix, Job Object on Windows). If the program exits on its own, the window displays a notice
-  with its exit code and stays open until you close it. Links to external sites open in the
-  system browser.
+  Unix, Job Object on Windows). If the program fails to start or exits on its own, the window
+  terminates any leftover child processes, displays a notice with its exit code and recent
+  stderr lines, and stays open until you close it. Links to external sites (`http:`, `https:`,
+  `mailto:`) open in the system browser. Pages of other sites cannot be shown in a frame.
 - **Known desktop behavior:** when launched from Finder or a desktop menu, the program has a
   minimal `PATH`, a different working directory, and no interactive shell environment; stderr
   written by the program is not shown in a GUI launch. On Windows the program is started

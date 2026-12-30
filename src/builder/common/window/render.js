@@ -1,11 +1,37 @@
 /**
  * Render `template/window/` into `.workspace/<ws>/.window/` using the sealed `buildWindowView`.
+ * Preserves mtimes of unchanged files so Cargo does not rebuild untouched crates.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { renderTemplatesDir } from '../render-template.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { buildWindowView } from '../views/window.js';
+import { loadValidatedWindowIcon, validateWindowVersion } from './validate.js';
+
+function writeBufferIfChanged(destPath, nextBuf) {
+  if (fs.existsSync(destPath)) {
+    const prevBuf = fs.readFileSync(destPath);
+    if (prevBuf.equals(nextBuf)) return false;
+  }
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  fs.writeFileSync(destPath, nextBuf);
+  return true;
+}
+
+function syncDirIfChanged(srcDir, dstDir) {
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      fs.mkdirSync(dstPath, { recursive: true });
+      syncDirIfChanged(srcPath, dstPath);
+    } else if (entry.isFile()) {
+      writeBufferIfChanged(dstPath, fs.readFileSync(srcPath));
+    }
+  }
+}
 
 export async function renderWindowProject({
   atom,
@@ -17,7 +43,6 @@ export async function renderWindowProject({
   programEntry = '',
   programBundled = false,
 }) {
-  fs.mkdirSync(outDir, { recursive: true });
   const windowView = buildWindowView(atom, {
     bundleActive,
     sidecarExternalBin,
@@ -26,26 +51,31 @@ export async function renderWindowProject({
     programBundled,
   });
 
-  await renderTemplatesDir({
-    dir: resolveTemplatePath('./template/window'),
-    outDir,
-    context: { windowView },
-    copyUnmatchedAlso: true,
-    overwriteExisting: true,
-  });
+  // Fail fast before writing anything or invoking Cargo.
+  validateWindowVersion(windowView.version);
+  const customIcon = loadValidatedWindowIcon(atom?.doc, projectRoot);
 
-  const cliApp = atom?.doc?.features?.cli?.app;
-  const iconRel = cliApp && typeof cliApp === 'object' && cliApp.window && typeof cliApp.window === 'object'
-    ? cliApp.window.icon
-    : null;
-  if (iconRel) {
-    const iconSrc = path.resolve(projectRoot, iconRel);
-    if (!fs.existsSync(iconSrc) || !fs.statSync(iconSrc).isFile()) {
-      throw new Error(`Window icon not found: ${iconRel} (resolved to ${iconSrc}).`);
+  const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-window-stage-'));
+  try {
+    await renderTemplatesDir({
+      dir: resolveTemplatePath('./template/window'),
+      outDir: stageDir,
+      context: { windowView },
+      copyUnmatchedAlso: true,
+      overwriteExisting: true,
+    });
+
+    if (customIcon) {
+      const iconDestDir = path.join(stageDir, 'icons');
+      fs.mkdirSync(iconDestDir, { recursive: true });
+      fs.writeFileSync(path.join(iconDestDir, 'icon.png'), customIcon.pngBuf);
+      fs.writeFileSync(path.join(iconDestDir, 'icon.ico'), customIcon.icoBuf);
     }
-    const iconDestDir = path.join(outDir, 'icons');
-    fs.mkdirSync(iconDestDir, { recursive: true });
-    fs.copyFileSync(iconSrc, path.join(iconDestDir, 'icon.png'));
+
+    fs.mkdirSync(outDir, { recursive: true });
+    syncDirIfChanged(stageDir, outDir);
+  } finally {
+    fs.rmSync(stageDir, { recursive: true, force: true });
   }
 
   return { windowView, outDir };

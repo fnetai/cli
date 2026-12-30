@@ -534,7 +534,7 @@ class RustFlowBuilder {
     await this.setProgress({ message: 'Initializing Rust flow workspace directory.' });
 
     const projectDir = this.#context.projectDir;
-    const keep = ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'];
+    const keep = ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev', '.window'];
     if (this.#appSplit?.enabled === true) {
       keep.push('.page');
     }

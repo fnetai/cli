@@ -1,4 +1,4 @@
-use crate::stdio_client::StdioClient;
+use crate::lifecycle::{build_notice_html, ProgramState};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 use tauri::http::{header, HeaderName, HeaderValue, Request, Response, StatusCode};
@@ -58,17 +58,48 @@ fn bad_gateway(detail: &str) -> Response<Vec<u8>> {
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
-pub fn handle_request(client: Arc<StdioClient>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
+fn program_failed_html(summary: &str, stderr_tail: &[String]) -> Response<Vec<u8>> {
+    let html = build_notice_html(summary, stderr_tail);
+    Response::builder()
+        .status(StatusCode::BAD_GATEWAY)
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .body(html.into_bytes())
+        .unwrap_or_else(|_| Response::new(Vec::new()))
+}
+
+pub fn handle_request(state: Arc<ProgramState>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let method = request.method().as_str().to_string();
     let pq = request
         .uri()
         .path_and_query()
         .map(|x| x.as_str().to_string())
         .unwrap_or_else(|| String::from("/"));
+    let path_only = request.uri().path().to_string();
+    let is_api = path_only == "/api" || path_only.starts_with("/api/");
     let headers = build_request_headers(request.headers());
     let body = request.into_body();
 
     std::thread::spawn(move || {
+        if let Err(info) = state.wait_ready() {
+            let response = if is_api {
+                bad_gateway(&info.summary)
+            } else {
+                program_failed_html(&info.summary, &info.stderr_tail)
+            };
+            responder.respond(response);
+            return;
+        }
+
+        let Some(client) = &state.client else {
+            let response = if is_api {
+                bad_gateway("program is unavailable")
+            } else {
+                program_failed_html("program is unavailable", &[])
+            };
+            responder.respond(response);
+            return;
+        };
+
         let response = match client.request(&method, &pq, &headers, &body) {
             Ok(resp) => {
                 let status = StatusCode::from_u16(resp.status).unwrap_or(StatusCode::BAD_GATEWAY);
