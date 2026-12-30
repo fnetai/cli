@@ -7,6 +7,7 @@ import cssFeatures from './css.js';
 import hostFeatures from './host.js';
 import { initSecrets } from '../../common/secrets.js';
 import { normalizeCliServes } from '../../common/cli-serves.js';
+import { normalizeCliApp } from '../../flow-frontend/app-split.js';
 import { normalizeCliErrorFormat } from '../../common/cli-error-format.js';
 import { evaluateFeatureCapabilities } from '../../common/capabilities.js';
 import sourcemapFeatures from './sourcemap.js';
@@ -219,6 +220,7 @@ export default async function initFeatures(apiContext) {
 
   // Where the program serves (http, webhook, websocket, mcp over http, a2a).
   normalizeCliServes(features.cli, features.cli.bin);
+  normalizeCliApp(features);
 
   // Set npm::bin for package.json
   if (features.cli.enabled) {

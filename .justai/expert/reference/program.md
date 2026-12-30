@@ -83,6 +83,7 @@ and `--cli-mode <mode>` chooses it:
 | `websocket` | `cli: websocket: enabled: true` | answers the messages of a WebSocket |
 | `mcp` | a flow with `tool:`, or `cli: mcp: enabled: true` | is an MCP server: `reference/mcp.md` |
 | `a2a` | a flow with `skill:` (flow projects) | is an A2A agent: `reference/a2a.md` |
+| `app` | `cli: app: enabled: true` (flow projects, Bun & Rust) | serves its embedded page (`dist/app`) and `POST /api/<flow>`: `give-a-program-a-browser-page.md` |
 
 A mode that is not switched on is not in the program, which says so and ends with 1:
 
@@ -237,6 +238,33 @@ fnet cli --cli-mode websocket --cli-port 3000
 - **Request and message size limits:** HTTP and webhook bodies default to **128 MiB** (`413` above); WebSocket messages default to **100 MiB** (close code `1009` above). Override in the project file with `features.cli.max_body` (e.g. `512kb`, `16mb`, `1gb`) or at runtime with `--cli-max-body <size>`. See `limit-request-body-size.md`.
 
 Reference: `program/05.yml`.
+
+## With an embedded page: `--cli-mode app`
+
+Switch on `features.cli.app.enabled: true` in a flow project (Bun or Rust) to embed the built
+page (`dist/app`, source maps excluded) inside the program and serve both the page and its
+allowlisted `call: api:<flow>` endpoints from one handler:
+
+- **Port precedence:** `--cli-port` > `<BIN>_PORT` > `PORT` > `cli.port` > `3000` (`0` picks a
+  free port). Default bind host: `127.0.0.1` (loopback only).
+- **Readiness line:** prints `App ready at http://127.0.0.1:<port>/` once on stdout, with no
+  per-request logs.
+- **Security:** checks `Host` on loopback binds (`421 host.unknown`; ignores `X-Forwarded-*`),
+  and checks `Origin` / `Sec-Fetch-Site` on `/api/` only (`403 request.forged`). When bound to
+  `0.0.0.0` behind a proxy that keeps `Host`, no extra flag is needed; when a proxy rewrites
+  `Host` (or on a loopback bind), pass `--cli-app-origin https://app.example` (or
+  `features.cli.app.origin`). Static assets send `Cache-Control: no-cache`, `ETag`, and `304`;
+  API responses send `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and no CORS
+  headers.
+- **Payloads:** JSON object (`1 MiB` default, `cli.app.max_json`) or `multipart/form-data`
+  (`32 MiB` default, `cli.app.max_body`, up to 64 files addressed by RFC 6901 JSON pointers,
+  cleaned up from a per-run temp directory as soon as the flow finishes).
+- **Shutdown:** on `SIGTERM` / `SIGINT`, stops accepting new connections, cancels active runs,
+  lets in-flight responses finish (up to 10 s), cleans up temp dirs, and exits `0`.
+- **Rust:** builds only the page subgraph via Bun inside `.workspace/<ws>/.page/` and embeds the
+  output with `include_bytes!` (SHA-256 ETags computed on the exact bytes).
+
+See `give-a-program-a-browser-page.md`. Reference: `program/07.yml`, `rust/14.yml`.
 
 ## What these servers are not
 

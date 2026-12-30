@@ -198,6 +198,19 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
     expect(supports('cli-mode-a2a', 'bun', 'flow')).toBe('yes');
     expect(supports('cli-mode-a2a', 'rust', 'node')).toBe('no');
     expect(supports('cli-mode-a2a', 'rust', 'flow')).toBe('yes');
+    expect(supports('cli-mode-app', 'bun', 'node')).toBe('no');
+    expect(supports('cli-mode-app', 'bun', 'flow')).toBe('yes');
+    expect(supports('cli-mode-app', 'rust', 'node')).toBe('no');
+    expect(supports('cli-mode-app', 'rust', 'flow')).toBe('yes');
+    expect(supports('deploy-target-crates', 'rust', 'node')).toBe('yes');
+    expect(supports('deploy-target-crates', 'rust', 'flow')).toBe('no');
+    expect(supports('deploy-target-binary', 'rust', 'node')).toBe('yes');
+    expect(supports('deploy-target-binary', 'rust', 'flow')).toBe('no');
+    expect(supports('ir-receive', 'rust', 'flow')).toBe('yes');
+    expect(supports('ir-receive-no-ask', 'bun', 'flow')).toBe('yes');
+    expect(supports('ir-receive-no-ask', 'rust', 'flow')).toBe('no');
+    expect(supports('shell-filemap', 'bun', 'flow')).toBe('yes');
+    expect(supports('shell-filemap', 'rust', 'flow')).toBe('no');
     expect(() => supports('does-not-exist', 'bun')).toThrow(/Unknown capability id/);
 
     expect(isDisablingOnlyFeatureValue(false)).toBe(true);
@@ -617,6 +630,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       // 2. buildPlayView through real initFeatures
       expect(buildPlayView(flowAtom)).toEqual({
         app: flowAtom.doc.features.app.output.file,
+        cliAppEnabled: false,
         mcpBasePath: 'custom-mcp',
         httpPath: '/run',
         mcpSdk: 2,
@@ -742,7 +756,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
 
     // Closed nested sub-objects whose keys must also match bidirectionally.
     const CLOSED_NESTED = {
-      cliView: ['a2a', 'serves'],
+      cliView: ['a2a', 'app', 'serves'],
       mcpView: ['projectTool'],
       appView: ['icon'],
       inputArgsView: ['cliFargs'],

@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   CAPABILITIES,
+  supports,
   isFeatureActive,
+  evaluateCapability,
   evaluateFeatureCapabilities,
 } from '../src/builder/common/capabilities.js';
 import initFeatures from '../src/builder/api/init-features/index.js';
@@ -330,6 +332,7 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
           }
           return cli.a2aEnabled;
         },
+        'cli-mode-app': async (val) => (await runBun({ cli: { app: val } })).cli.appEnabled,
         'host-bundle': async (val) => (await runBun({ host: val })).project.hostEnabled,
         'app-ux-layer': async (val) => (await runBun({ app: val })).atom.doc.features.app?.asked === true,
         'feature-form': async (val) => (await runBun({ form: val })).atom.doc.features.form_enabled === true,
@@ -437,7 +440,29 @@ describe('Group 2: single capability table parity & Rust checks (fnetai/cli#531)
     for (const type of ['crates', 'binary']) {
       expect(() => assertTargetsCanRun({ t: { type, enabled: true } }, { runtime: 'bun' })).toThrow();
       expect(() => assertTargetsCanRun({ t: { type, enabled: true } }, { runtime: 'rust' })).not.toThrow();
+      expect(() => assertTargetsCanRun({ t: { type, enabled: true } }, { runtime: 'rust', kind: 'flow' })).toThrow(
+        'fnet deploy cannot publish a Rust flow yet (fnetai/cli#532). fnet cli:install installs its program on this machine.'
+      );
     }
+    expect(supports('deploy-target-crates', 'rust', 'node')).toBe('yes');
+    expect(supports('deploy-target-crates', 'rust', 'flow')).toBe('no');
+    expect(supports('deploy-target-binary', 'rust', 'node')).toBe('yes');
+    expect(supports('deploy-target-binary', 'rust', 'flow')).toBe('no');
+    expect(supports('ir-receive', 'rust', 'flow')).toBe('yes');
+    expect(supports('ir-receive-no-ask', 'bun', 'flow')).toBe('yes');
+    expect(supports('ir-receive-no-ask', 'rust', 'flow')).toBe('no');
+    expect(supports('shell-filemap', 'bun', 'flow')).toBe('yes');
+    expect(supports('shell-filemap', 'rust', 'flow')).toBe('no');
+    expect(() =>
+      evaluateCapability('ir-receive-no-ask', { runtime: 'rust', kind: 'flow', vars: { key: '/main/r', flowName: 'main' } })
+    ).toThrow(
+      "Step /main/r of flow main uses 'receive:' without 'ask:'. Waiting for a keyed message or a time alone needs a host that keeps runs (such as an Atom), which the Rust flow runtime does not have yet; use a Bun project to run it there."
+    );
+    expect(() =>
+      evaluateCapability('shell-filemap', { runtime: 'rust', kind: 'flow', vars: { key: '/main/s' } })
+    ).toThrow(
+      "Step /main/s: shell: 'filemap:' is not supported in Rust flows yet; use a Bun flow, or call a shell-flow binary via call: bin:."
+    );
   });
 
   test('B12: removeLegacyFlowBpmn deletes only CLI-written flow.bpmn inside fnet/', () => {

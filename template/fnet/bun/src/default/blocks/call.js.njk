@@ -9,7 +9,16 @@
 
 {% call block.definition(stepView, flowView) %}
 
-  {% if stepView.payload.isBinCall %}
+  {% if stepView.payload.isApiCall %}
+    const result = await callApi({
+      flow: {{ stepView.payload.apiFlow | dump | safe }},
+      step: {{ stepView.payload.apiStepLabel | dump | safe }},
+      hasArgs: {{ 'true' if stepView.payload.hasArgs else 'false' }},
+      {% if stepView.payload.hasArgs %}args: {{ stepView.payload.args | safe }},{% endif %}
+      {% if stepView.payload.hasTimeout %}timeout: {{ stepView.payload.timeout | safe }},{% endif %}
+      signal: engine?.signal,
+    });
+  {% elseif stepView.payload.isBinCall %}
     const result = await callBin({
       name: {{ stepView.payload.binName | dump | safe }},
       step: {{ stepView.payload.binStepLabel | dump | safe }},

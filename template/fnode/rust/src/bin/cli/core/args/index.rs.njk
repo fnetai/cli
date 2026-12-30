@@ -25,4 +25,7 @@
 {%- if rust.pipelineEnabled %}
 {%- include "../../modes/pipeline/args.rs.njk" %}
 {%- endif %}
+{%- if rust.appEnabled %}
+{%- include "../../modes/app/args.rs.njk" %}
+{%- endif %}
 {%- include "./parse-cli.rs.njk" %}

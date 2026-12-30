@@ -1,0 +1,234 @@
+{# App mode bounded body reader, strict UTF-8 JSON parser, and P10 RFC 7578 multipart parser. #}
+  const APP_MAX_FILES = 64;
+  const APP_FORBIDDEN_KEYS = new Set(['__proto__']);
+  const APP_SAFE_EXT_RE = /^\.[a-z0-9]{1,10}$/;
+  const appUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+  const activeAppTempDirs = new Set();
+
+  const cleanupAppTempDir = (dir) => {
+    if (!dir) return;
+    activeAppTempDirs.delete(dir);
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  };
+
+  const cleanupAllAppTempDirs = () => {
+    for (const dir of Array.from(activeAppTempDirs)) {
+      cleanupAppTempDir(dir);
+    }
+  };
+
+  const readAppBodyBytesLimited = async (request, maxBytes) => {
+    const cl = parseStrictContentLength(request.headers.get('content-length'));
+    if (cl !== null && cl > maxBytes) {
+      return { tooLarge: true };
+    }
+    if (!request.body) return { bytes: Buffer.alloc(0) };
+    const reader = request.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+        total += buf.length;
+        if (total > maxBytes) {
+          try { await reader.cancel(); } catch {}
+          return { tooLarge: true };
+        }
+        chunks.push(buf);
+      }
+      return { bytes: Buffer.concat(chunks, total) };
+    } catch {
+      return { error: true };
+    } finally {
+      try { reader.releaseLock(); } catch {}
+    }
+  };
+
+  const parseAppJsonObject = (bytes, maxJsonBytes) => {
+    if (bytes.length > maxJsonBytes) return { tooLarge: true };
+    if (bytes.length === 0) return { error: 'empty body' };
+    let text;
+    try { text = appUtf8Decoder.decode(bytes); } catch { return { error: 'invalid utf-8' }; }
+    if (checkJsonDepth(text)) return { error: 'json nesting too deep' };
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { return { error: 'invalid json' }; }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { error: 'args must be a JSON object' };
+    }
+    return { value: parsed };
+  };
+
+  const parseAppContentType = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return { media: '', boundary: null };
+    const parts = raw.split(';');
+    const media = parts[0].trim().toLowerCase();
+    let boundary = null;
+    for (let i = 1; i < parts.length; i++) {
+      const p = parts[i].trim();
+      const m = /^boundary=(?:"([^"]+)"|([^;\s]+))$/i.exec(p);
+      if (m) {
+        boundary = m[1] || m[2];
+        break;
+      }
+    }
+    return { media, boundary };
+  };
+
+  const safeAppExtension = (rawFilename) => {
+    if (typeof rawFilename !== 'string' || !rawFilename) return '';
+    const base = rawFilename.split(/[\\/]/).pop() || '';
+    const dot = base.lastIndexOf('.');
+    if (dot <= 0) return '';
+    const ext = base.slice(dot).toLowerCase();
+    return APP_SAFE_EXT_RE.test(ext) ? ext : '';
+  };
+
+  const parseJsonPointer = (ptr) => {
+    if (typeof ptr !== 'string' || !ptr.startsWith('/')) return null;
+    const rawSegs = ptr.slice(1).split('/');
+    const segs = [];
+    for (const seg of rawSegs) {
+      if (seg.includes('~') && !/^(?:[^~]|~[01])*$/.test(seg)) return null;
+      const decoded = seg.replace(/~1/g, '/').replace(/~0/g, '~');
+      if (APP_FORBIDDEN_KEYS.has(decoded)) return null;
+      segs.push(decoded);
+    }
+    return segs;
+  };
+
+  const assignAtJsonPointer = (root, segs, value) => {
+    let cur = root;
+    for (let i = 0; i < segs.length - 1; i++) {
+      const key = segs[i];
+      if (Array.isArray(cur)) {
+        if (!/^(?:0|[1-9]\d*)$/.test(key)) return false;
+        const idx = Number(key);
+        if (idx >= cur.length) return false;
+        cur = cur[idx];
+      } else if (cur !== null && typeof cur === 'object') {
+        if (!Object.prototype.hasOwnProperty.call(cur, key)) return false;
+        cur = cur[key];
+      } else {
+        return false;
+      }
+    }
+    const last = segs[segs.length - 1];
+    if (Array.isArray(cur)) {
+      if (!/^(?:0|[1-9]\d*)$/.test(last)) return false;
+      const idx = Number(last);
+      if (idx >= cur.length || cur[idx] !== null) return false;
+      cur[idx] = value;
+      return true;
+    }
+    if (cur !== null && typeof cur === 'object') {
+      if (!Object.prototype.hasOwnProperty.call(cur, last) || cur[last] !== null) return false;
+      cur[last] = value;
+      return true;
+    }
+    return false;
+  };
+
+  const parseAppMultipart = (bytes, boundary, maxJsonBytes) => {
+    if (!boundary) return { error: 'missing multipart boundary' };
+    if (bytes.length === 0) {
+      writeStderrLineSync('[app] multipart request arrived with an empty body (400 input.invalid)');
+      return { error: 'empty multipart body' };
+    }
+    const delim = Buffer.from(`--${boundary}`, 'latin1');
+    const crlf = Buffer.from('\r\n', 'latin1');
+    const hdrSep = Buffer.from('\r\n\r\n', 'latin1');
+
+    const first = bytes.indexOf(delim, 0);
+    if (first < 0) return { error: 'malformed multipart body' };
+    let pos = first;
+    let foundClose = false;
+    const parts = [];
+
+    while (true) {
+      let after = pos + delim.length;
+      if (after + 2 <= bytes.length && bytes[after] === 0x2d && bytes[after + 1] === 0x2d) {
+        foundClose = true;
+        break;
+      }
+      if (after + 2 > bytes.length || bytes[after] !== 0x0d || bytes[after + 1] !== 0x0a) {
+        return { error: 'malformed multipart delimiter' };
+      }
+      after += 2;
+      const nextDelim = bytes.indexOf(Buffer.concat([crlf, delim]), after);
+      if (nextDelim < 0) return { error: 'truncated multipart body' };
+      const chunk = bytes.subarray(after, nextDelim);
+      const sepIdx = chunk.indexOf(hdrSep);
+      if (sepIdx < 0) return { error: 'part missing header separator' };
+      const hdrText = chunk.subarray(0, sepIdx).toString('utf8');
+      const data = chunk.subarray(sepIdx + 4);
+
+      let partName = null;
+      let filename = null;
+      let partType = 'application/octet-stream';
+      for (const line of hdrText.split('\r\n')) {
+        const lower = line.toLowerCase();
+        if (lower.startsWith('content-disposition:')) {
+          const nm = /;\s*name=(?:"([^"]*)"|([^;\s]+))/i.exec(line);
+          if (nm) partName = nm[1] ?? nm[2];
+          const fn = /;\s*filename=(?:"([^"]*)"|([^;\s]+))/i.exec(line);
+          if (fn) filename = fn[1] ?? fn[2];
+        } else if (lower.startsWith('content-type:')) {
+          partType = line.slice(13).trim() || 'application/octet-stream';
+        }
+      }
+      if (partName === null) return { error: 'part missing name' };
+      parts.push({ name: partName, filename, type: partType, data });
+      pos = nextDelim + 2;
+    }
+
+    if (!foundClose || parts.length === 0) return { error: 'missing args part' };
+    if (parts[0].name !== 'args') return { error: 'first part must be args' };
+    const argsParsed = parseAppJsonObject(parts[0].data, maxJsonBytes);
+    if (argsParsed.tooLarge) return { tooLarge: true };
+    if (argsParsed.error) return { error: argsParsed.error };
+
+    const fileParts = parts.slice(1);
+    if (fileParts.length > APP_MAX_FILES) return { error: 'too many files' };
+    const argsObj = argsParsed.value;
+    const seenPtrs = new Set();
+    let tempDir = null;
+
+    try {
+      for (let i = 0; i < fileParts.length; i++) {
+        const fp = fileParts[i];
+        if (seenPtrs.has(fp.name)) {
+          cleanupAppTempDir(tempDir);
+          return { error: 'duplicate file pointer' };
+        }
+        seenPtrs.add(fp.name);
+        const segs = parseJsonPointer(fp.name);
+        if (!segs) {
+          cleanupAppTempDir(tempDir);
+          return { error: 'invalid file pointer' };
+        }
+        if (!tempDir) {
+          tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-app-'));
+          activeAppTempDirs.add(tempDir);
+        }
+        const ext = safeAppExtension(fp.filename);
+        const filePath = path.join(tempDir, `${i}${ext}`);
+        fs.writeFileSync(filePath, fp.data);
+        const fileValue = {
+          path: filePath,
+          name: fp.filename ?? `file-${i}`,
+          type: fp.type,
+          size: fp.data.length,
+        };
+        if (!assignAtJsonPointer(argsObj, segs, fileValue)) {
+          cleanupAppTempDir(tempDir);
+          return { error: 'file pointer target missing or not null' };
+        }
+      }
+      return { value: argsObj, tempDir };
+    } catch (err) {
+      cleanupAppTempDir(tempDir);
+      return { error: String(err) };
+    }
+  };

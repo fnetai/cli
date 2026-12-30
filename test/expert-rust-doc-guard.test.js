@@ -133,6 +133,7 @@ describe('write-a-flow-in-rust.md matches Rust builder refusals', () => {
     const bunOnlyRe = /\b(?:needs|requires) the bun runtime\b|\bbun runtime only\b|\bit runs on the bun runtime\b/i;
     const docGroups = [
       ['cli-mode-a2a', ['reference/a2a.md', 'publish-a-flow-as-an-a2a-agent.md']],
+      ['cli-mode-app', ['give-a-program-a-browser-page.md', 'reference/program.md']],
       ['ir-schedule', ['run-a-step-on-a-schedule.md']],
       ['ir-receive', ['ask-a-person-at-a-step-of-a-run.md']],
     ];

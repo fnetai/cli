@@ -253,13 +253,14 @@ function getBpmnType(node) {
   let bpmnType;
 
   if (node.type === 'call') {
-    // Check if calling a subworkflow (internal) or external function
-    const isSubworkflow = node.context?.lib?.type === 'subworkflow' ||
+    // Check if calling a subworkflow (internal), an api:<flow> boundary, or an external function
+    const isSubworkflow = Boolean(node.context?.isApiCall) ||
+                          node.context?.lib?.type === 'subworkflow' ||
                           node.context?.lib?.type === 'workflow';
 
     if (isSubworkflow) {
-      bpmnType = "bpmn:CallActivity";  // ← Subworkflow = CallActivity (chip!)
-      if (isLogEnabled('bpmn')) bpmnLogger.info(`[CALL] CallActivity (subworkflow): ${node.indexKey} (${node.context?.lib?.name || 'unknown'})`);
+      bpmnType = "bpmn:CallActivity";  // ← Subworkflow / api:<flow> = CallActivity (chip!)
+      if (isLogEnabled('bpmn')) bpmnLogger.info(`[CALL] CallActivity (subworkflow): ${node.indexKey} (${node.context?.apiFlow || node.context?.lib?.name || 'unknown'})`);
     } else {
       bpmnType = "bpmn:ServiceTask";  // ← External function = ServiceTask
       if (isLogEnabled('bpmn')) bpmnLogger.info(`[CALL] ServiceTask (external): ${node.indexKey} (${node.context?.lib?.name || 'unknown'})`);
@@ -466,6 +467,7 @@ function createVirtualNodes(context) {
         // inner task/event so its BPMN type, name, calledElement, and flownet:call attributes are preserved (#331).
         const innerName =
           node.definition?.title ||
+          node.context?.apiFlow ||
           node.context?.binName ||
           node.context?.lib?.name ||
           node.context?.binaryName ||
@@ -903,9 +905,12 @@ function createFlowNodes(context) {
       if (message) flowElement.messageRef = message;
     }
 
-    // Add calledElement for CallActivity (subworkflow chip!)
-    if (child.bpmn.type === 'bpmn:CallActivity' && child.context?.lib) {
-      flowElement.calledElement = child.context.lib.name;
+    // Add calledElement for CallActivity (subworkflow chip or api:<flow>!)
+    if (child.bpmn.type === 'bpmn:CallActivity' && (child.context?.isApiCall || child.context?.lib)) {
+      flowElement.calledElement = child.context?.isApiCall ? child.context.apiFlow : child.context.lib.name;
+      if (child.context?.isApiCall) {
+        flowElement.set('flownet:call', `api:${child.context.apiFlow}`);
+      }
       if (isLogEnabled('bpmn')) bpmnLogger.info(`[CREATED] ${child.bpmn.type} (chip!): ${flowElement.id} → ${flowElement.calledElement}`);
     } else if (child.bpmn.type === 'bpmn:ServiceTask' && child.context?.isBinCall && child.context?.binName) {
       flowElement.set('flownet:call', `bin:${child.context.binName}`);

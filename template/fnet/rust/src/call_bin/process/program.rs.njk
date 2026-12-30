@@ -46,6 +46,11 @@ struct ProgramState {
     win_first_ctrl: Option<u32>,
     #[cfg(windows)]
     win_is_close: bool,
+{%- if rust.appEnabled %}
+    delegate_term_int: bool,
+    delegated_pending: bool,
+    delegated_cb: Option<Box<dyn FnOnce() + Send>>,
+{%- endif %}
 }
 
 impl ProgramState {
@@ -100,6 +105,41 @@ pub fn stamp_run_env() {
 pub fn arm_root() {
     program().listen();
 }
+{%- if rust.appEnabled %}
+
+/// Arms root signal/exit ownership, delegating `SIGTERM`/`SIGINT` (and non-close Windows ctrl events)
+/// to the active mode while `SIGHUP`, `SIGQUIT`, and `CTRL_CLOSE_EVENT` stay on the root.
+pub fn arm_root_delegating_term_int() {
+    program().state().delegate_term_int = true;
+    program().listen();
+}
+
+/// Registers the one-shot callback invoked on the first delegated `SIGTERM`/`SIGINT`.
+/// If one already arrived before registration, invokes `cb` immediately (outside the lock).
+pub fn on_delegated_signal(cb: impl FnOnce() + Send + 'static) {
+    let fire = {
+        let mut state = program().state();
+        if state.delegated_pending {
+            Some(cb)
+        } else {
+            state.delegated_cb = Some(Box::new(cb));
+            None
+        }
+    };
+    if let Some(cb) = fire {
+        cb();
+    }
+}
+
+fn take_delegated(state: &mut ProgramState, sig: i32) -> (bool, Option<Box<dyn FnOnce() + Send>>) {
+    if state.delegate_term_int && (sig == SIG_INT || sig == SIG_TERM) {
+        state.delegated_pending = true;
+        (true, state.delegated_cb.take())
+    } else {
+        (false, None)
+    }
+}
+{%- endif %}
 
 /// FNET_RUNS as a program inherits it: enclosing marks, ours (deduplicated), and any group/step marks.
 fn marks_with(extra: &[&str]) -> String {
@@ -277,6 +317,16 @@ impl Program {
         }
         let is_close = ctrl_type == CTRL_CLOSE_EVENT;
         let exit_sig = if is_close { SIG_HUP } else { SIG_INT };
+{%- if rust.appEnabled %}
+        let (delegated, cb) = take_delegated(&mut state, exit_sig);
+        if delegated {
+            drop(state);
+            if let Some(cb) = cb {
+                cb();
+            }
+            return;
+        }
+{%- endif %}
         state.pressed = Some(now);
         state.win_first_ctrl = Some(ctrl_type);
         state.win_is_close = is_close;
@@ -312,6 +362,16 @@ impl Program {
             }
             return;
         }
+{%- if rust.appEnabled %}
+        let (delegated, cb) = take_delegated(&mut state, sig);
+        if delegated {
+            drop(state);
+            if let Some(cb) = cb {
+                cb();
+            }
+            return;
+        }
+{%- endif %}
         if sig == SIG_INT {
             state.pressed = Some(now);
         }

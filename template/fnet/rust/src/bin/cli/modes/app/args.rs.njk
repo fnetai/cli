@@ -1,0 +1,107 @@
+{# App mode bind/origin CLI argument extractors (P12: --cli-port > <BIN>_PORT > PORT > cli.port > 3000); included by cli/core/args/index.rs.njk when rust.appEnabled #}
+
+fn is_cli_app_mode_argv() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut mode = String::from("default");
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--" {
+            break;
+        }
+        if arg == "--cli-mode" || arg == "--cli_mode" {
+            if i + 1 < args.len() {
+                mode = args[i + 1].clone();
+                i += 2;
+                continue;
+            }
+            break;
+        }
+        if let Some(val) = arg
+            .strip_prefix("--cli-mode=")
+            .or_else(|| arg.strip_prefix("--cli_mode="))
+        {
+            mode = val.to_string();
+        }
+        i += 1;
+    }
+    mode == "app"
+}
+
+fn parse_app_port_strict(raw: &str, label: &str) -> Result<u16, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("Invalid port for {label}: {raw}"));
+    }
+    trimmed
+        .parse::<u16>()
+        .map_err(|_| format!("Invalid port for {label}: {raw}"))
+}
+
+fn extract_app_bind_opts(raw_map: &Map<String, Value>) -> Result<(u16, Option<String>), String> {
+    let port = if let Some(raw_port) = extract_raw_opt(raw_map, OPT_CLI_PORT)? {
+        parse_app_port_strict(&raw_port, "--cli-port")?
+    } else if let Ok(bin_port) = std::env::var(APP_PORT_ENV) {
+        if !bin_port.trim().is_empty() {
+            parse_app_port_strict(&bin_port, APP_PORT_ENV)?
+        } else if let Ok(std_port) = std::env::var("PORT") {
+            if !std_port.trim().is_empty() {
+                parse_app_port_strict(&std_port, "PORT")?
+            } else {
+                APP_DEFAULT_PORT.unwrap_or(3000)
+            }
+        } else {
+            APP_DEFAULT_PORT.unwrap_or(3000)
+        }
+    } else if let Ok(std_port) = std::env::var("PORT") {
+        if !std_port.trim().is_empty() {
+            parse_app_port_strict(&std_port, "PORT")?
+        } else {
+            APP_DEFAULT_PORT.unwrap_or(3000)
+        }
+    } else {
+        APP_DEFAULT_PORT.unwrap_or(3000)
+    };
+
+    let host = if let Some(raw_host) = extract_raw_opt(raw_map, OPT_CLI_HOST)? {
+        let trimmed = raw_host.trim();
+        if !trimmed.is_empty() {
+            Some(trimmed.to_string())
+        } else {
+            Some(String::from(APP_DEFAULT_HOST.unwrap_or("127.0.0.1")))
+        }
+    } else if let Ok(bin_host) = std::env::var(APP_HOST_ENV) {
+        let trimmed = bin_host.trim();
+        if !trimmed.is_empty() {
+            Some(trimmed.to_string())
+        } else {
+            Some(String::from(APP_DEFAULT_HOST.unwrap_or("127.0.0.1")))
+        }
+    } else {
+        Some(String::from(APP_DEFAULT_HOST.unwrap_or("127.0.0.1")))
+    };
+
+    Ok((port, host))
+}
+
+fn extract_app_origin_opts(raw_map: &Map<String, Value>) -> Vec<String> {
+    let mut out = Vec::new();
+    for key in ["cli-app-origin", "cli_app_origin"] {
+        if let Some(val) = raw_map.get(key) {
+            match val {
+                Value::String(s) if !s.trim().is_empty() => out.push(s.trim().to_string()),
+                Value::Array(arr) => {
+                    for item in arr {
+                        if let Value::String(s) = item {
+                            if !s.trim().is_empty() {
+                                out.push(s.trim().to_string());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}

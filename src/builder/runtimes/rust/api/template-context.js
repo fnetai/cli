@@ -55,11 +55,12 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
     base.webhookEnabled ||
     base.websocketEnabled ||
     base.mcpEnabled ||
-    base.a2aEnabled
+    base.a2aEnabled ||
+    base.appEnabled
   );
 
   const pipelineEnabled = base.pipelineDisabled !== true;
-  // Exact Rust `--cli-mode` help/error order: default, [http], [pipeline], [webhook], [websocket], [mcp], [a2a], call
+  // Exact Rust `--cli-mode` help/error order: default, [http], [pipeline], [webhook], [websocket], [mcp], [a2a], [app], call
   const availableModes = buildAvailableModes({
     httpEnabled: base.httpEnabled,
     pipelineEnabled,
@@ -67,11 +68,13 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
     websocketEnabled: base.websocketEnabled,
     mcpEnabled: base.mcpEnabled,
     a2aEnabled: base.a2aEnabled,
+    appEnabled: Boolean(base.appEnabled),
   });
   const modeOwnOpts = buildModeOwnOpts({
     anyServerEnabled,
     mcpEnabled: base.mcpEnabled,
     a2aEnabled: base.a2aEnabled,
+    appEnabled: Boolean(base.appEnabled),
     webhookEnabled: base.webhookEnabled,
     websocketEnabled: base.websocketEnabled,
     pipelineEnabled,
@@ -85,6 +88,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
   if (base.websocketEnabled) serverModes.push('websocket');
   if (base.mcpEnabled) serverModes.push('mcp');
   if (base.a2aEnabled) serverModes.push('a2a');
+  if (base.appEnabled) serverModes.push('app');
 
   const mcpHasFlowTools = Array.isArray(base.mcpFlowTools) && base.mcpFlowTools.length > 0;
   const mcpHasFlowResources = Array.isArray(base.mcpFlowResources) && base.mcpFlowResources.length > 0;
@@ -146,7 +150,10 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
         ? 'mcp'
         : base.a2aEnabled
           ? 'a2a'
-          : null;
+          : base.appEnabled
+            ? 'app'
+            : null;
+  const jsonDepthSite = base.a2aEnabled ? 'a2a' : base.appEnabled ? 'app' : null;
   const needsInvokeServerCore = Boolean(
     base.httpServerEnabled ||
     base.websocketEnabled ||
@@ -187,6 +194,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
     base.flowNeedsSchedule ||
     flowNeedsPromptWidgets ||
     base.a2aEnabled ||
+    base.appEnabled ||
     flowNeedsParallelCancel ||
     (base.mcpEnabled && base.flowNeedsUnorderedParallel)
   );
@@ -223,6 +231,7 @@ export function rustViewFlags(base = {}, mcpProjectResources = [], opts = {}) {
     mcpHasInputResource,
     mcpToolHasMeta,
     serverHelpersSite,
+    jsonDepthSite,
     needsInvokeServerCore,
     callBinSha2Crate,
     flowNeedsSha2,
@@ -288,6 +297,7 @@ export function buildRustTemplateContext(atom, extra = {}) {
     websocketEnabled: base.websocketEnabled,
     mcpEnabled: base.mcpEnabled,
     a2aEnabled: base.a2aEnabled,
+    appEnabled: base.appEnabled,
     anyServerEnabled: flags.anyServerEnabled,
     pipelineEnabled: flags.pipelineEnabled,
     cliPort: base.cliPort,

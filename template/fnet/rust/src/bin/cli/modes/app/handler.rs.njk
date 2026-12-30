@@ -1,0 +1,167 @@
+{# App mode P17 single request handler shared by HTTP server and future window host; included by modes/app/index.rs.njk #}
+
+struct AppActiveRun {
+    cancel: {{ rust.libIdent }}::core::flow_engine::CancelToken,
+    done: tokio::sync::watch::Receiver<bool>,
+}
+
+struct AppServerState {
+    is_loopback: bool,
+    named_origins: Vec<String>,
+    shutting_down: std::sync::atomic::AtomicBool,
+    next_run_id: std::sync::atomic::AtomicU64,
+    active_runs: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, AppActiveRun>>>,
+    active_temp_dirs: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>>,
+}
+
+fn check_app_api_preface(
+    method: &str,
+    raw_path: &str,
+    headers: &hyper::HeaderMap,
+    state: &AppServerState,
+) -> Result<Option<(String, String, Option<String>, usize)>, AppResponse> {
+    if state.shutting_down.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(app_error_response(503, "shutting.down", Vec::new(), None));
+    }
+    let is_api = raw_path == "/api" || raw_path.starts_with("/api/");
+
+    // P6 check order: 1) Host (421), 2) Origin / Sec-Fetch-Site (403, /api/ only).
+    if let Some(blocked) =
+        check_app_host_and_origin(headers, is_api, state.is_loopback, &state.named_origins)
+    {
+        return Err(blocked);
+    }
+
+    if !is_api {
+        return Ok(None);
+    }
+
+    // 3) Address (404): exact /api/<flow>, no trailing slash, allowlist lookup.
+    let Some(flow_name) = raw_path.strip_prefix("/api/") else {
+        return Err(app_error_response(404, "address.unknown", Vec::new(), None));
+    };
+    if flow_name.is_empty() || flow_name.contains('/') || !APP_FLOWS.contains(&flow_name) {
+        return Err(app_error_response(404, "address.unknown", Vec::new(), None));
+    }
+
+    // 4) Method (405 with Allow: POST).
+    if method != "POST" {
+        return Err(app_error_response(
+            405,
+            "method.unknown",
+            vec![("allow", String::from("POST"))],
+            None,
+        ));
+    }
+
+    // 5) Content-Type (400).
+    let raw_ct = headers
+        .get(hyper::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let (media, boundary) = parse_app_content_type(raw_ct);
+    let max_bytes = if media == "application/json" {
+        APP_MAX_JSON
+    } else if media == "multipart/form-data" {
+        APP_MAX_BODY
+    } else {
+        return Err(app_error_response(400, "input.invalid", Vec::new(), None));
+    };
+
+    // 6) Early Content-Length check (413 before waiting for body chunks).
+    if let Some(cl) = headers
+        .get(hyper::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+    {
+        if cl > max_bytes as u64 {
+            return Err(app_error_response(413, "request.too_large", Vec::new(), None));
+        }
+    }
+
+    Ok(Some((flow_name.to_string(), media, boundary, max_bytes)))
+}
+
+async fn handle_app_request(
+    req: AppRequest,
+    state: std::sync::Arc<AppServerState>,
+) -> AppResponse {
+    let method = req.method.to_ascii_uppercase();
+    let (flow_name, media, boundary, max_bytes) =
+        match check_app_api_preface(&method, &req.raw_path, &req.headers, &state) {
+            Ok(Some(info)) => info,
+            Ok(None) => return serve_app_asset(&method, &req.raw_path, &req.headers),
+            Err(resp) => return resp,
+        };
+
+    if req.body.len() > max_bytes {
+        return app_error_response(413, "request.too_large", Vec::new(), None);
+    }
+
+    let (flow_args, temp_dir) = if media == "application/json" {
+        match parse_app_json_object(&req.body, APP_MAX_JSON) {
+            Ok(v) => (v, None),
+            Err(AppBodyParseError::TooLarge) => {
+                return app_error_response(413, "request.too_large", Vec::new(), None)
+            }
+            Err(AppBodyParseError::Invalid(_)) => {
+                return app_error_response(400, "input.invalid", Vec::new(), None)
+            }
+        }
+    } else {
+        match parse_app_multipart(&req.body, boundary.as_deref(), APP_MAX_JSON, &state.active_temp_dirs) {
+            Ok(pair) => pair,
+            Err(AppBodyParseError::TooLarge) => {
+                return app_error_response(413, "request.too_large", Vec::new(), None)
+            }
+            Err(AppBodyParseError::Invalid(_)) => {
+                return app_error_response(400, "input.invalid", Vec::new(), None)
+            }
+        }
+    };
+
+    // P16: spawn the flow independently so client socket disconnect does NOT cancel it;
+    // RunTempDir stays owned by the spawned task and is deleted only after the run ends.
+    let run_id = state
+        .next_run_id
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let cancel = {{ rust.libIdent }}::core::flow_engine::CancelToken::new();
+    let (done_tx, done_rx) = tokio::sync::watch::channel(false);
+    if let Ok(mut map) = state.active_runs.lock() {
+        map.insert(
+            run_id,
+            AppActiveRun {
+                cancel: cancel.clone(),
+                done: done_rx,
+            },
+        );
+    }
+
+    let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
+    let runs_ref = std::sync::Arc::clone(&state.active_runs);
+    tokio::spawn(async move {
+        let _temp_guard = temp_dir;
+        let result = {{ rust.libIdent }}::call_flow_checked_with_cancel_opt(
+            &flow_name,
+            flow_args,
+            cancel,
+        )
+        .await;
+        let resp = match result {
+            Ok(None) => app_no_content_response(),
+            Ok(Some(val)) => app_json_response(200, &val, Vec::new()),
+            Err(err) => map_app_flow_error(&flow_name, &err),
+        };
+        drop(_temp_guard);
+        if let Ok(mut map) = runs_ref.lock() {
+            map.remove(&run_id);
+        }
+        let _ = done_tx.send(true);
+        let _ = resp_tx.send(resp);
+    });
+
+    match resp_rx.await {
+        Ok(resp) => resp,
+        Err(_) => app_error_response(502, "flow.failed", Vec::new(), None),
+    }
+}

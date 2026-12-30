@@ -1316,6 +1316,17 @@ Each one is a flow in `fnet-reference/fnet/` with the play list that checks it.
 | `form/41.yml` | `page: { title: ... }`: the title of the browser tab, set by a step with a form and by one without, as text and as an expression |
 | `flow/05.yml` | `main`, `cli` and `app` in one project, sharing a flow |
 | `flow/06.yml` | `main` as a server with an API, `app` as its interface |
+| `program/07.yml` | `app` calling `call: api:<flow>` served by `--cli-mode app` (tested with `$play` `server: true`) |
+
+## Calling program flows from the page: `call: api:<flow>`
+
+With `features.cli.app.enabled: true` (Bun or Rust), a page flow (`app` or any flow it calls)
+can invoke a program-side flow with `call: api:<flow>` without writing a separate HTTP server
+or `fetch()` call. The build splits the flow graph into page and program sides (on Rust, the
+two sides must be disjoint and page flows cannot read secrets), embeds `dist/app` inside the
+program binary, and serves both the page and `POST /api/<flow>` from `--cli-mode app`. `File`
+and `Blob` values inside `args` travel as a single `Uint8Array` `multipart/form-data` body.
+See `give-a-program-a-browser-page.md`.
 
 ## What it was checked with
 

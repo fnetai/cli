@@ -254,6 +254,7 @@ describe('cli-views (#386)', () => {
     };
     expect(buildPlayView(enabled)).toEqual({
       app: './dist/app/esm/index.js',
+      cliAppEnabled: false,
       mcpBasePath: 'custom-mcp',
       httpPath: '/orders',
       mcpSdk: 2,
@@ -273,6 +274,7 @@ describe('cli-views (#386)', () => {
     };
     expect(buildPlayView(emptyOutputFile)).toEqual({
       app: '',
+      cliAppEnabled: false,
       mcpBasePath: 'mcp',
       httpPath: '/cafe',
       mcpSdk: 0,
@@ -295,6 +297,7 @@ describe('cli-views (#386)', () => {
     };
     expect(buildPlayView(disabled)).toEqual({
       app: null,
+      cliAppEnabled: false,
       mcpBasePath: 'mcp',
       httpPath: '/cafe',
       mcpSdk: 0,

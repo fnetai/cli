@@ -14,7 +14,7 @@ import {
 } from './member-path.js';
 import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
-import { evaluateIrNodeCapabilities } from '../../common/capabilities.js';
+import { evaluateCapability, evaluateIrNodeCapabilities } from '../../common/capabilities.js';
 import { warn as reportWarn } from '../../common/report.js';
 import { validateScheduleStep } from '../../common/schedule-validate.js';
 import { buildParentMap, buildModView, buildFlowView } from './flow-views.js';
@@ -949,6 +949,9 @@ function validateShellCommandEntry(stepKey, entry, warn = true) {
     // Check every key on the keyword command object
     for (const [k] of entries) {
       if (STEP5B_SHELL_KEYS.has(k)) {
+        if (k === 'filemap') {
+          evaluateCapability('shell-filemap', { runtime: 'rust', kind: 'flow', vars: { key: stepKey } });
+        }
         throw shellUnsupportedError(stepKey, `${k}:`);
       }
       if (!ALLOWED_SHELL_CMD_KEYS.has(k)) {
@@ -1233,16 +1236,8 @@ export function validateRustFlowIR(ir, { srcModules = new Map(), pathCrates = ne
         });
         break;
       }
-      case 'receive': {
-        const p = node.payload || {};
-        if (p.ask === undefined) {
-          const flowName = String(key).split('/')[1] || 'main';
-          throw new Error(
-            `Step ${key} of flow ${flowName} uses 'receive:' without 'ask:'. Waiting for a keyed message or a time alone needs a host that keeps runs (such as an Atom), which the Rust flow runtime does not have yet; use a Bun project to run it there.`
-          );
-        }
+      case 'receive':
         break;
-      }
       case 'pipeline':
         break;
       case 'call': {

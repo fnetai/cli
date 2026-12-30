@@ -1,0 +1,162 @@
+{# App mode HTTP server and graceful shutdown (P12-P16). #}
+  const parseAppPortStrict = (raw, label) => {
+    const text = String(raw).trim();
+    if (!/^\d+$/.test(text)) {
+      writeStderrLineSync(`Invalid port for ${label}: ${raw}`);
+      process.exit(1);
+    }
+    const n = Number(text);
+    if (!Number.isInteger(n) || n < 0 || n > 65535) {
+      writeStderrLineSync(`Invalid port for ${label}: ${raw}`);
+      process.exit(1);
+    }
+    return n;
+  };
+
+  const resolveAppPort = () => {
+    const argv = process.argv.slice(2);
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--') break;
+      if (a === '--cli-port' || a === '--cli_port') {
+        if (i + 1 >= argv.length) {
+          writeStderrLineSync(`${a}: needs a port number`);
+          process.exit(1);
+        }
+        return parseAppPortStrict(argv[i + 1], a);
+      }
+      if (a.startsWith('--cli-port=') || a.startsWith('--cli_port=')) {
+        return parseAppPortStrict(a.slice(a.indexOf('=') + 1), '--cli-port');
+      }
+    }
+    const binEnv = process.env[APP_PORT_ENV];
+    if (binEnv !== undefined && binEnv !== '') return parseAppPortStrict(binEnv, APP_PORT_ENV);
+    const stdPort = process.env.PORT;
+    if (stdPort !== undefined && stdPort !== '') return parseAppPortStrict(stdPort, 'PORT');
+    if (APP_DEFAULT_PORT !== null) return APP_DEFAULT_PORT;
+    return 3000;
+  };
+
+  const resolveAppHost = () => {
+    const argv = process.argv.slice(2);
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--') break;
+      if (a === '--cli-host' || a === '--cli_host') {
+        if (i + 1 < argv.length) return String(argv[i + 1]).trim();
+      }
+      if (a.startsWith('--cli-host=') || a.startsWith('--cli_host=')) {
+        return a.slice(a.indexOf('=') + 1).trim();
+      }
+    }
+    const binHost = process.env[APP_HOST_ENV];
+    if (binHost !== undefined && binHost !== '') return binHost.trim();
+    if (APP_DEFAULT_HOST !== null) return APP_DEFAULT_HOST;
+    return '127.0.0.1';
+  };
+
+  const resolveAppNamedOrigins = () => {
+    const rawList = [...APP_CONFIG_ORIGINS];
+    const argv = process.argv.slice(2);
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--') break;
+      if (a === '--cli-app-origin' || a === '--cli_app_origin') {
+        if (i + 1 < argv.length && argv[i + 1].trim()) rawList.push(argv[i + 1].trim());
+      } else if (a.startsWith('--cli-app-origin=') || a.startsWith('--cli_app_origin=')) {
+        const v = a.slice(a.indexOf('=') + 1).trim();
+        if (v) rawList.push(v);
+      }
+    }
+    const out = [];
+    for (const raw of rawList) {
+      const res = normalizeAppNamedOrigin(raw);
+      if (res.error) {
+        writeStderrLineSync(res.error);
+        process.exit(1);
+      }
+      out.push(res.value);
+    }
+    return out;
+  };
+
+  const appPort = resolveAppPort();
+  const appHost = resolveAppHost();
+  const appIsLoopback = isAppLoopbackHostname(appHost.replace(/^\[|\]$/g, '').toLowerCase());
+  const appNamedOrigins = resolveAppNamedOrigins();
+  let appShuttingDown = false;
+  let appServer;
+
+  try {
+    appServer = Bun.serve({
+      port: appPort,
+      hostname: appHost,
+      maxRequestBodySize: Number.MAX_SAFE_INTEGER,
+      idleTimeout: 0,
+      async fetch(request) {
+        if (appShuttingDown) {
+          return new Response(JSON.stringify({ error: 'shutting.down' }), {
+            status: 503,
+            headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+          });
+        }
+        let url;
+        try { url = new URL(request.url); } catch {
+          const hostErr = appErrorResponse(421, 'host.unknown');
+          return new Response(hostErr.body, { status: hostErr.status, headers: hostErr.headers });
+        }
+        // Keep raw pathname (before URL dot-segment normalization) for traversal checks.
+        const rawTarget = request.url;
+        const qIdx = rawTarget.indexOf('?');
+        const noQuery = qIdx >= 0 ? rawTarget.slice(0, qIdx) : rawTarget;
+        const schemeEnd = noQuery.indexOf('://');
+        const pathStart = schemeEnd >= 0 ? noQuery.indexOf('/', schemeEnd + 3) : noQuery.indexOf('/');
+        const rawPath = pathStart >= 0 ? noQuery.slice(pathStart) : '/';
+
+        const isApi = rawPath === '/api' || rawPath.startsWith('/api/');
+        const bodyLimit = (parseAppContentType(request.headers.get('content-type') || '').media === 'application/json')
+          ? APP_MAX_JSON
+          : APP_MAX_BODY;
+
+        const out = await handleAppRequest({
+          method: request.method,
+          path: rawPath || url.pathname,
+          headers: request.headers,
+          body: () => isApi ? readAppBodyBytesLimited(request, bodyLimit) : Promise.resolve({ bytes: Buffer.alloc(0) }),
+          isLoopback: appIsLoopback,
+          namedOrigins: appNamedOrigins,
+        });
+        return new Response(out.body, { status: out.status, headers: out.headers });
+      },
+    });
+  } catch (err) {
+    writeStderrLineSync(`Cannot listen on ${appHost}:${appPort}: ${err?.code === 'EADDRINUSE' ? 'port is already in use' : (err?.message || String(err))}`);
+    process.exit(1);
+  }
+
+  const shutdownApp = async () => {
+    if (appShuttingDown) return;
+    appShuttingDown = true;
+    const answered = appServer.stop();
+    for (const run of Array.from(activeAppRuns)) {
+      try { run.controller.abort(); } catch {}
+    }
+    if (activeAppRuns.size > 0) {
+      const waitRuns = Promise.allSettled([answered, ...Array.from(activeAppRuns).map((r) => r.done)]);
+      let timer;
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(resolve, 10_000);
+        timer.unref?.();
+      });
+      await Promise.race([waitRuns, deadline]);
+      clearTimeout(timer);
+    }
+    cleanupAllAppTempDirs();
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', shutdownApp);
+  process.on('SIGINT', shutdownApp);
+  const displayHost = appHost.includes(':') && !appHost.startsWith('[') ? `[${appHost}]` : appHost;
+  process.stdout.write(`App ready at http://${displayHost}:${appServer.port}/\n`);
+  await new Promise(() => {});

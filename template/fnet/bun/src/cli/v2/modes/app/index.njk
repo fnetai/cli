@@ -1,0 +1,32 @@
+{# ============================================================================
+   APP MODE - MAIN
+   ============================================================================
+   Serves the embedded page (dist/app, minus source maps) and its allowlisted
+   API flows (POST api/<flow>) from one handler function (P17).
+   ============================================================================ #}
+
+if (cliMode === 'app') {
+  const APP_FLOWS = new Map([
+{% for f in cliView.app.flows %}
+    [{{ f.name | dump | safe }}, { Engine: {{ f.module }}, extended: {{ 'true' if f.extended else 'false' }} }],
+{% endfor %}
+  ]);
+  const APP_CONFIG_ORIGINS = {{ cliView.app.origins | dump | safe }};
+  const APP_MAX_BODY = {{ cliView.app.maxBody }};
+  const APP_MAX_JSON = {{ cliView.app.maxJson }};
+  const APP_PORT_ENV = {{ cliView.app.portEnv | dump | safe }};
+  const APP_HOST_ENV = {{ cliView.app.hostEnv | dump | safe }};
+  const APP_DEFAULT_PORT = {{ cliView.app.port | dump | safe }};
+  const APP_DEFAULT_HOST = {{ cliView.app.host | dump | safe }};
+  // Referenced by builder view contract (read by build script at bundle time).
+  const _APP_DIR = {{ cliView.app.dir | dump | safe }};
+  void _APP_DIR;
+
+  {% include "../error-facts.njk" %}
+{%- include "./response.njk" %}
+{%- include "./guards.njk" %}
+{%- include "./body.njk" %}
+{%- include "./assets.njk" %}
+{%- include "./handler.njk" %}
+{%- include "./server.njk" %}
+}

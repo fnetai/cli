@@ -1,0 +1,114 @@
+{# App mode embedded static asset serving (P11: MIME, ETag, Cache-Control: no-cache, 304, traversal refusal); included by modes/app/index.rs.njk #}
+
+enum AppAssetPath {
+    Ok(String),
+    NotFound,
+    Bad,
+}
+
+fn percent_decode_strict(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn normalize_app_asset_path(raw_path: &str) -> AppAssetPath {
+    if !raw_path.starts_with('/') {
+        return AppAssetPath::Bad;
+    }
+    if raw_path.contains("//") || raw_path.contains('\\') {
+        return AppAssetPath::NotFound;
+    }
+    let Some(decoded) = percent_decode_strict(raw_path) else {
+        return AppAssetPath::Bad;
+    };
+    if decoded.contains('\0') || decoded.contains('\\') {
+        return AppAssetPath::Bad;
+    }
+    if decoded.split('/').any(|s| s == ".." || s == ".") {
+        return AppAssetPath::NotFound;
+    }
+    if decoded == "/" {
+        AppAssetPath::Ok(String::from("/index.html"))
+    } else {
+        AppAssetPath::Ok(decoded)
+    }
+}
+
+fn norm_app_etag(s: &str) -> &str {
+    let t = s.trim();
+    t.strip_prefix("W/")
+        .or_else(|| t.strip_prefix("w/"))
+        .unwrap_or(t)
+}
+
+fn app_etag_matches(if_none_match: &str, etag: &str) -> bool {
+    let target = norm_app_etag(etag);
+    if_none_match.split(',').any(|item| {
+        let t = item.trim();
+        t == "*" || norm_app_etag(t) == target
+    })
+}
+
+fn serve_app_asset(method: &str, raw_path: &str, headers: &hyper::HeaderMap) -> AppResponse {
+    let path = match normalize_app_asset_path(raw_path) {
+        AppAssetPath::Bad => return app_error_response(400, "input.invalid", Vec::new(), None),
+        AppAssetPath::NotFound => return app_error_response(404, "address.unknown", Vec::new(), None),
+        AppAssetPath::Ok(p) => p,
+    };
+    let Some(asset) = app_assets::ASSETS.iter().find(|a| a.path == path) else {
+        return app_error_response(404, "address.unknown", Vec::new(), None);
+    };
+    if method != "GET" && method != "HEAD" {
+        return app_error_response(
+            405,
+            "method.unknown",
+            vec![("allow", String::from("GET, HEAD"))],
+            None,
+        );
+    }
+    if let Some(inm) = headers.get(hyper::header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+        if app_etag_matches(inm, asset.etag) {
+            return AppResponse {
+                status: 304,
+                headers: vec![
+                    ("etag", asset.etag.to_string()),
+                    ("cache-control", String::from("no-cache")),
+                    ("x-content-type-options", String::from("nosniff")),
+                ],
+                body: Vec::new(),
+            };
+        }
+    }
+    let body = if method == "HEAD" {
+        Vec::new()
+    } else {
+        asset.bytes.to_vec()
+    };
+    AppResponse {
+        status: 200,
+        headers: vec![
+            ("content-type", asset.mime.to_string()),
+            ("etag", asset.etag.to_string()),
+            ("cache-control", String::from("no-cache")),
+            ("x-content-type-options", String::from("nosniff")),
+            ("content-length", asset.bytes.len().to_string()),
+        ],
+        body,
+    }
+}

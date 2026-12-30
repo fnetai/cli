@@ -454,6 +454,19 @@ $play:
   folder made for this list, so that a list never writes where a person keeps things.
 - **`kept:`** then says which files the server wrote into that folder.
 
+For a flow project with `features.cli.app.enabled: true`, set `server: true` (or
+`server: { mode: app, port: 0 }`) so `fnet play` starts the program with
+`--cli-mode app --cli-port 0`, waits for its `App ready at http://127.0.0.1:<port>/` line,
+and points the JSDOM page at that address so `call: api:<flow>` hits the live program:
+
+```yaml
+$play:
+  entry: app
+  server: true
+  steps:
+    - screen: ...
+```
+
 ## What a build with a list carries
 
 A flows file with a list makes the build install jsdom into the workspace, as a

@@ -1,0 +1,371 @@
+{# App mode bounded body/JSON parser and P10 RFC 7578 multipart parser with RunTempDir Drop guard; included by modes/app/index.rs.njk #}
+
+struct RunTempDir {
+    path: Option<std::path::PathBuf>,
+    registry: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>>,
+}
+
+impl RunTempDir {
+    fn create(
+        registry: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>>,
+    ) -> Result<Self, String> {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pid = std::process::id();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("fnet-app-{pid}-{nanos}-{seq}"));
+        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        if let Ok(mut set) = registry.lock() {
+            set.insert(dir.clone());
+        }
+        Ok(Self {
+            path: Some(dir),
+            registry,
+        })
+    }
+
+    fn dir(&self) -> Option<&std::path::Path> {
+        self.path.as_deref()
+    }
+}
+
+impl Drop for RunTempDir {
+    fn drop(&mut self) {
+        if let Some(dir) = self.path.take() {
+            if let Ok(mut set) = self.registry.lock() {
+                set.remove(&dir);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+enum AppBodyParseError {
+    TooLarge,
+    Invalid(String),
+}
+
+fn parse_app_content_type(raw: &str) -> (String, Option<String>) {
+    if raw.trim().is_empty() {
+        return (String::new(), None);
+    }
+    let mut parts = raw.split(';');
+    let media = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+    let mut boundary = None;
+    for param in parts {
+        let p = param.trim();
+        if p.len() > 9 && p[..9].eq_ignore_ascii_case("boundary=") {
+            let val = &p[9..];
+            let unquoted = val
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(val)
+                .trim();
+            if !unquoted.is_empty() {
+                boundary = Some(unquoted.to_string());
+                break;
+            }
+        }
+    }
+    (media, boundary)
+}
+
+fn parse_app_json_object(bytes: &[u8], max_json: usize) -> Result<Value, AppBodyParseError> {
+    if bytes.len() > max_json {
+        return Err(AppBodyParseError::TooLarge);
+    }
+    if bytes.is_empty() {
+        return Err(AppBodyParseError::Invalid(String::from("empty body")));
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| AppBodyParseError::Invalid(String::from("invalid utf-8")))?;
+    if check_json_depth(text, APP_JSON_MAX_DEPTH).is_some() {
+        return Err(AppBodyParseError::Invalid(String::from("json nesting too deep")));
+    }
+    let parsed: Value = serde_json::from_str(text)
+        .map_err(|_| AppBodyParseError::Invalid(String::from("invalid json")))?;
+    if !parsed.is_object() {
+        return Err(AppBodyParseError::Invalid(String::from("args must be a JSON object")));
+    }
+    Ok(parsed)
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || from + needle.len() > haystack.len() {
+        return None;
+    }
+    haystack[from..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|rel| from + rel)
+}
+
+fn extract_disp_param(line: &str, name: &str) -> Option<String> {
+    let lower = line.to_ascii_lowercase();
+    let needle = format!("{name}=");
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find(&needle) {
+        let idx = search_from + rel;
+        let prev_ok = idx > 0
+            && line[..idx]
+                .trim_end()
+                .ends_with(';');
+        if prev_ok {
+            let after = &line[idx + needle.len()..];
+            if let Some(quoted) = after.strip_prefix('"') {
+                let end = quoted.find('"')?;
+                return Some(quoted[..end].to_string());
+            }
+            let end = after.find(';').unwrap_or(after.len());
+            return Some(after[..end].trim().to_string());
+        }
+        search_from = idx + needle.len();
+    }
+    None
+}
+
+fn safe_app_extension(filename: &str) -> String {
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or("");
+    let Some(dot) = base.rfind('.') else {
+        return String::new();
+    };
+    if dot == 0 {
+        return String::new();
+    }
+    let ext = base[dot..].to_ascii_lowercase();
+    let rest = &ext[1..];
+    if (1..=10).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) {
+        ext
+    } else {
+        String::new()
+    }
+}
+
+fn parse_json_pointer(ptr: &str) -> Option<Vec<String>> {
+    let rest = ptr.strip_prefix('/')?;
+    let mut segs = Vec::new();
+    for raw in rest.split('/') {
+        let bytes = raw.as_bytes();
+        let mut i = 0;
+        let mut decoded = String::with_capacity(raw.len());
+        while i < bytes.len() {
+            if bytes[i] == b'~' {
+                if i + 1 >= bytes.len() {
+                    return None;
+                }
+                match bytes[i + 1] {
+                    b'0' => decoded.push('~'),
+                    b'1' => decoded.push('/'),
+                    _ => return None,
+                }
+                i += 2;
+            } else {
+                let ch = raw[i..].chars().next()?;
+                decoded.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        if decoded == "__proto__" {
+            return None;
+        }
+        segs.push(decoded);
+    }
+    Some(segs)
+}
+
+fn assign_at_json_pointer(root: &mut Value, segs: &[String], file_value: Value) -> bool {
+    if segs.is_empty() {
+        return false;
+    }
+    let mut cur = root;
+    for key in &segs[..segs.len() - 1] {
+        match cur {
+            Value::Array(arr) => {
+                let Ok(idx) = key.parse::<usize>() else {
+                    return false;
+                };
+                if (key.len() > 1 && key.starts_with('0')) || idx >= arr.len() {
+                    return false;
+                }
+                cur = &mut arr[idx];
+            }
+            Value::Object(map) => {
+                let Some(next) = map.get_mut(key) else {
+                    return false;
+                };
+                cur = next;
+            }
+            _ => return false,
+        }
+    }
+    let last = &segs[segs.len() - 1];
+    match cur {
+        Value::Array(arr) => {
+            let Ok(idx) = last.parse::<usize>() else {
+                return false;
+            };
+            if (last.len() > 1 && last.starts_with('0')) || idx >= arr.len() || !arr[idx].is_null() {
+                return false;
+            }
+            arr[idx] = file_value;
+            true
+        }
+        Value::Object(map) => {
+            let Some(slot) = map.get_mut(last) else {
+                return false;
+            };
+            if !slot.is_null() {
+                return false;
+            }
+            *slot = file_value;
+            true
+        }
+        _ => false,
+    }
+}
+
+struct ParsedPart<'a> {
+    name: String,
+    filename: Option<String>,
+    content_type: String,
+    data: &'a [u8],
+}
+
+fn parse_app_multipart(
+    bytes: &[u8],
+    boundary: Option<&str>,
+    max_json: usize,
+    temp_registry: &std::sync::Arc<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>>,
+) -> Result<(Value, Option<RunTempDir>), AppBodyParseError> {
+    let Some(boundary) = boundary.filter(|b| !b.is_empty()) else {
+        return Err(AppBodyParseError::Invalid(String::from("missing multipart boundary")));
+    };
+    if bytes.is_empty() {
+        write_server_stderr_line("[app] multipart request arrived with an empty body (400 input.invalid)");
+        return Err(AppBodyParseError::Invalid(String::from("empty multipart body")));
+    }
+
+    let delim = format!("--{boundary}").into_bytes();
+    let crlf_delim = format!("\r\n--{boundary}").into_bytes();
+    let hdr_sep = b"\r\n\r\n";
+
+    let Some(first) = find_bytes(bytes, &delim, 0) else {
+        return Err(AppBodyParseError::Invalid(String::from("malformed multipart body")));
+    };
+    let mut pos = first;
+    let found_close;
+    let mut parts: Vec<ParsedPart<'_>> = Vec::new();
+
+    loop {
+        let mut after = pos + delim.len();
+        if after + 2 <= bytes.len() && bytes[after] == b'-' && bytes[after + 1] == b'-' {
+            found_close = true;
+            break;
+        }
+        if after + 2 > bytes.len() || bytes[after] != b'\r' || bytes[after + 1] != b'\n' {
+            return Err(AppBodyParseError::Invalid(String::from("malformed multipart delimiter")));
+        }
+        after += 2;
+        let Some(next_delim) = find_bytes(bytes, &crlf_delim, after) else {
+            return Err(AppBodyParseError::Invalid(String::from("truncated multipart body")));
+        };
+        let chunk = &bytes[after..next_delim];
+        let Some(sep_idx) = find_bytes(chunk, hdr_sep, 0) else {
+            return Err(AppBodyParseError::Invalid(String::from("part missing header separator")));
+        };
+        let hdr_text = std::str::from_utf8(&chunk[..sep_idx])
+            .map_err(|_| AppBodyParseError::Invalid(String::from("invalid header utf-8")))?;
+        let data = &chunk[sep_idx + 4..];
+
+        let mut part_name = None;
+        let mut filename = None;
+        let mut part_type = String::from("application/octet-stream");
+        for line in hdr_text.split("\r\n") {
+            let lower = line.to_ascii_lowercase();
+            if lower.starts_with("content-disposition:") {
+                if let Some(n) = extract_disp_param(line, "name") {
+                    part_name = Some(n);
+                }
+                if let Some(fn_val) = extract_disp_param(line, "filename") {
+                    filename = Some(fn_val);
+                }
+            } else if lower.starts_with("content-type:") {
+                let t = line[13..].trim();
+                if !t.is_empty() {
+                    part_type = t.to_string();
+                }
+            }
+        }
+        let Some(name) = part_name else {
+            return Err(AppBodyParseError::Invalid(String::from("part missing name")));
+        };
+        parts.push(ParsedPart {
+            name,
+            filename,
+            content_type: part_type,
+            data,
+        });
+        pos = next_delim + 2;
+    }
+
+    if !found_close || parts.is_empty() {
+        return Err(AppBodyParseError::Invalid(String::from("missing args part")));
+    }
+    if parts[0].name != "args" {
+        return Err(AppBodyParseError::Invalid(String::from("first part must be args")));
+    }
+
+    let mut args_obj = parse_app_json_object(parts[0].data, max_json)?;
+    let file_parts = &parts[1..];
+    if file_parts.len() > APP_MAX_FILES {
+        return Err(AppBodyParseError::Invalid(String::from("too many files")));
+    }
+
+    let mut seen_ptrs = std::collections::HashSet::new();
+    let mut temp_dir: Option<RunTempDir> = None;
+
+    for (i, fp) in file_parts.iter().enumerate() {
+        if !seen_ptrs.insert(fp.name.as_str()) {
+            return Err(AppBodyParseError::Invalid(String::from("duplicate file pointer")));
+        }
+        let Some(segs) = parse_json_pointer(&fp.name) else {
+            return Err(AppBodyParseError::Invalid(String::from("invalid file pointer")));
+        };
+        if temp_dir.is_none() {
+            temp_dir = Some(
+                RunTempDir::create(std::sync::Arc::clone(temp_registry))
+                    .map_err(AppBodyParseError::Invalid)?,
+            );
+        }
+        let dir = temp_dir
+            .as_ref()
+            .and_then(RunTempDir::dir)
+            .ok_or_else(|| AppBodyParseError::Invalid(String::from("temp dir unavailable")))?;
+        let ext = fp.filename.as_deref().map(safe_app_extension).unwrap_or_default();
+        let file_path = dir.join(format!("{i}{ext}"));
+        std::fs::write(&file_path, fp.data).map_err(|e| AppBodyParseError::Invalid(e.to_string()))?;
+
+        let mut file_map = Map::new();
+        file_map.insert(
+            String::from("path"),
+            Value::String(file_path.to_string_lossy().into_owned()),
+        );
+        file_map.insert(
+            String::from("name"),
+            Value::String(fp.filename.clone().unwrap_or_else(|| format!("file-{i}"))),
+        );
+        file_map.insert(String::from("type"), Value::String(fp.content_type.clone()));
+        file_map.insert(String::from("size"), Value::from(fp.data.len() as u64));
+
+        if !assign_at_json_pointer(&mut args_obj, &segs, Value::Object(file_map)) {
+            return Err(AppBodyParseError::Invalid(String::from(
+                "file pointer target missing or not null",
+            )));
+        }
+    }
+
+    Ok((args_obj, temp_dir))
+}

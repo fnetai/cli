@@ -180,6 +180,51 @@ export function assignJsTriggerEntries({ root, features }) {
 }
 
 /**
+ * Assign JS/Bun entry filenames (`api_<codeKey>.js` or reusing `main.js` / trigger entry)
+ * and ES module import identifiers (`Api_N`) for flows exposed to the page via `call: api:<flow>`
+ * or `features.cli.app.flows` (#640 Commit 3).
+ */
+export function assignAppApiEntries({ root, features, appSplit }) {
+  if (appSplit?.enabled !== true) return;
+  const byName = new Map(root.childs.map((flow) => [flow.name, flow]));
+  const apiFlows = [];
+  const emittedEntries = new Set(
+    (features.offered_entries || []).map((one) => one.entryFile)
+  );
+  if (byName.has('main')) emittedEntries.add('main.js');
+
+  appSplit.apiFlows.forEach((name, idx) => {
+    const flow = byName.get(name);
+    if (!flow) return;
+    const shared = flow.tool || flow.resource || flow.promptTemplate || flow.completer || flow.skill || flow.agentDesk;
+    const entryFile = name === 'main'
+      ? 'main.js'
+      : (shared?.entryFile || `api_${flow.codeKey}.js`);
+    const needsEmit = !emittedEntries.has(entryFile);
+    if (needsEmit) {
+      flow.apiEntry = { entryFile };
+      emittedEntries.add(entryFile);
+    }
+    apiFlows.push({
+      name,
+      module: `Api_${idx}`,
+      entryFile,
+      extended: false,
+    });
+  });
+
+  features.app_api_flows = apiFlows;
+
+  // Enable call-api.js generation only when at least one page-side step uses `call: api:`.
+  const hasApiCall = Object.values(root.context?.index || {}).some(
+    (node) => node.type === 'call' && node.context?.isApiCall === true
+  );
+  if (hasApiCall) {
+    features.call_api_enabled = true;
+  }
+}
+
+/**
  * Enable A2A agent mode on the Bun CLI.
  */
 export function initA2aRuntime({ features }) {

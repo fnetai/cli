@@ -14,6 +14,7 @@ import createPlay from "../../api/create-play/index.js";
 import { createSecrets, checkSecretReads, checkPlaySecrets } from "../../common/secrets.js";
 import { createAsk } from "../../common/ask.js";
 import { createCallBin, parseBinTarget } from "../../common/call-bin.js";
+import { parseApiTarget } from "../../flow-frontend/app-split.js";
 import { buildFlowView } from "../../common/views/flow.js";
 import { buildStepView, getStepCapabilities } from "./block-views.js";
 import createBuildJs from "../../api/create-build-js/index.js";
@@ -45,6 +46,7 @@ import {
   checkJsSrcConflict,
   initEntryFiles,
   assignJsTriggerEntries,
+  assignAppApiEntries,
   initA2aRuntime,
   initHost,
   checkToolSchemas,
@@ -146,6 +148,10 @@ class Builder {
     this.#frontend = new FlowFrontend(this.#context);
   }
 
+  get appDir() {
+    return this.#atom?.doc?.features?.app?.dir || './dist/app/esm';
+  }
+
   async init() {
     this.#buildId = this.#context.buildId || randomUUID();
     this.#apiContext.buildId = this.#buildId;
@@ -153,8 +159,8 @@ class Builder {
     this.#mode = this.#context.mode;
     this.#fileMode = ['all', 'deploy', 'build', 'file'].includes(this.#mode);
     this.#buildMode = ['all', 'deploy', 'build'].includes(this.#mode);
-    this.#deployMode = ['all', 'deploy'].includes(this.#mode);
-    this.#bpmnMode = this.#mode === 'bpmn' || this.#context.bpmn === true;
+    this.#deployMode = ['all', 'deploy'].includes(this.#mode) && this.#context.pageOnly !== true;
+    this.#bpmnMode = (this.#mode === 'bpmn' || this.#context.bpmn === true) && this.#context.pageOnly !== true;
 
     this.#protocol = this.#context.protocol;
 
@@ -173,6 +179,8 @@ class Builder {
         initA2aRuntime({ features, runtime: project.runtime.type });
       },
       validateSecrets: false,
+      allowedApiFlows: this.#context.allowedApiFlows ?? null,
+      skipMainCheck: this.#context.pageOnly === true,
     });
     this.#atom = compiled.atom;
     resolveProjectPaths(this.#atom.doc, {
@@ -186,11 +194,13 @@ class Builder {
 
     // JS/Bun backend bundler/dev-dep feature resolution, secrets validation, Atom host eligibility, and MCP SDK v1/v2 validation.
     await initFeatures(this.#apiContext);
-    checkSecretReads({ flows: compiled.flowsAsWritten, names: features.secret_names });
-    checkPlaySecrets({ lists: compiled.playLists, names: features.secret_names });
-    initHost({ root, features, apiContext: this.#apiContext });
-    checkToolSchemas({ features });
-    checkResourceRuntime({ features, runtime: project.runtime.type });
+    if (this.#context.pageOnly !== true) {
+      checkSecretReads({ flows: compiled.flowsAsWritten, names: features.secret_names });
+      checkPlaySecrets({ lists: compiled.playLists, names: features.secret_names });
+      initHost({ root, features, apiContext: this.#apiContext });
+      checkToolSchemas({ features });
+      checkResourceRuntime({ features, runtime: project.runtime.type });
+    }
 
     await initDependenciesBun(this.#apiContext);
 
@@ -209,6 +219,14 @@ class Builder {
     }
     this.#ir = this.#frontend.buildIR({ runtime: project.runtime.type });
     warnMultiItemPromptSteps(this.#ir);
+    if (this.#context.pageOnly !== true && compiled.appSplit?.enabled === true) {
+      assignAppApiEntries({ root, features, appSplit: compiled.appSplit });
+    } else if (this.#context.pageOnly === true && compiled.appSplit?.enabled === true) {
+      const hasApiCall = Object.values(root.context?.index || {}).some(
+        (node) => node.type === 'call' && node.context?.isApiCall === true
+      );
+      if (hasApiCall) features.call_api_enabled = true;
+    }
     lowerTreeToBun(root);
 
     this.#root = root;
@@ -452,6 +470,24 @@ class Builder {
       };
       return atom;
     }
+    else if (parsedUrl.protocol === 'api:') {
+      if (!libRef?.definition || Reflect.has(libRef.definition, 'form')) {
+        throw new Error(`${url} calls a flow in the program and cannot be used as a form. Write call: api:<flow>.`);
+      }
+      if (Reflect.has(libRef.definition, 'new') || Reflect.has(libRef.definition, 'from') || Reflect.has(libRef.definition, 'import')) {
+        throw new Error(`Cannot combine ${url} with new:, from:, or import:. call: api:<flow> invokes a flow in the program.`);
+      }
+      const apiFlow = parseApiTarget(url);
+      const atom = {
+        name: apiFlow,
+        doc: {
+          type: "workflow.api",
+          dependencies: [],
+        },
+        protocol: parsedUrl.protocol,
+      };
+      return atom;
+    }
     else if (parsedUrl.protocol === 'ac:') {
       throw new Error(`'${url}' names a library kept in the earlier Atom (ac:), which the Flownet CLI no longer reads (since 1.36.0). Call a file of src/, or a package (npm:<name>).`);
     }
@@ -536,6 +572,9 @@ class Builder {
       else if (atomLib.protocol === 'bin:') {
         // Handled by self-contained src/default/call-bin.js written in createEngine.
       }
+      else if (atomLib.protocol === 'api:') {
+        // Handled by page-side api: caller (wired in Commit 3).
+      }
       else {
         throw new Error(`Unsupported atom library protocol '${atomLib.protocol}' for '${atomLib.name}'.`);
       }
@@ -593,6 +632,13 @@ class Builder {
     await createAsk({ atom: this.#atom, projectDir: this.#context.projectDir });
     // The call/1 binary caller (src/default/call-bin.js), written only when a flow has call: bin:.
     await createCallBin({ atom: this.#atom, projectDir: this.#context.projectDir });
+    // The page-to-program API caller (src/default/call-api.js), written only when a page step has call: api:.
+    if (this.#atom.doc.features?.call_api_enabled === true) {
+      const src = path.resolve(this.#context.templateDir, 'src/default/call-api.js');
+      const dst = path.resolve(this.#context.projectDir, 'src/default/call-api.js');
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+    }
 
     const templateDir = this.#context.templateDir;
     const template = compilePartialFile(path.resolve(templateDir, `src/default/engine.js.njk`), this.#njEnv);
@@ -609,6 +655,10 @@ class Builder {
       if (offered) {
         const toolRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow, tool: true }), ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
         fs.writeFileSync(path.resolve(projectDir, `src/default/${offered.entryFile}`), toolRender, 'utf8');
+      }
+      if (flow.apiEntry) {
+        const apiRender = await renderTemplate(template, { flow, flowView: buildFlowView(this.#atom, { flow, tool: true }), ui: { package: "@fnet/react-app" } }, "src/default/engine.js.njk");
+        fs.writeFileSync(path.resolve(projectDir, `src/default/${flow.apiEntry.entryFile}`), apiRender, 'utf8');
       }
 
       if (!flow.entryFile) continue;
@@ -926,24 +976,30 @@ class Builder {
         await this.createNodeTree({ root: this.#root });
         await this.createProjectYaml();
 
-        await createProjectReadme(this.#apiContext);
-        await fillProjectResources({
-          features: this.#atom.doc.features,
-          projectDir: this.#context.projectDir,
-          texts: {
-            // The flows that are built, as they are written, and those a step calls from src/.
-            flows: () => yaml.stringify(this.#frontend.flowsAsWritten),
-            bpmn: async () => (network || await this.#frontend.generateBpmn()).diagramXML,
-          },
-        });
+        if (this.#context.pageOnly !== true) {
+          await createProjectReadme(this.#apiContext);
+          await fillProjectResources({
+            features: this.#atom.doc.features,
+            projectDir: this.#context.projectDir,
+            texts: {
+              // The flows that are built, as they are written, and those a step calls from src/.
+              flows: () => yaml.stringify(this.#frontend.flowsAsWritten),
+              bpmn: async () => (network || await this.#frontend.generateBpmn()).diagramXML,
+            },
+          });
+        }
         await createTsConfig(this.#apiContext);
         await createGitIgnore(this.#apiContext);
-        const cliEntryFlow = this.#root?.childs?.find(f => f.name === 'cli') || this.#root?.childs?.find(f => f.name === 'main');
-        this.#apiContext.cliEntryFlowParams = cliEntryFlow?.definition?.params;
-        await createInputArgs(this.#apiContext);
-        await createCli(this.#apiContext);
+        if (this.#context.pageOnly !== true) {
+          const cliEntryFlow = this.#root?.childs?.find(f => f.name === 'cli') || this.#root?.childs?.find(f => f.name === 'main');
+          this.#apiContext.cliEntryFlowParams = cliEntryFlow?.definition?.params;
+          await createInputArgs(this.#apiContext);
+          await createCli(this.#apiContext);
+        }
         await createApp(this.#apiContext);
-        await createPlay(this.#apiContext);
+        if (this.#context.pageOnly !== true) {
+          await createPlay(this.#apiContext);
+        }
 
         await createBuildJs(this.#apiContext);
 
@@ -960,9 +1016,10 @@ class Builder {
           throw step ? new Error(step, { cause: error }) : error;
         });
 
-        await createDts(this.#apiContext);
-
-        this.#writeFlowIr();
+        if (this.#context.pageOnly !== true) {
+          await createDts(this.#apiContext);
+          this.#writeFlowIr();
+        }
 
         if (this.#buildMode) {
 

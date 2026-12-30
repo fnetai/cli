@@ -9,7 +9,7 @@ import resolveTemplatePath from '../../../utils/resolve-template-path.js';
 import { getProjectFileName } from '../../../utils/project-file.js';
 import { createPartialEnv, renderPartialFile } from '../../common/render-template.js';
 import { evaluateCapability } from '../../common/capabilities.js';
-import { checkRustSecretReads } from '../../common/secrets.js';
+import { checkRustSecretReads, checkPageSecretReads } from '../../common/secrets.js';
 import { checkToolSchemas } from '../../common/tool-schemas.js';
 import { removeLegacyFlowBpmn } from '../../bpmn/index.js';
 import createGitIgnore from '../../common/create-git-ignore.js';
@@ -250,10 +250,34 @@ function collectPathCrates(atom, workspaceDir, projectRootDir) {
 /**
  * Rust `src/<name>.rs` conflict hook passed to `FlowFrontend.compile()`.
  * When a `src/<name>.rs` file exists next to `src/<name>.yaml`, the Rust module wins.
+ * When `features.cli.app` is enabled, a `src/<name>.js` file beside `src/<name>.rs` also
+ * resolves cleanly so each side uses its own file without pulling YAML (#640 Point 5).
  */
-function checkRustSrcConflict({ name, projectSrcDir }) {
+function checkRustSrcConflict({ name, projectSrcDir, isApi }) {
   const rsFile = path.resolve(projectSrcDir, `${name}.rs`);
-  return fs.existsSync(rsFile);
+  if (fs.existsSync(rsFile)) return true;
+  if (!isApi) {
+    const jsFile = path.resolve(projectSrcDir, `${name}.js`);
+    if (fs.existsSync(jsFile)) return true;
+  }
+  return false;
+}
+
+/**
+ * Filter a FlowProgramIR down to a subset of flow indexKeys (e.g. program-side only when
+ * `features.cli.app.enabled === true`), keeping full IR intact for `--emit-ir`.
+ */
+function filterIrForFlows(ir, allowedFlowKeys) {
+  if (!ir || !Array.isArray(allowedFlowKeys)) return ir;
+  const allowedSet = new Set(allowedFlowKeys);
+  const flows = (ir.flows || []).filter((fk) => allowedSet.has(fk));
+  const nodes = {};
+  for (const [key, node] of Object.entries(ir.nodes || {})) {
+    if (allowedSet.has(key) || flows.some((fk) => key.startsWith(`${fk}/`))) {
+      nodes[key] = node;
+    }
+  }
+  return { ...ir, flows, nodes };
 }
 
 /**
@@ -267,6 +291,9 @@ class RustFlowBuilder {
   #context;
   #frontend;
   #ir;
+  #programIr;
+  #appSplit;
+  #pageDir;
   #atom;
   #buildId;
   #protocol;
@@ -343,6 +370,24 @@ class RustFlowBuilder {
 
     await this.#frontend.resolve();
     this.#ir = this.#frontend.buildIR({ runtime: 'rust' });
+    this.#appSplit = compiled.appSplit || null;
+    this.#pageDir = null;
+
+    if (this.#appSplit?.enabled === true) {
+      const pageFlowsAsWritten = {};
+      for (const name of this.#appSplit.pageFlows) {
+        if (Object.hasOwn(compiled.flowsAsWritten, name)) {
+          pageFlowsAsWritten[name] = compiled.flowsAsWritten[name];
+        }
+      }
+      checkPageSecretReads({
+        flows: pageFlowsAsWritten,
+        declaredNames: this.#atom.doc.secrets ? Object.keys(this.#atom.doc.secrets) : undefined,
+      });
+      this.#programIr = filterIrForFlows(this.#ir, this.#appSplit.programFlowKeys);
+    } else {
+      this.#programIr = this.#ir;
+    }
 
     // Discover user `src/**/*.rs` modules & local path crates before validating IR.
     this.#srcModules = collectRustSrcModules(this.#context.projectSrcDir);
@@ -351,10 +396,10 @@ class RustFlowBuilder {
       this.#context.projectDir,
       this.#context.project?.projectDir
     );
-    this.#flowReqs = detectRustFlowRequirements(this.#ir);
+    this.#flowReqs = detectRustFlowRequirements(this.#programIr);
 
     // Validate Rust flow support early (refuse npm:/node:/form: etc. with actionable errors).
-    validateRustFlowIR(this.#ir, {
+    validateRustFlowIR(this.#programIr, {
       srcModules: this.#srcModules,
       pathCrates: this.#pathCrates,
     });
@@ -407,6 +452,10 @@ class RustFlowBuilder {
           };
         }
       }
+    }
+
+    if (this.#appSplit?.enabled === true) {
+      this.#atom.doc.features.app_api_flows = this.#appSplit.apiFlows;
     }
 
     await initFeaturesRust(this.#apiContext);
@@ -480,8 +529,12 @@ class RustFlowBuilder {
     await this.setProgress({ message: 'Initializing Rust flow workspace directory.' });
 
     const projectDir = this.#context.projectDir;
+    const keep = ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'];
+    if (this.#appSplit?.enabled === true) {
+      keep.push('.page');
+    }
     prepareWorkspace(projectDir, {
-      keep: ['.cache', 'node_modules', 'target', 'Cargo.lock', '.bin', '.dev'],
+      keep,
       marker: {
         name: this.#context.workspaceName,
         kind: 'fnet',
@@ -557,6 +610,102 @@ class RustFlowBuilder {
     fs.writeFileSync(outPath, rendered, 'utf8');
   }
 
+  /**
+   * Build the page side of a Rust flow project through the Bun builder inside
+   * `.workspace/<workspace || runtime>/.page/` (#640 Commit 2, Points 3-8).
+   */
+  async #buildPageWithBun() {
+    if (this.#appSplit?.enabled !== true) return null;
+
+    const { default: BunFlowBuilder } = await import('../bun/flow-builder.js');
+    const pageWorkspaceDir = path.join(this.#context.projectDir, '.page');
+    const flowsAsWritten = this.#frontend.flowsAsWritten;
+    const pageWorkflow = {};
+    for (const key of ['$meta', '$project']) {
+      if (Object.hasOwn(this.#frontend.workflow || {}, key)) {
+        pageWorkflow[key] = structuredClone(this.#frontend.workflow[key]);
+      }
+    }
+    for (const name of this.#appSplit.pageFlows) {
+      if (Object.hasOwn(flowsAsWritten, name)) {
+        pageWorkflow[name] = structuredClone(flowsAsWritten[name]);
+      }
+    }
+
+    // Point 6: keep Cargo crates out of the page's package.json.
+    const rawDeps = this.#atom.doc.dependencies;
+    const pageDeps = Array.isArray(rawDeps)
+      ? rawDeps.filter((entry) => entry && typeof entry === 'object' && (entry.repo === 'npm' || entry.type === 'npm'))
+      : [];
+
+    // Point 8: never write `secrets:` into `.page`.
+    const { secrets: _omitSecrets, content: _omitContent, ...baseDoc } = this.#atom.doc;
+    const srcFeatures = this.#atom.doc.features || {};
+    const pageFeatures = {
+      runtime: { type: 'bun' },
+      cli: false,
+      bpmn: false,
+      play: false,
+      host: false,
+      dts: false,
+      esm: false,
+      cjs: false,
+      app: srcFeatures.app && typeof srcFeatures.app === 'object'
+        ? { ...structuredClone(srcFeatures.app), enabled: true }
+        : { enabled: true },
+    };
+    for (const key of [
+      'app_icon', 'css', 'copy', 'sourcemap', 'react', 'react_version',
+      'preact', 'print_form_mounts', 'dependency_auto', 'npm_install_flags',
+      'symlinks', 'form', 'multiple', 'render',
+    ]) {
+      if (Object.hasOwn(srcFeatures, key)) {
+        pageFeatures[key] = structuredClone(srcFeatures[key]);
+      }
+    }
+
+    const pageAtom = {
+      type: 'workflow',
+      doc: {
+        ...baseDoc,
+        dependencies: pageDeps,
+        features: pageFeatures,
+        content: pageWorkflow,
+      },
+    };
+
+    const templateDir = resolveTemplatePath('./template/fnet/bun');
+    const nodeTemplateDir = resolveTemplatePath('./template/fnode/bun');
+    const pageContext = {
+      ...this.#context,
+      mode: this.#buildMode ? 'build' : 'file',
+      protocol: 'src:',
+      pageOnly: true,
+      allowedApiFlows: this.#appSplit.apiFlows,
+      templateDir,
+      templateDirs: [templateDir, nodeTemplateDir],
+      runtimeTemplateDir: templateDir,
+      coreDir: resolveTemplatePath('./template/fnet/core'),
+      projectDir: pageWorkspaceDir,
+      projectSrcDir: this.#context.projectSrcDir,
+      projectSrcDirSymlink: path.join(pageWorkspaceDir, 'src-core'),
+      workspaceName: 'page',
+      kind: 'fnet',
+      project: {
+        ...this.#context.project,
+        runtime: { type: 'bun' },
+        workflowAtom: pageAtom,
+      },
+    };
+
+    const pageBuilder = new BunFlowBuilder(pageContext);
+    await pageBuilder.init();
+    await pageBuilder.build();
+
+    this.#pageDir = path.resolve(pageWorkspaceDir, pageBuilder.appDir);
+    return this.#pageDir;
+  }
+
   async build() {
     if (this.#bpmnMode && !this.#fileMode) {
       this.#writeFlowIr();
@@ -568,6 +717,11 @@ class RustFlowBuilder {
     if (this.#fileMode) {
       await this.#initWorkspaceDir();
       this.#initNunjucks();
+
+      if (this.#appSplit?.enabled === true) {
+        await this.#buildPageWithBun();
+        this.#apiContext.context.pageDir = this.#pageDir;
+      }
 
       await this.#writeBpmn(network);
       await this.#createProjectYaml();
@@ -620,7 +774,7 @@ class RustFlowBuilder {
         this.#atom.doc.features.rust,
         this.#atom.doc.features?.mcp_project_resources
       );
-      const { modRs, flowFiles } = await generateRustFlowsFromIR(this.#ir, {
+      const { modRs, flowFiles } = await generateRustFlowsFromIR(this.#programIr, {
         printSteps: ps.enabled,
         printStepsTimestamp: ps.timestamp,
         srcModules: this.#referencedSrcModules,

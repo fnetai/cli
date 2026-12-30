@@ -1,4 +1,4 @@
-{# Strict HTTP/1.1 framing stream wrapper (optional MCP WS upgrade passthrough); included by cli.rs.njk when rust.httpServerEnabled or rust.mcpEnabled or rust.a2aEnabled #}
+{# Strict HTTP/1.1 framing stream wrapper (optional MCP WS upgrade passthrough); included by cli.rs.njk when rust.httpServerEnabled or rust.mcpEnabled or rust.a2aEnabled or rust.appEnabled #}
 
 enum Http1ScanState {
     Headers { buf: Vec<u8> },
@@ -26,7 +26,7 @@ struct StrictHttp1Stream {
 }
 
 impl StrictHttp1Stream {
-{%- if rust.httpServerEnabled or rust.a2aEnabled or not rust.mcpWsEndpointEnabled %}
+{%- if rust.httpServerEnabled or rust.a2aEnabled or rust.appEnabled or not rust.mcpWsEndpointEnabled %}
     fn new(inner: tokio::net::TcpStream) -> Self {
         Self {
             inner,

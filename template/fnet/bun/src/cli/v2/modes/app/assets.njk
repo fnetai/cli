@@ -1,0 +1,62 @@
+{# App mode embedded static asset serving (P11): MIME, ETag, Cache-Control: no-cache, 304, trailing slash. #}
+  const normalizeAppAssetPath = (rawPath) => {
+    if (typeof rawPath !== 'string' || !rawPath.startsWith('/')) return { bad: true };
+    if (rawPath.includes('//') || rawPath.includes('\\')) return { notFound: true };
+    let decoded;
+    try { decoded = decodeURIComponent(rawPath); } catch { return { bad: true }; }
+    if (decoded.includes('\0') || decoded.includes('\\')) return { bad: true };
+    const segs = decoded.split('/');
+    if (segs.some((s) => s === '..' || s === '.')) return { notFound: true };
+    if (decoded === '/') return { path: '/index.html' };
+    return { path: decoded };
+  };
+
+  const etagMatches = (ifNoneMatch, etag) => {
+    if (!ifNoneMatch || !etag) return false;
+    const norm = (s) => s.trim().replace(/^W\//i, '');
+    const target = norm(etag);
+    return ifNoneMatch.split(',').some((item) => {
+      const t = item.trim();
+      return t === '*' || norm(t) === target;
+    });
+  };
+
+  const serveAppAsset = async (method, rawPath, headers) => {
+    const norm = normalizeAppAssetPath(rawPath);
+    if (norm.bad) return appErrorResponse(400, 'input.invalid');
+    if (norm.notFound) return appErrorResponse(404, 'address.unknown');
+    const asset = APP_ASSETS.get(norm.path);
+    if (!asset) return appErrorResponse(404, 'address.unknown');
+    if (method !== 'GET' && method !== 'HEAD') {
+      return appErrorResponse(405, 'method.unknown', { allow: 'GET, HEAD' });
+    }
+    const inm = headers.get('if-none-match');
+    if (inm && etagMatches(inm, asset.etag)) {
+      return {
+        status: 304,
+        headers: {
+          etag: asset.etag,
+          'cache-control': 'no-cache',
+          'x-content-type-options': 'nosniff',
+        },
+        body: Buffer.alloc(0),
+      };
+    }
+    const assetPath = path.isAbsolute(asset.file)
+      ? asset.file
+      : path.resolve(import.meta.dir, asset.file);
+    const bytes = method === 'HEAD'
+      ? Buffer.alloc(0)
+      : Buffer.from(await Bun.file(assetPath).arrayBuffer());
+    return {
+      status: 200,
+      headers: {
+        'content-type': asset.mime,
+        etag: asset.etag,
+        'cache-control': 'no-cache',
+        'x-content-type-options': 'nosniff',
+        'content-length': String(asset.size),
+      },
+      body: bytes,
+    };
+  };

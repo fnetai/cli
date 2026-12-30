@@ -1,0 +1,45 @@
+{# App mode response helpers (P7-P8): no-store, nosniff, no CORS, flow.refused validation, redacted stderr. #}
+  const APP_REFUSED_STATUSES = new Set([400, 403, 404, 409, 410, 422]);
+  const APP_SAFE_NAME_RE = /^[a-z0-9._-]{1,64}$/;
+  const APP_API_HEADERS = {
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  };
+
+  const appJsonResponse = (status, data, extraHeaders = {}) => ({
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      ...APP_API_HEADERS,
+      ...extraHeaders,
+    },
+    body: Buffer.from(JSON.stringify(data), 'utf8'),
+  });
+
+  const appErrorResponse = (status, error, extraHeaders = {}, name = undefined) => (
+    appJsonResponse(status, name !== undefined ? { error, name } : { error }, extraHeaders)
+  );
+
+  const appNoContentResponse = () => ({
+    status: 204,
+    headers: { ...APP_API_HEADERS },
+    body: Buffer.alloc(0),
+  });
+
+  const logAppError = (label, err) => {
+    const safe = {% if cliView.secretsEnabled %}redactError(err){% else %}err{% endif %};
+    const msg = safe instanceof Error ? (safe.stack || safe.message) : String(safe);
+    writeStderrLineSync(`[app] ${label}: ${msg}`);
+  };
+
+  const mapAppFlowError = (flowName, err) => {
+    logAppError(`flow '${flowName}' failed`, err);
+    const facts = errorFactsOf(err);
+    const status = facts?.status;
+    if (typeof status === 'number' && Number.isInteger(status) && APP_REFUSED_STATUSES.has(status)) {
+      const rawName = typeof facts?.name === 'string' ? facts.name : '';
+      const safeName = APP_SAFE_NAME_RE.test(rawName) ? rawName : undefined;
+      return appErrorResponse(status, 'flow.refused', {}, safeName);
+    }
+    return appErrorResponse(502, 'flow.failed');
+  };

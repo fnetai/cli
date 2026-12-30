@@ -2,7 +2,9 @@
 {%- if rust.serverHelpersSite == 'a2a' %}
 {%- include "../../core/server/helpers.rs.njk" %}
 {%- endif %}
+{%- if rust.jsonDepthSite == 'a2a' %}
 {%- include "../../core/server/json-depth.rs.njk" %}
+{%- endif %}
 {%- include "../../core/server/sse.rs.njk" %}
 {%- include "./constants.rs.njk" %}
 {%- include "./response.rs.njk" %}

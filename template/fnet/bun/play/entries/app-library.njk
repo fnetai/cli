@@ -16,20 +16,73 @@ if (play.server) {
     process.exit(2);
   }
   round = beginPlayRound();
-  address = `http://127.0.0.1:${play.server.port}/`;
+  const useAppMode = (play.server === true && CLI_APP_ENABLED) || play.server?.mode === 'app';
+  const serverCfg = typeof play.server === 'object' && play.server !== null ? play.server : {};
+  const port = serverCfg.port !== undefined ? serverCfg.port : (useAppMode ? 0 : undefined);
   const more = [];
-  for (const [name, value] of Object.entries(play.server.args || {})) {
+  for (const [name, value] of Object.entries(serverCfg.args || {})) {
     // <tmp>: a new, empty folder, so that what the server keeps can be looked at (kept:).
     const said = value === '<tmp>' ? (fresh = createPlayTmp(round.tmps)) : value;
     more.push(`--${name}`, String(said));
   }
-  server = startPlayChild([PROGRAM, '--port', String(play.server.port), ...more], { stdio: 'inherit', env: round.env });
-  const up = await until(() => fetch(address).then(() => true, () => false), 10000);
-  if (!up) {
-    console.error(`The server did not answer at ${address}`);
-    await endPlayChild(server);
-    round.cleanup();
-    process.exit(1);
+  if (useAppMode) {
+    if (port === 0) {
+      server = startPlayChild([PROGRAM, '--cli-mode', 'app', '--cli-port', '0', ...more], { stdio: ['ignore', 'pipe', 'inherit'], env: round.env });
+      server.stdout.setEncoding('utf8');
+      let readyBuf = '';
+      let readyFound = false;
+      const bound = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), 10000);
+        const onData = (chunk) => {
+          const text = String(chunk);
+          if (readyFound) {
+            process.stdout.write(text);
+            return;
+          }
+          readyBuf += text;
+          const m = readyBuf.match(/^App ready at http:\/\/([^\s/]+):(\d+)\/\r?\n?/m);
+          if (m) {
+            readyFound = true;
+            clearTimeout(timer);
+            const before = readyBuf.slice(0, m.index);
+            const after = readyBuf.slice(m.index + m[0].length);
+            if (before) process.stdout.write(before);
+            if (after) process.stdout.write(after);
+            readyBuf = '';
+            resolve({ host: m[1], port: m[2] });
+          }
+        };
+        server.stdout.on('data', onData);
+        server.once('exit', () => { clearTimeout(timer); resolve(null); });
+      });
+      if (!bound) {
+        console.error('The app server did not print its ready address.');
+        await endPlayChild(server);
+        round.cleanup();
+        process.exit(1);
+      }
+      address = `http://${bound.host}:${bound.port}/`;
+    } else {
+      address = `http://127.0.0.1:${port}/`;
+      server = startPlayChild([PROGRAM, '--cli-mode', 'app', '--cli-port', String(port), ...more], { stdio: 'inherit', env: round.env });
+      const up = await until(() => fetch(address).then(() => true, () => false), 10000);
+      if (!up) {
+        console.error(`The server did not answer at ${address}`);
+        await endPlayChild(server);
+        round.cleanup();
+        process.exit(1);
+      }
+    }
+  } else {
+    address = `http://127.0.0.1:${port}/`;
+    server = startPlayChild([PROGRAM, '--port', String(port), ...more], { stdio: 'inherit', env: round.env });
+    const up = await until(() => fetch(address).then(() => true, () => false), 10000);
+    if (!up) {
+      console.error(`The server did not answer at ${address}`);
+      await endPlayChild(server);
+      round.cleanup();
+      process.exit(1);
+    }
   }
 }
 

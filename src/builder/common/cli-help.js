@@ -26,6 +26,7 @@ export function buildCliHelpOptionLines({
   websocketEnabled = false,
   mcpEnabled = false,
   a2aEnabled = false,
+  appEnabled = false,
   anyServerEnabled = false,
   pipelineEnabled = false,
   cliPort = null,
@@ -39,7 +40,7 @@ export function buildCliHelpOptionLines({
     `  --cli-error-format <format> Error format on stderr: ${cliErrorFormatHelp}`,
   ];
 
-  const httpOnly = Boolean(httpEnabled && !webhookEnabled && !websocketEnabled && !mcpEnabled && !a2aEnabled);
+  const httpOnly = Boolean(httpEnabled && !webhookEnabled && !websocketEnabled && !mcpEnabled && !a2aEnabled && !appEnabled);
   if (httpOnly) {
     lines.push(`  --cli-port <port>           HTTP server port (default: ${cliPort || 3000})`);
     lines.push(`  --cli-host <host>           HTTP server bind host (default: ${cliHost || 'all interfaces'})`);

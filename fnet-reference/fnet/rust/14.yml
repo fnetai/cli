@@ -1,0 +1,49 @@
+$meta:
+  subject: rust
+  tags:
+    - rust
+    - app
+    - api
+    - cli-mode
+  queries:
+    - Can a Rust flow serve an embedded browser page with --cli-mode app?
+    - How does call: api:<flow> work on the Rust runtime?
+  notes:
+    - |
+      A Rust flow with features.cli.app.enabled: true builds only its page
+      subgraph (`app` and flows it reaches) via Bun inside .workspace/<ws>/.page/,
+      then embeds the built files directly into the Rust binary with include_bytes!
+      and serves POST /api/<flow> from the same program.
+    - |
+      Page flows and program flows must be disjoint on Rust, and page flows cannot
+      read engine.secret(...) or context.secret.
+
+main:
+  steps:
+    - info:
+        return: Run with fnet cli --cli-mode app --ftag rust-14
+
+app:
+  steps:
+    - get-quote:
+        call: api:quote
+        args:
+          item: latte
+          count: 2
+        result: q
+    - show-quote:
+        form: npm:@fnet/form-dialog
+        props:
+          title: Quote ready
+          description: "e::`${v.q.count}x ${v.q.item} = $${v.q.total}`"
+
+quote:
+  params:
+    - item
+    - count
+  steps:
+    - done:
+        return:
+          item: v::item
+          count: e::v::count.as_i64().unwrap_or(0)
+          total: e::v::count.as_f64().unwrap_or(0.0) * 4.5

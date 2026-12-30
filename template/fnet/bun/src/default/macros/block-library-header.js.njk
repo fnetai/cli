@@ -34,6 +34,9 @@
 {% elseif stepView.library.importKind === 'bin' %}
     // BINARY: bin:{{ stepView.library.name | jsComment | safe }}
     import { callBin } from "../call-bin.js";
+{% elseif stepView.library.importKind === 'api' %}
+    // API: api:{{ stepView.library.name | jsComment | safe }}
+    import { callApi } from "../call-api.js";
 {% elseif stepView.library.importKind === 'subworkflow' %}
   // LIBRARY: {{ stepView.library.indexKey | jsComment | safe }}
   import { default as {{ stepView.library.codeKey }} } from "../{{ stepView.library.codeKey }}.js";

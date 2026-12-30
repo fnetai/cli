@@ -227,6 +227,14 @@ features:
       bun:    { level: run, note: "A2A is currently fnet flow-only (via skill:)" }
       rust:   { level: run, note: "Unknown CLI mode: a2a" }
 
+  - id: cli-mode-app
+    group: CLI Modes & Protocols
+    feature: "`--cli-mode app` (embedded page + `call: api:<flow>`)"
+    probe: app
+    cells:
+      bun:    { level: run, note: "Works in a flow project (`fnet`): serves embedded `dist/app` and `POST /api/<flow>` from one handler" }
+      rust:   { level: run, note: "Works in a flow project (`fnet`): builds the page via Bun in `.page/`, embeds it in the binary, and serves `POST /api/<flow>`" }
+
   # =========================================================================
   # Runtime Primitives, Types & UX
   # =========================================================================
@@ -252,7 +260,7 @@ features:
     probe: app-ux-layer
     cells:
       bun:    { level: file, note: "Emits .workspace/bun/dist/app/esm/{index.html,index.js}" }
-      rust:   { level: file, note: "Refused at build time (turn off for Rust with t::rust::s::features.app: false)" }
+      rust:   { level: file, note: "Refused on fnode / plain Rust flows; supported on Rust flows with features.cli.app.enabled: true (page built via Bun in .page/)" }
 
   - id: types-declarations
     group: Runtime Primitives & Types
@@ -314,7 +322,7 @@ features:
     probe: deploy-native-dryrun
     cells:
       bun:    { level: run, note: "type: npm dryRun stages valid package.json with dist/*" }
-      rust:   { level: run, note: "type: crates dryRun stages self-contained crate under .workspace/rust/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula" }
+      rust:   { level: run, note: "Rust nodes: type: crates dryRun stages self-contained crate under .workspace/rust/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula (fnet deploy on Rust flows is refused)" }
 
   - id: deploy-atom-dryrun
     group: Deploy & Flows

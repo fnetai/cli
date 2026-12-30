@@ -144,6 +144,9 @@ const run = async () => {
   {% if cliView.a2aEnabled %}
   {% include "./modes/a2a/index.njk" %}
   {% endif %}
+{%- if cliView.appEnabled %}
+  {% include "./modes/app/index.njk" %}
+{%- endif %}
 
   {# --------------------------------------------------------------------------
      HTTP MODE
@@ -196,12 +199,12 @@ const run = async () => {
      UNKNOWN MODE HANDLER
      -------------------------------------------------------------------------- #}
   if (cliErrorFormat === 'json') {
-    const err = new Error(`Unknown CLI mode: ${cliMode}. Available modes: default, call{% if cliView.mcpEnabled %}, mcp{% endif %}{% if cliView.a2aEnabled %}, a2a{% endif %}{% if cliView.httpEnabled %}, http{% endif %}{% if cliView.pipelineEnabled %}, pipeline{% endif %}{% if cliView.websocketEnabled %}, websocket{% endif %}{% if cliView.webhookEnabled %}, webhook{% endif %}`);
+    const err = new Error(`Unknown CLI mode: ${cliMode}. Available modes: default, call{% if cliView.mcpEnabled %}, mcp{% endif %}{% if cliView.a2aEnabled %}, a2a{% endif %}{% if cliView.appEnabled %}, app{% endif %}{% if cliView.httpEnabled %}, http{% endif %}{% if cliView.pipelineEnabled %}, pipeline{% endif %}{% if cliView.websocketEnabled %}, websocket{% endif %}{% if cliView.webhookEnabled %}, webhook{% endif %}`);
     err.name = 'InputError';
     writeCliErrorJson(err);
   } else {
     console.error(`Unknown CLI mode: ${cliMode}`);
-    console.error(`Available modes: default, call{% if cliView.mcpEnabled %}, mcp{% endif %}{% if cliView.a2aEnabled %}, a2a{% endif %}{% if cliView.httpEnabled %}, http{% endif %}{% if cliView.pipelineEnabled %}, pipeline{% endif %}{% if cliView.websocketEnabled %}, websocket{% endif %}{% if cliView.webhookEnabled %}, webhook{% endif %}`);
+    console.error(`Available modes: default, call{% if cliView.mcpEnabled %}, mcp{% endif %}{% if cliView.a2aEnabled %}, a2a{% endif %}{% if cliView.appEnabled %}, app{% endif %}{% if cliView.httpEnabled %}, http{% endif %}{% if cliView.pipelineEnabled %}, pipeline{% endif %}{% if cliView.websocketEnabled %}, websocket{% endif %}{% if cliView.webhookEnabled %}, webhook{% endif %}`);
   }
   process.exit(1);
 };
