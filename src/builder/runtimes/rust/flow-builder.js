@@ -454,6 +454,10 @@ class RustFlowBuilder {
       }
     }
 
+    if (this.#appSplit?.enabled === true) {
+      this.#atom.doc.features.app_api_flows = this.#appSplit.apiFlows;
+    }
+
     await initFeaturesRust(this.#apiContext);
     for (const flow of this.#frontend.root?.childs || []) {
       if (flow?.definition?.features?.back === true) {
@@ -716,6 +720,7 @@ class RustFlowBuilder {
 
       if (this.#appSplit?.enabled === true) {
         await this.#buildPageWithBun();
+        this.#apiContext.context.pageDir = this.#pageDir;
       }
 
       await this.#writeBpmn(network);

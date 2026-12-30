@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import fnetYaml from '@fnet/yaml';
 import { initSecrets, secretsSaidOf } from '../../../common/secrets.js';
-import { normalizeCliServes, normalizeCliMaxBody } from '../../../common/cli-serves.js';
+import { normalizeCliServes, normalizeCliMaxBody, cliServesEnvNames } from '../../../common/cli-serves.js';
 import { normalizeCliApp } from '../../../flow-frontend/app-split.js';
 import { normalizeCliErrorFormat } from '../../../common/cli-error-format.js';
 import { evaluateFeatureCapabilities } from '../../../common/capabilities.js';
@@ -166,7 +166,7 @@ export default async function initFeaturesRust(apiContext) {
 
   const mcpEnabled = features.cli?.mcp?.enabled === true;
   const a2aEnabled = atom.type === 'workflow' && features.cli?.a2a?.enabled === true;
-  const { anyServerEnabled } = rustViewFlags({ httpServerEnabled, websocketEnabled, mcpEnabled, a2aEnabled });
+  const { anyServerEnabled } = rustViewFlags({ httpServerEnabled, websocketEnabled, mcpEnabled, a2aEnabled, appEnabled });
   normalizeCliMaxBody(features.cli);
   if (anyServerEnabled) {
     // Normalize cli.port / cli.host / cli.serves using Bun's exact algorithm on
@@ -434,6 +434,28 @@ export default async function initFeaturesRust(apiContext) {
         a2aSkills,
         ...(a2aDesk ? { a2aDesk } : {}),
         a2aQuietFlowLiterals,
+      };
+    })() : {}),
+    ...(appEnabled ? (() => {
+      const appCfg = (features.cli?.app && typeof features.cli.app === 'object') ? features.cli.app : {};
+      const appEnv = cliServesEnvNames(explicitCliBin || atom.doc.name || crateName);
+      const rawOrigins = appCfg.origin;
+      const origins = Array.isArray(rawOrigins)
+        ? rawOrigins.map(String).filter((s) => s.trim())
+        : typeof rawOrigins === 'string' && rawOrigins.trim()
+          ? [rawOrigins.trim()]
+          : [];
+      const flowNames = Array.isArray(features.app_api_flows) ? features.app_api_flows : [];
+      return {
+        appEnabled: true,
+        appFlowLiterals: flowNames.map(toRustStringLiteral),
+        appOriginLiterals: origins.map(toRustStringLiteral),
+        appMaxBody: appCfg.max_body ?? 33554432,
+        appMaxJson: appCfg.max_json ?? 1048576,
+        appPortEnvLiteral: toRustStringLiteral(appEnv.port_env),
+        appHostEnvLiteral: toRustStringLiteral(appEnv.host_env),
+        ...(features.cli?.port !== undefined && features.cli?.port !== null ? { appDefaultPort: features.cli.port } : {}),
+        ...(features.cli?.host ? { appDefaultHostLiteral: toRustStringLiteral(String(features.cli.host)) } : {}),
       };
     })() : {}),
     ...(anyServerEnabled && features.cli.serves ? { cliServes: features.cli.serves } : {}),

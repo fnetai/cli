@@ -100,6 +100,25 @@ pub fn stamp_run_env() {
 pub fn arm_root() {
     program().listen();
 }
+{%- if rust.appEnabled %}
+
+/// Arms root exit/cleanup ownership without hijacking SIGTERM/SIGINT (for `--cli-mode app` graceful shutdown).
+pub fn arm_root_without_signals() {
+    let p = program();
+    let mut listening = p.listening.lock().unwrap_or_else(|e| e.into_inner());
+    if std::mem::replace(&mut *listening, true) {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        for _ in 0..4 {
+            unsafe { atexit(on_exit) };
+        }
+    }
+    #[cfg(target_os = "macos")]
+    tokio::spawn(p.look_around());
+}
+{%- endif %}
 
 /// FNET_RUNS as a program inherits it: enclosing marks, ours (deduplicated), and any group/step marks.
 fn marks_with(extra: &[&str]) -> String {

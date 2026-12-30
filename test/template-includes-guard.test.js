@@ -82,6 +82,11 @@ const TAG_FREE_PARTIALS = [
   'template/fnet/rust/src/call_bin/process/end-tree.rs.njk',
   'template/fnet/rust/src/call_bin/process/machine.rs.njk',
   'template/fnet/rust/src/call_bin/process/root-sync.rs.njk',
+  'template/fnet/rust/src/bin/cli/modes/app/args.rs.njk',
+  'template/fnet/rust/src/bin/cli/modes/app/assets.rs.njk',
+  'template/fnet/rust/src/bin/cli/modes/app/guards.rs.njk',
+  'template/fnet/rust/src/bin/cli/modes/app/multipart.rs.njk',
+  'template/fnet/rust/src/bin/cli/modes/app/response.rs.njk',
   'template/fnet/rust/src/call_bin/process/speaking.rs.njk',
   'template/fnet/rust/src/call_bin/process/step-program.rs.njk',
   'template/fnet/rust/src/call_bin/process/tree.rs.njk',
@@ -720,6 +725,8 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/fnode/bun/src/cli/v2/index.js.njk -> ./modes/app/index.njk': 'cliView.appEnabled',
       'template/fnode/bun/src/cli/v2/modes/mcp/v2/index.njk -> ./subscriptions.njk': 'mcpView.subscriptions',
       'template/fnode/rust/src/bin/cli.rs.njk -> ./cli/modes/a2a/index.rs.njk': 'rust.a2aEnabled',
+      'template/fnode/rust/src/bin/cli.rs.njk -> ./cli/modes/app/index.rs.njk': 'rust.appEnabled',
+      'template/fnode/rust/src/bin/cli/core/args/index.rs.njk -> ../../modes/app/args.rs.njk': 'rust.appEnabled',
     };
     const commentRe = /\{#[\s\S]*?#\}/g;
     const directiveRe = /\{%-?\s*(?:include|import|from)\s+["']([^"']+)["']/g;

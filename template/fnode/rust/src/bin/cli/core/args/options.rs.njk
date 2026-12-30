@@ -27,6 +27,9 @@ struct CliOptions {
 {%- elif rust.a2aEnabled %}
     cli_verbose: bool,
 {%- endif %}
+{%- if rust.appEnabled %}
+    app_origins: Vec<String>,
+{%- endif %}
     input: Value,
 {%- if rust.isFlow %}
     #[allow(dead_code)]

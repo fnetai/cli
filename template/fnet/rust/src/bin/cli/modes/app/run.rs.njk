@@ -1,0 +1,189 @@
+{# App mode HTTP server startup, accept loop, and graceful SIGTERM/SIGINT shutdown (P12-P16); included by modes/app/index.rs.njk #}
+
+fn app_response_to_hyper(resp: AppResponse) -> hyper::Response<http_body_util::Full<hyper::body::Bytes>> {
+    let mut builder = hyper::Response::builder().status(resp.status);
+    for (k, v) in resp.headers {
+        if let Ok(hv) = hyper::header::HeaderValue::from_str(&v) {
+            builder = builder.header(k, hv);
+        }
+    }
+    builder
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(resp.body)))
+        .unwrap_or_else(|_| {
+            hyper::Response::builder()
+                .status(500)
+                .body(http_body_util::Full::new(hyper::body::Bytes::new()))
+                .expect("fallback response")
+        })
+}
+
+async fn app_wait_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = sigterm.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+async fn app_hyper_service(
+    req: hyper::Request<hyper::body::Incoming>,
+    state: std::sync::Arc<AppServerState>,
+) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, std::convert::Infallible> {
+    let (parts, incoming) = req.into_parts();
+    let method = parts.method.as_str().to_ascii_uppercase();
+    let raw_path = parts.uri.path().to_string();
+    let headers = parts.headers;
+
+    // P6/P10: refuse Host/Origin/Address/Method/Content-Type and oversized Content-Length BEFORE reading body.
+    let body = match check_app_api_preface(&method, &raw_path, &headers, &state) {
+        Err(resp) => return Ok(app_response_to_hyper(resp)),
+        Ok(None) => hyper::body::Bytes::new(),
+        Ok(Some((_flow, _media, _boundary, max_bytes))) => {
+            match collect_http_body_limited(&headers, incoming, max_bytes).await {
+                Ok(b) => b,
+                Err(BodyLimitError::TooLarge) => {
+                    return Ok(app_response_to_hyper(app_error_response(
+                        413,
+                        "request.too_large",
+                        Vec::new(),
+                        None,
+                    )));
+                }
+                Err(BodyLimitError::Read(_)) => {
+                    return Ok(app_response_to_hyper(app_error_response(
+                        400,
+                        "input.invalid",
+                        Vec::new(),
+                        None,
+                    )));
+                }
+            }
+        }
+    };
+
+    let resp = handle_app_request(
+        AppRequest {
+            method,
+            raw_path,
+            headers,
+            body,
+        },
+        state,
+    )
+    .await;
+    Ok(app_response_to_hyper(resp))
+}
+
+async fn run_app_server(host: Option<&str>, port: u16, cli_origins: Vec<String>) {
+    let app_host = host
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("127.0.0.1");
+    let is_loopback = is_app_loopback_hostname(app_host);
+    let mut named_origins: Vec<String> = APP_NAMED_ORIGINS.iter().map(|s| (*s).to_string()).collect();
+    named_origins.extend(cli_origins);
+
+    let listener = match bind_http_listener(Some(app_host), port).await {
+        Ok(l) => l,
+        Err(e) => {
+            write_server_stderr_line(&format!("Cannot listen on {app_host}:{port}: {e}"));
+            std::process::exit(1);
+        }
+    };
+    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    let display_host = if app_host.contains(':') && !app_host.starts_with('[') {
+        format!("[{app_host}]")
+    } else {
+        app_host.to_string()
+    };
+
+    let state = std::sync::Arc::new(AppServerState {
+        is_loopback,
+        named_origins,
+        shutting_down: std::sync::atomic::AtomicBool::new(false),
+        next_run_id: std::sync::atomic::AtomicU64::new(0),
+        active_runs: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        active_temp_dirs: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+    });
+
+    write_server_log_line(&format!("App ready at http://{display_host}:{bound_port}/"));
+
+    let shutdown = app_wait_shutdown_signal();
+    tokio::pin!(shutdown);
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let mut conn_tasks = tokio::task::JoinSet::new();
+
+    loop {
+        while conn_tasks.try_join_next().is_some() {}
+        tokio::select! {
+            _ = &mut shutdown => {
+                break;
+            }
+            accepted = listener.accept() => {
+                let Ok((stream, _peer)) = accepted else {
+                    continue;
+                };
+                let conn_state = std::sync::Arc::clone(&state);
+                let mut conn_shutdown = shutdown_rx.clone();
+                conn_tasks.spawn(async move {
+                    let io = hyper_util::rt::TokioIo::new(StrictHttp1Stream::new(stream));
+                    let service = hyper::service::service_fn(move |req| {
+                        app_hyper_service(req, std::sync::Arc::clone(&conn_state))
+                    });
+                    let conn = hyper::server::conn::http1::Builder::new().serve_connection(io, service);
+                    tokio::pin!(conn);
+                    tokio::select! {
+                        _ = &mut conn => {}
+                        _ = conn_shutdown.changed() => {
+                            conn.as_mut().graceful_shutdown();
+                            let _ = conn.await;
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    state
+        .shutting_down
+        .store(true, std::sync::atomic::Ordering::Release);
+    drop(listener);
+    let _ = shutdown_tx.send(true);
+
+    let watchers: Vec<tokio::sync::watch::Receiver<bool>> = if let Ok(map) = state.active_runs.lock() {
+        map.values()
+            .map(|r| {
+                r.cancel.cancel();
+                r.done.clone()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async move {
+        for mut rx in watchers {
+            if !*rx.borrow() {
+                let _ = rx.changed().await;
+            }
+        }
+        while conn_tasks.join_next().await.is_some() {}
+    })
+    .await;
+
+    if let Ok(mut dirs) = state.active_temp_dirs.lock() {
+        for dir in dirs.drain() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    };
+{%- if rust.flowNeedsProcess %}
+    {{ rust.libIdent }}::core::call_bin::end_what_is_left().await;
+{%- endif %}
+}

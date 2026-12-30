@@ -1,0 +1,20 @@
+{# App mode compile-time configuration constants; included by modes/app/index.rs.njk #}
+
+const APP_FLOWS: &[&str] = &[{% for f in rust.appFlowLiterals %}{{ f | safe }}, {% endfor %}];
+const APP_NAMED_ORIGINS: &[&str] = &[{% for o in rust.appOriginLiterals %}{{ o | safe }}, {% endfor %}];
+const APP_MAX_BODY: usize = {{ rust.appMaxBody }}usize;
+const APP_MAX_JSON: usize = {{ rust.appMaxJson }}usize;
+const APP_PORT_ENV: &str = {{ rust.appPortEnvLiteral | safe }};
+const APP_HOST_ENV: &str = {{ rust.appHostEnvLiteral | safe }};
+{%- if rust.appDefaultPort is defined %}
+const APP_DEFAULT_PORT: Option<u16> = Some({{ rust.appDefaultPort }}u16);
+{%- else %}
+const APP_DEFAULT_PORT: Option<u16> = None;
+{%- endif %}
+{%- if rust.appDefaultHostLiteral %}
+const APP_DEFAULT_HOST: Option<&str> = Some({{ rust.appDefaultHostLiteral | safe }});
+{%- else %}
+const APP_DEFAULT_HOST: Option<&str> = None;
+{%- endif %}
+const APP_MAX_FILES: usize = 64;
+const APP_JSON_MAX_DEPTH: usize = 128;

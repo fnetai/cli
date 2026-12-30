@@ -231,7 +231,15 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
 {%- if rust.anyServerEnabled %}
 
     let (cli_port, cli_host) = if {% for m in rust.serverModes %}{% if not loop.first %} || {% endif %}{% if m == 'mcp' %}cli_mode == "mcp" && mcp_transport == "http"{% else %}cli_mode == "{{ m }}"{% endif %}{% endfor %} {
+{%- if rust.appEnabled %}
+        if cli_mode == "app" {
+            extract_app_bind_opts(&raw_flag_map)?
+        } else {
+            extract_http_bind_opts(&raw_flag_map)?
+        }
+{%- else %}
         extract_http_bind_opts(&raw_flag_map)?
+{%- endif %}
     } else {
         (3000u16, None)
     };
@@ -255,6 +263,14 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         extract_ws_heartbeat_opt(&raw_flag_map)?
     } else {
         30_000
+    };
+{%- endif %}
+{%- if rust.appEnabled %}
+
+    let app_origins = if cli_mode == "app" {
+        extract_app_origin_opts(&raw_flag_map)
+    } else {
+        Vec::new()
     };
 {%- endif %}
 
@@ -291,6 +307,9 @@ fn parse_cli_args(args: &[String]) -> Result<CliOptions, String> {
         cli_verbose,
 {%- elif rust.a2aEnabled %}
         cli_verbose,
+{%- endif %}
+{%- if rust.appEnabled %}
+        app_origins,
 {%- endif %}
         input,
         raw_fallback_input,

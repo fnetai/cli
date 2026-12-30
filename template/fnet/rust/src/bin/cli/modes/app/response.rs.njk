@@ -1,0 +1,77 @@
+{# App mode response types and error mapping (P7-P8: no-store, nosniff, no CORS, safe flow.refused name); included by modes/app/index.rs.njk #}
+
+struct AppRequest {
+    method: String,
+    raw_path: String,
+    headers: hyper::HeaderMap,
+    body: hyper::body::Bytes,
+}
+
+struct AppResponse {
+    status: u16,
+    headers: Vec<(&'static str, String)>,
+    body: Vec<u8>,
+}
+
+fn is_safe_refused_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    (1..=64).contains(&b.len())
+        && b.iter()
+            .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
+}
+
+fn is_allowed_refused_status(status: u16) -> bool {
+    matches!(status, 400 | 403 | 404 | 409 | 410 | 422)
+}
+
+fn app_json_response(status: u16, value: &Value, extra: Vec<(&'static str, String)>) -> AppResponse {
+    let body = serde_json::to_vec(value).unwrap_or_else(|_| b"{\"error\":\"flow.failed\"}".to_vec());
+    let mut headers = vec![
+        ("content-type", String::from("application/json; charset=utf-8")),
+        ("cache-control", String::from("no-store")),
+        ("x-content-type-options", String::from("nosniff")),
+    ];
+    headers.extend(extra);
+    AppResponse {
+        status,
+        headers,
+        body,
+    }
+}
+
+fn app_error_response(
+    status: u16,
+    error: &str,
+    extra: Vec<(&'static str, String)>,
+    name: Option<&str>,
+) -> AppResponse {
+    let mut obj = Map::new();
+    obj.insert(String::from("error"), Value::String(String::from(error)));
+    if let Some(n) = name {
+        obj.insert(String::from("name"), Value::String(String::from(n)));
+    }
+    app_json_response(status, &Value::Object(obj), extra)
+}
+
+fn app_no_content_response() -> AppResponse {
+    AppResponse {
+        status: 204,
+        headers: vec![
+            ("cache-control", String::from("no-store")),
+            ("x-content-type-options", String::from("nosniff")),
+        ],
+        body: Vec::new(),
+    }
+}
+
+fn map_app_flow_error(flow_name: &str, err: &CallError) -> AppResponse {
+    let facts = extract_call_error_facts(err);
+    write_server_stderr_line(&format!("[app] flow '{flow_name}' failed: {}", facts.message));
+    if let Some(status) = facts.status {
+        if is_allowed_refused_status(status) {
+            let safe_name = facts.name.as_deref().filter(|n| is_safe_refused_name(n));
+            return app_error_response(status, "flow.refused", Vec::new(), safe_name);
+        }
+    }
+    app_error_response(502, "flow.failed", Vec::new(), None)
+}
