@@ -95,6 +95,13 @@ function noActionMessage(node) {
 }
 
 function reportIgnoredKeys({ node, chosen, hits }) {
+  if (Reflect.has(node.definition, 'except') && !Reflect.has(node.definition, 'try')) {
+    warn(
+      `step ${stepPath(node)} has 'except' without 'try': it is ignored. ` +
+      `Write 'try' and 'except' together in one step, or use 'onerror' on this step.`
+    );
+  }
+
   if (chosen.wraps) return;
   if (chosen.alone) return;
 
