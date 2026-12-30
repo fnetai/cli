@@ -861,7 +861,7 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       'fnet/bun/engine': new Set(['flow', 'flowView', 'library', 'ui']),
       'fnet/bun/workflow': new Set(['context', 'fingerprint', 'flowView', 'indexKey', 'name', 'receiveDefines', 'receives', 'typeId']),
       'fnet/project': new Set(['name', 'npm', 'runtime']),
-      'fnet/rust': new Set(['flow', 'flows', 'mainMod', 'rust', 'step', 'stepMacros']),
+      'fnet/rust': new Set(['cliMod', 'flow', 'flows', 'mainMod', 'rust', 'step', 'stepMacros']),
       'fnode/bun/engine': new Set(['atom', 'projectFormat']),
       'fnode/bun/gitignore': new Set([]),
       'fnode/bun/host': new Set(['atom', 'hostView']),

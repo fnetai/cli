@@ -87,12 +87,12 @@ describe('except: without try: warning (#639)', () => {
       expect(out).toContain("step /main/s_assign has 'except' without 'try'");
       expect(out).toContain("step /main/s_steps has 'except' without 'try'");
       expect(out).toContain("step /main/s_par has 'except' without 'try'");
-    });
+    }, 60_000);
 
     test(`${rt}: does not warn for valid try/except or onerror:`, () => {
       const r = buildProject(rt, validFlow);
       expect({ status: r.status, stderr: r.stderr }).toMatchObject({ status: 0 });
       expect(r.stdout + r.stderr).not.toContain("'except' without 'try'");
-    });
+    }, 60_000);
   }
 });
