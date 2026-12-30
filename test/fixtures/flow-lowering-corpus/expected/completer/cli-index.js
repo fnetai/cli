@@ -2648,6 +2648,7 @@ const run = async () => {
           try {
             input.unpipe(guardedInput);
             input.pause();
+            input.destroy?.();
             guardedInput.destroy();
           } catch {}
           baseTransport.close?.().catch?.(() => {});

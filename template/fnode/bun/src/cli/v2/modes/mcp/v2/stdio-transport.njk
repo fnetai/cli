@@ -166,6 +166,7 @@ const createDrainingStdioTransport = (baseTransport, input, guardedInput, stdout
     try {
       input.unpipe(guardedInput);
       input.pause();
+      input.destroy?.();
       guardedInput.destroy();
     } catch {}
     baseTransport.close?.().catch?.(() => {});
