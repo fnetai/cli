@@ -14,9 +14,9 @@ tags:
 summary: |
   Where a packaged Flownet desktop app (`fnet window:compile`) stores files its program writes
   by relative path: in the OS app data folder for its `identifier` (created on first start,
-  preserved across updates as long as `identifier` stays the same). Also covers `.env`,
-  WebView `localStorage` (stored separately under the same `identifier`), and `fnet window`
-  during development (`.workspace/<ws>/`).
+  preserved across updates as long as `identifier` stays the same). Also covers `.env`
+  (read by Bun programs only), WebView `localStorage` (stored separately under the same
+  `identifier`), and `fnet window` during development (`.workspace/<ws>/`).
 
 queries:
   - "Where does a packaged desktop app store the files its program writes?"
@@ -51,7 +51,8 @@ shows an error naming the path. Your files stay there when the app is updated as
 ## What is in that folder — and what is not
 
 - **In the app data folder:** files your program reads or writes by relative path (for
-  example `./note.txt`, `./data.db`, `./claims/`), and `.env` if you place one there.
+  example `./note.txt`, `./data.db`, `./claims/`). A `.env` file placed there is read by a
+  **Bun** program only; a Rust program sees the environment it was started with.
 - **Not in the app data folder:** the page's `localStorage` and WebView storage. The OS
   WebView keeps those in its own storage location, keyed by the same `identifier`.
 
@@ -69,7 +70,7 @@ name: notes-demo
 version: 0.1.0
 features:
   runtime:
-    type: bun   # or rust
+    type: bun
   cli:
     app:
       enabled: true

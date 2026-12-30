@@ -124,8 +124,8 @@ fnet window:compile
   - Linux (Rust): `.deb` and AppImage (run with `APPIMAGE_EXTRACT_AND_RUN=1` where FUSE is absent)
   - Linux (Bun): `.deb` only (`linuxdeploy` corrupts Bun standalone executables)
 - **Identifier:** `identifier` determines where the WebView stores `localStorage` and where a
-  packaged app starts its program (created if missing, so relative files and `.env` live
-  there):
+  packaged app starts its program (created if missing, so relative files — and `.env` for Bun
+  programs — live there):
   - macOS: `~/Library/Application Support/<identifier>`
   - Linux: `$XDG_DATA_HOME/<identifier>` (or `~/.local/share/<identifier>`)
   - Windows: `%APPDATA%\<identifier>`
