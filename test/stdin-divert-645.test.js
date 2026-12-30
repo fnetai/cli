@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
+import { spawnWithClosableStdout } from './helpers/broken-stdout.js';
 
 const CLI_BIN = path.resolve(import.meta.dir, '..', 'dist', 'fnet', 'index.js');
 const STDIN_READER_CMD = process.platform === 'win32' ? 'sort' : 'cat';
@@ -428,35 +429,16 @@ export default async function ({ file }) {
       for (const how of cases) {
         const marker = path.join(dir, `left-${how.replace(/[^a-z]+/g, '-')}.txt`);
         fs.rmSync(marker, { force: true });
-        const child = spawn(process.execPath, [entry, '--cli-mode', 'mcp'], {
-          stdio: ['pipe', 'pipe', 'ignore'],
-          timeout: 10_000,
-        });
-        child.stdin.on('error', () => {});
-        let out = '';
-        const gotInit = new Promise((resolve, reject) => {
-          const t = setTimeout(() => reject(new Error(`${how}: init timeout`)), 5_000);
-          child.stdout.on('data', (d) => {
-            out += d.toString('utf8');
-            if (out.includes('\n')) {
-              clearTimeout(t);
-              resolve();
-            }
-          });
-        });
-        const exited = new Promise((resolve) => {
-          const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve(-1); }, 6_000);
-          child.once('exit', (code, sig) => { clearTimeout(t); resolve(sig || code); });
-        });
+        const proc = spawnWithClosableStdout(process.execPath, [entry, '--cli-mode', 'mcp'], { waitLines: 1 });
         try {
-          child.stdin.write(rpc({
+          proc.stdin.write(rpc({
             id: 0,
             method: 'initialize',
             params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } },
           }));
-          await gotInit;
-          child.stdin.write(rpc({ method: 'notifications/initialized' }));
-          child.stdin.write(rpc({ id: 1, method: 'tools/call', params: { name: 'save', arguments: { file: marker } } }));
+          await proc.waitStdoutLines(5_000);
+          proc.stdin.write(rpc({ method: 'notifications/initialized' }));
+          proc.stdin.write(rpc({ id: 1, method: 'tools/call', params: { name: 'save', arguments: { file: marker } } }));
 
           await new Promise((resolve, reject) => {
             const started = Date.now();
@@ -471,37 +453,32 @@ export default async function ({ file }) {
             }, 15);
           });
 
-          const closeOut = async () => {
-            const closed = new Promise((r) => child.stdout.once('close', r));
-            child.stdout.destroy();
-            await closed;
-          };
           const t0 = Date.now();
           if (how === 'input closed, then output') {
-            child.stdin.write(rpc({ id: 2, method: 'ping' }));
-            child.stdin.end();
-            await closeOut();
+            proc.stdin.write(rpc({ id: 2, method: 'ping' }));
+            proc.stdin.end();
+            await proc.closeStdout(5_000);
           } else if (how === 'input closed only') {
-            child.stdin.end();
+            proc.stdin.end();
           } else {
-            await closeOut();
-            child.stdin.write(rpc({ id: 2, method: 'ping' }));
+            await proc.closeStdout(5_000);
+            proc.stdin.write(rpc({ id: 2, method: 'ping' }));
             if (how !== 'output closed, input open') {
               const endAfterPing = new Promise((resolve) => {
                 const tm = setTimeout(resolve, 50);
-                child.once('exit', () => { clearTimeout(tm); resolve(); });
+                proc.onExit(() => { clearTimeout(tm); resolve(); });
               });
               await endAfterPing;
-              child.stdin.end();
+              proc.stdin.end();
             }
           }
-          const exitCode = await exited;
+          const exitCode = await proc.waitExit(6_000);
           const elapsed = Date.now() - t0;
           expect(exitCode, how).toBe(0);
           expect(fs.readFileSync(marker, 'utf8'), how).toBe('whole');
           expect(elapsed, `${how} should finish promptly after tool completes`).toBeLessThan(4_000);
         } finally {
-          try { child.kill('SIGKILL'); } catch {}
+          proc.kill();
           fs.rmSync(marker, { force: true });
         }
       }
