@@ -8,6 +8,8 @@ tags:
   - forms
   - bun
   - rust
+  - window
+  - desktop
   - how-to
 
 summary: |
@@ -16,7 +18,9 @@ summary: |
   `app` flow, and call program-side flows with `call: api:<flow>`. The build embeds `dist/app`
   inside the compiled binary (Bun `$bunfs` or Rust `include_bytes!`), serves it on `127.0.0.1`
   with Host/Origin protection, supports `File`/`Blob` uploads via multipart, and shuts down
-  gracefully on `SIGTERM`/`SIGINT`.
+  gracefully on `SIGTERM`/`SIGINT`. `fnet window` opens the page in a small Tauri 2 window without
+  a port, and `fnet window:compile` makes the file to give away (`.app`, `.exe` installer, `.deb`,
+  AppImage).
 
 queries:
   - "How do I give a Flownet program a browser page?"
@@ -28,9 +32,19 @@ queries:
   - "How do I test a page flow that calls api:<flow> with fnet play?"
   - "Can a program with a page be used without a port?"
   - "How do I put an image or another file next to the page of my program?"
+  - "How do I open my flow's page in a desktop window?"
+  - "How do I make a desktop app from a Flownet project?"
+  - "Why is the window a program of its own?"
+  - "What do I need to install for fnet window?"
+  - "Why does a link in my window open in the browser?"
+  - "Why is there no AppImage for a Bun project?"
   - "--cli-mode app"
   - "--app-transport stdio"
   - "features.cli.app.enabled"
+  - "features.cli.app.window.enabled"
+  - "fnet window"
+  - "fnet window:compile"
+  - "Tauri"
   - "call: api:"
   - "App ready at http://127.0.0.1:"
 ---
@@ -247,6 +261,10 @@ App ready
 ```
 
 ## 4. Show the page in a desktop window (`fnet window`)
+
+The window is a program of its own so one window serves both Bun and Rust, nothing of Tauri enters
+a program that goes to a server, and no local TCP port is opened. When the window is gone for
+whatever reason, the program sees the end of its input and ends with everything below it.
 
 To open the page inside a small Tauri 2 window that talks to the program over
 `--app-transport stdio` (no local TCP port, no Tauri globals exposed to the page), turn on
