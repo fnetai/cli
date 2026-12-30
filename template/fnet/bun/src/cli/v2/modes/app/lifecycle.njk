@@ -1,0 +1,54 @@
+{# Shared app mode origin resolution and graceful P15 shutdown helpers. #}
+  const resolveAppNamedOrigins = () => {
+    const rawList = [...APP_CONFIG_ORIGINS];
+    const argv = process.argv.slice(2);
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--') break;
+      if (a === '--cli-app-origin' || a === '--cli_app_origin') {
+        if (i + 1 < argv.length && argv[i + 1].trim()) rawList.push(argv[i + 1].trim());
+      } else if (a.startsWith('--cli-app-origin=') || a.startsWith('--cli_app_origin=')) {
+        const v = a.slice(a.indexOf('=') + 1).trim();
+        if (v) rawList.push(v);
+      }
+    }
+    const out = [];
+    for (const raw of rawList) {
+      const res = normalizeAppNamedOrigin(raw);
+      if (res.error) {
+        writeStderrLineSync(res.error);
+        process.exit(1);
+      }
+      out.push(res.value);
+    }
+    return out;
+  };
+
+  let appShuttingDown = false;
+
+  const isAppShuttingDown = () => appShuttingDown;
+
+  const createAppShutdown = (onStop) => {
+    let exiting = false;
+    return async () => {
+      if (exiting) return;
+      exiting = true;
+      appShuttingDown = true;
+      const answered = typeof onStop === 'function' ? onStop() : Promise.resolve();
+      for (const run of Array.from(activeAppRuns)) {
+        try { run.controller.abort(); } catch {}
+      }
+      if (activeAppRuns.size > 0 || answered) {
+        const waitRuns = Promise.allSettled([answered, ...Array.from(activeAppRuns).map((r) => r.done)]);
+        let timer;
+        const deadline = new Promise((resolve) => {
+          timer = setTimeout(resolve, 10_000);
+          timer.unref?.();
+        });
+        await Promise.race([waitRuns, deadline]);
+        clearTimeout(timer);
+      }
+      cleanupAllAppTempDirs();
+      process.exit(0);
+    };
+  };

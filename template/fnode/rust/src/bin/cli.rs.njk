@@ -53,6 +53,7 @@ const DEFAULT_CLI_ERROR_FORMAT: &str = {{ rust.cliErrorFormat | dump | safe }};
 {%- include "./cli/modes/websocket/index.rs.njk" %}
 {%- endif %}
 {%- if rust.mcpEnabled %}
+{%- include "./cli/core/server/stdio-divert.rs.njk" %}
 {%- include "./cli/modes/mcp/index.rs.njk" %}
 {%- endif %}
 {%- if rust.a2aEnabled %}

@@ -28,5 +28,7 @@ if (cliMode === 'app') {
 {%- include "./body.njk" %}
 {%- include "./assets.njk" %}
 {%- include "./handler.njk" %}
+{%- include "./lifecycle.njk" %}
 {%- include "./server.njk" %}
+  await runAppHttpServer();
 }
