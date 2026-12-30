@@ -1,0 +1,187 @@
+/**
+ * Real Docker container tests for `type: image` (own preflight suite `image`; not part of `fast`).
+ * Builds Bun and Rust page flows on Debian and Alpine via `fnet deploy` (`dryRun: true`, zero pushes),
+ * verifies HTTP 200 on `/`, triggers a child-spawning API call, runs `docker stop -t 10`, asserts
+ * clean exit 0 under 2 s with plain `tini --`, and removes all throwaway containers and images.
+ */
+import { describe, test, expect } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import net from 'node:net';
+
+const FNET_BIN = path.resolve(import.meta.dir, '..', 'dist', 'fnet', 'index.js');
+
+function mkTemp(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+function runCmd(cmd, args, cwd, timeout = 300_000) {
+  const r = spawnSync(cmd, args, {
+    cwd,
+    encoding: 'utf8',
+    timeout,
+    env: { ...process.env, NO_COLOR: '1' },
+  });
+  return { status: r.status ?? 1, stdout: r.stdout || '', stderr: r.stderr || '' };
+}
+
+function writeFlowFixture(dir, { name, runtime, base, imageName }) {
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'fnet.yml'),
+    `name: ${name}
+version: 0.1.0
+features:
+  runtime:
+    type: ${runtime}
+  cli:
+    enabled: true
+    trim: false
+    app:
+      enabled: true
+targets:
+  img:
+    type: image
+    enabled: true
+    dryRun: true
+    version: 0.1.0
+    params:
+      name: ${imageName}
+      base: ${base}
+      port: 8080
+`,
+    'utf8'
+  );
+  if (runtime === 'bun') {
+    fs.writeFileSync(
+      path.join(dir, 'src', 'sleeper.js'),
+      `export default async function sleeper() {
+  const proc = Bun.spawn(['sh', '-c', 'echo SPAWNED_PID=$$ >&2; exec sleep 60'], {
+    stdout: 'ignore',
+    stderr: 'inherit',
+  });
+  return { code: await proc.exited };
+}
+`,
+      'utf8'
+    );
+  } else {
+    fs.writeFileSync(
+      path.join(dir, 'src', 'sleeper.rs'),
+      `use serde_json::{json, Value};
+
+pub async fn default(_input: Value) -> Result<Value, crate::FlowError> {
+    let status = tokio::task::spawn_blocking(|| {
+        std::process::Command::new("sh")
+            .args(["-c", "echo SPAWNED_PID=$$ >&2; exec sleep 60"])
+            .status()
+    })
+    .await
+    .map_err(|e| crate::FlowError::new(format!("join failed: {e}")))?
+    .map_err(|e| crate::FlowError::new(format!("spawn failed: {e}")))?;
+    Ok(json!({ "code": status.code() }))
+}
+`,
+      'utf8'
+    );
+  }
+  fs.writeFileSync(
+    path.join(dir, 'src', 'index.yml'),
+    `main:
+  steps:
+    - done:
+        return: ok
+app:
+  steps:
+    - ask:
+        call: api:slow
+slow:
+  steps:
+    - run:
+        call: sleeper
+        result: out
+    - done:
+        return: v::out
+`,
+    'utf8'
+  );
+}
+
+describe('type: image real Docker suite (plain tini --, zero pushes)', () => {
+  for (const [runtime, base] of [
+    ['bun', 'debian'],
+    ['bun', 'alpine'],
+    ['rust', 'debian'],
+    ['rust', 'alpine'],
+  ]) {
+    test(`${runtime} page flow on ${base}: builds, serves 200, stops cleanly under 2 s`, async () => {
+      const proj = mkTemp(`fnet-img-${runtime}-${base}-`);
+      const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const imageName = `fnet-suite-${runtime}-${base}-${suffix}`;
+      const containerName = `fnet-suite-c-${runtime}-${base}-${suffix}`;
+      try {
+        writeFlowFixture(proj, { name: `suite-${runtime}-${base}`, runtime, base, imageName });
+        const dep = runCmd(process.execPath, [FNET_BIN, 'deploy'], proj, 360_000);
+        expect(dep.status, dep.stdout + dep.stderr).toBe(0);
+
+        const hostPort = await getFreePort();
+        const run = runCmd('docker', ['run', '-d', '--name', containerName, '-p', `${hostPort}:8080`, `${imageName}:0.1.0`], proj, 30_000);
+        expect(run.status, run.stderr).toBe(0);
+
+        let ready = false;
+        for (let i = 0; i < 40; i++) {
+          try {
+            const res = await fetch(`http://127.0.0.1:${hostPort}/`);
+            if (res.status === 200) { ready = true; break; }
+          } catch {}
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        expect(ready).toBe(true);
+
+        const slowPromise = fetch(`http://127.0.0.1:${hostPort}/api/slow`, {
+          method: 'POST',
+          headers: { origin: `http://127.0.0.1:${hostPort}`, 'content-type': 'application/json' },
+          body: '{}',
+        }).catch(() => null);
+
+        let spawned = false;
+        for (let i = 0; i < 40; i++) {
+          const logs = runCmd('docker', ['logs', containerName], proj, 10_000);
+          if ((logs.stdout + logs.stderr).includes('SPAWNED_PID=')) {
+            spawned = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        expect(spawned).toBe(true);
+
+        const t0 = Date.now();
+        const stopRes = runCmd('docker', ['stop', '-t', '10', containerName], proj, 30_000);
+        const elapsed = Date.now() - t0;
+        await slowPromise;
+        expect(stopRes.status, stopRes.stderr).toBe(0);
+        expect(elapsed).toBeLessThan(2_000);
+
+        const insp = runCmd('docker', ['inspect', '--format', '{{.State.ExitCode}}', containerName], proj, 10_000);
+        expect(insp.stdout.trim()).toBe('0');
+      } finally {
+        runCmd('docker', ['rm', '-f', containerName], proj, 15_000);
+        runCmd('docker', ['rmi', '-f', `${imageName}:0.1.0`, `${imageName}:latest`], proj, 15_000);
+        fs.rmSync(proj, { recursive: true, force: true });
+      }
+    }, 420_000);
+  }
+});

@@ -28,8 +28,8 @@ const REMOVED_TYPES = {
   'gitlab': () => `which pushed a project to GitLab and is no longer in the Flownet CLI. Remove the target or turn it off (enabled: false).`,
 };
 
-const SUPPORTED_TYPES = ['atom', 'npm', 'crates', 'binary', 'docker', 'gcs', 'rust-warp', 'rust'];
-const SUPPORTED_TYPES_LABEL = 'atom, npm, crates, binary, docker, gcs, rust-warp';
+const SUPPORTED_TYPES = ['atom', 'npm', 'crates', 'binary', 'image', 'docker', 'gcs', 'rust-warp', 'rust'];
+const SUPPORTED_TYPES_LABEL = 'atom, npm, crates, binary, image, docker, gcs, rust-warp';
 
 /**
  * Stops a deploy before any of its targets runs when an enabled one cannot run: nothing is
@@ -157,6 +157,17 @@ async function deployTo(apiContext) {
       });
     } else if (type === 'binary') {
       await (await import('../binary/index.js')).default({
+        atom,
+        target: deploymentProjectTarget,
+        onProgress: setProgress,
+        projectDir: context.projectDir,
+        dependencies: packageDependencies,
+        context,
+        deploymentProject,
+        yamlTarget
+      });
+    } else if (type === 'image') {
+      await (await import('../image/index.js')).default({
         atom,
         target: deploymentProjectTarget,
         onProgress: setProgress,

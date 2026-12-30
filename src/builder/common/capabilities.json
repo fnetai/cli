@@ -653,6 +653,16 @@
       }
     },
     {
+      "id": "deploy-target-image",
+      "kind": "deploy_target",
+      "inMatrix": false,
+      "deployTarget": "image",
+      "support": {
+        "bun": { "node": "yes", "flow": "yes" },
+        "rust": { "node": "yes", "flow": "yes" }
+      }
+    },
+    {
       "id": "deploy-target-docker",
       "kind": "deploy_target",
       "inMatrix": false,

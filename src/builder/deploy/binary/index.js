@@ -481,7 +481,7 @@ export default async function deployToBinary({
     : resolveProjectBinName(binContext, explicitBinName).binaryName;
   // Check the binary name before compiling anything (refuses scoped names like @scope/pkg, ../, etc.).
   checkName(archiveBinName);
-  const aot = runtimeType === 'bun' && atom?.doc?.features?.cli?.aot === true;
+  const aot = runtimeType === 'bun' && atom?.doc?.features?.cli?.aot === true && params.aot !== false;
   const defaultProfile = atom?.doc?.features?.cli?.trim === false ? 'release' : 'dist';
   const profile = runtimeType === 'rust' ? String(params.profile || defaultProfile) : (aot ? 'aot' : 'bun');
   const versionInFilename = params.versionInFilename === true || params.version_in_filename === true;
@@ -647,7 +647,7 @@ export default async function deployToBinary({
         const cross = bunTargets.find((t) => !t.host);
         if (cross) {
           throw new Error(
-            `The target '${targetName}' (binary) has features.cli.aot: true, which compiles only for the system it runs on and cannot build '${cross.name}'.`
+            `The target '${targetName}' (binary) has features.cli.aot: true, which compiles only for the system it runs on and cannot build '${cross.name}'. Set params.aot: false on this target to compile without AOT.`
           );
         }
       }

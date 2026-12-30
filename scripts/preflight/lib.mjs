@@ -54,6 +54,9 @@ export const RUST_SUITES = ['rust-e2e', 'window', 'conformance', 'examples', 'ma
 
 export const PLAY_GROUPS = ['all', 'probes', 'a2a', 'mcp', 'form'];
 export const SOLO_PLAY_TARGETS = ['mcp-15'];
+export const OPTIONAL_SUITES = ['image'];
+export const KNOWN_SUITES = [...ALL_SUITES, ...OPTIONAL_SUITES];
+export const IMAGE_SUITE_FILES = ['test/image-docker-650.suite.js'];
 export const EXTRA_WINDOWS_PREFLIGHT_TESTS = ['test/rust-window-642.test.js'];
 export const LINUX_STANDALONE_RUST_TESTS = ['test/rust-window-642.test.js'];
 
@@ -895,6 +898,10 @@ export function formatOsSummaryLine(result) {
     const w = result.suites.window;
     parts.push(`window=${w.pass}/${w.pass + w.fail}`);
   }
+  if (result.suites?.image) {
+    const im = result.suites.image;
+    parts.push(`image=${im.pass}/${im.pass + im.fail}`);
+  }
   if (result.suites?.conformance) {
     const c = result.suites.conformance;
     const sub = [];
@@ -975,6 +982,7 @@ export function formatPrPreflightLine(results, { headSha = 'HEAD', baseSha = 'ma
     if (r.suites?.fast) counts.push(`fast ${r.suites.fast.pass}/${r.suites.fast.pass + r.suites.fast.fail}`);
     if (r.suites?.['rust-e2e']) counts.push(`rust ${r.suites['rust-e2e'].pass}/${r.suites['rust-e2e'].pass + r.suites['rust-e2e'].fail}`);
     if (r.suites?.window) counts.push(`win-crate ${r.suites.window.pass}/${r.suites.window.pass + r.suites.window.fail}`);
+    if (r.suites?.image) counts.push(`image ${r.suites.image.pass}/${r.suites.image.pass + r.suites.image.fail}`);
     if (r.suites?.conformance) {
       const c = r.suites.conformance;
       const totP = (c.bun?.pass || 0) + (c.rust?.pass || 0);
@@ -1119,8 +1127,8 @@ export function parsePreflightArgs(argv) {
     }
   }
   for (const s of opts.suites) {
-    if (!ALL_SUITES.includes(s)) {
-      throw new Error(`Unknown suite '${s}'. Expected one of: ${ALL_SUITES.join(', ')}`);
+    if (!KNOWN_SUITES.includes(s)) {
+      throw new Error(`Unknown suite '${s}'. Expected one of: ${KNOWN_SUITES.join(', ')}`);
     }
   }
   return opts;
