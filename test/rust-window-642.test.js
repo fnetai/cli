@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { renderWindowProject } from '../src/builder/common/window/render.js';
+import { buildWindowToolEnv } from '../src/builder/common/window/run.js';
 
 const CLI_BIN = path.resolve(import.meta.dir, '..', 'dist', 'fnet', 'index.js');
 const HAS_WEBKITGTK =
@@ -126,16 +127,18 @@ echo:
         programBundled: false,
       });
 
+      const toolEnv = buildWindowToolEnv();
+      const cargoEnv = { ...toolEnv, RUSTFLAGS: '-Dwarnings' };
       const buildRes = runCmd('cargo', ['build', '--locked'], outDir, {
         timeout: 240_000,
-        env: { RUSTFLAGS: '-Dwarnings' },
+        env: cargoEnv,
       });
       expect(buildRes.status, `${buildRes.stdout}\n${buildRes.stderr}`).toBe(0);
       expect(buildRes.stderr).not.toContain('warning:');
 
       const res = runCmd('cargo', ['test', '--locked'], outDir, {
         timeout: 240_000,
-        env: { RUSTFLAGS: '-Dwarnings' },
+        env: cargoEnv,
       });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);
       const expectedPassed = process.platform === 'win32' ? '8 passed' : '12 passed';

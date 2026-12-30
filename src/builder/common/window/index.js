@@ -119,5 +119,5 @@ export async function runWindowCommand({ context, compile = false }) {
     programEntry: '',
     programBundled: true,
   });
-  await compileWindowBundle({ windowDir, bunPath });
+  await compileWindowBundle({ windowDir, bunPath, isRust });
 }

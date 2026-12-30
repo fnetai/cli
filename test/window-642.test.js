@@ -10,7 +10,7 @@ import {
   checkRustcOutput,
 } from '../src/builder/common/window/prereqs.js';
 import { renderWindowProject } from '../src/builder/common/window/render.js';
-import { windowBundleTargetsForPlatform } from '../src/builder/common/window/run.js';
+import { buildWindowToolEnv, windowBundleTargetsForPlatform } from '../src/builder/common/window/run.js';
 import {
   validateWindowIconPng,
   validateWindowIdentifier,
@@ -327,8 +327,12 @@ features:
 
     expect(windowBundleTargetsForPlatform('darwin')).toBe('app');
     expect(windowBundleTargetsForPlatform('win32')).toBe('nsis');
-    expect(windowBundleTargetsForPlatform('linux')).toBe('deb,appimage');
+    expect(windowBundleTargetsForPlatform('linux', { isRust: true })).toBe('deb,appimage');
+    expect(windowBundleTargetsForPlatform('linux', { isRust: false })).toBe('deb');
     expect(() => windowBundleTargetsForPlatform('freebsd')).toThrow(/does not support platform/);
+
+    expect(buildWindowToolEnv('linux', {}).APPIMAGE_EXTRACT_AND_RUN).toBe('1');
+    expect(buildWindowToolEnv('linux', { APPIMAGE_EXTRACT_AND_RUN: '0' }).APPIMAGE_EXTRACT_AND_RUN).toBe('0');
 
     const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-win-icon-'));
     const outDir = path.join(projDir, '.window');

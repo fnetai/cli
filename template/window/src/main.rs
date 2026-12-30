@@ -28,19 +28,30 @@ fn main() {
         .setup(move |app| {
             let _ = setup_slot.set(app.handle().clone());
             let url: tauri::Url = protocol::WINDOW_URL.parse().expect("valid window URL");
+            let init_script = format!(
+                "globalThis.__fnetIsMac={};\n{}",
+                if cfg!(target_os = "macos") { "true" } else { "false" },
+                include_str!("init.js")
+            );
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol(url))
                 .title(config::TITLE)
                 .inner_size(config::WIDTH, config::HEIGHT)
                 .background_throttling(BackgroundThrottlingPolicy::Throttle)
-                .initialization_script_for_all_frames(include_str!("init.js"))
+                .initialization_script_for_all_frames(&init_script)
                 .on_navigation(|nav_url| {
                     let s = nav_url.as_str();
                     if navigation::is_allowed_navigation(s, protocol::WINDOW_ORIGIN) {
                         true
                     } else {
-                        let mut display = nav_url.clone();
-                        display.set_query(None);
-                        display.set_fragment(None);
+                        let display = match nav_url.scheme() {
+                            "http" | "https" | "mailto" => {
+                                let mut cleaned = nav_url.clone();
+                                cleaned.set_query(None);
+                                cleaned.set_fragment(None);
+                                cleaned.to_string()
+                            }
+                            scheme => format!("{scheme}:"),
+                        };
                         let _ = std::io::Write::write_fmt(
                             &mut std::io::stderr(),
                             format_args!("not shown in the window: {display}\n"),

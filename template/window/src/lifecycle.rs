@@ -144,7 +144,7 @@ impl ProgramState {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn stderr_tail(&self) -> Vec<String> {
         self.sync
             .lock()
@@ -152,7 +152,7 @@ impl ProgramState {
             .unwrap_or_default()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn shutdown_sync(&self, timeout: Duration) {
         if self.shutting_down.swap(true, Ordering::SeqCst) {
             return;
@@ -568,6 +568,7 @@ fn terminate_program_tree(_pid: u32, state: &ProgramState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::sync::mpsc;
 
     #[test]

@@ -274,9 +274,10 @@ features:
 - **Commands:**
   - `fnet window` builds the program and the window crate inside `.workspace/<ws>/.window/`,
     then opens the window.
-  - `fnet window:compile` prepares an unsigned distributable bundle (`.app`, `.exe` installer,
-    `.deb`, or AppImage for the current OS) using `@tauri-apps/cli` installed locally inside
-    `.workspace/<ws>/.window/`.
+  - `fnet window:compile` prepares an unsigned distributable bundle (`.app` on macOS, NSIS `.exe`
+    installer on Windows, `.deb` and AppImage for Rust on Linux using `APPIMAGE_EXTRACT_AND_RUN=1`,
+    or `.deb` for Bun on Linux because `linuxdeploy` corrupts Bun standalone executables) using
+    `@tauri-apps/cli` installed locally inside `.workspace/<ws>/.window/`.
 - **Identifier:** `identifier` determines where the WebView stores `localStorage`; keep it
   stable across releases and set your own reverse-DNS ID before distributing (`window:compile`
   warns when using the default `ai.flownet.local.<name>`).
@@ -291,9 +292,14 @@ features:
 - **Known desktop behavior:** when launched from Finder or a desktop menu, the program has a
   minimal `PATH`, a different working directory, and no interactive shell environment; stderr
   written by the program is not shown in a GUI launch. On Windows the program is started
-  without a console window of its own. On macOS 14 or newer the window keeps page timers running
-  when covered (background throttling policy `Throttle`); on older macOS releases a covered
-  window may pause timers until brought back to view.
+  without a console window of its own.
+
+  | Behavior | macOS | Linux | Windows |
+  | --- | --- | --- | --- |
+  | Cookies | Not kept (`fnet://` scheme); use `localStorage` | Not kept (`fnet://` scheme); use `localStorage` | Kept (`http://fnet.localhost/`) |
+  | Foreign page in `<iframe>` | Not shown; gets `403` from program | Not shown; gets `403` from program | Shown (WebView2 does not ask about frames); gets `403` from program |
+  | `window.open` without a click | Opens in browser | Blocked | Opens in browser |
+  | Covered window timers | Keep running on macOS 14+ (`Throttle`); may pause on older macOS | Keep running | Keep running |
 
 ## 5. Test it with `fnet play`
 

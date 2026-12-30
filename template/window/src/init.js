@@ -38,6 +38,9 @@
     const isMailto = url.protocol === 'mailto:';
     const isExternalHttp = (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== location.origin;
     if (isMailto || isExternalHttp) {
+      const targetAttr = (a.getAttribute('target') || '').trim().toLowerCase();
+      const staysInWindow = !targetAttr || targetAttr === '_self' || targetAttr === '_top' || targetAttr === '_parent';
+      if (!globalThis.__fnetIsMac && !staysInWindow) return;
       setTimeout(() => {
         if (!event.defaultPrevented) window.open(url.href, '_blank');
       });
