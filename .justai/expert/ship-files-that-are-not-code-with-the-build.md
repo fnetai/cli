@@ -101,7 +101,10 @@ targets:
 What `src` names is copied into `dest` under its own name; a folder goes with all that is
 in it. A pattern does not match names that start with a dot unless the target says
 `dot: true`, and an item of `src` that starts with `!` takes what it matches out again
-(`src: ['static/*', '!static/draft.md']`).
+— both for wildcard matches and for files inside a copied folder — in every Bun and Rust
+build (nodes and flows, with or without a browser page). Patterns are matched relative to
+the copy working folder, so a project opened through a symlink, junction, or short path
+name matches the same way (`src: ['./assets', '!./assets/no.txt', '!assets/sub/*']`).
 
 The Bun build copies the targets itself after the outputs are built.
 

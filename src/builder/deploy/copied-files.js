@@ -267,3 +267,158 @@ export async function stageCopiedFiles({
 
   return write ? listFilesRecursive(destDir) : [];
 }
+
+/**
+ * Verify that no blocked secret or repository metadata entry (`.env`, `.env.*` except
+ * `.env.example`, `*.fnet`, `.npmrc`, `.git`) exists anywhere in the outgoing build output
+ * folders (`dist`, `bin`, `test`, and every `features.copy` destination), unless that exact
+ * destination path was explicitly listed as a non-wildcard single-file `src` entry.
+ */
+export function assertNoBlockedOutputFiles({
+  projectDir,
+  copyTargetsList = [],
+  targetName,
+  targetType = 'gcs',
+  subject = null,
+}) {
+  const prefix = errorPrefix({ subject, targetName, targetType });
+  const baseDir = path.resolve(projectDir);
+  const hasWildcard = (text) => /[*?[\]{}]/.test(text);
+
+  const allowedExactPaths = new Set();
+  const destToSourcePrefixes = [];
+  const candidateRoots = [
+    path.join(baseDir, 'dist'),
+    path.join(baseDir, 'bin'),
+    path.join(baseDir, 'test'),
+  ];
+
+  for (const copyTarget of Array.isArray(copyTargetsList) ? copyTargetsList : []) {
+    if (!copyTarget || typeof copyTarget !== 'object') continue;
+    const all = [].concat(copyTarget.src ?? []).map(String);
+    const sources = all.filter((pattern) => !pattern.startsWith('!'));
+    const dests = [].concat(copyTarget.dest ?? []).map(String);
+    for (const rawDest of dests) {
+      const resolvedDest = path.resolve(baseDir, rawDest);
+      if (isInsideOrSame(baseDir, resolvedDest)) {
+        candidateRoots.push(resolvedDest);
+      }
+    }
+    for (const src of sources) {
+      if (hasWildcard(src)) continue;
+      const absSrc = path.resolve(baseDir, src);
+      const normSrc = src.replace(/\\/g, '/').replace(/^\.\//, '');
+      const leafName = typeof copyTarget.rename === 'string' ? copyTarget.rename : path.basename(src);
+      let isSingleFile = false;
+      try {
+        isSingleFile = fs.statSync(absSrc).isFile();
+      } catch {
+        isSingleFile = false;
+      }
+      for (const rawDest of dests) {
+        const mapped = path.resolve(baseDir, rawDest, leafName);
+        if (isSingleFile) {
+          allowedExactPaths.add(mapped);
+        } else {
+          destToSourcePrefixes.push({ destPrefix: mapped, srcPrefix: normSrc });
+        }
+      }
+    }
+  }
+
+  const formatBlockedMessage = (full) => {
+    const absFull = path.resolve(full);
+    const rel = path.relative(baseDir, absFull).split(path.sep).join('/');
+    const wsRel = path.basename(baseDir) ? `.workspace/${path.basename(baseDir)}/${rel}` : rel;
+    let projectPath = null;
+    for (const { destPrefix, srcPrefix } of destToSourcePrefixes) {
+      if (isInsideOrSame(destPrefix, absFull)) {
+        const tail = path.relative(destPrefix, absFull).split(path.sep).join('/');
+        projectPath = tail ? `${srcPrefix}/${tail}` : srcPrefix;
+        break;
+      }
+    }
+    const named = projectPath && projectPath !== rel ? `'${projectPath}' (at '${wsRel}')` : `'${rel}'`;
+    return (
+      `${prefix} refuses ${named} in the build output because it may contain secrets or ` +
+      `repository metadata (it may be left over from an earlier build). Remove it from the ` +
+      `output folder and rebuild with a '!' pattern in features.copy` +
+      `${projectPath ? ` (for example '!${projectPath}')` : ''} before deploying.`
+    );
+  };
+
+  // Deduplicate and drop roots covered by an already-included ancestor root.
+  const uniqueRoots = [];
+  const sortedRoots = Array.from(new Set(candidateRoots)).sort((a, b) => a.length - b.length || a.localeCompare(b));
+  for (const root of sortedRoots) {
+    if (uniqueRoots.some((parent) => isInsideOrSame(parent, root))) continue;
+    uniqueRoots.push(root);
+  }
+
+  const walk = (dir, activeDirs) => {
+    let realDir;
+    try {
+      realDir = fs.realpathSync(dir);
+    } catch {
+      return;
+    }
+    if (activeDirs.has(realDir)) return;
+    activeDirs.add(realDir);
+    try {
+      let entries;
+      try {
+        entries = fs.readdirSync(dir).sort((a, b) => a.localeCompare(b));
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const full = path.join(dir, entry);
+        let lstat;
+        try {
+          lstat = fs.lstatSync(full);
+        } catch {
+          continue;
+        }
+        let targetNameBlocked = false;
+        let resolved = null;
+        if (lstat.isSymbolicLink()) {
+          try {
+            resolved = fs.realpathSync(full);
+            targetNameBlocked = isBlockedCopiedFolderEntry(path.basename(resolved));
+          } catch {
+            resolved = null;
+          }
+        }
+        if ((isBlockedCopiedFolderEntry(entry) || targetNameBlocked) && !allowedExactPaths.has(path.resolve(full))) {
+          throw new Error(formatBlockedMessage(full));
+        }
+        let isDir = lstat.isDirectory();
+        if (!isDir && lstat.isSymbolicLink() && resolved) {
+          try {
+            isDir = fs.statSync(resolved).isDirectory();
+          } catch {
+            isDir = false;
+          }
+        }
+        if (isDir) walk(full, activeDirs);
+      }
+    } finally {
+      activeDirs.delete(realDir);
+    }
+  };
+
+  for (const root of uniqueRoots) {
+    if (!fs.existsSync(root)) continue;
+    let stat;
+    try {
+      stat = fs.statSync(root);
+    } catch {
+      continue;
+    }
+    if (stat.isDirectory()) {
+      walk(root, new Set());
+    } else if (isBlockedCopiedFolderEntry(path.basename(root)) && !allowedExactPaths.has(path.resolve(root))) {
+      throw new Error(formatBlockedMessage(root));
+    }
+  }
+}

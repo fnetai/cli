@@ -5,7 +5,7 @@ import { runProcess } from '../../../utils/run-process.js';
 import fnetConfig from '@fnet/config';
 import { splitCopyTargetsForApp } from '../../common/copy-targets.js';
 import { projectRootOf } from '../../../utils/workspace.js';
-import { copyTreeDereferenced, listFilesRecursive, stageCopiedFiles } from '../copied-files.js';
+import { assertNoBlockedOutputFiles, copyTreeDereferenced, listFilesRecursive, stageCopiedFiles } from '../copied-files.js';
 import { isTargetDryRun } from '../../common/deploy-dry-run.js';
 
 export default async function deployToGcs({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, dryRun: dryRunArg }) {
@@ -81,7 +81,8 @@ export default async function deployToGcs({ atom, setProgress, context, deployme
       throw err;
     }
   } else {
-    // Check both page and non-page features.copy targets before mutating package.json or uploading.
+    // Check both page and non-page features.copy targets and the actual outgoing files
+    // before mutating package.json or uploading.
     await stageCopiedFiles({
       copyTargetsList: [...pageTargets, ...otherTargets],
       workspaceDir: projectDir,
@@ -91,6 +92,12 @@ export default async function deployToGcs({ atom, setProgress, context, deployme
       targetName,
       targetType: 'gcs',
       write: false,
+    });
+    assertNoBlockedOutputFiles({
+      projectDir,
+      copyTargetsList: [...pageTargets, ...otherTargets],
+      targetName,
+      targetType: 'gcs',
     });
 
     const packageJSONPath = path.resolve(projectDir, 'package.json');
