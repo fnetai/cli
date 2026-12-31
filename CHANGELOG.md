@@ -2,6 +2,27 @@
 
 ## [1.77.1](https://github.com/fnetai/cli/compare/v1.77.0...v1.77.1) (2026-12-31)
 
+Two faults of 1.77.0 are fixed. Nothing in a project file has to change.
+
+### Look at your copied files if you exclude a secret
+
+If a Bun project **without** a page leaves a file out of a copied folder with `!`, for example `src: ["./assets", "!./assets/.env"]`, versions up to 1.77.0 copied that file all the same. It then went out with the rest of `dist/`: into the npm package of a `type: npm` target and into the bucket of a `type: gcs` target. If this is your case:
+
+1. Look for the file in what you published, uploaded or passed on. For an npm package: `npm pack <name>@<version> --dry-run` lists its files.
+2. If it held a secret and left your machine, change the secret. Taking the file away afterwards is not enough.
+3. Build again with 1.77.1. The build removes the old copy from `dist/`.
+
+A project with a page could miss the exclusion too when its folder was opened under another spelling, such as a short path name on Windows.
+
+### Fixed
+
+- `!` in `features.copy` now leaves files out of a copied folder in every build, on Bun and on Rust, with or without a page ([#664](https://github.com/fnetai/cli/issues/664)).
+- A page program (`--cli-mode app`) on Bun stops at once when a browser holds a connection it has not used; it took 7.5 seconds. Answers that are being sent are still finished ([#663](https://github.com/fnetai/cli/issues/663)).
+- On Rust, a page program that is told to stop no longer cuts off a large answer that is still being sent ([#663](https://github.com/fnetai/cli/issues/663)).
+
+### Changed
+
+- `type: gcs` on Bun looks through `dist/`, `bin/` and `test/` before the upload and refuses `.env`, `.env.*` (except `.env.example`), `.npmrc`, `.git` and `*.fnet`. A single file that `src` lists by its own name still goes. If a deploy is refused, the message names the file: leave it out with `!` and build again. `type: npm` does not have this check; look at the list of files before you publish.
 
 ### Bug Fixes
 
@@ -48,8 +69,8 @@ A flow now carries its own page inside its program, on Bun and on Rust. It shows
 
 ### Known limits
 
-- **In a Bun project without a page, a `!` pattern does not leave out a file inside a copied folder,** and `gcs` and `npm` send that file along. The same happens on Windows when the project is opened through a short path such as `RUNNER~1`. Keep a secret outside the folder that you copy. (`fnetai/cli#664`)
-- **A Bun program with a page may need up to 7.5 seconds to stop** while a browser holds an unused connection. (`fnetai/cli#663`)
+- **In a Bun project without a page, a `!` pattern does not leave out a file inside a copied folder,** and `gcs` and `npm` send that file along. The same happens on Windows when the project is opened through a short path such as `RUNNER~1`. Keep a secret outside the folder that you copy. (`fnetai/cli#664`) **Fixed in 1.77.1.**
+- **A Bun program with a page may need up to 7.5 seconds to stop** while a browser holds an unused connection. (`fnetai/cli#663`) **Fixed in 1.77.1.**
 - Nothing is signed. macOS and Windows warn before they open an app from somebody else.
 - A window or an ahead-of-time compiled program is made on the system it is for.
 - On Windows a program that the project's own code started may live on after its parent. (`fnetai/cli#652`)
