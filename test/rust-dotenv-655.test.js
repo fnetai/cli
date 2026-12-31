@@ -140,7 +140,7 @@ describe('fnetai/cli#655: Rust reads .env files matching Bun 1.5.0', () => {
         'T_CR_END', 'B', 'NODE_ENV', 'BUN_ENV', 'PROC_EMPTY', 'PROC_WIN',
         'MODE_SRC', 'LOCAL_SRC', 'PARENT_ONLY', 'BIN_DIR_ONLY', 'FNET_RUNS',
         'SENTINEL_KEY', 'BAD_UTF8', 'AFTER_BAD', 'MIX_CASE', 'mix_case',
-        'T_BS_SQ', 'T_BS_DQ', 'T_BS_BT', 'T_COLON_NOBLANK', 'export',
+        'T_BS_SQ', 'T_BS_DQ', 'T_BS_BT', 'T_BS_UNQUOTED', 'T_COLON_NOBLANK', 'export',
         'T_LONE_CR', 'T_EMPTY_BRACE', 'T_UNCLOSED_BRACE',
         'T_A', 'T_B', 'T_C', 'T_D', 'T_a', 'T_.x', 'T_-y', 'T_1', 'T_P',
       ];
@@ -454,6 +454,7 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
         [
           'B=z',
           "T_BS_SQ='C:\\data\\'",
+          'T_BS_UNQUOTED=C:\\data\\',
           'T_BS_DQ="C:\\\\data\\\\"',
           'T_BS_BT=`C:\\\\data\\\\`',
           'T_COLON_NOBLANK:1',
@@ -469,6 +470,7 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
       expect(rustEdges).toEqual(bunEdges);
       expect(rustEdges.T_COLON_NOBLANK).toBeUndefined();
       expect(rustEdges.export).toBe('1');
+      expect(rustEdges.T_BS_UNQUOTED).toBe('C:\\data\\');
       expect(rustEdges.T_BS_DQ).toBe('C:\\\\data\\\\');
       expect(rustEdges.T_LONE_CR).toBe('a\nb');
 

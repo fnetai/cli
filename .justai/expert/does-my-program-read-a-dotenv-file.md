@@ -85,7 +85,8 @@ The Rust loader matches Bun 1.5.0:
   and backticks keep escapes verbatim, and single quotes do not block `$` expansion.
 - In all three quote styles (`"`, `'`, `` ` ``), `\` escapes the next character while
   scanning for the closing quote (so `A='C:\data\'` is unclosed and falls back to unquoted
-  parsing, while `A="C:\\data\\"` closes cleanly).
+  parsing, while `A="C:\\data\\"` closes cleanly). To keep a trailing backslash literally,
+  write it without quotes: `A=C:\data\`.
 - An opening quote with no matching closing quote later in the file falls back to unquoted
   parsing for that line; if a matching quote appears on a later line, the value spans across
   lines up to that quote.

@@ -370,7 +370,7 @@ fn parse_unquoted_value(text: &str, bytes: &[u8], i: &mut usize) -> String {
 }
 
 fn expand_value(raw: &str, lookup_map: &HashMap<String, String>, depth: usize) -> String {
-    if raw.len() <= 1 || depth > 16 || !raw.contains('$') {
+    if raw.len() <= 1 || !raw.contains('$') {
         return raw.to_string();
     }
     let bytes = raw.as_bytes();
@@ -435,7 +435,10 @@ fn expand_value(raw: &str, lookup_map: &HashMap<String, String>, depth: usize) -
             } else if let Some(default_expr) = rest.strip_prefix(":-") {
                 match lookup_map.get(&norm_key(name)) {
                     Some(v) => out.push_str(v),
-                    None => out.push_str(&expand_value(default_expr, lookup_map, depth + 1)),
+                    None if depth < 200 => {
+                        out.push_str(&expand_value(default_expr, lookup_map, depth + 1));
+                    }
+                    None => out.push_str(default_expr),
                 }
             } else {
                 out.push_str(&raw[i..=j]);
