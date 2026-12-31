@@ -648,7 +648,7 @@ export function verifyWorkflowParity(regressionYmlText, fbinYmlText) {
     ],
     'unit-rust': [
       `bun ${RUST_WINDOWS_TARGET_SCRIPT}`,
-      `bun test ${RUST_E2E_PATTERNS.join(' ')} --shard=\${{ matrix.shard }}/3`,
+      `bun test ${RUST_E2E_PATTERNS.join(' ')} --shard=\${{ matrix.shard }}/4`,
     ],
     'install-no-node': [...INSTALL_NO_NODE_CHECKS],
     conformance: CONFORMANCE_RUNTIMES.map((rt) => `bun scripts/conformance/run.mjs --runtime ${rt}`),

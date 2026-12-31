@@ -5,7 +5,7 @@ import path from 'node:path';
 /**
  * Resolve a `CARGO_TARGET_DIR` for a Rust e2e test file (fnetai/cli#357).
  *
- * When `FNET_TEST_CARGO_TARGET_DIR` is set (e.g. in CI's `unit tests (rust e2e 1/3 to 3/3)` jobs),
+ * When `FNET_TEST_CARGO_TARGET_DIR` is set (e.g. in CI's `unit tests (rust e2e 1/4 to 4/4)` jobs),
  * all Rust e2e test files share that single target directory so heavy crates (`tokio`,
  * `serde`, `axum`, `rmcp`, `jsonschema`, ...) compile once per job rather than once per
  * file. In shared mode `owned` is `false` and `cleanup()` is a no-op so earlier files'

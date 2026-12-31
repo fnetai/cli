@@ -134,9 +134,12 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     expect(winRun).toContain('test/rust-boxes-binary-650.test.js');
     expect(winRun).toContain('--shard=${{ matrix.shard }}/2');
 
-    // unit-rust keeps 3 shards and installs WebKitGTK 4.1 with --no-install-recommends
-    expect(jobs['unit-rust'].strategy?.matrix?.shard).toEqual([1, 2, 3]);
+    // unit-rust splits into 4 parallel shards and installs WebKitGTK 4.1 with --no-install-recommends
+    expect(jobs['unit-rust'].name).toBe('unit tests (rust e2e ${{ matrix.shard }}/4)');
+    expect(jobs['unit-rust'].strategy?.matrix?.shard).toEqual([1, 2, 3, 4]);
     expect(jobs['unit-rust']['timeout-minutes']).toBe(30);
+    const rustRun = (jobs['unit-rust'].steps || []).map((s) => String(s.run || '')).join('\n');
+    expect(rustRun).toContain('--shard=${{ matrix.shard }}/4');
     const wkStep = (jobs['unit-rust'].steps || []).find((s) => s.name === 'Install WebKitGTK 4.1');
     expect(wkStep).toBeDefined();
     expect(String(wkStep?.run || '')).toContain('--no-install-recommends');
