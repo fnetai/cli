@@ -633,7 +633,7 @@ export function verifyWorkflowParity(regressionYmlText, fbinYmlText) {
   const winFiles = extractWindowsCiTestFiles(regressionYmlText);
   const expectedByJob = {
     unit: [`bun test test ${RUST_E2E_PATTERNS.map((p) => `--path-ignore-patterns '${p}'`).join(' ')} --shard=\${{ matrix.shard }}/2`],
-    'unit-call-bin-windows': [`bun test ${winFiles.join(' ')}`],
+    'unit-call-bin-windows': [`bun test ${winFiles.join(' ')} --shard=\${{ matrix.shard }}/2`],
     'matrix-doc': ['bun scripts/matrix/generate-doc.mjs --check'],
     'compare-generated-rust': ['bash pr/.github/scripts/compare-generated-rust.sh base pr'],
     'compare-generated-rust-flows': ['bash pr/.github/scripts/compare-generated-rust-flows.sh base pr'],

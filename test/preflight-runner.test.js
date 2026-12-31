@@ -85,6 +85,7 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(winFiles).toContain('test/boxes-binary-650.test.js');
     expect(winFiles).toContain('test/boxes-image-650.test.js');
     expect(winFiles).toContain('test/rust-boxes-aot-650.test.js');
+    expect(winFiles).toContain('test/rust-boxes-binary-650.test.js');
     expect(winFiles).toContain('test/rust-dotenv-655.test.js');
     expect(winFiles).toContain('test/deploy-dry-run-unified.test.js');
     expect(winFiles).toContain('test/deploy-gcs-npm-fake.test.js');

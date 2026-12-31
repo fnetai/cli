@@ -10,9 +10,12 @@ const ROOT = path.resolve(import.meta.dir, '..');
 
 test('Windows-run tests time their cleanup', () => {
   const workflow = fs.readFileSync(path.join(ROOT, '.github/workflows/regression.yml'), 'utf8');
-  const start = workflow.indexOf('call-bin (windows)');
+  const start = workflow.indexOf('unit-call-bin-windows:');
   expect(start).toBeGreaterThan(-1);
-  const files = [...new Set(workflow.slice(start).match(/test\/[a-z0-9-]+\.test\.js/g) ?? [])];
+  const afterJob = workflow.slice(start + 'unit-call-bin-windows:'.length);
+  const nextJob = afterJob.match(/\n  [a-zA-Z0-9_-]+:/);
+  const block = nextJob ? afterJob.slice(0, nextJob.index) : afterJob;
+  const files = [...new Set(block.match(/test\/[a-z0-9-]+\.test\.js/g) ?? [])];
   expect(files.length).toBeGreaterThan(0);
   const untimed = files.filter(file => {
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');

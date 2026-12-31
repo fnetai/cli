@@ -1,6 +1,6 @@
 # Tiered CI for the Flownet CLI (RT1–RT4, RT12):
 # - One required check: `ci` (runs `if: always()`).
-# - On `pull_request`: fast tier (~5–12 min): `unit tests (1/2)` & `(2/2)`, `call-bin (windows)`, matrix doc `--check`,
+# - On `pull_request`: fast tier (~5–10 min): `unit tests (1/2)` & `(2/2)`, `call-bin (windows 1/2)` & `(2/2)`, matrix doc `--check`,
 #   compare-generated-rust, compare-generated-rust-flows, compare-rust-flow-ir. Docs-only PRs skip heavy jobs and pass `ci` in seconds.
 # - On `merge_group`, `push` to `main`, `schedule`, and `workflow_dispatch`: full tier including
 #   all 5 play groups, Bun `generated code against main`, `node packages against main`,
@@ -88,12 +88,16 @@ jobs:
     # Windows verification of `call: bin:` lookup (<name>/.exe/.cmd), .cmd invocation,
     # `pipeline:` block behavior, taskkill /T /F
     # on timeout/cancellation (#317 decision 3, #338 item 6), Rust flow F6 parity,
-    # and packaging/deploy tests (except rust-boxes-binary-650, which needs a second shard).
-    name: call-bin (windows)
+    # and packaging/deploy tests (including rust-boxes-binary-650), split into two shards.
+    name: call-bin (windows ${{ matrix.shard }}/2)
     needs: plan
     if: needs.plan.outputs.run_fast == 'true'
     runs-on: windows-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       # Bun 1.5.0 warns on stderr when its default user-profile cache lives on a slow Windows
       # filesystem, tripping tests that assert empty stderr. Point it at RUNNER_TEMP instead.
@@ -109,7 +113,7 @@ jobs:
       - name: Run call-bin, pipeline, Rust http, Rust MCP, packaging, and deploy tests on Windows
         env:
           FNET_TEST_CARGO_TARGET_DIR: ${{ runner.temp }}/fnet-win-cargo-target
-        run: bun test test/call-bin.test.js test/pipeline-block.test.js test/rust-windows-call-bin.test.js test/rust-flow-http.test.js test/rust-flow-mcp-resources.test.js test/rust-flow-mcp-prompts.test.js test/rust-flow-wait-signal.test.js test/rust-flow-shell-orchestration.test.js test/bun-no-install-guard.test.js test/release-binaries-trim.test.js test/server-max-body-277.test.js test/rust-server-max-body-277.test.js test/fbin-windows-lock-596.test.js test/boxes-aot-650.test.js test/boxes-binary-650.test.js test/boxes-image-650.test.js test/rust-boxes-aot-650.test.js test/rust-dotenv-655.test.js test/deploy-dry-run-unified.test.js test/deploy-gcs-npm-fake.test.js test/deploy-removed-types.test.js
+        run: bun test test/call-bin.test.js test/pipeline-block.test.js test/rust-windows-call-bin.test.js test/rust-flow-http.test.js test/rust-flow-mcp-resources.test.js test/rust-flow-mcp-prompts.test.js test/rust-flow-wait-signal.test.js test/rust-flow-shell-orchestration.test.js test/bun-no-install-guard.test.js test/release-binaries-trim.test.js test/server-max-body-277.test.js test/rust-server-max-body-277.test.js test/fbin-windows-lock-596.test.js test/boxes-aot-650.test.js test/boxes-binary-650.test.js test/boxes-image-650.test.js test/rust-boxes-aot-650.test.js test/rust-boxes-binary-650.test.js test/rust-dotenv-655.test.js test/deploy-dry-run-unified.test.js test/deploy-gcs-npm-fake.test.js test/deploy-removed-types.test.js --shard=${{ matrix.shard }}/2
 
   matrix-doc:
     name: matrix doc check

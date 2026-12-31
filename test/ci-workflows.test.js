@@ -125,6 +125,15 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     const unitRun = (jobs.unit.steps || []).map((s) => String(s.run || '')).join('\n');
     expect(unitRun).toContain('--shard=${{ matrix.shard }}/2');
 
+    // unit-call-bin-windows splits into 2 parallel shards (fail-fast: false, 20m limit)
+    expect(jobs['unit-call-bin-windows'].name).toBe('call-bin (windows ${{ matrix.shard }}/2)');
+    expect(jobs['unit-call-bin-windows']['timeout-minutes']).toBe(20);
+    expect(jobs['unit-call-bin-windows'].strategy?.['fail-fast']).toBe(false);
+    expect(jobs['unit-call-bin-windows'].strategy?.matrix?.shard).toEqual([1, 2]);
+    const winRun = (jobs['unit-call-bin-windows'].steps || []).map((s) => String(s.run || '')).join('\n');
+    expect(winRun).toContain('test/rust-boxes-binary-650.test.js');
+    expect(winRun).toContain('--shard=${{ matrix.shard }}/2');
+
     // unit-rust keeps 3 shards and installs WebKitGTK 4.1 with --no-install-recommends
     expect(jobs['unit-rust'].strategy?.matrix?.shard).toEqual([1, 2, 3]);
     expect(jobs['unit-rust']['timeout-minutes']).toBe(30);
