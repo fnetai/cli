@@ -333,12 +333,15 @@ features:
 `,
         'utf8'
       );
+      const shellCmd = process.platform === 'win32'
+        ? 'echo %API_KEY%^|%CHILD_VAL%'
+        : 'printf "%s|%s" "$API_KEY" "$CHILD_VAL"';
       fs.writeFileSync(
         path.join(flowDir, 'src', 'index.yml'),
         `main:
   steps:
     - read:
-        shell: 'printf "%s|%s" "$API_KEY" "$CHILD_VAL"'
+        shell: '${shellCmd}'
         result: out
     - done:
         return: v::out
