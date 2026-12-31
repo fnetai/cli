@@ -113,6 +113,7 @@ examples were run with the Flownet CLI 1.76.0, in projects made with `fnode crea
 | `from-which-folder-are-the-paths-of-a-project-file-read.md` | paths in the project file (and `play` `write:`) count from the project root; old `../` is a hard error; `both` notice, bare `.workspace` check, `migrate` hints |
 | `where-are-the-deploy-targets-of-a-project.md` | `targets:` in the project file, `fnet/targets.yaml`, where a deploy writes the new version |
 | `put-a-flow-into-a-container-image.md` | `type: image`: build and push a minimal container image for a Bun or Rust flow or node (`base`, `params.env`, writable `/app`, `params.args`, `tini --`, `dryRun`/`dry_run`, `platforms`, `podman`, sizes) |
+| `upload-a-page-to-a-google-cloud-storage-bucket.md` | `type: gcs`: upload a Bun or Rust flow's browser page to Google Cloud Storage (`GCS_PROJECT_ID`, `GCS_BUCKET_NAME`, `GCS_UPLOADER_KEY_FILE`, `config:`, `<name>/<version>`, `dryRun: true`, refused secrets, what it does not do) |
 | `what-to-use-instead-of-the-docker-deploy-target.md` | migration from removed `type: docker`, `type: rust-warp`, and `type: rust` to `type: image` (including `gcloud` Artifact Registry / Cloud Run and `aws` ECR, what `type: image` does not do, and `1.76.0` fallback) |
 | `run-npm-node-or-bun-inside-a-project.md` | `fnode bun …` inside `.workspace/<name>/`; `fnode npm`, `node` and `npx` removed; `--fworkspace` vs `--workspace` pass-through |
 | `how-do-i-run-the-tests-of-my-project.md` | `fnode bun test ../../tests` (and why no `*.test.mjs` glob pattern) |

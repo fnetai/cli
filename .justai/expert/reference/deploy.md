@@ -573,6 +573,7 @@ are also verified in CI/preflight.
   `features.copy` entries (refusing escaping symlinks and secret files inside copied
   folders/wildcards) before mutating `package.json` or uploading, restores `package.json`
   afterwards, and unifies `dryRun`/`dry_run` (passing `--dryRun` without raising `version:`).
+  See `upload-a-page-to-a-google-cloud-storage-bucket.md` for the full guide.
 
 > **fnetai naming convention:** `fnetai`'s own repositories use one consistent package name shape across every registry — `@fnet/<name>` on npm and `fnet-<name>` on crates.io — by setting `params.name: fnet-<name>` explicitly in their `crates` targets. The CLI default stays unprefixed so other users publish under their own names.
 
@@ -697,5 +698,6 @@ stopped with the message of a number that is taken.
 ## Related
 
 - `where-are-the-deploy-targets-of-a-project.md`
+- `upload-a-page-to-a-google-cloud-storage-bucket.md`
 - `what-is-the-workspace-folder-for.md`
 - `what-is-core-and-what-are-layers.md`
