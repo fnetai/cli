@@ -474,6 +474,21 @@ export function parseWorkflowJobTimeouts(regressionYmlText, fbinYmlText = '') {
 }
 
 /**
+ * Parses `strategy.matrix.shard.length` for sharded jobs in `.github/workflows/regression.yml`.
+ */
+export function parseWorkflowJobShardCounts(regressionYmlText) {
+  const counts = {};
+  const regDoc = YAML.parse(String(regressionYmlText || ''));
+  for (const [jobId, job] of Object.entries(regDoc?.jobs || {})) {
+    const shards = job?.strategy?.matrix?.shard;
+    if (Array.isArray(shards) && shards.length > 0) {
+      counts[jobId] = shards.length;
+    }
+  }
+  return counts;
+}
+
+/**
  * Extracts `jobs.play.strategy.matrix.group` from `.github/workflows/regression.yml`.
  */
 export function extractPlayGroupsFromWorkflow(regressionYmlText) {
@@ -721,16 +736,20 @@ const COMPARE_TO_CI_JOB = {
 };
 
 /**
- * Returns warnings for any suite or sub-check whose measured runtime exceeds
- * `threshold` (default 70%) of its corresponding GitHub Actions job `timeout-minutes`.
+ * Returns warnings for any suite or sub-check whose measured runtime (divided by the
+ * workflow's matrix shard count when `jobShardCounts` is provided) exceeds `threshold`
+ * (default 70%) of its corresponding GitHub Actions job `timeout-minutes`.
  */
-export function computeTimeoutWarnings(results, jobTimeouts = {}, threshold = 0.7) {
+export function computeTimeoutWarnings(results, jobTimeouts = {}, threshold = 0.7, jobShardCounts = {}) {
   const warnings = [];
   const pushIfOver = ({ os: osName, suite, target, jobId, ms }) => {
     const limitMinutes = Number(jobTimeouts?.[jobId]);
     if (!Number.isFinite(limitMinutes) || limitMinutes <= 0) return;
+    const rawShards = Number(jobShardCounts?.[jobId]);
+    const shardCount = Number.isInteger(rawShards) && rawShards > 1 ? rawShards : 1;
     const limitMs = limitMinutes * 60_000;
-    const measured = Number(ms) || 0;
+    const totalMs = Number(ms) || 0;
+    const measured = totalMs / shardCount;
     if (measured > threshold * limitMs) {
       warnings.push({
         os: osName,
@@ -738,6 +757,8 @@ export function computeTimeoutWarnings(results, jobTimeouts = {}, threshold = 0.
         target,
         jobId,
         ms: measured,
+        totalMs,
+        shardCount,
         limitMs,
         timeoutMinutes: limitMinutes,
         pct: (measured / limitMs) * 100,
