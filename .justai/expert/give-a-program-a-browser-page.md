@@ -29,6 +29,7 @@ queries:
   - "How do I test a page flow that calls api:<flow> with fnet play?"
   - "Can a program with a page be used without a port?"
   - "How do I put an image or another file next to the page of my program?"
+  - "Why does my page program take 7.5 seconds to stop?"
   - "--cli-mode app"
   - "--app-transport stdio"
   - "features.cli.app.enabled"
@@ -142,8 +143,6 @@ fnet cli --cli-mode app --cli-port 0
 - Default bind host: `127.0.0.1` (loopback only; `Host` checked -> `421 host.unknown`, `Origin` /
   `Sec-Fetch-Site` checked on `/api/` -> `403 request.forged`).
 - Prints one readiness line on stdout: `App ready at http://127.0.0.1:<port>/`.
-- On `SIGTERM` / `SIGINT`: stops accepting new connections, cancels active runs, lets in-flight
-  responses finish (up to 10 s), cleans up temp directories, and exits `0`.
 
 ### Behind a reverse proxy
 
@@ -181,7 +180,7 @@ fnet cli --cli-mode app --app-transport stdio --cli-app-origin fnet://localhost
 - **Shutdown:** keep stdin open as long as you wait for an answer; closing stdin is the
   signal to shut down. Closing stdin triggers the same graceful shutdown as `SIGTERM` / `SIGINT`
   (cancel active runs, stop schedules, clean temp dirs, kill child trees, exit `0`) under one
-  shared 10 s deadline — even if the host stops reading stdout. An unreadable or truncated
+  shared 7.5 s deadline — even if the host stops reading stdout. An unreadable or truncated
   frame prints one line on stderr, cleans up, and exits `1`.
 - **Unknown transport:** any value other than `http` or `stdio` prints one line on stderr and
   exits `1`.
@@ -246,6 +245,17 @@ App ready
   payload: "{\"note\":\"hello\"}",
 }
 ```
+
+## How the page program stops
+
+On `SIGTERM` / `SIGINT`, the program stops accepting new connections, cancels active runs, cleans
+up temporary upload folders, and exits `0`. A connection without a complete request (such as a
+browser's unused spare socket or a half-sent header/body) does not delay the end; an answer that is
+already being sent is finished, up to the 7.5 s cap, on both Bun and Rust.
+
+Up to 1.77.0, a Bun page program waited the full 7.5 s cap when a browser held an unused
+connection open (and under `fnet cli --` could be ended by its parent before cleaning up temporary
+upload folders), and a Rust page program could cut off a large slow-read answer on `SIGTERM`.
 
 ## 4. Show the page in a desktop window
 

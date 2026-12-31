@@ -1,46 +1,6 @@
 {# App mode HTTP server startup, accept loop, and graceful SIGTERM/SIGINT shutdown (P12-P16); included by modes/app/index.rs.njk #}
 
-struct AppInFlightGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
-
-impl AppInFlightGuard {
-    fn enter(flag: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
-        flag.store(true, std::sync::atomic::Ordering::Release);
-        Self(std::sync::Arc::clone(flag))
-    }
-}
-
-impl Drop for AppInFlightGuard {
-    fn drop(&mut self) {
-        self.0.store(false, std::sync::atomic::Ordering::Release);
-    }
-}
-
-struct AppResponseBody {
-    inner: http_body_util::Full<hyper::body::Bytes>,
-    _guard: Option<AppInFlightGuard>,
-}
-
-impl hyper::body::Body for AppResponseBody {
-    type Data = hyper::body::Bytes;
-    type Error = std::convert::Infallible;
-
-    fn poll_frame(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
-        std::pin::Pin::new(&mut self.inner).poll_frame(cx)
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.inner.is_end_stream()
-    }
-
-    fn size_hint(&self) -> hyper::body::SizeHint {
-        self.inner.size_hint()
-    }
-}
-
-fn app_response_to_hyper(resp: AppResponse, guard: Option<AppInFlightGuard>) -> hyper::Response<AppResponseBody> {
+fn app_response_to_hyper(resp: AppResponse) -> hyper::Response<http_body_util::Full<hyper::body::Bytes>> {
     let mut builder = hyper::Response::builder().status(resp.status);
     for (k, v) in resp.headers {
         if let Ok(hv) = hyper::header::HeaderValue::from_str(&v) {
@@ -48,17 +8,11 @@ fn app_response_to_hyper(resp: AppResponse, guard: Option<AppInFlightGuard>) -> 
         }
     }
     builder
-        .body(AppResponseBody {
-            inner: http_body_util::Full::new(hyper::body::Bytes::from(resp.body)),
-            _guard: guard,
-        })
+        .body(http_body_util::Full::new(hyper::body::Bytes::from(resp.body)))
         .unwrap_or_else(|_| {
             hyper::Response::builder()
                 .status(500)
-                .body(AppResponseBody {
-                    inner: http_body_util::Full::new(hyper::body::Bytes::new()),
-                    _guard: None,
-                })
+                .body(http_body_util::Full::new(hyper::body::Bytes::new()))
                 .expect("fallback response")
         })
 }
@@ -85,7 +39,11 @@ async fn app_hyper_service(
     req: hyper::Request<hyper::body::Incoming>,
     state: std::sync::Arc<AppServerState>,
     in_flight: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> Result<hyper::Response<AppResponseBody>, std::convert::Infallible> {
+) -> Result<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, std::convert::Infallible> {
+    // Clear in_flight at the start of every request (hyper HTTP/1.1 is non-pipelined, so any
+    // previous response has already finished flushing) so a half-sent body on a keep-alive
+    // connection drops immediately on shutdown.
+    in_flight.store(false, std::sync::atomic::Ordering::Release);
     let (parts, incoming) = req.into_parts();
     let method = parts.method.as_str().to_ascii_uppercase();
     let raw_path = parts.uri.path().to_string();
@@ -99,7 +57,7 @@ async fn app_hyper_service(
             if resp.status != 413 && resp.status != 503 {
                 drain_app_small_body(&headers, incoming).await;
             }
-            return Ok(app_response_to_hyper(resp, None));
+            return Ok(app_response_to_hyper(resp));
         }
         Ok(None) => {
             if method != "GET" && method != "HEAD" {
@@ -113,21 +71,23 @@ async fn app_hyper_service(
                 Err(BodyLimitError::TooLarge) => {
                     return Ok(app_response_to_hyper(
                         app_error_response(413, "request.too_large", Vec::new(), None),
-                        None,
                     ));
                 }
                 Err(BodyLimitError::Read(_)) => {
                     return Ok(app_response_to_hyper(
                         app_error_response(400, "input.invalid", Vec::new(), None),
-                        None,
                     ));
                 }
             }
         }
     };
 
-    // Mark connection in-flight only after the full request body arrived so half-sent requests drop immediately on shutdown.
-    let guard = AppInFlightGuard::enter(&in_flight);
+    // Set in_flight only after the full request body arrived, and intentionally leave it true
+    // after handle_app_request returns: http_body_util::Full yields the entire response buffer
+    // into hyper's WriteBuf before slow TCP writes flush, so dropping a body guard would flip
+    // in_flight back to false mid-transfer and truncate large answers on SIGTERM/SIGINT.
+    // When the connection is idle between requests, hyper's graceful_shutdown() closes it immediately.
+    in_flight.store(true, std::sync::atomic::Ordering::Release);
     let resp = handle_app_request(
         AppRequest {
             method,
@@ -138,7 +98,7 @@ async fn app_hyper_service(
         state,
     )
     .await;
-    Ok(app_response_to_hyper(resp, Some(guard)))
+    Ok(app_response_to_hyper(resp))
 }
 
 async fn run_app_server(host: Option<&str>, port: u16, cli_origins: Vec<String>) {
