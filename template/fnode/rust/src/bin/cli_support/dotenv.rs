@@ -1,4 +1,4 @@
-// Zero-crate `.env` loader matching Bun 1.5.0 semantics (fnetai/cli#655).
+// Zero-crate `.env` loader following Bun 1.5.0 `env_loader.rs` behavior (fnetai/cli#655).
 // Called once at the very start of `fn main()`, before any thread exists.
 // Never prints any file path, line, key, or value in logs or errors.
 
@@ -28,15 +28,17 @@ pub(crate) fn load_dotenv() {
     // Snapshot keys already provided by the process before any file is applied
     // (first-wins precedence; case-insensitive on Windows).
     let mut present_keys: HashSet<String> = HashSet::new();
-    for (k, _) in env::vars_os() {
+    let mut lookup_map: HashMap<String, String> = HashMap::new();
+    for (k, v) in env::vars_os() {
         if let Ok(s) = k.into_string() {
-            present_keys.insert(norm_key(&s));
+            let nk = norm_key(&s);
+            present_keys.insert(nk.clone());
+            lookup_map.insert(nk, v.to_string_lossy().into_owned());
         }
     }
 
     for name in existing {
-        let path = Path::new(&name);
-        let bytes = match fs::read(path) {
+        let bytes = match fs::read(Path::new(&name)) {
             Ok(b) => b,
             Err(_) => continue,
         };
@@ -46,43 +48,61 @@ pub(crate) fn load_dotenv() {
             continue;
         }
 
-        // First-insertion order (matching Bun's ordered map) with last-wins raw value per key.
+        // Track first-insertion order and last-wins raw value per key for this file.
         let mut order: Vec<String> = Vec::new();
         let mut raw_keys: HashMap<String, String> = HashMap::new();
-        let mut file_map: HashMap<String, String> = HashMap::new();
+        let mut file_seen: HashSet<String> = HashSet::new();
+        let mut file_raw: HashMap<String, String> = HashMap::new();
         for (k, v) in entries {
             let nk = norm_key(&k);
-            if !file_map.contains_key(&nk) {
+            if file_seen.insert(nk.clone()) {
                 order.push(nk.clone());
             }
             raw_keys.insert(nk.clone(), k);
-            file_map.insert(nk, v);
+            file_raw.insert(nk, v);
         }
 
-        // Expand `$` references in insertion order, updating `file_map` in place after each key
-        // so later entries see expanded values and earlier entries see raw values (matching Bun 1.5.0).
+        // Make this file's raw values visible during same-file expansion without overriding
+        // values already present from the process or stronger files.
         for nk in &order {
+            if !present_keys.contains(nk) {
+                if let Some(raw) = file_raw.get(nk) {
+                    lookup_map.insert(nk.clone(), raw.clone());
+                }
+            }
+        }
+
+        // Expand values in first-insertion order, updating `lookup_map` in place so later keys
+        // see expanded values while earlier keys saw raw values (matching Bun 1.5.0).
+        for nk in &order {
+            if present_keys.contains(nk) {
+                continue;
+            }
             let orig_key = match raw_keys.get(nk) {
                 Some(k) => k,
                 None => continue,
             };
-            if present_keys.contains(nk) || env::var_os(orig_key).is_some() {
+            if env::var_os(orig_key).is_some() {
+                present_keys.insert(nk.clone());
                 continue;
             }
-            let raw = match file_map.get(nk) {
-                Some(v) => v.clone(),
+            let raw = match file_raw.get(nk) {
+                Some(v) => v,
                 None => continue,
             };
-            let expanded = expand_value(&raw, &file_map, 0);
-            file_map.insert(nk.clone(), expanded);
+            let expanded = expand_value(raw, &lookup_map, 0);
+            lookup_map.insert(nk.clone(), expanded);
         }
 
         for nk in order {
+            if present_keys.contains(&nk) {
+                continue;
+            }
             let orig_key = match raw_keys.get(&nk) {
                 Some(k) => k,
                 None => continue,
             };
-            let val = match file_map.get(&nk) {
+            let val = match lookup_map.get(&nk) {
                 Some(v) => v,
                 None => continue,
             };
@@ -94,7 +114,8 @@ pub(crate) fn load_dotenv() {
                 present_keys.insert(nk);
                 continue;
             }
-            if present_keys.contains(&nk) || env::var_os(orig_key).is_some() {
+            if env::var_os(orig_key).is_some() {
+                present_keys.insert(nk);
                 continue;
             }
             #[allow(unused_unsafe)]
@@ -129,131 +150,131 @@ fn detect_mode() -> &'static str {
     }
 }
 
+fn is_blank(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\n' | b'\r')
+}
+
+fn is_hblank(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c')
+}
+
+fn is_eol(b: u8) -> bool {
+    b == b'\n' || b == b'\r'
+}
+
 fn is_valid_key(k: &str) -> bool {
     !k.is_empty()
         && k.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-')
 }
 
-fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_'
-}
-
-fn is_ident_cont(b: u8) -> bool {
+fn is_ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+fn skip_to_after_eol(bytes: &[u8], i: &mut usize) {
+    let len = bytes.len();
+    while *i < len && !is_eol(bytes[*i]) {
+        *i += 1;
+    }
+    if *i < len {
+        if bytes[*i] == b'\r' && *i + 1 < len && bytes[*i + 1] == b'\n' {
+            *i += 2;
+        } else {
+            *i += 1;
+        }
+    }
+}
+
 fn parse_dotenv(input: &str) -> Vec<(String, String)> {
-    let without_bom = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let normalized = without_bom.replace("\r\n", "\n");
-    let bytes = normalized.as_bytes();
+    let text = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let bytes = text.as_bytes();
     let len = bytes.len();
     let mut i = 0;
     let mut out: Vec<(String, String)> = Vec::new();
 
     while i < len {
-        // Skip horizontal whitespace at start of line.
-        while i < len && (bytes[i] == b' ' || bytes[i] == b'\t') {
+        while i < len && is_blank(bytes[i]) {
             i += 1;
         }
         if i >= len {
             break;
         }
-        if bytes[i] == b'\n' {
-            i += 1;
-            continue;
-        }
         if bytes[i] == b'#' {
-            while i < len && bytes[i] != b'\n' {
-                i += 1;
-            }
-            if i < len {
-                i += 1;
-            }
+            skip_to_after_eol(bytes, &mut i);
             continue;
         }
 
-        // Optional `export ` prefix.
-        if bytes[i..].starts_with(b"export")
-            && i + 6 < len
-            && (bytes[i + 6] == b' ' || bytes[i + 6] == b'\t')
-        {
-            i += 6;
-            while i < len && (bytes[i] == b' ' || bytes[i] == b'\t') {
-                i += 1;
+        // Optional `export` prefix followed by a blank; if the next token is a separator,
+        // `export` itself is the key name.
+        let mut line_start = i;
+        if bytes[i..].starts_with(b"export") && i + 6 < len && is_blank(bytes[i + 6]) {
+            let mut after_export = i + 6;
+            while after_export < len && is_hblank(bytes[after_export]) {
+                after_export += 1;
+            }
+            if after_export < len
+                && !is_eol(bytes[after_export])
+                && bytes[after_export] != b'='
+                && !(bytes[after_export] == b':'
+                    && after_export + 1 < len
+                    && is_blank(bytes[after_export + 1]))
+            {
+                line_start = after_export;
             }
         }
+        i = line_start;
 
-        // Parse key up to `=`, `:`, or end of line.
+        // Parse key up to `=`, `:`, CR, or LF.
         let key_start = i;
-        while i < len && bytes[i] != b'=' && bytes[i] != b':' && bytes[i] != b'\n' {
+        while i < len && bytes[i] != b'=' && bytes[i] != b':' && !is_eol(bytes[i]) {
             i += 1;
         }
-        if i >= len || bytes[i] == b'\n' {
-            if i < len {
-                i += 1;
-            }
+        if i >= len || is_eol(bytes[i]) {
+            skip_to_after_eol(bytes, &mut i);
             continue;
         }
-        let key = normalized[key_start..i].trim_end_matches(|c| c == ' ' || c == '\t');
-        i += 1; // skip `=` or `:`
-
+        let sep = bytes[i];
+        let key = text[key_start..i].trim_end_matches(|c: char| matches!(c, ' ' | '\t' | '\x0b' | '\x0c'));
         if !is_valid_key(key) {
-            // Skip invalid entry line.
-            while i < len && bytes[i] != b'\n' {
-                i += 1;
-            }
-            if i < len {
-                i += 1;
-            }
+            skip_to_after_eol(bytes, &mut i);
             continue;
         }
 
-        // Skip horizontal whitespace after separator.
-        while i < len && (bytes[i] == b' ' || bytes[i] == b'\t') {
-            i += 1;
+        if sep == b':' {
+            // `:` counts as a separator only when followed by a blank (including CR/LF),
+            // and consumes that single blank.
+            if i + 1 >= len || !is_blank(bytes[i + 1]) {
+                skip_to_after_eol(bytes, &mut i);
+                continue;
+            }
+            i += 2; // skip `:` and the following blank
+        } else {
+            i += 1; // skip `=`
         }
 
-        let value = if i < len && (bytes[i] == b'"' || bytes[i] == b'\'' || bytes[i] == b'`') {
-            let quote = bytes[i];
-            let start_after = i + 1;
-            // Find matching closing quote anywhere later in the file.
-            // For double quotes, `\"` stays escaped (does not close the string).
-            let mut j = start_after;
-            let mut found_close = None;
-            while j < len {
-                if quote == b'"' && bytes[j] == b'\\' && j + 1 < len && bytes[j + 1] == b'"' {
-                    j += 2;
-                    continue;
-                }
-                if bytes[j] == quote {
-                    found_close = Some(j);
-                    break;
-                }
-                j += 1;
-            }
-            if let Some(close_idx) = found_close {
-                let raw_inner = &normalized[start_after..close_idx];
-                // Skip past closing quote and ignore any trailing text on the same line.
+        let after_sep = i;
+        // Skip all blanks (including CR/LF) only to check for an opening quote.
+        let mut qpos = after_sep;
+        while qpos < len && is_blank(bytes[qpos]) {
+            qpos += 1;
+        }
+
+        let value = if qpos < len && matches!(bytes[qpos], b'"' | b'\'' | b'`') {
+            let quote = bytes[qpos];
+            if let Some(close_idx) = find_closing_quote(bytes, qpos + 1, quote) {
+                let raw_inner = &text[qpos + 1..close_idx];
                 i = close_idx + 1;
-                while i < len && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                if i < len {
-                    i += 1;
-                }
-                if quote == b'"' {
-                    unescape_double_quoted(raw_inner)
-                } else {
-                    raw_inner.to_string()
-                }
+                skip_to_after_eol(bytes, &mut i);
+                normalize_quoted_value(raw_inner, quote == b'"')
             } else {
-                // No closing quote anywhere later in the file: fall back to unquoted parsing
-                // for this line (stop at first `#`, trim trailing spaces/tabs).
-                parse_unquoted_line(&normalized, bytes, &mut i)
+                // No closing quote found: restart right behind the separator as unquoted.
+                i = after_sep;
+                parse_unquoted_value(text, bytes, &mut i)
             }
         } else {
-            parse_unquoted_line(&normalized, bytes, &mut i)
+            i = after_sep;
+            parse_unquoted_value(text, bytes, &mut i)
         };
 
         out.push((key.to_string(), value));
@@ -262,34 +283,39 @@ fn parse_dotenv(input: &str) -> Vec<(String, String)> {
     out
 }
 
-fn parse_unquoted_line(normalized: &str, bytes: &[u8], i: &mut usize) -> String {
+fn find_closing_quote(bytes: &[u8], start: usize, quote: u8) -> Option<usize> {
     let len = bytes.len();
-    let val_start = *i;
-    let mut end = *i;
-    let mut stop_at_hash = false;
-    while *i < len && bytes[*i] != b'\n' {
-        if bytes[*i] == b'#' && !stop_at_hash {
-            end = *i;
-            stop_at_hash = true;
+    let mut j = start;
+    while j < len {
+        // In all three quote kinds, `\` escapes the next byte as a pair while scanning.
+        if bytes[j] == b'\\' && j + 1 < len {
+            j += 2;
+            continue;
         }
-        *i += 1;
+        if bytes[j] == quote {
+            return Some(j);
+        }
+        j += 1;
     }
-    if !stop_at_hash {
-        end = *i;
-    }
-    let raw_val = normalized[val_start..end].trim_end_matches(|c| c == ' ' || c == '\t');
-    if *i < len {
-        *i += 1;
-    }
-    raw_val.to_string()
+    None
 }
 
-fn unescape_double_quoted(s: &str) -> String {
+fn normalize_quoted_value(s: &str, is_double: bool) -> String {
     let bytes = s.as_bytes();
-    let mut out = String::with_capacity(s.len());
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+    while i < len {
+        if bytes[i] == b'\r' {
+            if i + 1 < len && bytes[i + 1] == b'\n' {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            out.push('\n');
+            continue;
+        }
+        if is_double && bytes[i] == b'\\' && i + 1 < len {
             match bytes[i + 1] {
                 b'n' => {
                     out.push('\n');
@@ -302,9 +328,11 @@ fn unescape_double_quoted(s: &str) -> String {
                     continue;
                 }
                 _ => {
-                    // Keep backslash and following char literally (matches Bun 1.5.0 for \t, \", etc.).
+                    // Preserve backslash + next char literally.
                     out.push('\\');
-                    i += 1;
+                    let ch = s[i + 1..].chars().next().unwrap();
+                    out.push(ch);
+                    i += 1 + ch.len_utf8();
                     continue;
                 }
             }
@@ -316,15 +344,33 @@ fn unescape_double_quoted(s: &str) -> String {
     out
 }
 
-fn lookup_var(name: &str, file_map: &HashMap<String, String>) -> Option<String> {
-    if let Some(v) = env::var_os(name) {
-        return Some(v.to_string_lossy().into_owned());
+fn parse_unquoted_value(text: &str, bytes: &[u8], i: &mut usize) -> String {
+    let len = bytes.len();
+    while *i < len && is_hblank(bytes[*i]) {
+        *i += 1;
     }
-    file_map.get(&norm_key(name)).cloned()
+    let val_start = *i;
+    let mut end = *i;
+    let mut saw_hash = false;
+    while *i < len && !is_eol(bytes[*i]) {
+        if bytes[*i] == b'#' && !saw_hash {
+            end = *i;
+            saw_hash = true;
+        }
+        *i += 1;
+    }
+    if !saw_hash {
+        end = *i;
+    }
+    let val = text[val_start..end]
+        .trim_end_matches(|c: char| matches!(c, ' ' | '\t' | '\x0b' | '\x0c'))
+        .to_string();
+    skip_to_after_eol(bytes, i);
+    val
 }
 
-fn expand_value(raw: &str, file_map: &HashMap<String, String>, depth: usize) -> String {
-    if depth > 16 || !raw.contains('$') {
+fn expand_value(raw: &str, lookup_map: &HashMap<String, String>, depth: usize) -> String {
+    if raw.len() <= 1 || depth > 16 || !raw.contains('$') {
         return raw.to_string();
     }
     let bytes = raw.as_bytes();
@@ -344,12 +390,16 @@ fn expand_value(raw: &str, file_map: &HashMap<String, String>, depth: usize) -> 
             i += ch.len_utf8();
             continue;
         }
-        // Handle `${...}`
+        // `${...}`
         if i + 1 < len && bytes[i + 1] == b'{' {
             let inner_start = i + 2;
             let mut j = inner_start;
             let mut brace_depth = 1usize;
             while j < len && brace_depth > 0 {
+                if bytes[j] == b'\\' && j + 1 < len {
+                    j += 2;
+                    continue;
+                }
                 if bytes[j] == b'$' && j + 1 < len && bytes[j + 1] == b'{' {
                     brace_depth += 1;
                     j += 2;
@@ -363,49 +413,46 @@ fn expand_value(raw: &str, file_map: &HashMap<String, String>, depth: usize) -> 
                 }
                 j += 1;
             }
-            if brace_depth == 0 {
-                let inner = &raw[inner_start..j];
-                if let Some(sep) = inner.find(":-") {
-                    let var_name = &inner[..sep];
-                    let default_expr = &inner[sep + 2..];
-                    // Bun 1.5.0 treats present-but-empty values as set (does not fall back to default).
-                    match lookup_var(var_name, file_map) {
-                        Some(v) => out.push_str(&v),
-                        None => out.push_str(&expand_value(default_expr, file_map, depth + 1)),
+            if brace_depth != 0 {
+                // No closing `}`: keep the remainder verbatim.
+                out.push_str(&raw[i..]);
+                break;
+            }
+            let inner = &raw[inner_start..j];
+            let ib = inner.as_bytes();
+            let mut n = 0;
+            while n < ib.len() && is_ident_char(ib[n]) {
+                n += 1;
+            }
+            let name = &inner[..n];
+            let rest = &inner[n..];
+            if rest.is_empty() {
+                if !name.is_empty() {
+                    if let Some(v) = lookup_map.get(&norm_key(name)) {
+                        out.push_str(v);
                     }
-                } else if inner.contains('-') {
-                    // `${B-C}` / `${NONE-x}` stay as written on Bun 1.5.0.
-                    out.push_str(&raw[i..=j]);
-                } else if !inner.is_empty() {
-                    if let Some(v) = lookup_var(inner, file_map) {
-                        out.push_str(&v);
-                    }
-                } else {
-                    out.push_str(&raw[i..=j]);
                 }
-                i = j + 1;
-                continue;
+            } else if let Some(default_expr) = rest.strip_prefix(":-") {
+                match lookup_map.get(&norm_key(name)) {
+                    Some(v) => out.push_str(v),
+                    None => out.push_str(&expand_value(default_expr, lookup_map, depth + 1)),
+                }
+            } else {
+                out.push_str(&raw[i..=j]);
             }
-        }
-        // Handle bare `$1` / `$NAME`
-        if i + 1 < len && bytes[i + 1].is_ascii_digit() {
-            let mut j = i + 1;
-            while j < len && is_ident_cont(bytes[j]) {
-                j += 1;
-            }
-            // Bun expands `$1` to empty string.
-            i = j;
+            i = j + 1;
             continue;
         }
-        if i + 1 < len && is_ident_start(bytes[i + 1]) {
-            let start = i + 1;
-            let mut j = start + 1;
-            while j < len && is_ident_cont(bytes[j]) {
-                j += 1;
-            }
-            let var_name = &raw[start..j];
-            if let Some(v) = lookup_var(var_name, file_map) {
-                out.push_str(&v);
+        // Bare `$NAME` (longest run of ASCII letters, digits, `_`).
+        let start = i + 1;
+        let mut j = start;
+        while j < len && is_ident_char(bytes[j]) {
+            j += 1;
+        }
+        if j > start {
+            let name = &raw[start..j];
+            if let Some(v) = lookup_map.get(&norm_key(name)) {
+                out.push_str(v);
             }
             i = j;
             continue;

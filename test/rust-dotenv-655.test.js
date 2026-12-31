@@ -110,6 +110,19 @@ function runJson(bin, cwd, env, args = []) {
   return { data: JSON.parse(r.stdout.trim()), stdout: r.stdout, stderr: r.stderr };
 }
 
+async function runJsonAsync(bin, cwd, env, args = []) {
+  const proc = Bun.spawn([bin, ...args], { cwd, env, stdout: 'pipe', stderr: 'pipe' });
+  const [stdout, stderr, status] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (status !== 0) {
+    throw new Error(`Command failed (${bin}, rc=${status}):\nstdout=${stdout}\nstderr=${stderr}`);
+  }
+  return { data: JSON.parse(stdout.trim()), stdout, stderr };
+}
+
 describe('fnetai/cli#655: Rust reads .env files matching Bun 1.5.0', () => {
   testIfCargo('matches compiled Bun 1.5.0 yardstick on full #655 table, E2/E3 modes, E4/E4a/E5a/E6, secrets:, and shell:', async () => {
     await withCargoTarget(async (cargoEnv) => {
@@ -127,6 +140,9 @@ describe('fnetai/cli#655: Rust reads .env files matching Bun 1.5.0', () => {
         'T_CR_END', 'B', 'NODE_ENV', 'BUN_ENV', 'PROC_EMPTY', 'PROC_WIN',
         'MODE_SRC', 'LOCAL_SRC', 'PARENT_ONLY', 'BIN_DIR_ONLY', 'FNET_RUNS',
         'SENTINEL_KEY', 'BAD_UTF8', 'AFTER_BAD', 'MIX_CASE', 'mix_case',
+        'T_BS_SQ', 'T_BS_DQ', 'T_BS_BT', 'T_COLON_NOBLANK', 'export',
+        'T_LONE_CR', 'T_EMPTY_BRACE', 'T_UNCLOSED_BRACE',
+        'T_A', 'T_B', 'T_C', 'T_D', 'T_a', 'T_.x', 'T_-y', 'T_1', 'T_P',
       ];
 
       const bunDir = path.join(root, 'bun-yard');
@@ -430,44 +446,113 @@ pub fn default(input: Value, ctx: &Context) -> Result<Value, FlowError> {
       expect(srFail.stdout + srFail.stderr).not.toContain('sec-655');
       expect(srFail.stdout + srFail.stderr).toContain('[secret api_key]');
 
-      // 9. Deterministic 50-seed fuzz test comparing compiled Bun 1.5.0 vs Rust node.
-      const fuzzKeys = ['A', 'B', 'C', 'D', 'E', 'A.X', 'A-B', '1A'];
+      // 9. Explicit Bun 1.5.0 env_loader.rs parser edge cases.
+      const edgesDir = path.join(root, 'case-parser-edges');
+      fs.mkdirSync(edgesDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(edgesDir, '.env'),
+        [
+          'B=z',
+          "T_BS_SQ='C:\\data\\'",
+          'T_BS_DQ="C:\\\\data\\\\"',
+          'T_BS_BT=`C:\\\\data\\\\`',
+          'T_COLON_NOBLANK:1',
+          'export = 1',
+          'T_LONE_CR="a\rb"',
+          'T_EMPTY_BRACE=${}',
+          'T_UNCLOSED_BRACE=${B',
+        ].join('\n') + '\n',
+        'utf8'
+      );
+      const bunEdges = runJson(bunBin, edgesDir, buildEnv({}, baseRemove)).data;
+      const rustEdges = omitRunMark(runJson(rustBin, edgesDir, buildEnv({}, baseRemove), ['--stdout-format', 'json']).data);
+      expect(rustEdges).toEqual(bunEdges);
+      expect(rustEdges.T_COLON_NOBLANK).toBeUndefined();
+      expect(rustEdges.export).toBe('1');
+      expect(rustEdges.T_BS_DQ).toBe('C:\\\\data\\\\');
+      expect(rustEdges.T_LONE_CR).toBe('a\nb');
+
+      // 10. Deterministic 250-seed randomized 2-file fuzz suite comparing compiled Bun 1.5.0 vs Rust node.
       const fuzzTokens = [
-        'foo', 'bar', '  ', '', '#', '#note', '"', "'", '`', '\\', '\\n', '\\r', '\\t', '\\"', '\\$',
-        '$A', '$B', '${A}', '${B:-x}', '${C:-${B}}', '${A-B}', '$1', 'a$', '$$', '=', ':', 'x-y',
+        'a', 'b c', ' ', '  ', '\t', '"', '"', "'", "'", '`', '#', ' #', '$', '\\', '\\$',
+        '\\n', '\\r', '\\t', '\\"', '\\\\', '${', '}', ':-', '-', 'T_A', 'T_B', '$T_A',
+        '${T_B}', '${T_C:-d}', '${T_Z:-${T_A}}', '${T_Z:-', '$T_P', '=', ':', 'ü', '.',
+        '1', '\r\n', '\r', '$1', '{', '$$', '$T_A.x', '[', ']', '$T_a', 'export ',
       ];
-      let state = 1337;
-      const rand = () => {
-        state = (state + 0x6d2b79f5) >>> 0;
-        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      const fuzzNames = ['T_A', 'T_B', 'T_C', 'T_D', 'T_a', 'T_A', 'T_B', 'T_.x', 'T_-y', 'T_1'];
+      const fuzzSeps = ['=', '=', '=', '=', ' = ', ': ', ':', '= ', ' ='];
+      const makeRng = (s) => () => {
+        s |= 0;
+        s = (s + 0x6d2b79f5) | 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
         t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       };
-      const pick = (arr) => arr[Math.floor(rand() * arr.length)];
-      const makeContent = () => {
-        const lines = [];
-        const n = 1 + Math.floor(rand() * 7);
-        for (let i = 0; i < n; i++) {
-          if (rand() < 0.12) {
-            lines.push('# comment' + pick(['\n', '\r\n']));
-            continue;
-          }
-          let val = '';
-          const m = Math.floor(rand() * 5);
-          for (let j = 0; j < m; j++) val += pick(fuzzTokens);
-          lines.push(pick(['', 'export ', '  ']) + pick(fuzzKeys) + pick(['=', ' = ', ': ']) + val + pick(['\n', '\r\n']));
+      const FUZZ_SEEDS = 250;
+      const BATCH_SIZE = 4;
+      for (let base = 0; base < FUZZ_SEEDS; base += BATCH_SIZE) {
+        const tasks = [];
+        for (let seed = base; seed < Math.min(base + BATCH_SIZE, FUZZ_SEEDS); seed++) {
+          const rand = makeRng(seed * 7919 + 13);
+          const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+          const makeFile = () => {
+            let t = rand() < 0.05 ? '\ufeff' : '';
+            const k = 1 + Math.floor(rand() * 6);
+            for (let i = 0; i < k; i++) {
+              t += pick(['', '', '', 'export ', ' ', '\t', '# ']);
+              t += pick(fuzzNames) + pick(fuzzSeps);
+              const q = rand() < 0.4 ? pick(['"', "'", '`']) : '';
+              t += q;
+              const m = Math.floor(rand() * 5);
+              for (let j = 0; j < m; j++) t += pick(fuzzTokens);
+              t += q;
+              t += pick(['\n', '\n', '\n', '\r\n', ' \n', ' # c\n', ' tail\n']);
+            }
+            return rand() < 0.2 ? t.trimEnd() : t;
+          };
+          const sDir = path.join(root, `fuzz-${seed}`);
+          fs.mkdirSync(sDir, { recursive: true });
+          const a = makeFile();
+          const b = rand() < 0.4 ? makeFile() : null;
+          fs.writeFileSync(path.join(sDir, '.env'), a, 'utf8');
+          if (b !== null) fs.writeFileSync(path.join(sDir, '.env.local'), b, 'utf8');
+          const extra = {};
+          if (rand() < 0.5) extra.T_P = pick(['', 'proc', 'p$T_A', 'x"y']);
+          if (rand() < 0.2) extra.T_B = 'given';
+          const sEnv = buildEnv(extra, baseRemove);
+          tasks.push(
+            Promise.all([
+              runJsonAsync(bunBin, sDir, sEnv),
+              runJsonAsync(rustBin, sDir, sEnv, ['--stdout-format', 'json']),
+            ]).then(([bRes, rRes]) => {
+              expect(omitRunMark(rRes.data), `fuzz seed ${seed}\nextra=${JSON.stringify(extra)}\n.env=${JSON.stringify(a)}\n.env.local=${JSON.stringify(b)}`).toEqual(bRes.data);
+            })
+          );
         }
-        return (rand() < 0.1 ? '\ufeff' : '') + lines.join('');
-      };
-      for (let seed = 1; seed <= 50; seed++) {
-        const sDir = path.join(root, `fuzz-${seed}`);
-        fs.mkdirSync(sDir, { recursive: true });
-        fs.writeFileSync(path.join(sDir, '.env'), makeContent(), 'utf8');
-        if (rand() < 0.35) fs.writeFileSync(path.join(sDir, '.env.local'), makeContent(), 'utf8');
-        const b = runJson(bunBin, sDir, buildEnv({}, baseRemove)).data;
-        const r = omitRunMark(runJson(rustBin, sDir, buildEnv({}, baseRemove), ['--stdout-format', 'json']).data);
-        expect(r, `fuzz seed ${seed}`).toEqual(b);
+        await Promise.all(tasks);
       }
+
+      // 11. `fnode cli` and `fnode cli:dev` with `.env` placed beside `fnode.yml` (not in `.workspace/rust`).
+      expect(fs.existsSync(path.join(rustDir, '.workspace', 'rust', '.env'))).toBe(false);
+      fs.writeFileSync(path.join(rustDir, '.env'), 'T_TRAIL=beside-project-file\n', 'utf8');
+      const cliEnv = buildEnv({ CARGO_TARGET_DIR: cargoEnv.CARGO_TARGET_DIR }, baseRemove);
+      const cliRes = spawnSync(process.execPath, [FNODE_CLI, 'cli', '--', '--stdout-format', 'json'], {
+        cwd: rustDir,
+        env: cliEnv,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+      expect(cliRes.status, `fnode cli failed:\nstdout=${cliRes.stdout}\nstderr=${cliRes.stderr}`).toBe(0);
+      expect(JSON.parse(cliRes.stdout.trim()).T_TRAIL).toBe('beside-project-file');
+
+      const cliDevRes = spawnSync(process.execPath, [FNODE_CLI, 'cli:dev', '--', '--stdout-format', 'json'], {
+        cwd: rustDir,
+        env: cliEnv,
+        encoding: 'utf8',
+        timeout: 180_000,
+      });
+      expect(cliDevRes.status, `fnode cli:dev failed:\nstdout=${cliDevRes.stdout}\nstderr=${cliDevRes.stderr}`).toBe(0);
+      expect(JSON.parse(cliDevRes.stdout.trim()).T_TRAIL).toBe('beside-project-file');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

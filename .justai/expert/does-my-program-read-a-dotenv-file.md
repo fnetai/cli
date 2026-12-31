@@ -39,10 +39,16 @@ read `.env` files from the **working directory** at startup, before any threads 
 before `secrets:` or flags are read. Child processes started by the program inherit those
 values.
 
-## 1. Which folder counts
+## 1. Where to put `.env`
 
-Only the **working directory** the program starts in. Parent folders and the folder where
-the executable itself lives are not searched.
+Put `.env` **beside the project file** (`fnode.yml` or `fnet.yml`), **never** into
+`.workspace/` (which `build` regenerates). When you run `fnode cli`, `fnode cli:dev`,
+`fnet cli`, or `fnet cli:dev` from the project folder, your program reads that file.
+
+A program you give away or run directly (`cli:compile`, `cli:install`, `type: binary`,
+`type: image`, or a packaged desktop app) reads `.env` from the **folder it starts in**
+(its working directory). Parent folders and the folder holding the executable itself are
+not searched.
 
 For a packaged desktop app (`fnet window:compile`), the working directory is the OS app
 data folder for its `identifier` (`where-does-a-desktop-app-keep-its-files.md`).
@@ -70,11 +76,16 @@ references are resolved after each file, so `.env` sees names from `.env.local` 
 
 The Rust loader matches Bun 1.5.0:
 
-- Supports `export NAME=val`, leading/trailing whitespace, `:` or `=` separators, `#`
-  inline comments on unquoted values, duplicate keys (last wins), dotted/dashed/digit-start
-  names (`A.X`, `A-B`, `1A`), BOM stripping, CRLF normalization, and multiline quoted values.
+- Supports `export NAME=val`, leading/trailing whitespace, `=` or whitespace-followed `:`
+  separators (`KEY: value`; `KEY:1` is skipped), `#` inline comments on unquoted values,
+  duplicate keys (last wins), dotted/dashed/digit-start names (`A.X`, `A-B`, `1A`), BOM
+  stripping, CRLF normalization, and multiline quoted values. `export = 1` treats `export`
+  itself as the variable name.
 - Double quotes interpret `\n` and `\r`; `\t` and `\"` keep their backslashes. Single quotes
   and backticks keep escapes verbatim, and single quotes do not block `$` expansion.
+- In all three quote styles (`"`, `'`, `` ` ``), `\` escapes the next character while
+  scanning for the closing quote (so `A='C:\data\'` is unclosed and falls back to unquoted
+  parsing, while `A="C:\\data\\"` closes cleanly).
 - An opening quote with no matching closing quote later in the file falls back to unquoted
   parsing for that line; if a matching quote appears on a later line, the value spans across
   lines up to that quote.
@@ -99,8 +110,9 @@ The Rust loader matches Bun 1.5.0:
 ## What it was checked with
 
 Verified in `test/rust-dotenv-655.test.js` on macOS and Windows 11 (comparing a Rust node
-and a Rust flow with `secrets:` and `shell:` directly against a Bun 1.5.0 binary compiled
-in the same run) and via a 500-seed randomized 2-file fuzz test (0 diffs vs Bun 1.5.0).
+and a Rust flow with `fnode cli`, `fnode cli:dev`, `secrets:`, and `shell:` directly against
+a Bun 1.5.0 binary compiled in the same run, including a 250-seed randomized 2-file fuzz
+suite) and via a 20,000-seed randomized fuzz run (0 diffs vs Bun 1.5.0).
 
 ## Related
 
