@@ -259,7 +259,7 @@ uploaded file is cached for a year (`public, max-age=31536000, immutable`).
 
 Before mutating `package.json` or calling `fnet-files-to-gcs`, the target validates both page
 and non-page `features.copy` entries, and on Bun it also inspects the actual outgoing build
-output folders (`dist/`, `bin/`, `test/`, and every `features.copy` destination):
+output folders (`dist/`, `bin/`, and `test/`):
 
 - Inside a **copied folder or wildcard match**, `.env`, `.env.*` (except `.env.example`),
   `.npmrc`, `.git`, and `*.fnet` are refused. Exclude them with `'!'` in `features.copy`

@@ -8,6 +8,9 @@ import { projectRootOf } from '../../../utils/workspace.js';
 import { assertNoBlockedOutputFiles, copyTreeDereferenced, listFilesRecursive, stageCopiedFiles } from '../copied-files.js';
 import { isTargetDryRun } from '../../common/deploy-dry-run.js';
 
+const BUN_GCS_OUTPUT_DIRS = ['dist', 'bin', 'test'];
+const BUN_GCS_PATTERNS = [...BUN_GCS_OUTPUT_DIRS.map((d) => `${d}/**/**`), '*.html'];
+
 export default async function deployToGcs({ atom, setProgress, context, deploymentProject, deploymentProjectTarget: target, yamlTarget, dryRun: dryRunArg }) {
   await setProgress({ message: "Deploying it as gcs package." });
 
@@ -28,7 +31,7 @@ export default async function deployToGcs({ atom, setProgress, context, deployme
     : { pageTargets: [], otherTargets: [] };
 
   let uploadDir = projectDir;
-  let patterns = ['dist/**/**', 'bin/**/**', 'test/**/**', '*.html'];
+  let patterns = BUN_GCS_PATTERNS;
   let cleanup = () => {};
 
   if (runtimeType === 'rust') {
@@ -96,6 +99,7 @@ export default async function deployToGcs({ atom, setProgress, context, deployme
     assertNoBlockedOutputFiles({
       projectDir,
       copyTargetsList: [...pageTargets, ...otherTargets],
+      outputDirs: BUN_GCS_OUTPUT_DIRS,
       targetName,
       targetType: 'gcs',
     });

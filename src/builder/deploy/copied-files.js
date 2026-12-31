@@ -271,12 +271,13 @@ export async function stageCopiedFiles({
 /**
  * Verify that no blocked secret or repository metadata entry (`.env`, `.env.*` except
  * `.env.example`, `*.fnet`, `.npmrc`, `.git`) exists anywhere in the outgoing build output
- * folders (`dist`, `bin`, `test`, and every `features.copy` destination), unless that exact
+ * folders (`outputDirs`, defaulting to `['dist', 'bin', 'test']`), unless that exact
  * destination path was explicitly listed as a non-wildcard single-file `src` entry.
  */
 export function assertNoBlockedOutputFiles({
   projectDir,
   copyTargetsList = [],
+  outputDirs = ['dist', 'bin', 'test'],
   targetName,
   targetType = 'gcs',
   subject = null,
@@ -287,23 +288,15 @@ export function assertNoBlockedOutputFiles({
 
   const allowedExactPaths = new Set();
   const destToSourcePrefixes = [];
-  const candidateRoots = [
-    path.join(baseDir, 'dist'),
-    path.join(baseDir, 'bin'),
-    path.join(baseDir, 'test'),
-  ];
+  const candidateRoots = outputDirs
+    .map((d) => path.resolve(baseDir, d))
+    .filter((root) => isInsideOrSame(baseDir, root));
 
   for (const copyTarget of Array.isArray(copyTargetsList) ? copyTargetsList : []) {
     if (!copyTarget || typeof copyTarget !== 'object') continue;
     const all = [].concat(copyTarget.src ?? []).map(String);
     const sources = all.filter((pattern) => !pattern.startsWith('!'));
     const dests = [].concat(copyTarget.dest ?? []).map(String);
-    for (const rawDest of dests) {
-      const resolvedDest = path.resolve(baseDir, rawDest);
-      if (isInsideOrSame(baseDir, resolvedDest)) {
-        candidateRoots.push(resolvedDest);
-      }
-    }
     for (const src of sources) {
       if (hasWildcard(src)) continue;
       const absSrc = path.resolve(baseDir, src);

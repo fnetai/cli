@@ -306,6 +306,40 @@ describe('Bun features.copy ! exclusion and gcs outgoing-file guard (#664)', () 
           fs.rmSync(leakPath, { recursive: true, force: true });
         }
       }
+
+      // Files outside dist/bin/test are never uploaded by gcs on Bun, so dest: '.' with
+      // node_modules/x/.npmrc and dest: './other' with .env must NOT be refused.
+      fs.mkdirSync(path.join(ws, 'node_modules', 'some-pkg'), { recursive: true });
+      fs.writeFileSync(path.join(ws, 'node_modules', 'some-pkg', '.npmrc'), '//token\n', 'utf8');
+      fs.mkdirSync(path.join(ws, 'other'), { recursive: true });
+      fs.writeFileSync(path.join(ws, 'other', '.env'), 'LOCAL_ONLY=1\n', 'utf8');
+      const deployOutside = (targets) => deployToGcs({
+        atom: { doc: { features: { runtime: { type: 'bun' }, copy_enabled: true, copy_targets: targets } } },
+        setProgress: async () => {},
+        context: { projectDir: ws, project: { projectDir: proj.dir }, tags: [] },
+        deploymentProject: { isDirty: false },
+        deploymentProjectTarget: { name: 'site', version: '0.1.0', dryRun: true, params: { name: 'excl-gcs' } },
+        yamlTarget: { set() {} },
+        dryRun: true,
+      });
+      await deployOutside([{ src: ['./assets', '!./assets/.env'], dest: '.' }]);
+      await deployOutside([{ src: ['./assets', '!./assets/.env'], dest: './other' }]);
+      expect(JSON.parse(fs.readFileSync(logFile, 'utf8')).length).toBe(4);
+      fs.rmSync(path.join(ws, 'node_modules', 'some-pkg'), { recursive: true, force: true });
+      fs.rmSync(path.join(ws, 'other'), { recursive: true, force: true });
+
+      // Stale .env inside ./dist/x is still refused.
+      fs.mkdirSync(path.join(ws, 'dist', 'x'), { recursive: true });
+      fs.writeFileSync(path.join(ws, 'dist', 'x', '.env'), 'SECRET=1\n', 'utf8');
+      let distXErr;
+      try {
+        await deployOutside([{ src: ['./assets', '!./assets/.env'], dest: './dist/x' }]);
+      } catch (e) {
+        distXErr = e;
+      }
+      expect(distXErr).toBeDefined();
+      expect(distXErr.message).toContain('dist/x/.env');
+      fs.rmSync(path.join(ws, 'dist', 'x'), { recursive: true, force: true });
     } finally {
       process.env.PATH = origPath;
       if (origLog === undefined) delete process.env.FAKE_GCS_LOG;
