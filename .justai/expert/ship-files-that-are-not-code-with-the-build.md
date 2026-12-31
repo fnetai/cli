@@ -110,6 +110,9 @@ name matches the same way (`src: ['./assets', '!./assets/no.txt', '!assets/sub/*
 
 The Bun build copies the targets itself after the outputs are built.
 
+A project with an app page copies `index.html` (and any `features.app.icon` file,
+`give-the-page-of-a-project-an-icon.md`) into the app folder before running the targets of the project.
+
 ## Leave a file out of a copied folder (`!`)
 
 Add a `!` entry after the folder or wildcard in `src`:
@@ -126,9 +129,6 @@ copied folder, matching paths relative to the copy working folder.
 Up to 1.77.0, a Bun project **without** a page copied the excluded file all the same (and on a
 page build, a working folder spelled differently from its real path could miss the exclusion too).
 If you excluded a secret in such a project on an earlier version, check `dist/` and rebuild.
-
-A project with an app page copies `index.html` (and any `features.app.icon` file,
-`give-the-page-of-a-project-an-icon.md`) into the app folder before running the targets of the project.
 
 ## Find the files from the code
 
