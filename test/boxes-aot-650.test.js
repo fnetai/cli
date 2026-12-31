@@ -300,4 +300,62 @@ ping:
       fs.rmSync(proj, { recursive: true, force: true });
     }
   }, 180_000);
+
+  test('type: binary honors params.aot: false opt-out and names it on cross-target AOT refusal', () => {
+    const proj = mkTemp('fnet-650-aot-optout-');
+    try {
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'src', 'index.js'), 'export default async function () { return { ok: true }; }\n');
+      const nonHost = process.platform === 'linux' ? 'darwin-arm64' : 'linux-x64';
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-aot-optout
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    aot: true
+    trim: false
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+    params:
+      targets:
+        - ${nonHost}
+`);
+      const refused = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr + refused.stdout).toContain('params.aot: false');
+
+      fs.writeFileSync(path.join(proj, 'fnode.yml'), `name: b650-aot-optout
+version: 1.0.0
+features:
+  runtime:
+    type: bun
+  cli:
+    enabled: true
+    aot: true
+    trim: false
+targets:
+  rel:
+    type: binary
+    enabled: true
+    dryRun: true
+    params:
+      aot: false
+      targets:
+        - ${nonHost}
+`);
+      const ok = runCli(FNODE_BIN, ['deploy'], proj);
+      expect(ok.status, ok.stdout + ok.stderr).toBe(0);
+      const ws = path.join(proj, '.workspace', fs.readdirSync(path.join(proj, '.workspace'))[0]);
+      const man = JSON.parse(fs.readFileSync(path.join(ws, '.out', 'b650-aot-optout-binary', 'manifest.json'), 'utf8'));
+      expect(man.aot).toBeUndefined();
+      expect(man.profile).toBe('bun');
+    } finally {
+      fs.rmSync(proj, { recursive: true, force: true });
+    }
+  }, 180_000);
 });

@@ -30,7 +30,7 @@ queries:
   - "Why does --aot refuse a target for another system?"
   - "Which version does --version print after type: binary?"
   - "Where do features.copy files go in a binary release archive?"
-  - "Why is params.homebrew refused with features.copy?"
+  - "How does params.homebrew handle features.copy files?"
   - "type: binary"
   - "features.cli.aot"
   - "fbin compile --aot"
@@ -52,12 +52,11 @@ formula under `.workspace/<name>/.out/<bin>-binary/`. It uploads nothing. Use
 | Target | Bun node | Bun flow | Rust node | Rust flow |
 | --- | --- | --- | --- | --- |
 | `binary` | yes | yes | yes | yes |
+| `image` | yes | yes | yes | yes |
 | `npm` | yes | yes | refused | refused |
 | `atom` | yes | yes | refused | refused |
 | `crates` | refused | refused | yes | refused |
-| `docker` | yes | yes | refused | refused |
-| `gcs` | yes | yes | refused | refused |
-| `rust-warp` (`rust`) | yes | yes | refused | refused |
+| `gcs` | yes | yes | refused | yes |
 
 ## 2. Example (`fnode.yml` / `fnet.yml`)
 
@@ -143,8 +142,10 @@ live deploys; `dryRun: true` does not write it back) or, when omitted, from the 
   (`../`), and filenames colliding with the program's own name (case-insensitive; also `.exe`)
   are refused. Inside copied folders or a wildcard, `.env`, `.env.*` (except `.env.example`),
   `*.fnet`, `.npmrc`, and `.git` are refused unless excluded with a `!` pattern or listed
-  directly by file path in `src`. `params.homebrew` is refused when non-page copied files are
-  present because a Homebrew formula installs the executable alone.
+  directly by file path in `src`. When non-page copied files are present and `params.homebrew`
+  is set, the formula installs everything into `libexec` and writes an `exec` wrapper into
+  `bin` (`libexec.install "<bin>", ...` listing the archive's explicit top-level entries, including hidden dotfiles/folders, and `bin.write_exec_script libexec/"<bin>"`); an archive
+  with the program alone keeps `bin.install "<bin>"`.
 
 ## 5. `features.cli.aot: true` (experimental)
 
@@ -159,7 +160,8 @@ features:
 ```
 
 - **This system only:** `--aot` compiles only for the machine it runs on. Asking for any
-  other target fails before building and names the target.
+  other target fails before building and names the target. On `binary` and `image` targets,
+  set `params.aot: false` to compile without AOT for that target.
 - **`.env` and `bunfig.toml`:** Bun turns both off by default with `--aot`. Flownet keeps
   `.env` autoload on with `--aot`, and keeps `bunfig.toml` autoload on with `--aot` and
   `trim: false` (unless you turn them off explicitly). `--sourcemap` is omitted with `--aot`
@@ -184,5 +186,6 @@ features:
 ## Related
 
 - `compile-a-project-to-a-single-binary.md` — `cli:compile`, `cli:install`, and `trim`
+- `put-a-flow-into-a-container-image.md` — `type: image` container images
 - `reference/deploy.md` — all deploy targets, versioning, and secrets
 - `reference/fbin.md` — `fbin compile` options and `.fbin.json`

@@ -21,7 +21,7 @@ export function buildBuildView(atom, opts = {}) {
   const features = atom?.doc?.features || {};
   const appDir = features.app?.dir || './dist/app/esm';
   const appEnabled = features.app?.enabled === true;
-  const cliAppEnabled = project.isFlow && features.cli?.app?.enabled === true;
+  const cliAppEnabled = opts.pageOnly !== true && project.isFlow && features.cli?.app?.enabled === true;
   const rawCopyTargets = Array.isArray(features.copy_targets) ? features.copy_targets : [];
   const split = cliAppEnabled && features.app?.enabled !== false && project.copyEnabled
     ? splitCopyTargetsForApp(rawCopyTargets, appDir)

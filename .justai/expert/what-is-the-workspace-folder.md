@@ -133,8 +133,8 @@ dependency pointing at the old flat `.workspace/`, re-run `bun link` from inside
 - `.fnet-workspace.json` marks each workbench (format version, name, kind, runtime, and
   relative path `../..` to the project root — never an absolute path or machine name). It is
   written atomically before cleaning or any step that can fail, rewritten on each build,
-  preserved across clean builds, and never published or packed into `npm`, `atom`, `docker`,
-  `crates`, `binary`, or `rust-warp` outputs.
+  preserved across clean builds, and never published or packed into `npm`, `atom`, `crates`,
+  `binary`, `image`, or `gcs` outputs.
 
 ## Related
 

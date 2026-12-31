@@ -357,7 +357,11 @@ class RustFlowBuilder {
     if (this.#deployMode) {
       evaluateCapability('fnet-deploy', { runtime: 'rust', kind: 'flow' });
       if (this.#context.project?.devops?.doc) {
-        assertTargetsCanRun(this.#context.project.devops.doc, { runtime: 'rust', kind: 'flow' });
+        assertTargetsCanRun(this.#context.project.devops.doc, {
+          runtime: 'rust',
+          kind: 'flow',
+          projectRoot: this.#context.project?.projectDir || this.#context.projectDir,
+        });
         this.#resolvedTargetSecrets = await resolveAllTargetSecrets(this.#context.project.devops.doc, {
           projectDir: this.#context.project?.projectDir || this.#context.projectDir,
           hostSecret: this.#context.secret,

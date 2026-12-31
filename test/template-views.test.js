@@ -25,7 +25,6 @@ import {
   buildHostView,
   buildPlayView,
   buildFlowView,
-  buildDockerView,
   buildWindowView,
 } from '../src/builder/common/views/index.js';
 import {
@@ -147,7 +146,6 @@ describe('Shared template views (Design II Step 2)', () => {
     ['host', (a) => buildHostView(a)],
     ['play', (a) => buildPlayView(a)],
     ['flow', (a) => buildFlowView(a, { flow: { name: 'main', definition: {} } })],
-    ['docker', (a) => buildDockerView(a)],
     ['window', (a, o) => buildWindowView(a, o)],
   ];
 
@@ -757,7 +755,6 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       playView: buildPlayView(richAtom),
       windowView: buildWindowView(richAtom, { kind: 'flow', runtime: 'bun' }),
       flowView: buildFlowView(richAtom, { flow: { name: 'main', definition: {} } }),
-      dockerView: buildDockerView(richAtom),
     };
 
     // Closed nested sub-objects whose keys must also match bidirectionally.
@@ -860,8 +857,6 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       'common/readme': new Set(['content', 'howto', 'input', 'output']),
       'common/secrets': new Set(['names']),
       'common/static': new Set([]),
-      'deploy/to-docker': new Set(['config', 'dockerView', 'params']),
-      'deploy/to-rust': new Set(['params']),
       'fnet/bun/blocks': new Set(['caller', 'flowView', 'stepView']),
       'fnet/bun/engine': new Set(['flow', 'flowView', 'library', 'ui']),
       'fnet/bun/workflow': new Set(['context', 'fingerprint', 'flowView', 'indexKey', 'name', 'receiveDefines', 'receives', 'typeId']),
@@ -992,8 +987,6 @@ describe('Single capability table & matrix ID sync (Design II Step 2)', () => {
       if (rel === 'template/fnode/bun/package.json.njk') return 'fnode/bun/package';
       if (rel === 'template/fnode/bun/tsconfig.json.njk') return 'fnode/bun/tsconfig';
       if (rel === 'template/fnode/bun/.gitignore.njk') return 'fnode/bun/gitignore';
-      if (rel.startsWith('template/deploy/to-docker/')) return 'deploy/to-docker';
-      if (rel.startsWith('template/deploy/to-rust/')) return 'deploy/to-rust';
       if (rel.startsWith('template/common/call-bin')) return 'common/call-bin';
       if (rel === 'template/common/readme.md.njk') return 'common/readme';
       if (rel === 'template/common/secrets.js.njk') return 'common/secrets';

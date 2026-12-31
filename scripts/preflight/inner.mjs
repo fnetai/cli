@@ -15,6 +15,7 @@ import {
   JSON_BEGIN,
   JSON_END,
   ALL_SUITES,
+  IMAGE_SUITE_FILES,
   COMPARES,
   CONFORMANCE_RUNTIMES,
   PLAY_GROUPS,
@@ -617,6 +618,50 @@ async function runWindowCrate(opts, repoDir, files, collector) {
   });
 }
 
+async function runImageSuite(opts, repoDir, collector) {
+  return withEmptyHome('image', repoDir, async (env) => {
+    // Under an empty HOME the Docker CLI cannot see ~/.docker/config.json (e.g. a Colima
+    // context), so read the active endpoint with REAL_HOME unless DOCKER_HOST is already set.
+    if (!env.DOCKER_HOST) {
+      const ctx = await runCmdAsync(
+        'docker',
+        ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+        { env: { ...process.env, HOME: REAL_HOME }, timeout: 10_000 }
+      );
+      const endpoint = (ctx.stdout || '').trim();
+      if (ctx.ok && endpoint) {
+        env.DOCKER_HOST = endpoint;
+      }
+    }
+    const suiteT0 = performance.now();
+    let pass = 0;
+    let fail = 0;
+    const files = IMAGE_SUITE_FILES.filter((rel) => fs.existsSync(path.join(repoDir, rel)));
+    log(opts.quiet, opts.os, `running real Docker image suite (${files.join(', ')})...`);
+    for (const rel of files) {
+      const target = rel.startsWith('./') ? rel : `./${rel}`;
+      const r = await execCheck(opts, collector, 'image', rel, process.execPath, ['test', target], {
+        cwd: repoDir,
+        env,
+        timeoutMs: 900_000,
+      });
+      const { pass: pCount, fail: fCount } = parseBunTestCounts(r.combined, r.ok);
+      pass += pCount;
+      fail += fCount;
+      recordSkipped(collector, 'image', rel, r.combined);
+      collector.fileTimes.push({ suite: 'image', file: rel, ms: r.ms, pass: pCount, fail: fCount, ok: r.ok });
+      if (!r.ok) {
+        collector.ok = false;
+        collector.failures.push({ suite: 'image', target: rel, tail: tailLines(r.combined) });
+        log(opts.quiet, opts.os, `FAIL image ${rel} (${formatDuration(r.ms)})`);
+      }
+    }
+    const suiteMs = Math.round(performance.now() - suiteT0);
+    collector.suites.image = { pass, fail, files: files.length, ms: suiteMs, ok: fail === 0 };
+    log(opts.quiet, opts.os, `image: ${pass}/${pass + fail} (${formatDuration(suiteMs)})`);
+  });
+}
+
 async function runWindowsCi(opts, repoDir, suiteSet, collector) {
   const wfPath = path.join(repoDir, '.github', 'workflows', 'regression.yml');
   const regWinFiles = fs.existsSync(wfPath)
@@ -798,6 +843,9 @@ async function main() {
             await runWindowCrate(opts, opts.repoDir, windowFiles, lane1);
           }
         }
+        if (suiteSet.has('image')) {
+          await runImageSuite(opts, opts.repoDir, lane1);
+        }
       };
 
       await Promise.all([runLane1(), runLane2()]);
@@ -814,6 +862,7 @@ async function main() {
       }
       if (solo.suites['play-solo']) mergedSuites['play-solo'] = solo.suites['play-solo'];
       if (lane1.suites.window) mergedSuites.window = lane1.suites.window;
+      if (lane1.suites.image) mergedSuites.image = lane1.suites.image;
       const allOk = lane1.ok && lane2.ok && solo.ok;
       const [end1m, end5m, end15m] = os.loadavg();
       const wallMs = Math.round(performance.now() - startedAt);

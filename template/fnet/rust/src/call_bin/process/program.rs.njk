@@ -413,6 +413,27 @@ impl Program {
 
     /// Ends the programs of all steps, and what steps before them left behind.
     /// `signalled`: by a signal, which may have gone to the whole group.
+{%- if rust.appEnabled %}
+    async fn end_all(&'static self, signalled: bool) {
+        self.end_all_with_grace(signalled, None).await;
+    }
+
+    async fn end_all_with_grace(&'static self, signalled: bool, grace_override: Option<Duration>) {
+        let began = *self.state().began.get_or_insert_with(Instant::now);
+        self.nothing_starts().await;
+        let running = self.running();
+        let (last_grace, heard) = {
+            let state = self.state();
+            (state.last_grace, state.heard)
+        };
+        let grace = match grace_override {
+            Some(g) => g,
+            None => {
+                let g = running.iter().map(|one| one.grace).max().or(last_grace).unwrap_or(GRACE);
+                g.saturating_sub(began.elapsed())
+            }
+        };
+{%- else %}
     async fn end_all(&'static self, signalled: bool) {
         let began = *self.state().began.get_or_insert_with(Instant::now);
         self.nothing_starts().await;
@@ -423,6 +444,7 @@ impl Program {
         };
         let grace = running.iter().map(|one| one.grace).max().or(last_grace).unwrap_or(GRACE);
         let grace = grace.saturating_sub(began.elapsed());
+{%- endif %}
         #[cfg(unix)]
         {
             let (groups, mut starts) = {
@@ -505,6 +527,20 @@ pub async fn end_what_is_left() {
         leave_by(sig);
     }
 }
+{%- if rust.appEnabled %}
+
+/// Ends every program below immediately (repeatable during app shutdown drain, P15).
+/// Does NOT set `leaving`, so `Followed::settle()` / `may_go_on()` finish instead of hanging
+/// while active runs drain and answer their callers.
+pub async fn end_below_now(grace: Duration) {
+    program().end_all_with_grace(false, Some(grace)).await;
+}
+
+/// Marks the program as already cleaned up so `atexit(on_exit)` skips redundant work.
+pub fn mark_over() {
+    program().over.store(true, Ordering::SeqCst);
+}
+{%- endif %}
 
 /// `std::process::exit`, from wherever it is called: a reader that went away, input that cannot be read. The process
 /// waits here until what it started has ended. Somebody else may be ending it already, on a runtime that needs the

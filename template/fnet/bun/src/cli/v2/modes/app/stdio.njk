@@ -28,10 +28,7 @@
           try { run.controller.abort(); } catch {}
         }
         stopAppSchedules();
-        const endAll = globalThis[Symbol.for('fnet.endTree.endAll')];
-        if (typeof endAll === 'function') {
-          try { await endAll(); } catch {}
-        }
+        await endAppChildrenNow(APP_CHILD_GRACE_MS);
         cleanupAllAppTempDirs();
         process.exit(1);
       })();

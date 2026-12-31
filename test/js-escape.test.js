@@ -707,184 +707,22 @@ describe('src/builder/common/js-escape.js (#377)', () => {
           expect(r.stderr.toString() + r.stdout.toString()).toMatch(pattern);
         }
       }
-
-      // 3. Direct Docker deployer defense-in-depth check (Rule 11)
-      const { default: dockerDeployer } = await import('../src/builder/deploy/docker/deployer.js');
-      const srcDir = path.join(root, 'dock-src');
-      const destDir = path.join(root, 'dock-dest');
-      fs.mkdirSync(path.join(srcDir, 'dist'), { recursive: true });
-      fs.writeFileSync(path.join(srcDir, 'package.json'), '{"name":"dock-409"}\n');
-      fs.mkdirSync(destDir, { recursive: true });
-
-      await expect(
-        dockerDeployer({
-          atom: {
-            doc: {
-              name: 'dock-409',
-              features: { cli: { host: '127.0.0.1', serves: { host_env: 'FOO=1\nRUN id' } } },
-            },
-          },
-          params: { name: 'dock-409', template: 'docker' },
-          config: { scripts: {} },
-          src: srcDir,
-          dest: destDir,
-          dryRun: true,
-        })
-      ).rejects.toThrow(/cli\.serves\.host_env must be a valid environment variable name/);
-
-      const okRes = await dockerDeployer({
-        atom: {
-          doc: {
-            name: 'dock-409',
-            features: { cli: { host: '127.0.0.1', serves: { host_env: 'SAFE_APP_HOST' } } },
-          },
-        },
-        params: { name: 'dock-409', template: 'docker' },
-        config: { scripts: {} },
-        src: srcDir,
-        dest: destDir,
-        dryRun: true,
-      });
-      const dockerfile = fs.readFileSync(path.join(okRes.outDir, 'Dockerfile'), 'utf8');
-      expect(dockerfile).toContain('ENV SAFE_APP_HOST=0.0.0.0');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
 
-  test('docker deployer keeps additional_template_dir lenient and refuses missing/blank gcloud.project_id without leaking values', async () => {
-    const { default: dockerDeployer } = await import('../src/builder/deploy/docker/deployer.js');
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-step5-docker-'));
+  test('isCliTemplatePath distinguishes CLI package templates from user overrides', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-cli-tpl-path-'));
     try {
-      const srcDir = path.join(root, 'src');
-      const destDir = path.join(root, 'dest');
-      const extraDir = path.join(root, 'extra');
-      fs.mkdirSync(path.join(srcDir, 'dist'), { recursive: true });
-      fs.writeFileSync(path.join(srcDir, 'package.json'), '{"name":"dock-step5"}\n');
-      fs.mkdirSync(destDir, { recursive: true });
-      fs.mkdirSync(extraDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(extraDir, 'extra.txt.njk'),
-        'a={{ missing }}|b={{ missing | dump | safe }}|c={{ missing | safe }}|d={{ missing | jsSingleString }}\n',
-        'utf8'
-      );
-
-      // 1. additional_template_dir stays lenient on undefined
-      const extraRes = await dockerDeployer({
-        atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
-        params: { name: 'dock-extra', template: 'docker', additional_template_dir: extraDir },
-        config: { scripts: {} },
-        src: srcDir,
-        dest: destDir,
-        dryRun: true,
-      });
-      expect(fs.readFileSync(path.join(extraRes.outDir, 'extra.txt'), 'utf8')).toBe("a=|b=|c=|d=''\n");
-
-      // 2. gcloud without project_id / null / blank / non-string refuses BEFORE removing package_dir or rendering, and leaks no config value
-      const sentinel = 'SECRET_PROJECT_SENTINEL_123';
-      const badCases = [
-        { cfg: { scripts: {} }, expectedText: 'requires "gcloud.project_id" in the deploy config' },
-        { cfg: { scripts: {}, gcloud: { project_id: null } }, expectedText: 'requires "gcloud.project_id" in the deploy config' },
-        { cfg: { scripts: {}, gcloud: { project_id: '   ' } }, expectedText: 'requires "gcloud.project_id" in the deploy config' },
-        { cfg: { scripts: {}, gcloud: { project_id: 12345 } }, expectedText: '"gcloud.project_id" in the deploy config must be a string' },
-        { cfg: { scripts: {}, gcloud: { project_id: { nested: sentinel } } }, expectedText: '"gcloud.project_id" in the deploy config must be a string' },
-      ];
-      for (const { cfg: badCfg, expectedText } of badCases) {
-        const badDest = path.join(root, `bad-${Math.random().toString(36).slice(2, 7)}`);
-        const keepDir = path.join(badDest, '.package', 'my-gcloud-target');
-        fs.mkdirSync(keepDir, { recursive: true });
-        fs.writeFileSync(path.join(keepDir, 'keep.txt'), 'preserve-me\n', 'utf8');
-        let caught = null;
-        try {
-          await dockerDeployer({
-            atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
-            params: { name: 'my-gcloud-target', template: 'gcloud' },
-            config: badCfg,
-            src: srcDir,
-            dest: badDest,
-            dryRun: true,
-          });
-        } catch (err) {
-          caught = err;
-        }
-        expect(caught).not.toBeNull();
-        expect(caught.message).toContain('my-gcloud-target');
-        expect(caught.message).toContain(expectedText);
-        expect(caught.message).not.toContain(sentinel);
-        expect(caught.message).not.toContain('12345');
-        expect(fs.existsSync(path.join(keepDir, 'keep.txt'))).toBe(true);
-        expect(fs.existsSync(path.join(badDest, '.out', 'my-gcloud-target', 'Dockerfile'))).toBe(false);
-        expect(fs.existsSync(path.join(badDest, '.out', 'my-gcloud-target', 'build.sh'))).toBe(false);
-      }
-
-      // 3. gcloud with valid project_id renders cleanly without {{ BUILD_ARGS }}
-      const okRes = await dockerDeployer({
-        atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
-        params: { name: 'my-gcloud-ok', template: 'gcloud' },
-        config: { scripts: {}, gcloud: { project_id: 'demo-proj' } },
-        src: srcDir,
-        dest: destDir,
-        dryRun: true,
-      });
-      const buildSh = fs.readFileSync(path.join(okRes.outDir, 'build.sh'), 'utf8');
-      expect(buildSh).toContain('gcloud config set project "demo-proj"');
-      expect(buildSh).toContain('IMAGE_NAME="gcr.io/demo-proj/my-gcloud-ok"');
-      expect(buildSh).toContain('gcloud builds submit --tag ${IMAGE_NAME}:${IMAGE_TAG} --project demo-proj');
-      expect(buildSh).not.toContain('BUILD_ARGS }}');
-
-      // 4. isCliTemplatePath distinguishes CLI package templates from user overrides
       const { isCliTemplatePath } = await import('../src/utils/resolve-template-path.js');
-      const cliGcloudDir = path.join(CLI_ROOT, 'template', 'deploy', 'to-docker', 'gcloud');
-      const userGcloudDir = path.join(root, 'user-proj', 'template', 'deploy', 'to-docker', 'gcloud');
-      fs.mkdirSync(userGcloudDir, { recursive: true });
-      expect(isCliTemplatePath(cliGcloudDir)).toBe(true);
-      expect(isCliTemplatePath(userGcloudDir)).toBe(false);
-
-      // 5. CLI docker templates convert YAML null entries to '' without mutating input, while undefined stays strict
-      const nullCfg = {
-        env: { NPM_TOKEN: null, KEEP: '1' },
-        args: { COMMIT: null },
-        scripts: { start: [null, 'echo cs'], end: ['echo ce', null] },
-      };
-      const nullParams = {
-        name: 'my-aws-null',
-        template: 'aws',
-        env: { P_ENV: null },
-        args: { P_ARG: null },
-        scripts: { start: ['echo ps', null], end: [null, 'echo pe'] },
-      };
-      const nullRes = await dockerDeployer({
-        atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
-        params: nullParams,
-        config: nullCfg,
-        src: srcDir,
-        dest: destDir,
-        dryRun: true,
-      });
-      const awsBuildSh = fs.readFileSync(path.join(nullRes.outDir, 'build.sh'), 'utf8');
-      expect(awsBuildSh).toContain("--build-arg NPM_TOKEN=''");
-      expect(awsBuildSh).toContain("--build-arg COMMIT=''");
-      expect(awsBuildSh).toContain("--build-arg P_ENV=''");
-      expect(awsBuildSh).toContain("--build-arg P_ARG=''");
-      expect(nullCfg.env.NPM_TOKEN).toBeNull();
-      expect(nullCfg.args.COMMIT).toBeNull();
-      expect(nullCfg.scripts.start[0]).toBeNull();
-      expect(nullCfg.scripts.end[1]).toBeNull();
-      expect(nullParams.env.P_ENV).toBeNull();
-      expect(nullParams.args.P_ARG).toBeNull();
-      expect(nullParams.scripts.start[1]).toBeNull();
-      expect(nullParams.scripts.end[0]).toBeNull();
-
-      await expect(
-        dockerDeployer({
-          atom: { doc: { name: 'dock-step5', features: { cli: {} } } },
-          params: { name: 'my-undef-fail', template: 'docker' },
-          config: { env: { UNDEF_KEY: undefined }, scripts: {} },
-          src: srcDir,
-          dest: destDir,
-          dryRun: true,
-        })
-      ).rejects.toThrow();
+      const cliReadme = path.join(CLI_ROOT, 'template', 'common', 'readme.md.njk');
+      const userReadmeDir = path.join(root, 'user-proj', 'template', 'common');
+      fs.mkdirSync(userReadmeDir, { recursive: true });
+      const userReadme = path.join(userReadmeDir, 'readme.md.njk');
+      fs.writeFileSync(userReadme, '# user\n', 'utf8');
+      expect(isCliTemplatePath(cliReadme)).toBe(true);
+      expect(isCliTemplatePath(userReadme)).toBe(false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

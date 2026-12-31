@@ -715,4 +715,17 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(runSrc).toContain('formatSkippedTestLines(results)');
     expect(runSrc).toContain('=== Skipped Tests ===');
   });
+
+  test('image suite is optional (outside ALL_SUITES) and selectable via --suites image', () => {
+    expect(ALL_SUITES).not.toContain('image');
+    expect(parsePreflightArgs(['--suites', 'image']).suites).toEqual(['image']);
+    const imgRes = {
+      os: 'macos',
+      ok: true,
+      wallMs: 5_000,
+      suites: { image: { pass: 4, fail: 0 } },
+    };
+    expect(formatOsSummaryLine(imgRes)).toBe('macos:    PASS  image=4/4  (5.0s)');
+    expect(formatPrPreflightLine([imgRes], { headSha: 'aaa', baseSha: 'bbb' })).toContain('image 4/4');
+  });
 });

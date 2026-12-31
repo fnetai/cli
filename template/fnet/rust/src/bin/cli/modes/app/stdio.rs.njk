@@ -156,7 +156,7 @@ async fn run_app_stdio_server(cli_origins: Vec<String>) {
     }
 
     incoming.clear();
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + APP_SHUTDOWN_CAP;
     drop(out_tx);
     if let Some(err) = framing_error {
         write_server_stderr_line(&format!("[app-stdio] {err}"));

@@ -266,6 +266,7 @@ class BuilderBase {
       assertTargetsCanRun(this.#context.project.devops.doc, {
         runtime: this.#atom?.doc?.features?.runtime?.type,
         kind: 'node',
+        projectRoot: this.#context.project?.projectDir || this.#context.projectDir,
       });
       this.#resolvedTargetSecrets = await resolveAllTargetSecrets(this.#context.project.devops.doc, {
         projectDir: this.#context.project?.projectDir || this.#context.projectDir,

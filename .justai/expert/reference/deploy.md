@@ -30,7 +30,9 @@ queries:
   - "How do I deploy only one target?"
   - "Which files of a project are published to npm?"
   - "Which target types does the Flownet CLI have?"
-  - "What does Docker deploy with template gcloud require in config?"
+  - "How do I put a flow into a container image?"
+  - "What replaces type: docker and type: rust-warp?"
+  - "Does dry_run work the same as dryRun?"
 
   # Noun/keyword phrases
   - "fnode deploy"
@@ -121,7 +123,7 @@ npm-default:
 | `params` | what this type needs. For `npm`: `name`, the name of the package, and `bin`, one command name, `{ name, enabled }`, or a list of unique non-empty command names all pointing to the same program |
 | `config` | the name of the file that holds the credentials (default for `npm`: `npm`) |
 | `token` | `secret:<name>` — read the registry token from the Flownet secret lookup chain instead of `config:` (supported on `npm`, `crates`, `atom`) |
-| `dryRun` | `true`: do everything but the publishing |
+| `dryRun` | `true`: do everything but the publishing/pushing (also accepted as `dry_run: true`, on the target or inside `params:`, across all six target types) |
 
 ## What the npm target does
 
@@ -500,19 +502,19 @@ beside `flow.run`.
 
 ## The other types
 
-The CLI has a deployer for these types: `npm`, `atom`, `crates`, `binary`, `rust-warp`
-(legacy alias `rust`), `docker` and `gcs`. `npm` and `atom` were run for this
-document; `crates`, `binary` and `rust-warp` are also verified in CI. Deploy is to be
-designed again, as templates and agents together; until then the older ones stay as they are.
+The CLI has a deployer for these types: `npm`, `atom`, `crates`, `binary`, `image`, and
+`gcs`. `npm` and `atom` were run for this document; `crates`, `binary`, `image`, and `gcs`
+are also verified in CI/preflight.
 
 - **`type: npm`** packages a JavaScript build (`bun`/`node` runtime) and refuses `rust`
-  projects up front before any target runs. `type: atom`, `type: docker`, `type: gcs`, and
-  `type: rust-warp` also refuse `rust` projects; `type: crates` refuses `bun` projects and
-  Rust flows (nodes only). **`type: binary`** supports all four project kinds (Bun node, Bun
+  projects up front before any target runs. `type: atom` also refuses `rust` projects;
+  `type: crates` refuses `bun` projects and Rust flows (nodes only); `type: gcs` supports
+  Bun nodes/flows and Rust flows (refusing Rust nodes, which have no browser page).
+  **`type: binary`** and **`type: image`** support all four project kinds (Bun node, Bun
   flow, Rust node, Rust flow). All deploy-target checks read from the single capability table
   (`src/builder/common/capabilities.json`).
-- **`fnet deploy` on Rust flows** runs `type: binary` and refuses `npm`, `crates`, `atom`,
-  `docker`, `gcs`, and `rust-warp` before any target runs.
+- **`fnet deploy` on Rust flows** runs `type: binary`, `type: image`, and `type: gcs`, and
+  refuses `npm`, `crates`, and `atom` before any target runs.
 - **`type: crates`** publishes a Rust node (`features.runtime.type: rust`) to crates.io (or a
   custom Cargo `params.registry`). It stages a self-contained crate under
   `.workspace/<name>/.out/<crateName>/` (any `params.outDir` must also stay inside `.workspace/<name>/.out/`),
@@ -542,7 +544,9 @@ designed again, as templates and agents together; until then the older ones stay
   `--define __FNET_VERSION__` (beating any nearby `package.json`) and never runs `strip` or
   `patchelf`. Binary names match `cli:compile` and are validated before compiling. Non-page
   `features.copy` files travel inside the archive beside the binary (dereferencing in-project
-  symlinks, refusing escaping paths and name collisions, and refusing `params.homebrew`).
+  symlinks, refusing escaping paths, secrets in copied folders/wildcards, and name collisions;
+  with `params.homebrew`, such archives install the explicit top-level archive entries into `libexec` (`libexec.install "<bin>", ...`, including hidden dotfiles/folders) and write a wrapper script with
+  `bin.write_exec_script libexec/"<bin>"`).
   Accepts Flownet/`fbin` shorthands (`auto`, `darwin-arm64`, `darwin-x64`, `linux-x64`,
   `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `windows-x64`, `windows-arm64`) and
   standard Rust target triples. Archives default to Flownet's `release-binaries.yml` naming
@@ -550,33 +554,32 @@ designed again, as templates and agents together; until then the older ones stay
   set `params.versionInFilename: true` for `<bin>-v<version>-...`) alongside `checksums.txt`,
   `manifest.json`, and an optional `Formula/<bin>.rb` (`params.homebrew`). Local/CI staging
   only (no network upload, no partial `outDir` on failure); `dryRun: true` skips bumping
-  `version:` in `targets.yaml`. See
-  `give-a-compiled-program-to-someone-without-bun-or-rust.md` for details and `features.cli.aot`.
-- **`type: docker`** renders a `Dockerfile` (`docker`, `gcloud`, `podman`, or `aws` template),
-  a `.gitignore` (packed as `.gitignore.njk` so npm packing preserves it), and runs `build.sh`
-  (with `dryRun: true`, it stages `.out/<name>` without running `build.sh` or bumping `version:`).
-  When using the CLI's built-in `gcloud` template, `gcloud.project_id` is required as a non-empty
-  string in the deploy config; missing, blank, or non-string values stop the deploy before
-  removing `.package/<name>` or rendering templates (without echoing config values). A project's
-  own `template/deploy/to-docker/gcloud/` override is not gated by this check and renders
-  leniently. When the project declares `cli.host` (such as `cli.host: 127.0.0.1`,
-  written by `fnode create` / `fnet create`), the generated `Dockerfile` emits
-  `ENV <BIN>_HOST=0.0.0.0` so a server inside the container is reachable from outside without
-  injecting CLI flags into default-mode runs; projects without `cli.host` keep their generated
-  `Dockerfile` unchanged (Flownet 2.0 flips the built-in default to loopback).
+  `version:` in `targets.yaml`. Set `params.aot: false` to opt out of Bun AOT for one target.
+  See `give-a-compiled-program-to-someone-without-bun-or-rust.md` for details and
+  `features.cli.aot`.
+- **`type: image`** builds (and with `params.push: true`, pushes) a minimal container image
+  for all four project kinds (Bun node, Bun flow, Rust node, Rust flow; `features.cli.enabled !== false`)
+  using `docker` or `podman` (`params.tool`). Uses plain `tini --` as PID 1, a non-root `app`
+  user with writable `/app` (ephemeral without a volume), `debian:trixie-slim` (default) or
+  `alpine:3.21` or a custom base image, `params.env` (escaped `ENV`, no newlines; never put
+  secrets there), `params.args` (list only; `docker run` arguments replace `CMD`),
+  `params.platforms` (never auto-creates a `buildx` builder), `params.aot: false` opt-out,
+  and `<name>:<version>` + `<name>:latest` tags (refuses `+` in versions). Ignores `config:`
+  with a warning. With `dryRun`/`dry_run`, builds locally without pushing or bumping
+  `version:`. See `put-a-flow-into-a-container-image.md` for the full guide.
+- **`type: gcs`** uploads a project's browser page and non-page `features.copy` files to
+  Google Cloud Storage via `fnet-files-to-gcs`. Supports Bun nodes/flows and Rust flows
+  (staging `.page/dist/app` dereferenced with `--pattern=**/**`). Validates page and non-page
+  `features.copy` entries (refusing escaping symlinks and secret files inside copied
+  folders/wildcards) before mutating `package.json` or uploading, restores `package.json`
+  afterwards, and unifies `dryRun`/`dry_run` (passing `--dryRun` without raising `version:`).
 
 > **fnetai naming convention:** `fnetai`'s own repositories use one consistent package name shape across every registry — `@fnet/<name>` on npm and `fnet-<name>` on crates.io — by setting `params.name: fnet-<name>` explicitly in their `crates` targets. The CLI default stays unprefixed so other users publish under their own names.
-- **`type: rust-warp`** (deprecated alias **`type: rust`**) is a **legacy JS web-app wrapper**
-  that embeds a JavaScript app bundle (`dist/app/esm`) inside a Rust `warp` static-file HTTP
-  server. It is **unrelated** to the Rust `fnode` runtime (`features.runtime.type: rust`) and
-  is refused up front on Rust nodes (use `type: crates` or `type: binary` instead). Using
-  `type: rust` on a JS project still works with a deprecation warning; `dryRun: true` stages
-  `.out/<name>` without running `cargo build` or bumping `version:`.
 
 An enabled target with a type the CLI does not know stops the deploy before any target runs (exit 1):
-`Unsupported deploy target type 'nowhere' on target '<name>'. Supported: atom, npm, crates, binary, docker, gcs, rust-warp.`
+`Unsupported deploy target type 'nowhere' on target '<name>'. Supported: atom, npm, crates, binary, image, gcs.`
 
-## The types that are gone: the earlier Atom, `red`, the platform apps, and `gitlab`
+## The types that are gone: the earlier Atom, `red`, the platform apps, `gitlab`, `docker`, and `rust-warp`
 
 Up to 1.35.0 the CLI had five more types: `lib`, `fnet-package`, `fnet-node`, `fnet-flow` and
 `fnet-form`. They published to the earlier Atom, the platform Flownet ran on before. That Atom
@@ -623,6 +626,22 @@ The target 'repo' has type: gitlab, which pushed a project to GitLab and is no l
 Flownet CLI. Remove the target or turn it off (enabled: false).
 ```
 
+`docker`, `rust-warp`, and `rust` are gone too. Use `type: image` instead of `type: docker`
+(and `features.cli.app` with `type: binary` or `type: image`, or `type: crates` for Rust
+nodes, instead of `type: rust-warp` / `type: rust`). A deploy with one of them turned on
+stops before any target runs:
+
+```text
+The target 'app' has type: docker, which rendered legacy Docker/cloud templates and is no
+longer in the Flownet CLI. Remove the target or turn it off (enabled: false); use type: image
+(with params.name, base, and push: true) to build and push a container image. Note: type: image
+does not build in Google Cloud (gcloud/Cloud Run), log in to AWS (aws/ECR), run custom
+Dockerfile or build scripts, or put config: values into the image — run those steps yourself.
+```
+
+If the project still has a local `template/deploy/to-docker/` folder, the message also notes
+that `type: image` does not read it. See `what-to-use-instead-of-the-docker-deploy-target.md`.
+
 ## Symptoms
 
 | Symptom | Cause | Do |
@@ -633,13 +652,14 @@ Flownet CLI. Remove the target or turn it off (enabled: false).
 | `The target '<name>' has type: red, which is no longer in the Flownet CLI ...` | the type was removed in 1.37.0; it could not run | remove the target or turn it off |
 | `The target '<name>' has type: ios, which built an iOS app and is no longer in the Flownet CLI ...` (also `macos`, `electron`, `webos`, `nextjs`) | the type was removed in 1.54.0 | remove the target or turn it off |
 | `The target '<name>' has type: gitlab, which pushed a project to GitLab and is no longer in the Flownet CLI.` | the `gitlab` deploy target was removed | remove the target or turn it off (`enabled: false`); use `git push` in your own script if needed |
+| `The target '<name>' has type: docker, which rendered legacy Docker/cloud templates ...` | the legacy `docker` deploy target was removed | replace with `type: image` (`what-to-use-instead-of-the-docker-deploy-target.md`) or turn it off (`enabled: false`) |
+| `The target '<name>' has type: rust-warp, ...` (or `type: rust`) | the legacy `rust-warp` JS wrapper target was removed | use `features.cli.app` with `type: binary` or `type: image`, or `type: crates` for Rust nodes |
 | the deploy stops and waits | it found no config file and asks for the token | answer, or write `.fnet/npm.fnet` |
 | `The target '<name>' (atom) does not know which Atom to publish into, or as whom` | no `.fnet/atom.fnet` with both `ATOM_URL` and `ATOM_TOKEN`, and not both in the environment | write the file, or set both variables |
 | `The token may not publish @scope/name into ...` | the token may not create there: a new scope asks more than a token bound to another scope has | make the scope in Atom first, or use a token that may |
 | `... is there already, published ..., with another content than this build, and a version never changes` | the version beside the target is behind what the Atom holds, and what is there is not this build: a deploy from elsewhere, or a build of other files, another tag or another CLI (the same build sent again is accepted, since 1.38.0 also for a flow project) | set it to the highest version the message names |
 | `The target '<name>' (atom) needs params.name` | no name, or one that is not `@scope/name` | write `params.name` |
-| `The target '<name>' (npm) cannot publish a rust node` | `type: npm` packages a JavaScript build (`bun`/`node`) | remove or disable the `npm` target; use `type: crates` / `type: binary` for Rust nodes |
-| `The target '<name>' (rust) wraps a JavaScript web-app bundle ...` | `type: rust` / `type: rust-warp` wraps JS `dist/app/esm` in a `warp` server, not a native Rust node | replace with `type: crates` (crates.io) or `type: binary` (native release archives) |
+| `The target '<name>' (npm) cannot publish a rust node` | `type: npm` packages a JavaScript build (`bun`/`node`) | remove or disable the `npm` target; use `type: crates`, `type: binary`, or `type: image` for Rust nodes |
 | `The target '<name>' (crates) cannot publish to crates.io without a license` | crates.io requires `license` or `license-file` | set `license:` (e.g. `"MIT"`) in `fnode.yml` / target `params`, or add a `LICENSE` file in the project root |
 | `The target '<name>' (crates) has no credentials for crates.io` | live `cargo publish` found no token in `.fnet/crates.fnet`, `CARGO_REGISTRY_TOKEN`, or `$CARGO_HOME/credentials.toml` | set `CARGO_REGISTRY_TOKEN` (in `.fnet/crates.fnet` under `env:` or in the shell), run `cargo login`, or set `dryRun: true` |
 | `Could not pack the build (bun pm pack): ...` | the packer failed; its last lines follow | read them |

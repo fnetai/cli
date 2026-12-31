@@ -12,8 +12,8 @@ features:
   cli:
     app:
       enabled: true
-      flows: [nothing, none, boom, refuse]
-      t::bun::flows: [nothing, none, boom, refuse, circle]
+      flows: [nothing, none, boom, refuse, spawn, shellsleep]
+      t::bun::flows: [nothing, none, boom, refuse, spawn, shellsleep, circle]
 t::rust::dependencies:
   - package: sha2
     version: "0.10"

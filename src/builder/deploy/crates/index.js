@@ -13,6 +13,7 @@ import {
   validateTargetTokenConfig,
 } from '../../common/deploy-secret.js';
 import { assertSingleDeployBin } from '../../common/deploy-bin.js';
+import { isTargetDryRun } from '../../common/deploy-dry-run.js';
 import { findProjectReadme } from '../../../utils/readme-file.js';
 import { toCrateName } from '../../runtimes/rust/api/init-features.js';
 import { stageRustBinDir } from '../../runtimes/rust/api/stage-bin.js';
@@ -926,6 +927,7 @@ export default async function deployToCrates({
   deploymentProject,
   yamlTarget,
   resolvedSecret,
+  dryRun: dryRunArg,
 }) {
   const targetName = target?.name || 'crates';
   const runtimeType = atom?.doc?.features?.runtime?.type;
@@ -942,7 +944,7 @@ export default async function deployToCrates({
     throw new Error('cargo was not found on the PATH. Install Rust from https://rustup.rs');
   }
 
-  const dryRun = target?.dryRun === true;
+  const dryRun = typeof dryRunArg === 'boolean' ? dryRunArg : isTargetDryRun(target);
   if (onProgress) {
     await onProgress({
       message: dryRun

@@ -322,7 +322,7 @@ features:
     probe: deploy-native-dryrun
     cells:
       bun:    { level: run, note: "type: npm dryRun stages valid package.json with dist/*" }
-      rust:   { level: run, note: "Rust nodes: type: crates dryRun stages self-contained crate under .workspace/rust/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; type: binary stages host/cross archives + checksums.txt + optional Homebrew formula (fnet deploy on Rust flows is refused)" }
+      rust:   { level: run, note: "Rust nodes: type: crates dryRun stages self-contained crate under .workspace/rust/.out/<name>/, verifies with cargo package --list + cargo publish --dry-run without uploading or bumping version; Rust nodes & flows: type: binary stages host/cross archives + checksums.txt + optional Homebrew formula and type: image builds container images; Rust flows: type: gcs uploads .page/dist/app" }
 
   - id: deploy-atom-dryrun
     group: Deploy & Flows

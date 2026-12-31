@@ -590,7 +590,7 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
 
   test('marker never leaves the machine across real CLI dry-run deploys and packs', async () => {
     await withTempDir('fnet-ws-noleak-', async (root) => {
-      // 1. Bun node: real `fnode deploy` with npm, docker, rust-warp, and atom (all dryRun: true)
+      // 1. Bun node: real `fnode deploy` with npm and atom (all dryRun: true)
       const nodeProj = path.join(root, 'noleak-node');
       fs.mkdirSync(path.join(nodeProj, 'src'), { recursive: true });
       fs.mkdirSync(path.join(nodeProj, '.fnet'), { recursive: true });
@@ -613,20 +613,6 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
           '    dryRun: true',
           '    params:',
           '      name: "@demo/noleak-node"',
-          '  dock:',
-          '    enabled: true',
-          '    type: docker',
-          '    dryRun: true',
-          '    params:',
-          '      name: noleak-dock',
-          '      template: docker',
-          '  warp:',
-          '    enabled: true',
-          '    type: rust-warp',
-          '    dryRun: true',
-          '    params:',
-          '      name: noleak-warp',
-          '      entry: app/esm',
           '  atom:',
           '    enabled: true',
           '    type: atom',
@@ -681,18 +667,6 @@ describe('workspace marker & Step 3b (fnetai/cli#484)', () => {
       } finally {
         fs.rmSync(packedAtom.dir, { recursive: true, force: true });
       }
-
-      // docker staged output
-      const dockerFiles = walkFilesRel(path.join(nodeWs, '.out', 'noleak-dock'));
-      expect(dockerFiles.length).toBeGreaterThan(0);
-      expect(dockerFiles).toContain('Dockerfile');
-      expect(dockerFiles.some((f) => f.includes(WORKSPACE_MARKER))).toBe(false);
-
-      // rust-warp staged output
-      const warpFiles = walkFilesRel(path.join(nodeWs, '.out', 'noleak-warp'));
-      expect(warpFiles.length).toBeGreaterThan(0);
-      expect(warpFiles).toContain('Cargo.toml');
-      expect(warpFiles.some((f) => f.includes(WORKSPACE_MARKER))).toBe(false);
 
       // 2. Bun flow: real build + bun pm pack
       const flowProj = path.join(root, 'noleak-flow');

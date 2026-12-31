@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import yaml from 'yaml';
+import { isTargetDryRun } from './deploy-dry-run.js';
 
 import { SECRET_NAME } from './secrets.js';
 
@@ -289,6 +290,7 @@ export async function resolveAllTargetSecrets(targets, {
   env = process.env,
   platform = process.platform,
   warn = console.warn,
+  dryRuns,
 } = {}) {
   const entries = [];
   for (const [name, target] of Object.entries(targets || {})) {
@@ -309,7 +311,8 @@ export async function resolveAllTargetSecrets(targets, {
       });
       resolved.set(name, secret);
     } catch (err) {
-      if (err instanceof DeploySecretMissingError && target.dryRun === true && (target.type === 'npm' || target.type === 'crates')) {
+      const isDryRun = dryRuns ? Boolean(dryRuns.get(name)) : isTargetDryRun(target);
+      if (err instanceof DeploySecretMissingError && isDryRun && (target.type === 'npm' || target.type === 'crates')) {
         warn(`Warning: ${err.message}`);
         resolved.set(name, { name: secretName, missing: true });
         continue;

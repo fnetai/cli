@@ -56,31 +56,141 @@
     }
   };
 
+  const APP_SHUTDOWN_CAP_MS = 7_500;
+  const APP_CHILD_GRACE_MS = 5_000;
+
+  const listDirectChildPids = () => {
+    if (process.platform === 'win32') return [];
+    const me = process.pid;
+    const pids = [];
+    if (process.platform === 'linux') {
+      const readStat = (pidStr) => {
+        try {
+          const stat = fs.readFileSync(`/proc/${pidStr}/stat`, 'utf8');
+          const close = stat.lastIndexOf(')');
+          if (close < 0) return null;
+          const fields = stat.slice(close + 2).split(' ');
+          return { ppid: Number(fields[1]), pgid: Number(fields[2]) };
+        } catch {
+          return null;
+        }
+      };
+      const selfStat = readStat('self');
+      if (!selfStat) return [];
+      const myPgid = selfStat.pgid;
+      try {
+        for (const name of fs.readdirSync('/proc')) {
+          if (!/^\d+$/.test(name)) continue;
+          const pid = Number(name);
+          if (pid === me) continue;
+          const st = readStat(name);
+          // Match @fnet/end-tree near(): skip detached / own-session children in another group.
+          if (st && st.ppid === me && st.pgid === myPgid) pids.push(pid);
+        }
+      } catch {}
+      return pids;
+    }
+    try {
+      const res = Bun.spawnSync(['ps', '-A', '-o', 'pid=,ppid=,pgid='], {
+        stdout: 'pipe',
+        stderr: 'ignore',
+      });
+      if (res.exitCode !== 0) return [];
+      const selfPs = res.pid || -1;
+      const rows = [];
+      let myPgid = null;
+      for (const line of new TextDecoder().decode(res.stdout).split('\n')) {
+        const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+        if (!m) continue;
+        const pid = Number(m[1]);
+        const ppid = Number(m[2]);
+        const pgid = Number(m[3]);
+        if (pid === me) myPgid = pgid;
+        rows.push([pid, ppid, pgid]);
+      }
+      if (myPgid === null) return [];
+      for (const [pid, ppid, pgid] of rows) {
+        if (pid !== me && pid !== selfPs && ppid === me && pgid === myPgid) pids.push(pid);
+      }
+    } catch {}
+    return pids;
+  };
+
+  const endAppChildrenNow = async (graceMs = APP_CHILD_GRACE_MS) => {
+    const tasks = [];
+    const endAll = globalThis[Symbol.for('fnet.endTree.endAll')];
+    if (typeof endAll === 'function') {
+      tasks.push(Promise.resolve().then(() => endAll()).catch(() => {}));
+    }
+    const rawMarks = typeof endTreeMarks === 'function' ? String(endTreeMarks() || '') : '';
+    const rootMark = rawMarks.split(':').filter(Boolean).pop() || null;
+    const roots = listDirectChildPids().map((pid) => ({ pid, exitCode: null, signalCode: null }));
+    if (roots.length > 0 || rootMark) {
+      tasks.push(
+        Promise.resolve()
+          .then(() => endTreeChildren(roots, { mark: rootMark, grace: Math.max(0, graceMs), silent: false }))
+          .catch(() => {})
+      );
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  };
+
   const createAppShutdown = (onStop) => {
     let exiting = false;
     return async () => {
       if (exiting) return;
       exiting = true;
       appShuttingDown = true;
+      const t0 = Date.now();
+      const capAt = t0 + APP_SHUTDOWN_CAP_MS;
       const answered = typeof onStop === 'function' ? onStop() : Promise.resolve();
       for (const run of Array.from(activeAppRuns)) {
         try { run.controller.abort(); } catch {}
       }
-      if (activeAppRuns.size > 0 || answered) {
-        const waitRuns = Promise.allSettled([answered, ...Array.from(activeAppRuns).map((r) => r.done)]);
+      stopAppSchedules();
+
+      let runsDone = false;
+      const waitRuns = Promise.allSettled([answered, ...Array.from(activeAppRuns).map((r) => r.done)]).then(() => {
+        runsDone = true;
+      });
+
+      // Tell every program below immediately in parallel with aborting/draining runs (P15).
+      const firstKill = endAppChildrenNow(APP_CHILD_GRACE_MS);
+
+      const waitLoop = (async () => {
+        await firstKill;
+        while (!runsDone && Date.now() < capAt) {
+          let tick;
+          await Promise.race([
+            waitRuns,
+            new Promise((resolve) => {
+              tick = setTimeout(resolve, Math.min(250, Math.max(0, capAt - Date.now())));
+              tick.unref?.();
+            }),
+          ]);
+          clearTimeout(tick);
+          if (!runsDone && Date.now() < capAt) {
+            const left = Math.max(0, capAt - 300 - Date.now());
+            await endAppChildrenNow(Math.min(APP_CHILD_GRACE_MS, left));
+          }
+        }
+      })();
+
+      const waitAll = Promise.allSettled([waitRuns, waitLoop]);
+      const remaining = Math.max(0, capAt - Date.now());
+      if (remaining > 0) {
         let timer;
         const deadline = new Promise((resolve) => {
-          timer = setTimeout(resolve, 10_000);
+          timer = setTimeout(resolve, remaining);
           timer.unref?.();
         });
-        await Promise.race([waitRuns, deadline]);
+        await Promise.race([waitAll, deadline]);
         clearTimeout(timer);
       }
-      stopAppSchedules();
-      const endAll = globalThis[Symbol.for('fnet.endTree.endAll')];
-      if (typeof endAll === 'function') {
-        try { await endAll(); } catch {}
-      }
+
+      await endAppChildrenNow(Math.min(500, Math.max(0, capAt - Date.now())));
       cleanupAllAppTempDirs();
       process.exit(0);
     };

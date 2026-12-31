@@ -653,19 +653,13 @@
       }
     },
     {
-      "id": "deploy-target-docker",
+      "id": "deploy-target-image",
       "kind": "deploy_target",
       "inMatrix": false,
-      "deployTarget": "docker",
+      "deployTarget": "image",
       "support": {
         "bun": { "node": "yes", "flow": "yes" },
-        "rust": { "node": "no", "flow": "no" }
-      },
-      "whenUnsupported": {
-        "rust": { "node": "refuse", "flow": "refuse" }
-      },
-      "message": {
-        "rust": "The target '{name}' (docker) is not supported for Rust projects yet. Use type: crates or type: binary."
+        "rust": { "node": "yes", "flow": "yes" }
       }
     },
     {
@@ -675,29 +669,13 @@
       "deployTarget": "gcs",
       "support": {
         "bun": { "node": "yes", "flow": "yes" },
-        "rust": { "node": "no", "flow": "no" }
+        "rust": { "node": "no", "flow": "yes" }
       },
       "whenUnsupported": {
-        "rust": { "node": "refuse", "flow": "refuse" }
+        "rust": { "node": "refuse" }
       },
       "message": {
-        "rust": "The target '{name}' (gcs) is not supported for Rust projects yet. Use type: crates or type: binary."
-      }
-    },
-    {
-      "id": "deploy-target-rust-warp",
-      "kind": "deploy_target",
-      "inMatrix": false,
-      "deployTarget": "rust-warp",
-      "support": {
-        "bun": { "node": "yes", "flow": "yes" },
-        "rust": { "node": "no", "flow": "no" }
-      },
-      "whenUnsupported": {
-        "rust": { "node": "refuse", "flow": "refuse" }
-      },
-      "message": {
-        "rust": "The target '{name}' ({type}) wraps a JavaScript web-app bundle (dist/app/esm) in a legacy Rust warp server and cannot deploy a native Rust node (features.runtime.type: rust). Use type: crates to publish to crates.io or type: binary to stage native release binaries."
+        "rust": "The target '{name}' (gcs) uploads a project's browser page; a Rust node has no page. Use type: binary or type: crates."
       }
     },
     {
