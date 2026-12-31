@@ -534,6 +534,7 @@ describe('Template include & git-tracking guard (#356)', () => {
       'template/fnode/rust/readme.md.njk',
       'template/fnode/rust/src/lib.rs.njk',
       'template/fnode/rust/src/bin/cli.rs.njk',
+      'template/fnode/rust/src/bin/cli_support/dotenv.rs',
       'template/fnet/rust/src/call_bin.rs.njk',
       'template/fnet/rust/src/call_bin/process/root-standalone.rs.njk',
       'template/fnet/rust/src/call_bin/process/root-sync.rs.njk',

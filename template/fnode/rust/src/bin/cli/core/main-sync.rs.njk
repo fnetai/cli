@@ -17,6 +17,7 @@ fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<Value, 
 }
 
 fn main() {
+    dotenv::load_dotenv();
     root_process::stamp_run_env();
 {%- if rust.mcpEnabled %}
     take_mcp_state_key_before_threads();

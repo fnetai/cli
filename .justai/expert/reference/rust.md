@@ -384,6 +384,17 @@ features:
   - **`resources/list`, `complete:`, and subscriptions** never ask interactively.
   - **`stdio`:** Closing stdin ends open runs and their child processes across all protocol versions after up to 5 s.
 
+## `.env` files
+
+Every Rust node and flow loads `.env` files from its working directory at the very start of
+`fn main()` (via the zero-crate `cli_support/dotenv.rs` helper, before any thread exists and
+before `secrets:` or flags are read), matching Bun 1.5.0: process env > `.env.<mode>.local` >
+`.env.local` (skipped in `test`) > `.env.<mode>` > `.env`, with `BUN_ENV` > `NODE_ENV`
+selecting the mode. Non-regular files (directories, named pipes, missing or unreadable
+files) are skipped silently without blocking; invalid UTF-8 becomes `U+FFFD`; values with NUL
+bytes are skipped without panicking; no file line or value is ever printed. See
+`does-my-program-read-a-dotenv-file.md` for full parsing rules and edge cases.
+
 ## Secrets (`secrets:`)
 
 Declare secrets in `fnode.yml` identically to Bun (names matching `^[a-z][a-z0-9_]{0,63}$`, each with a non-empty `description:` and no other keys — never a value):

@@ -54,8 +54,8 @@ if a `yes`/`partial` probe fails, or a `no` probe starts passing, CI fails until
 
 | Runtime | Role | yes | partial | no | n/a | run-checked | file-checked |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Bun** | Primary JS/TS runtime (reference target for full parity) | 39 | 1 | 2 | 1 | 34 | 8 |
-| **Rust** | Native systems runtime (target: full parity with Bun) | 34 | 1 | 5 | 3 | 33 | 7 |
+| **Bun** | Primary JS/TS runtime (reference target for full parity) | 40 | 1 | 2 | 1 | 35 | 8 |
+| **Rust** | Native systems runtime (target: full parity with Bun) | 35 | 1 | 5 | 3 | 34 | 7 |
 
 Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works, see note (probe must pass) · `no` = absent/refused/broken today (probe must fail) · `n/a` = intentionally out of scope · `*(run)*` = verified by live execution · `*(file)*` = verified from generated workspace files without executing.
 
@@ -136,6 +136,12 @@ Legend: **yes** = works end-to-end (probe must pass) · `partial` = subset works
 | Feature | Probe | Bun | Rust | Notes |
 | --- | --- | --- | --- | --- |
 | Call mode (`--cli-mode call`, `call/1` protocol) | `call-mode` | **yes** *(run)* | **yes** *(run)* | **Bun:** Always compiled in Bun node & flow CLIs; early fd-level stdout diversion on Unix (full JS fallback on Windows), strict input checks, FlowError envelopes · **Rust:** Always compiled with zero extra crates; POSIX dup/dup2 and Windows SetStdHandle/WriteFile diversion, main-thread async catch_unwind, canonical error envelopes |
+
+## Environment & Config
+
+| Feature | Probe | Bun | Rust | Notes |
+| --- | --- | --- | --- | --- |
+| `.env` file autoload (cwd, `.env.<mode>.local` > `.env.local` > `.env.<mode>` > `.env`) | `dotenv-autoload` | **yes** *(run)* | **yes** *(run)* | **Bun:** Built-in Bun 1.5.0 loader; skips named pipes, expands $VAR / ${VAR:-default}, process env wins · **Rust:** Zero-crate cli_support/dotenv.rs called first in fn main() before threads/secrets/flags; matches Bun 1.5.0 |
 
 ## Running and updating the matrix
 

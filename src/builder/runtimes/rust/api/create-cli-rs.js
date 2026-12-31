@@ -91,6 +91,9 @@ export default async function createCliRs({ atom, context, njEnv, setProgress })
   fs.writeFileSync(outPath, rendered, 'utf8');
 
   const supportDir = path.resolve(context.projectDir, 'src', 'bin', 'cli_support');
+  fs.mkdirSync(supportDir, { recursive: true });
+  const dotenvSrc = resolveTemplatePath('./template/fnode/rust/src/bin/cli_support/dotenv.rs');
+  fs.copyFileSync(dotenvSrc, path.join(supportDir, 'dotenv.rs'));
 
   // For fnode CLIs (sync or async) and plain fnet flows without call_bin::process,
   // emit zero-crate src/bin/cli_support/root_process.rs (not directly in src/bin/ so Cargo does not

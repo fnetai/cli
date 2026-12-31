@@ -387,3 +387,11 @@ features:
     cells:
       bun:    { level: run, note: "Always compiled in Bun node & flow CLIs; early fd-level stdout diversion on Unix (full JS fallback on Windows), strict input checks, FlowError envelopes" }
       rust:   { level: run, note: "Always compiled with zero extra crates; POSIX dup/dup2 and Windows SetStdHandle/WriteFile diversion, main-thread async catch_unwind, canonical error envelopes" }
+
+  - id: dotenv-autoload
+    group: Environment & Config
+    feature: "`.env` file autoload (cwd, `.env.<mode>.local` > `.env.local` > `.env.<mode>` > `.env`)"
+    probe: dotenv-autoload
+    cells:
+      bun:    { level: run, note: "Built-in Bun 1.5.0 loader; skips named pipes, expands $VAR / ${VAR:-default}, process env wins" }
+      rust:   { level: run, note: "Zero-crate cli_support/dotenv.rs called first in fn main() before threads/secrets/flags; matches Bun 1.5.0" }
