@@ -85,12 +85,12 @@ async function withPath(binDir, env, fn) {
   const sep = process.platform === 'win32' ? ';' : ':';
   const origPath = process.env.PATH;
   const saved = {};
-  for (const [k, v] of Object.entries(env)) {
-    saved[k] = process.env[k];
-    process.env[k] = v;
-  }
-  process.env.PATH = `${binDir}${sep}${origPath || ''}`;
   try {
+    for (const [k, v] of Object.entries(env)) {
+      saved[k] = process.env[k];
+      process.env[k] = v;
+    }
+    process.env.PATH = `${binDir}${sep}${origPath || ''}`;
     return await fn();
   } finally {
     process.env.PATH = origPath;

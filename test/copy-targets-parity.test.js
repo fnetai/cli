@@ -56,7 +56,7 @@ describe('copy-targets.js vs copy-targets.js.njk parity (#639)', () => {
       const rendered = await renderPartialFile(
         TEMPLATE_PATH,
         env,
-        { buildView: { copyTargets: targets, cliAppEnabled: false } },
+        { buildView: { copyTargets: targets, cliAppEnabled: false, pageOnly: false } },
         'copy-targets.js.njk'
       );
       const script = [

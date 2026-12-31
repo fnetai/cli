@@ -157,12 +157,12 @@ async function withFakeTools(fn) {
   const origLog = process.env.FAKE_LOG_PATH;
   const origHome = process.env.HOME;
   const sep = process.platform === 'win32' ? ';' : ':';
-  process.env.PATH = `${binDir}${sep}${origPath}`;
-  process.env.FAKE_LOG_PATH = logPath;
-  process.env.HOME = path.join(root, 'empty-home');
   const readLog = () => (fs.existsSync(logPath) ? JSON.parse(fs.readFileSync(logPath, 'utf8')) : []);
   const resetLog = () => { if (fs.existsSync(logPath)) fs.rmSync(logPath, { force: true }); };
   try {
+    process.env.PATH = `${binDir}${sep}${origPath}`;
+    process.env.FAKE_LOG_PATH = logPath;
+    process.env.HOME = path.join(root, 'empty-home');
     await fn({ root, readLog, resetLog });
   } finally {
     process.env.PATH = origPath;
@@ -259,7 +259,6 @@ describe('unified dryRun / dry_run in deploy-to across all 6 target types', () =
           resetLog();
           {
             const projRoot = makeProjectDir(root, `crates-${label.replace('.', '-')}`, {
-              'fnode.yml': 'name: demo_crate\ndescription: Demo crate\nlicense: MIT\nfeatures:\n  runtime:\n    type: rust\n',
               'src/index.rs': 'pub fn default(_i: serde_json::Value) -> serde_json::Value { _i }\n',
               '.workspace/rust/.fnet-workspace.json': '{"formatVersion":1}\n',
               '.workspace/rust/Cargo.toml': '[package]\nname = "demo_crate"\nversion = "0.1.0"\nedition = "2021"\n',
