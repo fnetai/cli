@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.77.0](https://github.com/fnetai/cli/compare/v1.76.0...v1.77.0) (2026-12-31)
+
+
+### Features
+
+* a program carries its own page, on Bun and on Rust ([#640](https://github.com/fnetai/cli/issues/640)) ([#641](https://github.com/fnetai/cli/issues/641)) ([3e987ff](https://github.com/fnetai/cli/commit/3e987ff26e1e512ff37af81dea7b5567b1daaef3))
+* **app:** reach a program with a page without a port, over standard input and output ([#642](https://github.com/fnetai/cli/issues/642)) ([#644](https://github.com/fnetai/cli/issues/644)) ([fd86583](https://github.com/fnetai/cli/commit/fd865835e7ff4073c51851525873d4ae9c81a8fd))
+* **deploy:** binary archives for all four kinds of project, and features.cli.aot ([#650](https://github.com/fnetai/cli/issues/650)) ([#653](https://github.com/fnetai/cli/issues/653)) ([93bb262](https://github.com/fnetai/cli/commit/93bb2627f7aeac4135e11a7161f63d0824c42841))
+* **deploy:** container images, gcs for Rust, and the old docker and rust-warp targets go ([#650](https://github.com/fnetai/cli/issues/650)) ([#656](https://github.com/fnetai/cli/issues/656)) ([d03301f](https://github.com/fnetai/cli/commit/d03301fcd6ca5384389b33d76dd393c9905fe550))
+* **rust:** read .env files as programs on Bun do ([#655](https://github.com/fnetai/cli/issues/655)) ([#657](https://github.com/fnetai/cli/issues/657)) ([fedd3fb](https://github.com/fnetai/cli/commit/fedd3fbfcc89664d41f0193baa56b36e1bc7a38d))
+* **rust:** the cli flow, features.copy and fnet play on Rust; mistakes passed over are said ([#639](https://github.com/fnetai/cli/issues/639)) ([#643](https://github.com/fnetai/cli/issues/643)) ([bd44687](https://github.com/fnetai/cli/commit/bd44687c70da8c7c3c3f52dc558ee05f5e1a275f))
+* **window:** open a program's page in a desktop window, for Bun and Rust ([#642](https://github.com/fnetai/cli/issues/642)) ([#649](https://github.com/fnetai/cli/issues/649)) ([56eb58e](https://github.com/fnetai/cli/commit/56eb58e3fd77bd5e90ee3eca468042863cfc2761))
+
+
+### Bug Fixes
+
+* **cli:** a step no longer takes the lines of a pipeline or the messages of an MCP client ([#645](https://github.com/fnetai/cli/issues/645)) ([#647](https://github.com/fnetai/cli/issues/647)) ([b8fbfef](https://github.com/fnetai/cli/commit/b8fbfef9fa28a1036f90837e63f6b6e78e64585e))
+* **preflight:** add window suite with WebKitGTK, print skipped names, scope __fnetIsMac, split window expert doc ([#642](https://github.com/fnetai/cli/issues/642)) ([#651](https://github.com/fnetai/cli/issues/651)) ([af0c243](https://github.com/fnetai/cli/commit/af0c243076d8e3e355afadc70d0d5205ee883a0e))
+* **rust:** an MCP server over stdio ends when the client closes its output ([#646](https://github.com/fnetai/cli/issues/646)) ([#648](https://github.com/fnetai/cli/issues/648)) ([b53b25d](https://github.com/fnetai/cli/commit/b53b25dc9b54374b7ac4804591b6f71673918a65))
+* **window:** back on the page of a Rust project, and a data folder for packaged apps ([#642](https://github.com/fnetai/cli/issues/642)) ([#654](https://github.com/fnetai/cli/issues/654)) ([5c16113](https://github.com/fnetai/cli/commit/5c1611342eba054bb8ca2266d2b59beeb88f721b))
+
+
+### Documentation
+
+* **changelog:** add upgrade, fixed-issue and limit notes to 1.76.0 ([#638](https://github.com/fnetai/cli/issues/638)) ([35e2d16](https://github.com/fnetai/cli/commit/35e2d16b1416c4e47c5c70156d59c2cd609bac58))
+* **deploy:** upload a page to a Google Cloud Storage bucket ([#639](https://github.com/fnetai/cli/issues/639)) ([#658](https://github.com/fnetai/cli/issues/658)) ([b5780aa](https://github.com/fnetai/cli/commit/b5780aac1d3469226c6f25369f9023a9823a4217))
+
 ## [1.76.0](https://github.com/fnetai/cli/compare/v1.75.0...v1.76.0) (2026-12-29)
 
 This release makes the Flownet commands start fast, and gives a program an input check of its own. The five commands are compiled ahead of time for each system. A program reads its flags, prints its help and checks its input with code that Flownet writes, the same on Bun and on Rust. Ajv, `jsonschema` and `@fnet/args` are no longer part of a generated program.
