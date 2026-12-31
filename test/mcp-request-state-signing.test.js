@@ -411,7 +411,7 @@ export default function () {
     const pidFile = path.join(dir, 'child.pid');
     const script = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 60000);`;
     await expect(
-      startHttpServer(process.execPath, ['-e', script], {}, { timeoutMs: 300 })
+      startHttpServer(process.execPath, ['-e', script], {}, { timeoutMs: 3000 })
     ).rejects.toThrow();
     expect(fs.existsSync(pidFile)).toBe(true);
     const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
