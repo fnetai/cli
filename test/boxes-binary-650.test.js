@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { removeTempDir } from './helpers/temp-dir.js';
 
 const FNODE_BIN = path.resolve(import.meta.dir, '..', 'dist', 'fnode', 'index.js');
 const FNET_BIN = path.resolve(import.meta.dir, '..', 'dist', 'fnet', 'index.js');
@@ -174,7 +175,7 @@ targets:
           expect(wr.status, wr.stderr).toBe(0);
           expect(JSON.parse(wr.stdout)).toEqual({ msg: 'hi brew', copied: 'copied-bun-node' });
         } finally {
-          fs.rmSync(prefix, { recursive: true, force: true });
+          removeTempDir(prefix);
         }
       }
 
@@ -210,9 +211,9 @@ targets:
       expect(call.status, call.stderr).toBe(0);
       expect(JSON.parse(call.stdout)).toEqual({ msg: 'hi Ada', copied: 'copied-bun-node' });
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
-      fs.rmSync(unpackDir, { recursive: true, force: true });
-      fs.rmSync(fakePkgDir, { recursive: true, force: true });
+      removeTempDir(proj);
+      removeTempDir(unpackDir);
+      removeTempDir(fakePkgDir);
     }
   }, 180_000);
 
@@ -284,8 +285,8 @@ echo:
         await stopProc(srv.proc);
       }
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
-      fs.rmSync(unpackDir, { recursive: true, force: true });
+      removeTempDir(proj);
+      removeTempDir(unpackDir);
     }
   }, 180_000);
 
@@ -320,7 +321,7 @@ targets:
       expect(r.stderr + r.stdout).toMatch(/LABC/i);
       expect(r.stderr + r.stdout).toMatch(/collid|same name|program/i);
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
+      removeTempDir(proj);
     }
   }, 120_000);
 
@@ -381,9 +382,9 @@ targets:
       expect(badDest.status).toBe(1);
       expect(badDest.stderr + badDest.stdout).toContain('../beside');
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
-      fs.rmSync(outsideDir, { recursive: true, force: true });
-      fs.rmSync(unpackDir, { recursive: true, force: true });
+      removeTempDir(proj);
+      removeTempDir(outsideDir);
+      removeTempDir(unpackDir);
     }
   }, 180_000);
 
@@ -418,8 +419,8 @@ targets:
       unpackArchive(path.join(outDir, man.artifacts[0].archive), unpackDir);
       expect(fs.existsSync(path.join(unpackDir, process.platform === 'win32' ? 'labtool.exe' : 'labtool'))).toBe(true);
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
-      fs.rmSync(unpackDir, { recursive: true, force: true });
+      removeTempDir(proj);
+      removeTempDir(unpackDir);
     }
   }, 120_000);
 
@@ -467,7 +468,7 @@ targets:
       expect(r2.status).toBe(1);
       expect(r2.stderr + r2.stdout).toContain("cannot be a binary's name");
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
+      removeTempDir(proj);
     }
   }, 120_000);
 
@@ -503,8 +504,8 @@ targets:
       expect(call.status, call.stderr).toBe(0);
       expect(JSON.parse(call.stdout)).toEqual({ customFolder: true });
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
-      fs.rmSync(unpackDir, { recursive: true, force: true });
+      removeTempDir(proj);
+      removeTempDir(unpackDir);
     }
   }, 120_000);
 
@@ -543,7 +544,7 @@ features:
       expect(line, rMcp.stderr).toBeTruthy();
       expect(JSON.parse(line).result?.serverInfo?.version).toBe('0.1.0');
     } finally {
-      fs.rmSync(mProj, { recursive: true, force: true });
+      removeTempDir(mProj);
     }
 
     // 2. Unversioned Bun flow A2A
@@ -592,7 +593,7 @@ features:
         await stopProc(a2a.p);
       }
     } finally {
-      fs.rmSync(aProj, { recursive: true, force: true });
+      removeTempDir(aProj);
     }
   }, 180_000);
 
@@ -742,8 +743,8 @@ targets:
       expect(globDot.status).toBe(1);
       expect(globDot.stderr + globDot.stdout).toContain('data/.env');
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
-      fs.rmSync(unpackDir, { recursive: true, force: true });
+      removeTempDir(proj);
+      removeTempDir(unpackDir);
     }
   }, 180_000);
 
@@ -781,7 +782,7 @@ targets:
       expect(out).toMatch(/cycle/i);
       expect(out).not.toContain('Error during deployment for type "binary":');
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
+      removeTempDir(proj);
     }
   }, 120_000);
 
@@ -865,7 +866,7 @@ targets:
           await stopProc(srv.proc);
         }
       } finally {
-        fs.rmSync(unpackDir, { recursive: true, force: true });
+        removeTempDir(unpackDir);
       }
 
       // 3. Escaping symlink inside copied page folder is refused by path
@@ -874,8 +875,8 @@ targets:
       expect(badEsc.status).toBe(1);
       expect(badEsc.stderr + badEsc.stdout).toContain('escape.txt');
     } finally {
-      fs.rmSync(proj, { recursive: true, force: true });
-      fs.rmSync(outside, { recursive: true, force: true });
+      removeTempDir(proj);
+      removeTempDir(outside);
     }
   }, 120_000);
 });
