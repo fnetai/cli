@@ -10,8 +10,8 @@ A flow now carries its own page inside its program, on Bun and on Rust. It shows
 - **`dry_run: true`, and either spelling under `params`, now holds back every deploy target.** `npm`, `crates`, `atom` and `binary` looked only at `dryRun` on the target itself and went on with the deploy. `gcs` with `dryRun: true` uploaded; it no longer does. (`fnetai/cli#650`)
 - **A Rust program reads the `.env` files of the folder it starts in,** as a Bun program does: `.env`, `.env.local`, and the two for the mode that `BUN_ENV` or `NODE_ENV` names. What the program was given in its environment still wins, also when it is empty. There is no switch to turn it off. (`fnetai/cli#655`)
 - **A step gets an empty standard input in `--cli-mode pipeline` and in an MCP server over stdio.** A step such as `shell: cat` took lines and messages that belonged to other runs. (`fnetai/cli#645`)
-- **`gcs` refuses secret files.** A `.env`, `.env.*`, `.npmrc`, `.git` or `*.fnet` that a copied folder or a wildcard brings along stops the deploy, with its path; so does a link that leaves the project. `.env.example` may go. A `!` pattern leaves a file out. (`fnetai/cli#650`)
-- **A `!` pattern of `features.copy` now also works inside a copied folder,** in every build. It left out only what a pattern matched directly. (`fnetai/cli#650`)
+- **`gcs` refuses secret files.** A `.env`, `.env.*`, `.npmrc`, `.git` or `*.fnet` that a copied folder or a wildcard brings along stops the deploy, with its path; so does a link that leaves the project. `.env.example` may go. Move such a file out of the copied folder. (`fnetai/cli#650`)
+- **A `!` pattern of `features.copy` now also works inside a copied folder,** in a Rust project and in a Bun project with a page. It left out only what a pattern matched directly. (`fnetai/cli#650`)
 - **An MCP call that still runs when the client is gone gets 5 seconds, on Bun too.** It had no limit there when the client closed the output. `cli.mcp.sdk: 1` stays as it was. (`fnetai/cli#645`)
 - **A Bun project without `version:` says `0.1.0` over MCP and A2A,** as its `--version` does. It said `0.0.1`. With both `npm::version` and `version:`, all three now say `npm::version`. (`fnetai/cli#650`)
 - **`type: crates` takes a source folder named `target` along.** It leaves out only the one beside a `Cargo.toml`. (`fnetai/cli#650`)
@@ -35,6 +35,8 @@ A flow now carries its own page inside its program, on Bun and on Rust. It shows
 
 ### Known limits
 
+- **In a Bun project without a page, a `!` pattern does not leave out a file inside a copied folder,** and `gcs` and `npm` send that file along. The same happens on Windows when the project is opened through a short path such as `RUNNER~1`. Keep a secret outside the folder that you copy. (`fnetai/cli#664`)
+- **A Bun program with a page may need up to 7.5 seconds to stop** while a browser holds an unused connection. (`fnetai/cli#663`)
 - Nothing is signed. macOS and Windows warn before they open an app from somebody else.
 - A window or an ahead-of-time compiled program is made on the system it is for.
 - On Windows a program that the project's own code started may live on after its parent. (`fnetai/cli#652`)
