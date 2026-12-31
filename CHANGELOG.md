@@ -2,6 +2,46 @@
 
 ## [1.77.0](https://github.com/fnetai/cli/compare/v1.76.0...v1.77.0) (2026-12-31)
 
+A flow now carries its own page inside its program, on Bun and on Rust. It shows it in the browser or in a small desktop window, and goes out as an archive, an installer or a container image. Rust projects catch up with Bun in most of what was still missing.
+
+### Before you upgrade
+
+- **The deploy targets `docker`, `rust-warp` and `rust` are gone.** A target of these types that is turned on stops the deploy before any target runs, and the message says what to use. One that is turned off changes nothing, and `build` is not stopped. Use `type: image` instead of `docker`. It does not build in Google Cloud, does not log in to AWS, does not read a `Dockerfile` of your own, and leaves `config:` out of the image, with a warning. `what-to-use-instead-of-the-docker-deploy-target.md` has the change for each template. A project that cannot change yet stays on 1.76.0. (`fnetai/cli#650`)
+- **`dry_run: true`, and either spelling under `params`, now holds back every deploy target.** `npm`, `crates`, `atom` and `binary` looked only at `dryRun` on the target itself and went on with the deploy. `gcs` with `dryRun: true` uploaded; it no longer does. (`fnetai/cli#650`)
+- **A Rust program reads the `.env` files of the folder it starts in,** as a Bun program does: `.env`, `.env.local`, and the two for the mode that `BUN_ENV` or `NODE_ENV` names. What the program was given in its environment still wins, also when it is empty. There is no switch to turn it off. (`fnetai/cli#655`)
+- **A step gets an empty standard input in `--cli-mode pipeline` and in an MCP server over stdio.** A step such as `shell: cat` took lines and messages that belonged to other runs. (`fnetai/cli#645`)
+- **`gcs` refuses secret files.** A `.env`, `.env.*`, `.npmrc`, `.git` or `*.fnet` that a copied folder or a wildcard brings along stops the deploy, with its path; so does a link that leaves the project. `.env.example` may go. Move such a file out of the copied folder. (`fnetai/cli#650`)
+- **A `!` pattern of `features.copy` now also works inside a copied folder,** in a Rust project and in a Bun project with a page. It left out only what a pattern matched directly. (`fnetai/cli#650`)
+- **An MCP call that still runs when the client is gone gets 5 seconds, on Bun too.** It had no limit there when the client closed the output. `cli.mcp.sdk: 1` stays as it was. (`fnetai/cli#645`)
+- **A Bun project without `version:` says `0.1.0` over MCP and A2A,** as its `--version` does. It said `0.0.1`. With both `npm::version` and `version:`, all three now say `npm::version`. (`fnetai/cli#650`)
+- **`type: crates` takes a source folder named `target` along.** It leaves out only the one beside a `Cargo.toml`. (`fnetai/cli#650`)
+
+### New
+
+- **A program with its own page.** In a flow project, `features.cli.app.enabled: true` puts the page of the `app` flow inside the program, and `--cli-mode app` serves it. A step `call: api:<flow>` runs a flow of the program from the page; nobody writes a `fetch` or a route. There is no login, so the program listens on this machine alone unless told otherwise. In a Rust project the page is built with Bun, which the finished program does not need. (`fnetai/cli#640`)
+- **The page in a desktop window.** `features.cli.app.window.enabled: true` turns it on. `fnet window` opens it, and `fnet window:compile` makes an `.app` on macOS, an installer on Windows, and a `.deb` on Linux, for Rust also an AppImage. No port is open. Building it needs Rust 1.92 or later, on Linux also WebKitGTK 4.1. (`fnetai/cli#642`)
+- **Release archives for every kind of project.** `type: binary` takes Bun and Rust, nodes and flows. It writes an archive for each system, checksums, a manifest and, when asked, a Homebrew formula. Files of `features.copy` go along. (`fnetai/cli#650`)
+- **Container images.** `type: image` puts the compiled program into a small Debian or Alpine image, without Node.js, npm or Bun. An example with a page program is about 14 MB for Rust and 147 MB for Bun on Alpine. (`fnetai/cli#650`)
+- **`fnet deploy` works for Rust flows,** with `binary`, `image` and `gcs`. (`fnetai/cli#650`)
+- **`features.cli.aot: true`** compiles a Bun program ahead of time, so that it starts faster. It is off by default, and works only for the system it is compiled on. (`fnetai/cli#650`)
+- **More on Rust:** a flow named `cli`, `features.copy`, and `fnet play` for a program with a page. (`fnetai/cli#639`)
+
+### Fixed in this release
+
+- **A pipeline no longer loses lines, and an MCP client no longer waits for an answer,** when a step reads standard input. (`fnetai/cli#645`)
+- **An MCP server over stdio ends when the client closes its output,** on both runtimes. Calls that run get 5 seconds. (`fnetai/cli#645`, `fnetai/cli#646`)
+- **`package.json` is put back when a `gcs` upload fails.** (`fnetai/cli#650`)
+- **Mistakes that were passed over are said:** a `try:` without `except:` beside another action, and on Bun a flag that `cli:compile` does not know. The build goes on. (`fnetai/cli#639`)
+
+### Known limits
+
+- **In a Bun project without a page, a `!` pattern does not leave out a file inside a copied folder,** and `gcs` and `npm` send that file along. The same happens on Windows when the project is opened through a short path such as `RUNNER~1`. Keep a secret outside the folder that you copy. (`fnetai/cli#664`)
+- **A Bun program with a page may need up to 7.5 seconds to stop** while a browser holds an unused connection. (`fnetai/cli#663`)
+- Nothing is signed. macOS and Windows warn before they open an app from somebody else.
+- A window or an ahead-of-time compiled program is made on the system it is for.
+- On Windows a program that the project's own code started may live on after its parent. (`fnetai/cli#652`)
+- `cli.fargs`, `cli.extend` and `context:` on a `call:` stay refused on Rust; the message says what to do instead. `type: atom` does not take Rust projects yet.
+- Every known difference between the two runtimes is listed in `reference/rust.md`.
 
 ### Features
 

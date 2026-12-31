@@ -799,7 +799,8 @@ Replaces `dotenv` and `dotenv-expand`.
 - The shell wins over the files; `.env.local` wins over `.env`.
 - Every value is a string (`0123` stays `"0123"`), unlike YAML.
 - A `.env` in the working folder is read without being asked, by a `bun build --compile`
-  binary too, but not by a `bun compile` (AOT) binary (probed in 1.5.0).
+  binary too, but not by a `bun compile` (AOT) binary (probed in 1.5.0). Flownet turns it on
+  for its own `--aot` programs, so a Flownet program reads `.env` either way.
 - `os.userInfo()` no longer reflects `$USER`/`$HOME` since 1.5.0 (it reads the user database);
   `os.homedir()` still follows `HOME` (probed).
 
