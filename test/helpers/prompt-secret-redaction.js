@@ -61,19 +61,25 @@ export function startServer(cmd, args, extraEnv = {}) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const out = captureProcessOutput(proc);
-    await waitForServerReady(proc, { port, out });
     const logs = () => out.combined();
     const stop = async () => {
-      if (proc.exitCode !== null || proc.signalCode !== null) return;
-      try { proc.kill('SIGTERM'); } catch {}
-      await Promise.race([
-        new Promise((resolve) => proc.once('exit', resolve)),
-        new Promise((resolve) => setTimeout(() => {
-          try { proc.kill('SIGKILL'); } catch {}
-          resolve();
-        }, 3_000)),
-      ]);
+      if (proc.exitCode === null && proc.signalCode === null) {
+        try { proc.kill('SIGTERM'); } catch {}
+        await Promise.race([
+          new Promise((resolve) => proc.once('exit', resolve)),
+          new Promise((resolve) => setTimeout(() => {
+            try { proc.kill('SIGKILL'); } catch {}
+            resolve();
+          }, 3_000)),
+        ]);
+      }
     };
+    try {
+      await waitForServerReady(proc, { port, out });
+    } catch (err) {
+      await stop();
+      throw err;
+    }
     return { port, stop, getLogs: logs };
   })();
 }

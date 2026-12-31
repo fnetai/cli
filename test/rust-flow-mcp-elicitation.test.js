@@ -107,27 +107,33 @@ function createStdioClient(cmd, args, { cwd, env }) {
 
 async function startHttpServer(cmd, args, { cwd, env }) {
   const proc = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let logs = '';
-  const port = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`MCP HTTP startup timeout: ${logs}`)), 10_000);
-    const onData = (chunk) => {
-      logs += chunk.toString('utf8');
-      const m = logs.match(/Listening on [^:\s]+:(\d+)/) || logs.match(/Listening on \[[^\]]+\]:(\d+)/);
-      if (m) { clearTimeout(timer); resolve(Number(m[1])); }
-    };
-    proc.stdout.on('data', onData);
-    proc.stderr.on('data', onData);
-    proc.once('exit', (code) => { clearTimeout(timer); reject(new Error(`Exited early (${code}): ${logs}`)); });
-  });
   const stop = async () => {
     if (proc.exitCode === null && proc.signalCode === null) {
-      proc.kill('SIGTERM');
+      try { proc.kill('SIGTERM'); } catch {}
       await new Promise((resolve) => {
         const t = setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} resolve(); }, 3000);
         proc.once('exit', () => { clearTimeout(t); resolve(); });
       });
     }
   };
+  let logs = '';
+  let port;
+  try {
+    port = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`MCP HTTP startup timeout: ${logs}`)), 10_000);
+      const onData = (chunk) => {
+        logs += chunk.toString('utf8');
+        const m = logs.match(/Listening on [^:\s]+:(\d+)/) || logs.match(/Listening on \[[^\]]+\]:(\d+)/);
+        if (m) { clearTimeout(timer); resolve(Number(m[1])); }
+      };
+      proc.stdout.on('data', onData);
+      proc.stderr.on('data', onData);
+      proc.once('exit', (code) => { clearTimeout(timer); reject(new Error(`Exited early (${code}): ${logs}`)); });
+    });
+  } catch (err) {
+    await stop();
+    throw err;
+  }
   return { proc, port, url: `http://127.0.0.1:${port}/mcp`, stop, getLogs: () => logs };
 }
 
@@ -834,9 +840,11 @@ ${idleLine}flows:
       }
 
       // 5. HTTP parity (2026-07-28 + 2025 batch + SSE drop resume + DELETE + idle timeout)
-      const bunSrv = await startHttpServer(bunProj.cmd, [...bunProj.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: bunProj.dir, env: secretEnv });
-      const rustSrv = await startHttpServer(rustProj.cmd, [...rustProj.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: rustProj.dir, env: secretEnv });
+      let bunSrv;
+      let rustSrv;
       try {
+        bunSrv = await startHttpServer(bunProj.cmd, [...bunProj.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: bunProj.dir, env: secretEnv });
+        rustSrv = await startHttpServer(rustProj.cmd, [...rustProj.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: rustProj.dir, env: secretEnv });
         const bPost = buildPost2026(bunSrv.url);
         const rPost = buildPost2026(rustSrv.url);
         const meta = META_2026();
@@ -1080,8 +1088,8 @@ ${idleLine}flows:
         });
         expect(afterIdle.status).toBe(404);
       } finally {
-        await bunSrv.stop();
-        await rustSrv.stop();
+        await bunSrv?.stop();
+        await rustSrv?.stop();
       }
     }, 300_000);
 
@@ -1246,9 +1254,11 @@ flows:
       }
 
       // HTTP: 2025-11-25 (accept & decline) + 2026-07-28 (accept & decline)
-      const bunSrv = await startHttpServer(bunSingle.cmd, [...bunSingle.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: bunSingle.dir, env });
-      const rustSrv = await startHttpServer(rustSingle.cmd, [...rustSingle.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: rustSingle.dir, env });
+      let bunSrv;
+      let rustSrv;
       try {
+        bunSrv = await startHttpServer(bunSingle.cmd, [...bunSingle.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: bunSingle.dir, env });
+        rustSrv = await startHttpServer(rustSingle.cmd, [...rustSingle.prefixArgs, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: rustSingle.dir, env });
         // 2025-11-25 HTTP
         const bSid = await openSession2025(bunSrv.url, '2025-11-25');
         const rSid = await openSession2025(rustSrv.url, '2025-11-25');
@@ -1321,8 +1331,8 @@ flows:
           }
         }
       } finally {
-        await bunSrv.stop();
-        await rustSrv.stop();
+        await bunSrv?.stop();
+        await rustSrv?.stop();
       }
     }, 300_000);
   }

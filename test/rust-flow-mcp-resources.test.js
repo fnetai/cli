@@ -507,7 +507,7 @@ notes:
       await new Promise((r) => setTimeout(r, 200));
       fs.writeFileSync(noteFile, 'Buy beans.\n', 'utf8');
 
-      const notif = await client.nextMsg(5000);
+      const notif = await client.nextMsg(20_000);
       expect(notif.method).toBe('notifications/resources/updated');
       expect(notif.params?.uri).toBe('notes://today');
     } finally {

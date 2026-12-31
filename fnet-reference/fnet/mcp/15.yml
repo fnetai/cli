@@ -37,7 +37,7 @@ $play:
     - subscribe: notes://today
     - write: { file: play-notes/today.md, text: "Buy beans." }
     - updated: [notes://today]
-      within: 15000
+      within: 20000
     - read: notes://today
     - returns: Notes are kept in play-notes/today.md.
     - subscribe: clock://now

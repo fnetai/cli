@@ -85,3 +85,23 @@ export function createTempDirManager() {
   REGISTERED_MANAGERS.add(mgr);
   return mgr;
 }
+
+const BUSY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY']);
+
+/**
+ * Remove a temp directory. Windows can keep the folder of a program busy for a
+ * moment after that program has exited, so a busy answer is tried again for up
+ * to `timeoutMs`. Any other error, and a folder that stays busy, still throws.
+ */
+export function removeTempDir(dir, { timeoutMs = 10_000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!BUSY_CODES.has(error?.code) || Date.now() >= deadline) throw error;
+      Bun.sleepSync(100);
+    }
+  }
+}

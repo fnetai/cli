@@ -66,14 +66,13 @@ export async function waitForReady(url, proc, getLogs, timeoutMs = 15_000) {
   throw new Error(`Timed out waiting for ${url}: ${getLogs()}`);
 }
 
-export async function startHttpServer(cmd, args, extraEnv = {}, { dropStateKey = false } = {}) {
+export async function startHttpServer(cmd, args, extraEnv = {}, { dropStateKey = false, timeoutMs } = {}) {
   const port = await reserveFreePort();
   const proc = spawn(cmd, [...args, '--cli-host', '127.0.0.1', '--cli-port', String(port)], {
     env: makeEnv(extraEnv, { dropStateKey }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const out = captureProcessOutput(proc);
-  await waitForServerReady(proc, { port, out });
   const logs = () => out.combined();
   const stop = async () => {
     if (proc.exitCode !== null || proc.signalCode !== null) return;
@@ -86,6 +85,12 @@ export async function startHttpServer(cmd, args, extraEnv = {}, { dropStateKey =
       }, 3_000)),
     ]);
   };
+  try {
+    await waitForServerReady(proc, { port, out, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
+  } catch (err) {
+    await stop();
+    throw err;
+  }
   return { port, url: `http://127.0.0.1:${port}/mcp`, stop, getLogs: logs };
 }
 

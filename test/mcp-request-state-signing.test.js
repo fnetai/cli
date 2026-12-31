@@ -65,13 +65,15 @@ describe('MCP 2026-07-28 requestState signing, FNET_MCP_STATE_KEY, and child env
   }, 60_000);
 
   test('Bun signs 2026-07-28 requestState across tools, prompts, resources, and receive: ask until: and rejects tampered/mismatched tokens with -32602', async () => {
-    const serverA = await startHttpServer(process.execPath, [bunFlowCli, '--cli-mode', 'mcp', '--mcp-transport', 'http'], {
-      FNET_MCP_STATE_KEY: SHARED_KEY,
-    });
-    const serverB = await startHttpServer(process.execPath, [bunFlowCli, '--cli-mode', 'mcp', '--mcp-transport', 'http'], {
-      FNET_MCP_STATE_KEY: OTHER_KEY,
-    });
+    let serverA;
+    let serverB;
     try {
+      serverA = await startHttpServer(process.execPath, [bunFlowCli, '--cli-mode', 'mcp', '--mcp-transport', 'http'], {
+        FNET_MCP_STATE_KEY: SHARED_KEY,
+      });
+      serverB = await startHttpServer(process.execPath, [bunFlowCli, '--cli-mode', 'mcp', '--mcp-transport', 'http'], {
+        FNET_MCP_STATE_KEY: OTHER_KEY,
+      });
       // 1. Happy path tools/call + canonical key order ({a:1,b:2} -> {b:2,a:1})
       const r1 = await mcpPost2026(serverA.url, makeCall2026(1, 'ask_a', { a: 1, b: 2 }));
       const token1 = r1.parsed.raw?.result?.requestState;
@@ -217,8 +219,8 @@ describe('MCP 2026-07-28 requestState signing, FNET_MCP_STATE_KEY, and child env
         await serverA2.stop();
       }
     } finally {
-      await serverA.stop();
-      await serverB.stop();
+      await serverA?.stop();
+      await serverB?.stop();
     }
   }, 60_000);
 
@@ -237,13 +239,15 @@ describe('MCP 2026-07-28 requestState signing, FNET_MCP_STATE_KEY, and child env
     }
 
     // Flow MCP error redaction without secrets:
-    const flowSrv = await startHttpServer(process.execPath, [bunFlowCli, '--cli-mode', 'mcp', '--mcp-transport', 'http'], {
-      FNET_MCP_STATE_KEY: SHARED_KEY,
-    });
-    const nodeSrv = await startHttpServer(process.execPath, [bunNodeCli, '--cli-mode', 'mcp', '--mcp-transport', 'http'], {
-      FNET_MCP_STATE_KEY: SHARED_KEY,
-    });
+    let flowSrv;
+    let nodeSrv;
     try {
+      flowSrv = await startHttpServer(process.execPath, [bunFlowCli, '--cli-mode', 'mcp', '--mcp-transport', 'http'], {
+        FNET_MCP_STATE_KEY: SHARED_KEY,
+      });
+      nodeSrv = await startHttpServer(process.execPath, [bunNodeCli, '--cli-mode', 'mcp', '--mcp-transport', 'http'], {
+        FNET_MCP_STATE_KEY: SHARED_KEY,
+      });
       const fLeak = await mcpPost2026(flowSrv.url, makeCall2026(1, 'leak_key', { msg: SHARED_KEY }));
       const fText = fLeak.parsed.raw?.result?.content?.[0]?.text || '';
       expect(fText).not.toContain(SHARED_KEY);
@@ -254,8 +258,8 @@ describe('MCP 2026-07-28 requestState signing, FNET_MCP_STATE_KEY, and child env
       expect(nText).not.toContain(SHARED_KEY);
       expect(nText).toContain('[secret FNET_MCP_STATE_KEY]');
     } finally {
-      await flowSrv.stop();
-      await nodeSrv.stop();
+      await flowSrv?.stop();
+      await nodeSrv?.stop();
     }
 
     // MCP startup removes FNET_MCP_STATE_KEY from process.env while two independent processes share the key.
@@ -401,4 +405,23 @@ export default function () {
       await mcpSrv.stop();
     }
   }, 120_000);
+
+  test('startHttpServer terminates its child process when readiness times out', async () => {
+    const dir = makeDir('fnet-557-pr2-startup-kill-');
+    const pidFile = path.join(dir, 'child.pid');
+    const script = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 60000);`;
+    await expect(
+      startHttpServer(process.execPath, ['-e', script], {}, { timeoutMs: 3000 })
+    ).rejects.toThrow();
+    expect(fs.existsSync(pidFile)).toBe(true);
+    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
+    expect(pid).toBeGreaterThan(0);
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      alive = false;
+    }
+    expect(alive).toBe(false);
+  }, 15_000);
 });

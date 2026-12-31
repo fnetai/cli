@@ -94,10 +94,12 @@ describe('Group 3: input validation across all CLI modes & Rust MSRV (Rust & par
       expect((await runCmd(process.execPath, [FNODE_ENTRY, 'build'], { cwd: bunDir })).status).toBe(0);
       expect((await runCmd(process.execPath, [FNODE_ENTRY, 'build'], { cwd: rustDir, env: cargoEnv })).status).toBe(0);
 
-      const bunSrv = await startServer(process.execPath, [path.join(bunDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'), '--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: bunDir, portPattern: /port (\d+)/i });
-      const rustBin = path.join(rustDir, '.workspace', 'rust', '.bin', process.platform === 'win32' ? 'val-parity.exe' : 'val-parity');
-      const rustSrv = await startServer(rustBin, ['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: rustDir, portPattern: /port (\d+)/i });
+      let bunSrv;
+      let rustSrv;
       try {
+        bunSrv = await startServer(process.execPath, [path.join(bunDir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'), '--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: bunDir, portPattern: /port (\d+)/i });
+        const rustBin = path.join(rustDir, '.workspace', 'rust', '.bin', process.platform === 'win32' ? 'val-parity.exe' : 'val-parity');
+        rustSrv = await startServer(rustBin, ['--cli-mode', 'http', '--cli-host', '127.0.0.1', '--cli-port', '0'], { cwd: rustDir, portPattern: /port (\d+)/i });
         for (const [label, payload] of [
           ['type', { count: 'not-an-int' }],
           ['enum', { color: 'green' }],
@@ -114,8 +116,8 @@ describe('Group 3: input validation across all CLI modes & Rust MSRV (Rust & par
           expect(rErr, `error text parity for ${label}`).toBe(bErr);
         }
       } finally {
-        await stopServer(bunSrv);
-        await stopServer(rustSrv);
+        if (bunSrv) await stopServer(bunSrv);
+        if (rustSrv) await stopServer(rustSrv);
       }
     } finally {
       fs.rmSync(bunDir, { recursive: true, force: true });

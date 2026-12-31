@@ -98,11 +98,15 @@ describe('MCP 2026-07-28 requestState signing, FNET_MCP_STATE_KEY, and child env
       }
     }
 
-    const rustA1 = await startHttpServer(rustFlowBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http'], { FNET_MCP_STATE_KEY: SHARED_KEY });
-    const rustA2 = await startHttpServer(rustFlowBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http'], { FNET_MCP_STATE_KEY: SHARED_KEY });
-    const rustSync = await startHttpServer(rustSyncNodeBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http'], { FNET_MCP_STATE_KEY: SHARED_KEY });
-    const bunA = await startHttpServer(process.execPath, [bunFlowCli, '--cli-mode', 'mcp', '--mcp-transport', 'http'], { FNET_MCP_STATE_KEY: SHARED_KEY });
+    let rustA1;
+    let rustA2;
+    let rustSync;
+    let bunA;
     try {
+      rustA1 = await startHttpServer(rustFlowBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http'], { FNET_MCP_STATE_KEY: SHARED_KEY });
+      rustA2 = await startHttpServer(rustFlowBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http'], { FNET_MCP_STATE_KEY: SHARED_KEY });
+      rustSync = await startHttpServer(rustSyncNodeBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http'], { FNET_MCP_STATE_KEY: SHARED_KEY });
+      bunA = await startHttpServer(process.execPath, [bunFlowCli, '--cli-mode', 'mcp', '--mcp-transport', 'http'], { FNET_MCP_STATE_KEY: SHARED_KEY });
       // 2. Shared key across two Rust instances
       const rr1 = await mcpPost2026(rustA1.url, makeCall2026(1, 'ask_a', {}));
       const rustToken = rr1.parsed.raw?.result?.requestState;
@@ -150,10 +154,10 @@ describe('MCP 2026-07-28 requestState signing, FNET_MCP_STATE_KEY, and child env
       expect(sText).not.toContain(SHARED_KEY);
       expect(sText).toContain('[secret FNET_MCP_STATE_KEY]');
     } finally {
-      await rustA1.stop();
-      await rustA2.stop();
-      await rustSync.stop();
-      await bunA.stop();
+      await rustA1?.stop();
+      await rustA2?.stop();
+      await rustSync?.stop();
+      await bunA?.stop();
     }
   }, 60_000);
 

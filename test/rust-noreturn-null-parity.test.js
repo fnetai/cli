@@ -154,42 +154,48 @@ features:
       const rustBin = path.join(cargoTarget.dir, 'debug', `twin-noreturn${ext}`);
 
       // HTTP
-      const bunHttp = await startServer(process.execPath, [bunCli, '--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
-      const rustHttp = await startServer(rustBin, ['--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
+      let bunHttp;
+      let rustHttp;
       try {
+        bunHttp = await startServer(process.execPath, [bunCli, '--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
+        rustHttp = await startServer(rustBin, ['--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
         const bBody = await (await fetch(`http://127.0.0.1:${bunHttp.port}/twin-noreturn`, { method: 'POST', body: '{}' })).text();
         const rBody = await (await fetch(`http://127.0.0.1:${rustHttp.port}/twin-noreturn`, { method: 'POST', body: '{}' })).text();
         expect(bBody).toBe('null');
         expect(rBody).toBe(bBody);
       } finally {
-        await bunHttp.stop();
-        await rustHttp.stop();
+        await bunHttp?.stop();
+        await rustHttp?.stop();
       }
 
       // Webhook
-      const bunWh = await startServer(process.execPath, [bunCli, '--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Webhook server started on port (\d+)/);
-      const rustWh = await startServer(rustBin, ['--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Webhook server started on port (\d+)/);
+      let bunWh;
+      let rustWh;
       try {
+        bunWh = await startServer(process.execPath, [bunCli, '--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Webhook server started on port (\d+)/);
+        rustWh = await startServer(rustBin, ['--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Webhook server started on port (\d+)/);
         const bBody = await (await fetch(`http://127.0.0.1:${bunWh.port}/webhook`, { method: 'POST', body: '{}' })).text();
         const rBody = await (await fetch(`http://127.0.0.1:${rustWh.port}/webhook`, { method: 'POST', body: '{}' })).text();
         expect(bBody).toBe('null');
         expect(rBody).toBe(bBody);
       } finally {
-        await bunWh.stop();
-        await rustWh.stop();
+        await bunWh?.stop();
+        await rustWh?.stop();
       }
 
       // WebSocket
-      const bunWs = await startServer(process.execPath, [bunCli, '--cli-mode', 'websocket', '--cli-port', '0', '--cli-host', '127.0.0.1'], /WebSocket server started on port (\d+)/);
-      const rustWs = await startServer(rustBin, ['--cli-mode', 'websocket', '--cli-port', '0', '--cli-host', '127.0.0.1'], /WebSocket server started on port (\d+)/);
+      let bunWs;
+      let rustWs;
       try {
+        bunWs = await startServer(process.execPath, [bunCli, '--cli-mode', 'websocket', '--cli-port', '0', '--cli-host', '127.0.0.1'], /WebSocket server started on port (\d+)/);
+        rustWs = await startServer(rustBin, ['--cli-mode', 'websocket', '--cli-port', '0', '--cli-host', '127.0.0.1'], /WebSocket server started on port (\d+)/);
         const bReply = await wsSingleRoundTrip(`ws://127.0.0.1:${bunWs.port}`, '{}');
         const rReply = await wsSingleRoundTrip(`ws://127.0.0.1:${rustWs.port}`, '{}');
         expect(bReply).toBe('null');
         expect(rReply).toBe(bReply);
       } finally {
-        await bunWs.stop();
-        await rustWs.stop();
+        await bunWs?.stop();
+        await rustWs?.stop();
       }
 
       // Pipeline (lines & full, json & text)
