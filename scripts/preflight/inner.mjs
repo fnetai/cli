@@ -620,6 +620,19 @@ async function runWindowCrate(opts, repoDir, files, collector) {
 
 async function runImageSuite(opts, repoDir, collector) {
   return withEmptyHome('image', repoDir, async (env) => {
+    // Under an empty HOME the Docker CLI cannot see ~/.docker/config.json (e.g. a Colima
+    // context), so read the active endpoint with REAL_HOME unless DOCKER_HOST is already set.
+    if (!env.DOCKER_HOST) {
+      const ctx = await runCmdAsync(
+        'docker',
+        ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+        { env: { ...process.env, HOME: REAL_HOME }, timeout: 10_000 }
+      );
+      const endpoint = (ctx.stdout || '').trim();
+      if (ctx.ok && endpoint) {
+        env.DOCKER_HOST = endpoint;
+      }
+    }
     const suiteT0 = performance.now();
     let pass = 0;
     let fail = 0;

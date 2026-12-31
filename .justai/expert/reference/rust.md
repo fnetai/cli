@@ -419,9 +419,9 @@ Declare an `output:` JSON Schema inline in `fnode.yml` or in `fnet/output.yaml` 
 - `cli.mcp.tool.output: true` reads inline `output:` from `fnode.yml` (matching Bun) to advertise MCP `outputSchema`, return `structuredContent`, and validate tool output.
 - Default, pipeline, HTTP, webhook, and WebSocket CLI modes do not validate outputs against `output:`, matching Bun.
 
-## Publishing (`type: crates` and `type: binary`)
+## Publishing (`type: crates`, `type: binary`, and `type: image`)
 
-Rust nodes support two native deploy targets in `fnet/targets.yaml` or `targets:` of `fnode.yml` (run with `fnode deploy`; `fnet deploy` on Rust flows is refused):
+Rust nodes support `type: crates`, `type: binary`, and `type: image` in `fnet/targets.yaml` or `targets:` of `fnode.yml` (`fnode deploy`). Rust flows support `type: binary`, `type: image`, and `type: gcs` (`fnet deploy`).
 
 ### Publishing a crate to crates.io (`type: crates`)
 

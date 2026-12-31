@@ -266,6 +266,56 @@ describe('type: image real Docker suite (plain tini --, zero pushes)', () => {
         } finally {
           runCmd('docker', ['rm', '-f', shellContainer], proj, 15_000);
         }
+
+        // Verify no `node`, `npm`, or `bun` binary is present in the image.
+        const noJsRes = runCmd(
+          'docker',
+          ['run', '--rm', '--entrypoint', '/bin/sh', `${imageName}:0.1.1`, '-c',
+            'for c in node npm bun; do if command -v "$c" >/dev/null 2>&1; then echo "FOUND:$c"; exit 1; fi; done; echo CLEAN'],
+          proj,
+          15_000
+        );
+        expect(noJsRes.status, noJsRes.stdout + noJsRes.stderr).toBe(0);
+        expect(noJsRes.stdout.trim()).toBe('CLEAN');
+
+        // Verify the container starts with `--network none`, answers HTTP 200 from inside,
+        // and PID 1 (`tini --`) reaps an orphaned child (no `Z` state left in /proc/*/stat).
+        const netNoneContainer = `${containerName}-netnone`;
+        try {
+          const nRun = runCmd(
+            'docker',
+            ['run', '-d', '--network', 'none', '--name', netNoneContainer, `${imageName}:0.1.1`],
+            proj,
+            30_000
+          );
+          expect(nRun.status, nRun.stderr).toBe(0);
+
+          const probeScript = base === 'alpine'
+            ? 'wget -S -O /dev/null http://127.0.0.1:8080/ 2>&1 | head -n 5'
+            : `bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET / HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n" >&3 && head -n 1 <&3'`;
+          let insideOk = false;
+          for (let i = 0; i < 40; i++) {
+            const pRes = runCmd('docker', ['exec', netNoneContainer, '/bin/sh', '-c', probeScript], proj, 10_000);
+            if (pRes.status === 0 && /HTTP\/1\.[01]\s+200\b/.test(pRes.stdout + pRes.stderr)) {
+              insideOk = true;
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          expect(insideOk).toBe(true);
+
+          // Spawn a short-lived child whose parent shell exits immediately so PID 1 (tini) adopts and reaps it.
+          const orphanRes = runCmd(
+            'docker',
+            ['exec', netNoneContainer, '/bin/sh', '-c', 'sh -c "sleep 0.2 &"; sleep 0.8; z=0; for s in /proc/[0-9]*/stat; do st=$(sed "s/.*) //" "$s" 2>/dev/null | cut -d" " -f1); if [ "$st" = "Z" ]; then z=$((z+1)); fi; done; echo "ZOMBIES=$z"'],
+            proj,
+            15_000
+          );
+          expect(orphanRes.status, orphanRes.stdout + orphanRes.stderr).toBe(0);
+          expect(orphanRes.stdout.trim()).toBe('ZOMBIES=0');
+        } finally {
+          runCmd('docker', ['rm', '-f', netNoneContainer], proj, 15_000);
+        }
       } finally {
         runCmd('docker', ['rm', '-f', containerName], proj, 15_000);
         runCmd('docker', ['rmi', '-f', `${imageName}:0.1.1`, `${imageName}:latest`], proj, 15_000);
