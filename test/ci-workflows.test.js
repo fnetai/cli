@@ -117,6 +117,24 @@ describe('Release trains workflow contract (RT1–RT12)', () => {
     }
     expect(jobs.play.strategy.matrix.group).toEqual(['all', 'probes', 'a2a', 'mcp', 'form']);
 
+    // unit splits into 2 parallel shards (fail-fast: false, 20m limit)
+    expect(jobs.unit.name).toBe('unit tests (${{ matrix.shard }}/2)');
+    expect(jobs.unit['timeout-minutes']).toBe(20);
+    expect(jobs.unit.strategy?.['fail-fast']).toBe(false);
+    expect(jobs.unit.strategy?.matrix?.shard).toEqual([1, 2]);
+    const unitRun = (jobs.unit.steps || []).map((s) => String(s.run || '')).join('\n');
+    expect(unitRun).toContain('--shard=${{ matrix.shard }}/2');
+
+    // unit-rust keeps 3 shards and installs WebKitGTK 4.1 with --no-install-recommends
+    expect(jobs['unit-rust'].strategy?.matrix?.shard).toEqual([1, 2, 3]);
+    expect(jobs['unit-rust']['timeout-minutes']).toBe(30);
+    const wkStep = (jobs['unit-rust'].steps || []).find((s) => s.name === 'Install WebKitGTK 4.1');
+    expect(wkStep).toBeDefined();
+    expect(String(wkStep?.run || '')).toContain('--no-install-recommends');
+    for (const pkg of ['pkg-config', 'libwebkit2gtk-4.1-dev', 'libgtk-3-dev', 'libayatana-appindicator3-dev', 'librsvg2-dev']) {
+      expect(String(wkStep?.run || '')).toContain(pkg);
+    }
+
     // fbin runs on main push and nightly schedule ONLY (never merge_group or pull_request in regression.yml)
     expect(jobs.fbin.uses).toBe('./.github/workflows/fbin.yml');
     const fbinIf = String(jobs.fbin.if || '');

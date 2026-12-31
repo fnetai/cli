@@ -516,7 +516,7 @@ export function extractFbinLifecycleCommands(fbinYmlText) {
   return out;
 }
 
-const SETUP_STEP_NAMES = new Set(['Summary', 'Pull verification images']);
+const SETUP_STEP_NAMES = new Set(['Summary', 'Pull verification images', 'Install WebKitGTK 4.1']);
 
 function normalizeRunLines(rawRun) {
   const joined = String(rawRun || '').replace(/\s*\\\r?\n\s*/g, ' ');
@@ -632,7 +632,7 @@ export function verifyWorkflowParity(regressionYmlText, fbinYmlText) {
 
   const winFiles = extractWindowsCiTestFiles(regressionYmlText);
   const expectedByJob = {
-    unit: [`bun test test ${RUST_E2E_PATTERNS.map((p) => `--path-ignore-patterns '${p}'`).join(' ')}`],
+    unit: [`bun test test ${RUST_E2E_PATTERNS.map((p) => `--path-ignore-patterns '${p}'`).join(' ')} --shard=\${{ matrix.shard }}/2`],
     'unit-call-bin-windows': [`bun test ${winFiles.join(' ')}`],
     'matrix-doc': ['bun scripts/matrix/generate-doc.mjs --check'],
     'compare-generated-rust': ['bash pr/.github/scripts/compare-generated-rust.sh base pr'],

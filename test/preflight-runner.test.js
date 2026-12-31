@@ -81,6 +81,14 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(winFiles).toContain('test/pipeline-block.test.js');
     expect(winFiles).toContain('test/rust-windows-call-bin.test.js');
     expect(winFiles).toContain('test/bun-no-install-guard.test.js');
+    expect(winFiles).toContain('test/boxes-aot-650.test.js');
+    expect(winFiles).toContain('test/boxes-binary-650.test.js');
+    expect(winFiles).toContain('test/boxes-image-650.test.js');
+    expect(winFiles).toContain('test/rust-boxes-aot-650.test.js');
+    expect(winFiles).toContain('test/rust-dotenv-655.test.js');
+    expect(winFiles).toContain('test/deploy-dry-run-unified.test.js');
+    expect(winFiles).toContain('test/deploy-gcs-npm-fake.test.js');
+    expect(winFiles).toContain('test/deploy-removed-types.test.js');
   });
 
   test('encodePowerShellCommand encodes UTF-16LE base64 round-trip cleanly', () => {
