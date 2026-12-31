@@ -146,7 +146,8 @@ examples were run with the Flownet CLI 1.76.0, in projects made with `fnode crea
 | `expose-a-node-as-an-mcp-tool.md` | the MCP mode |
 | `give-a-program-a-browser-page.md` | `--cli-mode app` and `call: api:<flow>`: an embedded browser page served by a flow project's program on Bun and Rust |
 | `open-the-page-of-a-flow-in-a-desktop-window.md` | `fnet window` and `fnet window:compile`: open a flow's embedded page in a small Tauri 2 desktop window without a port, and package it for macOS, Linux, and Windows |
-| `where-does-a-desktop-app-keep-its-files.md` | where a packaged desktop app writes relative files (the OS app data folder for its `identifier`; `.env` is read by Bun programs only), separate from WebView `localStorage` and dev `.workspace/<ws>/` |
+| `where-does-a-desktop-app-keep-its-files.md` | where a packaged desktop app writes relative files (the OS app data folder for its `identifier`; `.env` is read by both Bun and Rust programs), separate from WebView `localStorage` and dev `.workspace/<ws>/` |
+| `does-my-program-read-a-dotenv-file.md` | how both Bun and Rust programs load `.env` files from the working directory (`BUN_ENV`/`NODE_ENV` mode, file order, quoting, `$` expansion, FIFOs, NUL bytes, Windows case-insensitivity) |
 | `compile-a-project-to-a-single-binary.md` | `fnode cli:compile` |
 | `give-a-compiled-program-to-someone-without-bun-or-rust.md` | `type: binary` release archives for Bun and Rust nodes and flows, `features.copy`, version rule, and `features.cli.aot` |
 

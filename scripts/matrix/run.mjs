@@ -1108,6 +1108,43 @@ export const PROBES = {
     }
   },
 
+  'dotenv-autoload': async (rt) => {
+    const dir = path.join(SCRATCH, `dotenv-${rt}-${Date.now()}`);
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    if (rt === 'bun') {
+      fs.writeFileSync(path.join(dir, 'fnode.yml'), `name: mx-dotenv-bun\nfeatures:\n  s::runtime.type: bun\n  cli:\n    enabled: true\n`);
+      fs.writeFileSync(path.join(dir, 'src', 'index.js'), `export default async () => ({ a: process.env.MX_A || '', b: process.env.MX_B || '', p: process.env.MX_P || '' });\n`);
+    } else {
+      fs.writeFileSync(path.join(dir, 'fnode.yml'), `name: mx-dotenv-rust\nfeatures:\n  s::runtime.type: rust\n  cli:\n    enabled: true\n`);
+      fs.writeFileSync(path.join(dir, 'src', 'index.rs'), `use serde_json::{json, Value}; pub fn default(_: Value) -> Result<Value, Box<dyn std::error::Error>> { Ok(json!({ "a": std::env::var("MX_A").unwrap_or_default(), "b": std::env::var("MX_B").unwrap_or_default(), "p": std::env::var("MX_P").unwrap_or_default() })) }\n`);
+    }
+    const buildEnv = { ...BASE_ENV };
+    if (rt === 'rust') {
+      ensureRuntimeBuilt('rust', 'core');
+      buildEnv.CARGO_TARGET_DIR = wsPath('rust', 'target');
+    }
+    const rb = runCmd('fnode', ['build'], { cwd: dir, env: buildEnv });
+    assert(rb.status === 0, `fnode build dotenv (${rt}) failed (${rb.status}): ${rb.stderr || rb.stdout}`);
+    const runDir = path.join(dir, 'run');
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(path.join(runDir, '.env.local'), 'MX_A=local\n');
+    fs.writeFileSync(path.join(runDir, '.env'), 'MX_A=base\nMX_B=$MX_A\nMX_P=file\n');
+    const r = rt === 'bun'
+      ? runCmd(process.execPath, [path.join(dir, '.workspace', 'bun', 'dist', 'cli', 'esm', 'index.js'), '--stdout-format', 'json'], {
+          cwd: runDir,
+          env: { ...buildEnv, MX_P: 'proc' },
+          timeout: 15000,
+        })
+      : runCmd(path.join(dir, '.workspace', 'rust', '.bin', process.platform === 'win32' ? 'mx-dotenv-rust.exe' : 'mx-dotenv-rust'), ['--stdout-format', 'json'], {
+          cwd: runDir,
+          env: { ...buildEnv, MX_P: 'proc' },
+          timeout: 15000,
+        });
+    assert(r.status === 0, `dotenv (${rt}) failed (${r.status}): ${r.stderr || r.stdout}`);
+    const out = JSON.parse(r.stdout.trim());
+    assert(out.a === 'local' && out.b === 'local' && out.p === 'proc', `unexpected dotenv (${rt}) result: ${JSON.stringify(out)}`);
+  },
+
   'call-mode': async (rt) => {
     ensureRuntimeBuilt(rt, 'core');
     const r = runFnodeTagged('cli', ['--cli-mode', 'call'], {

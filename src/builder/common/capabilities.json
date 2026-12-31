@@ -786,6 +786,22 @@
       }
     },
     {
+      "id": "dotenv-autoload",
+      "kind": "feature",
+      "inMatrix": true,
+      "matrixKind": "node",
+      "support": {
+        "bun": {
+          "node": "yes",
+          "flow": "yes"
+        },
+        "rust": {
+          "node": "yes",
+          "flow": "yes"
+        }
+      }
+    },
+    {
       "id": "cli-fargs",
       "kind": "feature",
       "inMatrix": false,
