@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { findSources } from '../common/copy-targets.js';
+import { projectRootOf } from '../../utils/workspace.js';
 
 export function listFilesRecursive(dir, baseDir = dir) {
   if (!fs.existsSync(dir)) return [];
@@ -276,6 +277,7 @@ export async function stageCopiedFiles({
  */
 export function assertNoBlockedOutputFiles({
   projectDir,
+  projectRootDir = null,
   copyTargetsList = [],
   outputDirs = ['dist', 'bin', 'test'],
   targetName,
@@ -284,6 +286,7 @@ export function assertNoBlockedOutputFiles({
 }) {
   const prefix = errorPrefix({ subject, targetName, targetType });
   const baseDir = path.resolve(projectDir);
+  const rootRef = projectRootDir ? path.resolve(projectRootDir) : projectRootOf(baseDir);
   const hasWildcard = (text) => /[*?[\]{}]/.test(text);
 
   const allowedExactPaths = new Set();
@@ -322,7 +325,7 @@ export function assertNoBlockedOutputFiles({
   const formatBlockedMessage = (full) => {
     const absFull = path.resolve(full);
     const rel = path.relative(baseDir, absFull).split(path.sep).join('/');
-    const wsRel = path.basename(baseDir) ? `.workspace/${path.basename(baseDir)}/${rel}` : rel;
+    const wsRel = rootRef ? path.relative(rootRef, absFull).split(path.sep).join('/') : rel;
     let projectPath = null;
     for (const { destPrefix, srcPrefix } of destToSourcePrefixes) {
       if (isInsideOrSame(destPrefix, absFull)) {

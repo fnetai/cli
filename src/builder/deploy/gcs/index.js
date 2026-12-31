@@ -98,6 +98,7 @@ export default async function deployToGcs({ atom, setProgress, context, deployme
     });
     assertNoBlockedOutputFiles({
       projectDir,
+      projectRootDir,
       copyTargetsList: [...pageTargets, ...otherTargets],
       outputDirs: BUN_GCS_OUTPUT_DIRS,
       targetName,
