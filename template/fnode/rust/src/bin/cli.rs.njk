@@ -3,6 +3,8 @@
 use {{ rust.libIdent }}::{js_json, CallError};
 use serde_json::{Map, Value};
 use std::io::{self, {% if rust.pipelineEnabled %}BufRead, {% endif %}Read, Write};
+#[path = "cli_support/dotenv.rs"]
+mod dotenv;
 {%- if not rust.flowNeedsProcess %}
 #[path = "cli_support/root_process.rs"]
 mod root_process;

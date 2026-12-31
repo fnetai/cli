@@ -20,6 +20,7 @@ async fn invoke_with_fallback(input: Value, fallback: Option<Value>) -> Result<V
 {%- endif %}
 
 {% if rust.isFlow %}fn main() {
+    dotenv::load_dotenv();
 {%- if rust.flowNeedsProcess %}
     {{ rust.libIdent }}::core::call_bin::stamp_run_env();
 {%- if rust.mcpEnabled %}
@@ -77,6 +78,7 @@ async fn run_flow_main() {
 {%- endif %}
 {%- endif %}
 {%- else %}fn main() {
+    dotenv::load_dotenv();
     root_process::stamp_run_env();
 {%- if rust.mcpEnabled %}
     take_mcp_state_key_before_threads();
