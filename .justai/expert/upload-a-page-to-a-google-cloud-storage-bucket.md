@@ -258,12 +258,15 @@ uploaded file is cached for a year (`public, max-age=31536000, immutable`).
 ## 5. Refused secret files and symlinks
 
 Before mutating `package.json` or calling `fnet-files-to-gcs`, the target validates both page
-and non-page `features.copy` entries:
+and non-page `features.copy` entries, and on Bun it also inspects the actual outgoing build
+output folders (`dist/`, `bin/`, and `test/`):
 
 - Inside a **copied folder or wildcard match**, `.env`, `.env.*` (except `.env.example`),
   `.npmrc`, `.git`, and `*.fnet` are refused. Exclude them with `'!'` in `features.copy`
-  (for example `'!assets/.env'`) or list a specific file directly in `src:` if you intend to
-  ship it.
+  (for example `'!assets/.env'`) and rebuild, or list a specific file directly in `src:` if
+  you intend to ship it. On Bun, `!` patterns filter files inside copied folders in every
+  build (nodes and flows, with or without a page), and `type: gcs` refuses a blocked file
+  that is still present in the outgoing output even if a `!` pattern names it.
 - Symlinks pointing outside the project root, dangling symlinks, and symlink cycles are
   refused. In-project symlinks are dereferenced as regular files.
 

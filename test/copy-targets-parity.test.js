@@ -82,4 +82,70 @@ describe('copy-targets.js vs copy-targets.js.njk parity (#639)', () => {
       fs.rmSync(dirTpl, { recursive: true, force: true });
     }
   }, 60_000);
+
+  test('folder ! exclusions work identically when cwd is spelled differently from script realpath', async () => {
+    const targets = [
+      { src: ['./assets', '!./assets/drop.txt', '!assets/sub/*'], dest: 'out/folder' },
+      { src: ['./assets'], dest: 'out/all' },
+    ];
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-copy-alias-'));
+    const dirShared = path.join(root, 'shared');
+    const dirReal = path.join(root, 'tpl-real');
+    const dirAlias = path.join(root, 'tpl-alias');
+    try {
+      seedFixture(dirShared);
+      seedFixture(dirReal);
+      if (process.platform === 'win32') {
+        const j = Bun.spawnSync(['cmd', '/c', 'mklink', '/J', dirAlias, dirReal], { stdout: 'pipe', stderr: 'pipe' });
+        expect(j.exitCode).toBe(0);
+      } else {
+        fs.symlinkSync(dirReal, dirAlias);
+      }
+
+      await copyTargets(targets, { cwd: dirAlias, destRoot: path.join(dirShared, 'dest'), warn: () => {} });
+
+      const env = createPartialEnv(TEMPLATE_DIR, { autoescape: false });
+      const rendered = await renderPartialFile(
+        TEMPLATE_PATH,
+        env,
+        { buildView: { copyTargets: targets, cliAppEnabled: false, pageOnly: false } },
+        'copy-targets.js.njk'
+      );
+      const script = [
+        "import fs from 'node:fs';",
+        "import { join } from 'node:path';",
+        rendered,
+        'await copyTargets();',
+      ].join('\n');
+      const scriptPath = path.join(dirReal, '_run_copy.mjs');
+      fs.writeFileSync(scriptPath, script, 'utf8');
+
+      const res = Bun.spawnSync([process.execPath, scriptPath], {
+        cwd: dirAlias,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      expect({ status: res.exitCode, stderr: res.stderr.toString('utf8') }).toMatchObject({ status: 0 });
+
+      expect(Object.keys(snapshotTree(path.join(dirReal, 'out/folder'))).sort()).toEqual([
+        'assets/.hidden',
+        'assets/keep.txt',
+        'assets/one.dat',
+      ]);
+      expect(Object.keys(snapshotTree(path.join(dirReal, 'out/all'))).sort()).toEqual([
+        'assets/.hidden',
+        'assets/drop.txt',
+        'assets/keep.txt',
+        'assets/one.dat',
+        'assets/sub/deep.txt',
+      ]);
+      expect(snapshotTree(path.join(dirReal, 'out'))).toEqual(snapshotTree(path.join(dirShared, 'dest/out')));
+    } finally {
+      if (process.platform === 'win32' && fs.existsSync(dirAlias)) {
+        Bun.spawnSync(['cmd', '/c', 'rmdir', dirAlias], { stdout: 'ignore', stderr: 'ignore' });
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

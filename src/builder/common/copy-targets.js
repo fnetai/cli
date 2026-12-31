@@ -78,6 +78,7 @@ export async function findSources(pattern, dot, cwd, { includeDangling = false }
  */
 export default async function copyTargets(targets, { cwd, destRoot = cwd, warn = console.warn } = {}) {
   if (!Array.isArray(targets) || targets.length === 0) return;
+  const copyBase = path.resolve(cwd);
   for (const target of targets) {
     const all = [].concat(target.src ?? []).map(String);
     const sources = all.filter((pattern) => !pattern.startsWith('!'));
@@ -86,20 +87,21 @@ export default async function copyTargets(targets, { cwd, destRoot = cwd, warn =
       .map((pattern) => new Bun.Glob(pattern.slice(1)));
     const dests = [].concat(target.dest ?? []).map(String);
     const dot = target.dot === true;
+    const filter = without.length === 0 ? undefined : (s) => {
+      const r = path.relative(copyBase, path.resolve(copyBase, s)).split(path.sep).join('/');
+      return !without.some((glob) => glob.match(r) || glob.match(`./${r}`));
+    };
 
     for (const pattern of sources) {
-      const found = await findSources(pattern, dot, cwd);
+      const found = await findSources(pattern, dot, copyBase);
       if (found.length === 0) warn(`Warning: copy: nothing is at ${pattern}`);
       for (const from of found) {
         if (without.some((glob) => glob.match(from))) continue;
         for (const dest of dests) {
           const to = path.join(destRoot, dest, typeof target.rename === 'string' ? target.rename : path.basename(from));
-          await cp(path.resolve(cwd, from), to, {
+          await cp(path.resolve(copyBase, from), to, {
             recursive: true,
-            filter: without.length === 0 ? undefined : (s) => {
-              const r = path.relative(cwd, path.resolve(s)).split(path.sep).join('/');
-              return !without.some((glob) => glob.match(r) || glob.match(`./${r}`));
-            },
+            filter,
           });
         }
       }

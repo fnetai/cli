@@ -24,6 +24,8 @@ queries:
   - "Does features.copy work with the bun runtime?"
   - "Why does my app have no index.html when I copy files of my own?"
   - "What happened to copy_options?"
+  - "How do I exclude a file from a copied folder?"
+  - "Why is my excluded file still in dist?"
 
   # Noun/keyword phrases
   - "features.copy.options.targets"
@@ -101,12 +103,32 @@ targets:
 What `src` names is copied into `dest` under its own name; a folder goes with all that is
 in it. A pattern does not match names that start with a dot unless the target says
 `dot: true`, and an item of `src` that starts with `!` takes what it matches out again
-(`src: ['static/*', '!static/draft.md']`).
+— both for wildcard matches and for files inside a copied folder — in every Bun and Rust
+build (nodes and flows, with or without a browser page). Patterns are matched relative to
+the copy working folder, so a project opened through a symlink, junction, or short path
+name matches the same way (`src: ['./assets', '!./assets/no.txt', '!assets/sub/*']`).
 
 The Bun build copies the targets itself after the outputs are built.
 
 A project with an app page copies `index.html` (and any `features.app.icon` file,
 `give-the-page-of-a-project-an-icon.md`) into the app folder before running the targets of the project.
+
+## Leave a file out of a copied folder (`!`)
+
+Add a `!` entry after the folder or wildcard in `src`:
+
+```yaml
+targets:
+  - src: ["./assets", "!./assets/.env", "!assets/sub/*"]
+    dest: ./dist/copied
+```
+
+Every Bun and Rust build (nodes and flows, with or without a browser page) honours `!` inside a
+copied folder, matching paths relative to the copy working folder.
+
+Up to 1.77.0, a Bun project **without** a page copied the excluded file all the same (and on a
+page build, a working folder spelled differently from its real path could miss the exclusion too).
+If you excluded a secret in such a project on an earlier version, check `dist/` and rebuild.
 
 ## Find the files from the code
 

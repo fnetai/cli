@@ -6,7 +6,7 @@
 // a pattern does not match names that start with a dot unless the target says dot: true,
 // and an item of src that starts with ! takes what it matches out again.
 import { cp } from 'node:fs/promises';
-import { basename{% if buildView.cliAppEnabled or buildView.pageOnly %}, relative, resolve{% endif %} } from 'node:path';
+import { basename, relative as copyRelative, resolve as copyResolve } from 'node:path';
 
 const COPY_TARGETS = {{ buildView.copyTargets | dump | safe }};
 {%- if buildView.cliAppEnabled %}
@@ -31,12 +31,17 @@ async function findSources(pattern, dot) {
 }
 
 async function copyTargets({% if buildView.cliAppEnabled %}targets = COPY_TARGETS, dereference = false{% endif %}) {
+  const copyBase = copyResolve('.');
   for (const target of {% if buildView.cliAppEnabled %}targets{% else %}COPY_TARGETS{% endif %}) {
     const all = [].concat(target.src ?? []).map(String);
     const sources = all.filter(pattern => !pattern.startsWith('!'));
     const without = all.filter(pattern => pattern.startsWith('!')).map(pattern => new Bun.Glob(pattern.slice(1)));
     const dests = [].concat(target.dest ?? []).map(String);
     const dot = target.dot === true;
+    const filter = without.length === 0 ? undefined : (s) => {
+      const r = copyRelative(copyBase, copyResolve(s)).replace(/\\/g, '/');
+      return !without.some((g) => g.match(r) || g.match('./' + r));
+    };
 
     for (const pattern of sources) {
       const found = await findSources(pattern, dot);
@@ -45,7 +50,7 @@ async function copyTargets({% if buildView.cliAppEnabled %}targets = COPY_TARGET
         if (without.some(glob => glob.match(from))) continue;
         for (const dest of dests) {
           const to = join(dest, typeof target.rename === 'string' ? target.rename : basename(from));
-          await cp(from, to, { recursive: true{% if buildView.cliAppEnabled %}, dereference{% elif buildView.pageOnly %}, dereference: true{% endif %}{% if buildView.cliAppEnabled or buildView.pageOnly %}, filter: (s) => { const r = relative(__dirname, resolve(s)).replace(/\\/g, '/'); return !without.some((g) => g.match(r) || g.match('./' + r)); }{% endif %} });
+          await cp(from, to, { recursive: true{% if buildView.cliAppEnabled %}, dereference{% elif buildView.pageOnly %}, dereference: true{% endif %}, filter });
         }
       }
     }
