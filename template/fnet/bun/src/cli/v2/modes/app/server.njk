@@ -109,7 +109,49 @@
       process.exit(1);
     }
 
-    const shutdownApp = createAppShutdown(() => appServer.stop());
+    const shutdownApp = createAppShutdown(async () => {
+      let stopped = false;
+      let wake = null;
+      Promise.resolve(appServer.stop()).then(
+        () => { stopped = true; wake?.(); },
+        () => { stopped = true; wake?.(); }
+      );
+      const waitForGraceful = (ms) => {
+        if (stopped) return Promise.resolve();
+        return new Promise((resolve) => {
+          const done = () => {
+            if (wake === done) wake = null;
+            clearTimeout(tick);
+            resolve();
+          };
+          wake = done;
+          const tick = setTimeout(done, ms);
+          tick.unref?.();
+        });
+      };
+      const stopDeadline = Date.now() + APP_SHUTDOWN_CAP_MS;
+      while (!stopped && appServer.pendingRequests > 0 && Date.now() < stopDeadline) {
+        await waitForGraceful(Math.min(5, Math.max(0, stopDeadline - Date.now())));
+      }
+      if (!stopped) {
+        await waitForGraceful(5);
+      }
+      if (!stopped) {
+        let forceTick;
+        try {
+          await Promise.race([
+            Promise.resolve(appServer.stop(true)).catch(() => {}),
+            new Promise((resolve) => {
+              forceTick = setTimeout(resolve, 100);
+              forceTick.unref?.();
+            }),
+          ]);
+        } finally {
+          clearTimeout(forceTick);
+        }
+        await waitForGraceful(100);
+      }
+    });
     process.on('SIGTERM', shutdownApp);
     process.on('SIGINT', shutdownApp);
     const displayHost = appHost.includes(':') && !appHost.startsWith('[') ? `[${appHost}]` : appHost;
