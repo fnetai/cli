@@ -22,6 +22,7 @@ queries:
   - "How do I upload my page to a Google Cloud Storage bucket?"
   - "How do I deploy a Bun flow page to GCS?"
   - "How do I deploy a Rust flow page to Google Cloud Storage?"
+  - "Can I upload the page of a Rust project to a Google Cloud Storage bucket?"
   - "Where do GCS deploy settings live?"
   - "Which environment keys does type: gcs read?"
   - "How is GCS_UPLOADER_KEY_FILE resolved?"
@@ -59,7 +60,11 @@ calls `fnet-files-to-gcs` (installed with `@fnet/cli` via `@fnet/files-to-gcs`) 
 built files to an existing Google Cloud Storage bucket under `<params.name>/<nextVersion>`.
 
 `type: gcs` supports **Bun nodes/flows** and **Rust flows** (it refuses Rust nodes, which
-have no browser page).
+have no browser page). Note the runtime difference up front: on **Bun**, the target uploads
+the entire `dist/` tree — including `dist/cli` and `dist/default` (the server-side program
+code) and `.map` source maps — so in a publicly readable bucket anyone can read that code
+(no secret value is in there unless written into your code). On **Rust**, it uploads only the
+built browser page (`dist/app/` plus any non-page `features.copy` files).
 
 ## 1. Bun flow example (`dryRun: true` first)
 
@@ -226,8 +231,29 @@ Every upload lands at `<params.name>/<nextVersion>` (`--destDir`), where `<nextV
 
 | Runtime | Source folder (`--dir`) | Patterns (`--pattern`) | What is included |
 | --- | --- | --- | --- |
-| **Bun** | `.workspace/bun/` | `dist/**/**`, `bin/**/**`, `test/**/**`, `*.html` | The built `dist/` tree (`default`, `cli`, `app`), plus `bin/`, `test/`, and top-level `*.html` if present. `package.json` is temporarily updated to `params.name` and `<nextVersion>` (without `scripts` / `devDependencies`) and restored afterward. |
-| **Rust** | `.workspace/rust/.out/.gcs-stage-<id>/` (temporary, deleted afterward) | `**/**` | `.page/dist/app` dereferenced into `dist/app/` plus any non-page `features.copy` files. No `dist/cli` or `dist/default` files are uploaded. |
+| **Bun** | `.workspace/bun/` | `dist/**/**`, `bin/**/**`, `test/**/**`, `*.html` | The entire built `dist/` tree — `dist/app` **plus** `dist/cli` and `dist/default` (the server-side program code) and their `.map` source maps — as well as `bin/`, `test/`, and top-level `*.html` if present. In a publicly readable bucket, anyone can read that server-side code (no secret value is included unless written into your source code). `package.json` is temporarily updated to `params.name` and `<nextVersion>` (without `scripts` / `devDependencies`) and restored afterward. |
+| **Rust** | `.workspace/rust/.out/.gcs-stage-<id>/` (temporary, deleted afterward) | `**/**` | Only `.page/dist/app` dereferenced into `dist/app/` plus any non-page `features.copy` files. No `dist/cli` or `dist/default` files are uploaded. |
+
+There is **no option today** to upload only the page on Bun (`src/builder/deploy/gcs/index.js`
+hardcodes `--pattern=dist/**/**`, `--pattern=bin/**/**`, `--pattern=test/**/**`, and
+`--pattern=*.html`). Setting `features.sourcemap: none` omits `.map` files from the build,
+but `dist/cli` and `dist/default` are still uploaded.
+
+### The URL to open
+
+After upload, the browser page is at:
+
+```text
+https://<bucket>.storage.googleapis.com/<params.name>/<nextVersion>/dist/app/esm/index.html
+```
+
+With our example above (`demo-pages-bucket`, `my-bun-page`, `0.1.1`), that URL is
+`https://demo-pages-bucket.storage.googleapis.com/my-bun-page/0.1.1/dist/app/esm/index.html`.
+When `DOMAIN` is set in `.fnet/gcs.fnet`, `--domain=<DOMAIN>` is passed to
+`fnet-files-to-gcs`.
+
+**Every deploy produces a new URL**, because `<nextVersion>` is part of the path and every
+uploaded file is cached for a year (`public, max-age=31536000, immutable`).
 
 ## 5. Refused secret files and symlinks
 
