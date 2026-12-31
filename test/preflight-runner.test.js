@@ -41,6 +41,7 @@ import {
   formatPrPreflightLine,
   parsePmsetBatteryOutput,
   parsePreflightArgs,
+  parseWorkflowJobShardCounts,
   parseWorkflowJobTimeouts,
   requiredDockerFreeSpaceMb,
   runCmdAsync,
@@ -81,6 +82,15 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(winFiles).toContain('test/pipeline-block.test.js');
     expect(winFiles).toContain('test/rust-windows-call-bin.test.js');
     expect(winFiles).toContain('test/bun-no-install-guard.test.js');
+    expect(winFiles).toContain('test/boxes-aot-650.test.js');
+    expect(winFiles).toContain('test/boxes-binary-650.test.js');
+    expect(winFiles).toContain('test/boxes-image-650.test.js');
+    expect(winFiles).toContain('test/rust-boxes-aot-650.test.js');
+    expect(winFiles).toContain('test/rust-boxes-binary-650.test.js');
+    expect(winFiles).toContain('test/rust-dotenv-655.test.js');
+    expect(winFiles).toContain('test/deploy-dry-run-unified.test.js');
+    expect(winFiles).toContain('test/deploy-gcs-npm-fake.test.js');
+    expect(winFiles).toContain('test/deploy-removed-types.test.js');
   });
 
   test('encodePowerShellCommand encodes UTF-16LE base64 round-trip cleanly', () => {
@@ -507,6 +517,21 @@ describe('preflight harness helpers & repo wiring', () => {
     const warnings = computeTimeoutWarnings(results, timeouts, 0.7);
     expect(warnings.map((w) => w.target)).toEqual(['compare-generated', 'rust-e2e', 'play all']);
     expect(warnings[0].pct).toBeCloseTo(75.0, 1);
+
+    const shardCounts = parseWorkflowJobShardCounts(regYml);
+    expect(shardCounts.unit).toBe(2);
+    expect(shardCounts['unit-call-bin-windows']).toBe(2);
+    expect(shardCounts['unit-rust']).toBe(4);
+
+    // With workflow shard counts, 54m / 4 = 13.5m stays silent; 90m / 4 = 22.5m (75% of 30m) warns.
+    const shardedResults = [
+      { os: 'linux', suites: { 'rust-e2e': { pass: 10, fail: 0, ms: 54 * 60_000 } } },
+      { os: 'macos', suites: { 'rust-e2e': { pass: 10, fail: 0, ms: 90 * 60_000 } } },
+    ];
+    const shardedWarnings = computeTimeoutWarnings(shardedResults, timeouts, 0.7, shardCounts);
+    expect(shardedWarnings.length).toBe(1);
+    expect(shardedWarnings[0]).toMatchObject({ os: 'macos', target: 'rust-e2e', shardCount: 4 });
+    expect(shardedWarnings[0].pct).toBeCloseTo(75.0, 1);
 
     expect(formatOsSummaryLine(results[0])).toBe(
       'macos:    PASS  fast=10/10  rust-e2e=5/5  play=5/5  examples=3/3  matrix=2/2  fbin=2/2  (10m00s)'

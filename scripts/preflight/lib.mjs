@@ -474,6 +474,21 @@ export function parseWorkflowJobTimeouts(regressionYmlText, fbinYmlText = '') {
 }
 
 /**
+ * Parses `strategy.matrix.shard.length` for sharded jobs in `.github/workflows/regression.yml`.
+ */
+export function parseWorkflowJobShardCounts(regressionYmlText) {
+  const counts = {};
+  const regDoc = YAML.parse(String(regressionYmlText || ''));
+  for (const [jobId, job] of Object.entries(regDoc?.jobs || {})) {
+    const shards = job?.strategy?.matrix?.shard;
+    if (Array.isArray(shards) && shards.length > 0) {
+      counts[jobId] = shards.length;
+    }
+  }
+  return counts;
+}
+
+/**
  * Extracts `jobs.play.strategy.matrix.group` from `.github/workflows/regression.yml`.
  */
 export function extractPlayGroupsFromWorkflow(regressionYmlText) {
@@ -516,7 +531,7 @@ export function extractFbinLifecycleCommands(fbinYmlText) {
   return out;
 }
 
-const SETUP_STEP_NAMES = new Set(['Summary', 'Pull verification images']);
+const SETUP_STEP_NAMES = new Set(['Summary', 'Pull verification images', 'Install WebKitGTK 4.1']);
 
 function normalizeRunLines(rawRun) {
   const joined = String(rawRun || '').replace(/\s*\\\r?\n\s*/g, ' ');
@@ -632,8 +647,8 @@ export function verifyWorkflowParity(regressionYmlText, fbinYmlText) {
 
   const winFiles = extractWindowsCiTestFiles(regressionYmlText);
   const expectedByJob = {
-    unit: [`bun test test ${RUST_E2E_PATTERNS.map((p) => `--path-ignore-patterns '${p}'`).join(' ')}`],
-    'unit-call-bin-windows': [`bun test ${winFiles.join(' ')}`],
+    unit: [`bun test test ${RUST_E2E_PATTERNS.map((p) => `--path-ignore-patterns '${p}'`).join(' ')} --shard=\${{ matrix.shard }}/2`],
+    'unit-call-bin-windows': [`bun test ${winFiles.join(' ')} --shard=\${{ matrix.shard }}/2`],
     'matrix-doc': ['bun scripts/matrix/generate-doc.mjs --check'],
     'compare-generated-rust': ['bash pr/.github/scripts/compare-generated-rust.sh base pr'],
     'compare-generated-rust-flows': ['bash pr/.github/scripts/compare-generated-rust-flows.sh base pr'],
@@ -648,7 +663,7 @@ export function verifyWorkflowParity(regressionYmlText, fbinYmlText) {
     ],
     'unit-rust': [
       `bun ${RUST_WINDOWS_TARGET_SCRIPT}`,
-      `bun test ${RUST_E2E_PATTERNS.join(' ')} --shard=\${{ matrix.shard }}/3`,
+      `bun test ${RUST_E2E_PATTERNS.join(' ')} --shard=\${{ matrix.shard }}/4`,
     ],
     'install-no-node': [...INSTALL_NO_NODE_CHECKS],
     conformance: CONFORMANCE_RUNTIMES.map((rt) => `bun scripts/conformance/run.mjs --runtime ${rt}`),
@@ -721,16 +736,20 @@ const COMPARE_TO_CI_JOB = {
 };
 
 /**
- * Returns warnings for any suite or sub-check whose measured runtime exceeds
- * `threshold` (default 70%) of its corresponding GitHub Actions job `timeout-minutes`.
+ * Returns warnings for any suite or sub-check whose measured runtime (divided by the
+ * workflow's matrix shard count when `jobShardCounts` is provided) exceeds `threshold`
+ * (default 70%) of its corresponding GitHub Actions job `timeout-minutes`.
  */
-export function computeTimeoutWarnings(results, jobTimeouts = {}, threshold = 0.7) {
+export function computeTimeoutWarnings(results, jobTimeouts = {}, threshold = 0.7, jobShardCounts = {}) {
   const warnings = [];
   const pushIfOver = ({ os: osName, suite, target, jobId, ms }) => {
     const limitMinutes = Number(jobTimeouts?.[jobId]);
     if (!Number.isFinite(limitMinutes) || limitMinutes <= 0) return;
+    const rawShards = Number(jobShardCounts?.[jobId]);
+    const shardCount = Number.isInteger(rawShards) && rawShards > 1 ? rawShards : 1;
     const limitMs = limitMinutes * 60_000;
-    const measured = Number(ms) || 0;
+    const totalMs = Number(ms) || 0;
+    const measured = totalMs / shardCount;
     if (measured > threshold * limitMs) {
       warnings.push({
         os: osName,
@@ -738,6 +757,8 @@ export function computeTimeoutWarnings(results, jobTimeouts = {}, threshold = 0.
         target,
         jobId,
         ms: measured,
+        totalMs,
+        shardCount,
         limitMs,
         timeoutMinutes: limitMinutes,
         pct: (measured / limitMs) * 100,

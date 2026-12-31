@@ -33,6 +33,7 @@ import {
   needsTwoLanes,
   parsePmsetBatteryOutput,
   parsePreflightArgs,
+  parseWorkflowJobShardCounts,
   parseWorkflowJobTimeouts,
   requiredDockerFreeSpaceMb,
   selectLeftoverPreflightVolumes,
@@ -1129,13 +1130,15 @@ async function main() {
 
       const regPath = path.join(REPO_ROOT, '.github', 'workflows', 'regression.yml');
       const fbinPath = path.join(REPO_ROOT, '.github', 'workflows', 'fbin.yml');
-      const jobTimeouts = fs.existsSync(regPath)
+      const regText = fs.existsSync(regPath) ? fs.readFileSync(regPath, 'utf8') : '';
+      const jobTimeouts = regText
         ? parseWorkflowJobTimeouts(
-            fs.readFileSync(regPath, 'utf8'),
+            regText,
             fs.existsSync(fbinPath) ? fs.readFileSync(fbinPath, 'utf8') : ''
           )
         : {};
-      const timeoutWarnings = computeTimeoutWarnings(results, jobTimeouts, 0.7);
+      const jobShardCounts = regText ? parseWorkflowJobShardCounts(regText) : {};
+      const timeoutWarnings = computeTimeoutWarnings(results, jobTimeouts, 0.7, jobShardCounts);
 
       console.log('\n=== Preflight Summary ===');
       for (const res of results) {
@@ -1156,8 +1159,9 @@ async function main() {
       if (timeoutWarnings.length > 0) {
         console.log('\n=== Timeout Warnings (>70% of CI limit) ===');
         for (const w of timeoutWarnings) {
+          const perShard = w.shardCount > 1 ? ` (~${formatDuration(w.ms)}/shard of ${w.shardCount}, total ${formatDuration(w.totalMs)})` : '';
           console.log(
-            `  WARN [${w.os.padEnd(7)}] ${w.target} (${w.jobId}): ${formatDuration(w.ms)} / ${w.timeoutMinutes}m (${w.pct.toFixed(1)}%)`
+            `  WARN [${w.os.padEnd(7)}] ${w.target} (${w.jobId}): ${perShard ? perShard.trim() : formatDuration(w.ms)} / ${w.timeoutMinutes}m (${w.pct.toFixed(1)}%)`
           );
         }
       }
