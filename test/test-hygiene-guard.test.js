@@ -31,12 +31,7 @@ const LEGACY_FIXED_SLEEP_ALLOWLIST = new Map([
  * (ratchet-only: entries may only be removed as tests are renamed/split into `test/rust-*.test.js`).
  */
 const LEGACY_NON_RUST_CARGO_ALLOWLIST = new Set([
-  'test/bun-warnings-572-573.test.js',
-  'test/cargo-target-dir.test.js',
   'test/default-loopback-host.test.js',
-  'test/flow-ends-its-programs.test.js',
-  'test/group5-cleanup-and-parity.test.js',
-  'test/parallel-order-rust.test.js',
   'test/pipe-handle-reuse-575.test.js',
 ]);
 

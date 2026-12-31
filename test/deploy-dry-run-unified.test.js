@@ -39,9 +39,7 @@ function makeFakeBin(root) {
       `const logPath = process.env.FAKE_LOG_PATH;`,
       `const tool = process.argv[2];`,
       `const argv = process.argv.slice(3);`,
-      `const entries = fs.existsSync(logPath) ? JSON.parse(fs.readFileSync(logPath, 'utf8')) : [];`,
-      `entries.push({ tool, argv, cwd: process.cwd() });`,
-      `fs.writeFileSync(logPath, JSON.stringify(entries, null, 2), 'utf8');`,
+      `fs.appendFileSync(logPath, JSON.stringify({ tool, argv, cwd: process.cwd() }) + '\\n', 'utf8');`,
       `if (tool === 'bun' && argv[0] === 'build') {`,
       `  const outIdx = argv.indexOf('--outfile');`,
       `  if (outIdx !== -1 && argv[outIdx + 1]) {`,
@@ -56,6 +54,17 @@ function makeFakeBin(root) {
       `  fs.mkdirSync(dest, { recursive: true });`,
       `  fs.writeFileSync(path.join(dest, 'fake-0.1.1.tgz'), 'fake-tgz');`,
       `  process.stdout.write('fake-0.1.1.tgz\\n');`,
+      `}`,
+      `if (tool === 'rustc') {`,
+      `  if (argv.includes('-vV')) process.stdout.write('host: x86_64-unknown-linux-gnu\\n');`,
+      `  else process.stdout.write('rustc 1.80.0\\n');`,
+      `  process.exit(0);`,
+      `}`,
+      `if (tool === 'cargo' && argv[0] === 'build') {`,
+      `  const out = path.join(process.cwd(), 'target', 'bin-demo');`,
+      `  fs.mkdirSync(path.dirname(out), { recursive: true });`,
+      `  fs.writeFileSync(out, 'fake-bin');`,
+      `  process.stdout.write(JSON.stringify({ reason: 'compiler-artifact', target: { name: 'bin-demo', kind: ['bin'] }, executable: out }) + '\\n');`,
       `}`,
       `if (tool === 'cargo' && argv[0] === 'package') {`,
       `  if (argv.includes('--list')) {`,
@@ -85,7 +94,7 @@ function makeFakeBin(root) {
     'utf8'
   );
 
-  for (const name of ['bun', 'cargo', 'docker', 'fnet-files-to-gcs']) {
+  for (const name of ['bun', 'cargo', 'rustc', 'docker', 'fnet-files-to-gcs']) {
     if (process.platform === 'win32') {
       fs.writeFileSync(
         path.join(binDir, `${name}.cmd`),
@@ -157,7 +166,7 @@ async function withFakeTools(fn) {
   const origLog = process.env.FAKE_LOG_PATH;
   const origHome = process.env.HOME;
   const sep = process.platform === 'win32' ? ';' : ':';
-  const readLog = () => (fs.existsSync(logPath) ? JSON.parse(fs.readFileSync(logPath, 'utf8')) : []);
+  const readLog = () => (fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   const resetLog = () => { if (fs.existsSync(logPath)) fs.rmSync(logPath, { force: true }); };
   try {
     process.env.PATH = `${binDir}${sep}${origPath}`;
@@ -334,13 +343,17 @@ describe('unified dryRun / dry_run in deploy-to across all 6 target types', () =
             expect(logs.some((l) => l.includes('Dry run')), `atom ${label} log`).toBe(true);
           }
 
-          // 4. binary
+          // 4. binary (Rust with fake cargo/rustc so dry-run avoids downloading/compiling real Bun runtimes)
           resetLog();
           {
             const projRoot = makeProjectDir(root, `bin-${label.replace('.', '-')}`, {
-              'package.json': JSON.stringify({ name: 'bin-demo', version: '0.1.0' }),
-              'dist/cli/esm/index.js': 'console.log("hi");\n',
+              'src/index.rs': 'pub fn default(_i: serde_json::Value) -> serde_json::Value { _i }\n',
+              '.workspace/rust/.fnet-workspace.json': '{"formatVersion":1}\n',
+              '.workspace/rust/Cargo.toml': '[package]\nname = "bin_demo"\nversion = "0.1.0"\nedition = "2021"\n\n[[bin]]\nname = "bin-demo"\npath = "src/bin/cli.rs"\n',
+              '.workspace/rust/src/lib.rs': 'pub fn default(v: serde_json::Value) -> serde_json::Value { v }\n',
+              '.workspace/rust/src/bin/cli.rs': 'fn main() {}\n',
             });
+            const wsDir = path.join(projRoot, '.workspace', 'rust');
             const dp = makeDeploymentProject('bn', {
               type: 'binary',
               enabled: true,
@@ -351,15 +364,28 @@ describe('unified dryRun / dry_run in deploy-to across all 6 target types', () =
               runDeployTargets({
                 deploymentProject: dp,
                 apiContext: {
-                  atom: { type: 'node', doc: { name: 'bin-demo', features: { runtime: { type: 'bun' }, cli: { enabled: true } } } },
+                  atom: {
+                    type: 'node',
+                    coreFilePath: path.join(projRoot, 'src', 'index.rs'),
+                    doc: {
+                      name: 'bin-demo',
+                      features: {
+                        runtime: { type: 'rust' },
+                        rust: { crateName: 'bin_demo', binName: 'bin-demo' },
+                        cli: { enabled: true },
+                      },
+                    },
+                  },
                   setProgress: async () => {},
-                  context: { projectDir: projRoot, project: { projectDir: projRoot }, tags: [] },
+                  context: { projectDir: wsDir, project: { projectDir: projRoot }, tags: [] },
                 },
-                runtime: 'bun',
+                runtime: 'rust',
                 kind: 'node',
                 projectRoot: projRoot,
               })
             );
+            const calls = readLog();
+            expect(calls.some((c) => c.tool === 'cargo' && c.argv[0] === 'build'), `binary ${label} cargo build`).toBe(true);
             expect(dp.isDirty, `binary ${label} isDirty`).toBe(false);
             expect(dp.setCalls, `binary ${label} setCalls`).toBe(0);
             expect(dp.doc.bn.version, `binary ${label} version`).toBe('0.1.0');
@@ -378,7 +404,7 @@ describe('unified dryRun / dry_run in deploy-to across all 6 target types', () =
               type: 'image',
               enabled: true,
               version: '0.1.0',
-              ...apply({ name: 'img-demo', push: true, platforms: [hostPlatform] }),
+              ...apply({ name: 'img-demo', push: true, aot: false, platforms: [hostPlatform] }),
             });
             const { logs } = await captureLogs(() =>
               runDeployTargets({
