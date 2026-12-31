@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.77.1](https://github.com/fnetai/cli/compare/v1.77.0...v1.77.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **app:** stop promptly on idle sockets and preserve slow 30 MB answers ([#663](https://github.com/fnetai/cli/issues/663)) ([#667](https://github.com/fnetai/cli/issues/667)) ([ad664de](https://github.com/fnetai/cli/commit/ad664de3deec42f6de18a734332d37677ff26beb))
+* **copy,gcs:** leave out what ! excludes in every Bun build, and check what gcs uploads ([#664](https://github.com/fnetai/cli/issues/664)) ([#665](https://github.com/fnetai/cli/issues/665)) ([2b291c2](https://github.com/fnetai/cli/commit/2b291c2028e693ac680c3bead6cc93a3d83e84e4))
+
+
+### Documentation
+
+* **changelog:** add upgrade, fixed-issue and limit notes to 1.77.0 ([#660](https://github.com/fnetai/cli/issues/660)) ([7cacfc1](https://github.com/fnetai/cli/commit/7cacfc1a4e91ea6f23eb667379e0f1de309e77cd))
+
 ## [1.77.0](https://github.com/fnetai/cli/compare/v1.76.0...v1.77.0) (2026-12-31)
 
 A flow now carries its own page inside its program, on Bun and on Rust. It shows it in the browser or in a small desktop window, and goes out as an archive, an installer or a container image. Rust projects catch up with Bun in most of what was still missing.
