@@ -461,42 +461,48 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(rustEcho.stdout).toBe('{"a":1.4000000000000001,"b":9007199254740992,"echo":true}\n');
 
       // 4. HTTP mode (raw bytes identical to Bun)
-      const bunHttp = await startServer(process.execPath, [bunCli, '--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
-      const rustHttp = await startServer(rustBin, ['--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
+      let bunHttp;
+      let rustHttp;
       try {
+        bunHttp = await startServer(process.execPath, [bunCli, '--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
+        rustHttp = await startServer(rustBin, ['--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
         const bBody = await (await fetch(`http://127.0.0.1:${bunHttp.port}/num-twin`, { method: 'POST', body: '{}' })).text();
         const rBody = await (await fetch(`http://127.0.0.1:${rustHttp.port}/num-twin`, { method: 'POST', body: '{}' })).text();
         expect(rBody).toBe(bBody);
         expect(rBody).toBe(expectedCompact);
       } finally {
-        await bunHttp.stop();
-        await rustHttp.stop();
+        await bunHttp?.stop();
+        await rustHttp?.stop();
       }
 
       // 5. Webhook mode (raw bytes identical to Bun)
-      const bunWh = await startServer(process.execPath, [bunCli, '--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Webhook server started on port (\d+)/);
-      const rustWh = await startServer(rustBin, ['--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Webhook server started on port (\d+)/);
+      let bunWh;
+      let rustWh;
       try {
+        bunWh = await startServer(process.execPath, [bunCli, '--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Webhook server started on port (\d+)/);
+        rustWh = await startServer(rustBin, ['--cli-mode', 'webhook', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Webhook server started on port (\d+)/);
         const bBody = await (await fetch(`http://127.0.0.1:${bunWh.port}/webhook`, { method: 'POST', body: '{}' })).text();
         const rBody = await (await fetch(`http://127.0.0.1:${rustWh.port}/webhook`, { method: 'POST', body: '{}' })).text();
         expect(rBody).toBe(bBody);
         expect(rBody).toBe(expectedCompact);
       } finally {
-        await bunWh.stop();
-        await rustWh.stop();
+        await bunWh?.stop();
+        await rustWh?.stop();
       }
 
       // 6. WebSocket mode (raw bytes identical to Bun)
-      const bunWs = await startServer(process.execPath, [bunCli, '--cli-mode', 'websocket', '--cli-port', '0', '--cli-host', '127.0.0.1'], /WebSocket server started on port (\d+)/);
-      const rustWs = await startServer(rustBin, ['--cli-mode', 'websocket', '--cli-port', '0', '--cli-host', '127.0.0.1'], /WebSocket server started on port (\d+)/);
+      let bunWs;
+      let rustWs;
       try {
+        bunWs = await startServer(process.execPath, [bunCli, '--cli-mode', 'websocket', '--cli-port', '0', '--cli-host', '127.0.0.1'], /WebSocket server started on port (\d+)/);
+        rustWs = await startServer(rustBin, ['--cli-mode', 'websocket', '--cli-port', '0', '--cli-host', '127.0.0.1'], /WebSocket server started on port (\d+)/);
         const bReply = await wsSingleRoundTrip(`ws://127.0.0.1:${bunWs.port}`, '{}');
         const rReply = await wsSingleRoundTrip(`ws://127.0.0.1:${rustWs.port}`, '{}');
         expect(rReply).toBe(bReply);
         expect(rReply).toBe(expectedCompact);
       } finally {
-        await bunWs.stop();
-        await rustWs.stop();
+        await bunWs?.stop();
+        await rustWs?.stop();
       }
 
       // 7. MCP stdio (content[0].text identical to Bun + structuredContent normalized ints & round-to-even ties)
@@ -524,9 +530,11 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(scSlice).toContain('"n_e_neg6":1e-6');
 
       // 8. MCP Streamable HTTP companion /mcp/input & /mcp/ws (raw bytes identical to Bun)
-      const bunMcpHttp = await startServer(process.execPath, [bunCli, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Listening on [^:]+:(\d+)/);
-      const rustMcpHttp = await startServer(rustBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Listening on [^:]+:(\d+)/);
+      let bunMcpHttp;
+      let rustMcpHttp;
       try {
+        bunMcpHttp = await startServer(process.execPath, [bunCli, '--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Listening on [^:]+:(\d+)/);
+        rustMcpHttp = await startServer(rustBin, ['--cli-mode', 'mcp', '--mcp-transport', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /Listening on [^:]+:(\d+)/);
         const bIn = await (await fetch(`http://127.0.0.1:${bunMcpHttp.port}/mcp/input`, { method: 'POST', body: '{}' })).text();
         const rIn = await (await fetch(`http://127.0.0.1:${rustMcpHttp.port}/mcp/input`, { method: 'POST', body: '{}' })).text();
         expect(rIn).toBe(bIn);
@@ -537,8 +545,8 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
         expect(rWs).toBe(bWs);
         expect(rWs).toBe(expectedCompact);
       } finally {
-        await bunMcpHttp.stop();
-        await rustMcpHttp.stop();
+        await bunMcpHttp?.stop();
+        await rustMcpHttp?.stop();
       }
     },
     TEST_TIMEOUT

@@ -172,16 +172,18 @@ pub fn default(input: Value) -> Result<Value, Box<dyn std::error::Error>> {
       expect(rEcho.stdout).toBe(echoPayload);
 
       // 3. HTTP mode raw bytes identical to Bun
-      const bunHttp = await startServer(process.execPath, [bunCli, '--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
-      const rustHttp = await startServer(rustBin, ['--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
+      let bunHttp;
+      let rustHttp;
       try {
+        bunHttp = await startServer(process.execPath, [bunCli, '--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
+        rustHttp = await startServer(rustBin, ['--cli-mode', 'http', '--cli-port', '0', '--cli-host', '127.0.0.1'], /HTTP server started on port (\d+)/);
         const bBody = await (await fetch(`http://127.0.0.1:${bunHttp.port}/order-node`, { method: 'POST', body: '{}' })).text();
         const rBody = await (await fetch(`http://127.0.0.1:${rustHttp.port}/order-node`, { method: 'POST', body: '{}' })).text();
         expect(rBody).toBe(bBody);
         expect(rBody).toBe(expectedCompact);
       } finally {
-        await bunHttp.stop();
-        await rustHttp.stop();
+        await bunHttp?.stop();
+        await rustHttp?.stop();
       }
     },
     TEST_TIMEOUT
