@@ -494,8 +494,6 @@ commands:
       - fnet play --ftag probe-{{args.index}}
 
   # Coming back into a flow that is shown inside a form (see probes/come-back-into/readme.md).
-  # 16 is left out: it shows what a group inside a group does with the arrow today
-  # (fnetai/react-layout-asya), and differs until that is changed.
   probes:
     usage: frun probes
     steps:
@@ -514,6 +512,7 @@ commands:
       - frun probe --index 13
       - frun probe --index 14
       - frun probe --index 15
+      - frun probe --index 16
       - frun probe --index 17
       - frun probe --index 18
       - frun probe --index 19

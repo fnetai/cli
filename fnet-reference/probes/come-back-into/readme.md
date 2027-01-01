@@ -23,6 +23,6 @@ one of them.
 | 10 | what a passed screen sets: `result:`, `output:`, the steps between |
 | 11, 19, 21 | panes: several mounted functions on one form |
 | 14, 15 | an inner flow that ends through an `if` |
-| 16 | a group inside a group and its arrow: differs today, left out of `frun probes` |
+| 16 | a group inside a group: one arrow, to the question before (`@fnet/react-layout-asya` 0.2.9) |
 
 Run one with `frun probe --index 07`, all with `frun probes`.

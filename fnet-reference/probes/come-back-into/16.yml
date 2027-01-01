@@ -1,4 +1,4 @@
-# P16: P9 flows, going on only: Back at Deep two? (nested group) - where does it lead on main and branch?
+# P16: P9 flows, going on only: Back at Deep two? (nested group) leads to Deep one?, not out of the group.
 $play:
   entry: library
   steps:
