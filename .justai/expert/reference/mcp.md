@@ -397,7 +397,11 @@ A question is asked as `@fnet/prompt` asks it in a terminal:
 - **`validate`.** As in a terminal (`enquirer`), `validate` runs on the raw answer first, and
   only if it passes does `result` transform the value. (In older CLI builds `result` ran before
   `validate`; a `validate` that relied on `result` having already normalized the answer now sees
-  the raw input, matching the terminal.)
+  the raw input, matching the terminal.) On both Bun and Rust, when a form has more than one
+  question and `validate` returns `false`, the error names the field's title
+  (`<title>: That answer is not valid.`); a single-question form says `That answer is not valid.`,
+  and error text returned by `validate` stays as written. A Rust `prompt:` step refuses `result`
+  (and `format`) hooks.
 - **`required: false` without `initial`.** On both Bun and Rust, a `prompt:` step with
   `required: false` and no `initial` leaves the field optional on the wire for `input`, `text`,
   `list`, `multiselect`, and `form` parts (yielding `""`, `[]`, and `""` when omitted). Types
@@ -467,10 +471,12 @@ task (`input-required`), with the same forms and answers: `reference/a2a.md`.
 
 ## A node that asks the client (object-from-schema, prompt)
 
-On Bun (MCP SDK v2), tools, resources, and prompt-templates run inside an `AsyncLocalStorage` at
-`globalThis[Symbol.for('fnet.asker')]` whose store is `{ version: 1, ask(questions, options) }`.
-Any node that calls `@fnet/prompt` — including `@fnet/object-from-schema` — routes its questions
-to the MCP client through that door without importing `node:async_hooks`.
+**Bun only.** On Bun (MCP SDK v2), tools, resources, and prompt-templates run inside an
+`AsyncLocalStorage` at `globalThis[Symbol.for('fnet.asker')]` whose store is
+`{ version: 1, ask(questions, options) }`. Any node that calls `@fnet/prompt` — including
+`@fnet/object-from-schema` — routes its questions to the MCP client through that door without
+importing `node:async_hooks`. Rust tools do not expose `globalThis[Symbol.for('fnet.asker')]`, and
+a Rust `prompt:` step refuses `result`.
 
 **What it needs:** `@fnet/object-from-schema` `0.2.2` or newer, `@fnet/prompt` `0.2.21` or newer,
 and a project built by a Flownet CLI newer than `1.77.1`. An older package still kept inside an

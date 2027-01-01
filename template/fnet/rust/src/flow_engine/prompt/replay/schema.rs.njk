@@ -28,6 +28,7 @@ enum A2aFieldValueKind {
 
 struct A2aFieldDef {
     name: String,
+    label: String,
     properties: Map<String, Value>,
     required: Vec<String>,
     kind: A2aFieldValueKind,
@@ -52,6 +53,16 @@ fn a2a_fields_of(
         .and_then(Value::as_str)
         .unwrap_or(name);
     let text = a2a_redact_text(redact_fn, raw_text);
+    let raw_title = spec_obj
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(raw_text);
+    let title = a2a_redact_text(redact_fn, raw_title);
+    let raw_desc = spec_obj
+        .get("description")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
 
     if matches!(ty, "password" | "invisible" | "basicauth") {
         let msg = match mode {
@@ -172,6 +183,7 @@ fn a2a_fields_of(
         }
         return Ok(A2aFieldDef {
             name: name.to_string(),
+            label: title,
             properties,
             required,
             kind: A2aFieldValueKind::Form(parts),
@@ -181,7 +193,7 @@ fn a2a_fields_of(
     }
 
     let mut schema = Map::new();
-    schema.insert("title".to_string(), Value::String(text.clone()));
+    schema.insert("title".to_string(), Value::String(title.clone()));
     let kind = match ty {
         "input" | "text" => {
             schema.insert("type".to_string(), Value::String("string".to_string()));
@@ -249,13 +261,21 @@ fn a2a_fields_of(
     let hidden_default = initial
         .as_ref()
         .is_some_and(|v| a2a_value_holds_secret(redact_fn, v));
+    let mut desc_parts: Vec<String> = Vec::new();
+    if let Some(rd) = raw_desc {
+        let redacted_desc = a2a_redact_text(redact_fn, rd);
+        if !redacted_desc.is_empty() {
+            desc_parts.push(redacted_desc);
+        }
+    }
+    if hidden_default {
+        desc_parts.push(A2A_HIDDEN_DEFAULT_HINT.to_string());
+    }
+    if !desc_parts.is_empty() {
+        schema.insert("description".to_string(), Value::String(desc_parts.join("\n")));
+    }
     if let Some(ref init_v) = initial {
-        if hidden_default {
-            schema.insert(
-                "description".to_string(),
-                Value::String(A2A_HIDDEN_DEFAULT_HINT.to_string()),
-            );
-        } else {
+        if !hidden_default {
             schema.insert("default".to_string(), init_v.clone());
         }
     }
@@ -273,6 +293,7 @@ fn a2a_fields_of(
     properties.insert(name.to_string(), Value::Object(schema));
     Ok(A2aFieldDef {
         name: name.to_string(),
+        label: title,
         properties,
         required,
         kind,

@@ -1,46 +1,59 @@
 {# Tag-free shared types, choice normalization, and error helpers for prompt: flow steps. #}
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptValidateOutcome {
+    Valid,
+    InvalidDefault,
+    InvalidMessage(String),
+}
+
 pub trait PromptValidateResult {
-    fn into_validate_result(self) -> Result<(), String>;
+    fn into_validate_result(self) -> PromptValidateOutcome;
 }
 
 impl PromptValidateResult for bool {
-    fn into_validate_result(self) -> Result<(), String> {
+    fn into_validate_result(self) -> PromptValidateOutcome {
         if self {
-            Ok(())
+            PromptValidateOutcome::Valid
         } else {
-            Err("Invalid value".to_string())
+            PromptValidateOutcome::InvalidDefault
         }
     }
 }
 
 impl PromptValidateResult for String {
-    fn into_validate_result(self) -> Result<(), String> {
-        Err(self)
+    fn into_validate_result(self) -> PromptValidateOutcome {
+        PromptValidateOutcome::InvalidMessage(self)
     }
 }
 
 impl PromptValidateResult for &str {
-    fn into_validate_result(self) -> Result<(), String> {
-        Err(self.to_string())
+    fn into_validate_result(self) -> PromptValidateOutcome {
+        PromptValidateOutcome::InvalidMessage(self.to_string())
     }
 }
 
 impl PromptValidateResult for Result<(), String> {
-    fn into_validate_result(self) -> Result<(), String> {
-        self
+    fn into_validate_result(self) -> PromptValidateOutcome {
+        match self {
+            Ok(()) => PromptValidateOutcome::Valid,
+            Err(s) => PromptValidateOutcome::InvalidMessage(s),
+        }
     }
 }
 
 impl PromptValidateResult for Result<(), &str> {
-    fn into_validate_result(self) -> Result<(), String> {
-        self.map_err(|s| s.to_string())
+    fn into_validate_result(self) -> PromptValidateOutcome {
+        match self {
+            Ok(()) => PromptValidateOutcome::Valid,
+            Err(s) => PromptValidateOutcome::InvalidMessage(s.to_string()),
+        }
     }
 }
 
 pub struct PromptQuestionInput<'a> {
     pub spec: Value,
-    pub validate: Option<Box<dyn Fn(&Value) -> Result<(), String> + Send + 'a>>,
+    pub validate: Option<Box<dyn Fn(&Value) -> PromptValidateOutcome + Send + 'a>>,
     pub skip: Option<Box<dyn Fn(&str, &Value) -> bool + Send + 'a>>,
 }
 

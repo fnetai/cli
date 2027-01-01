@@ -155,9 +155,9 @@ optPrompt:
           });
           return;
         }
-        if (msg.id === 1) {
+        if (msg.id === 1 && !msg.method) {
           send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-          send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'optPrompt', arguments: {} } });
+          send({ jsonrpc: '2.0', id: 99, method: 'tools/call', params: { name: 'optPrompt', arguments: {} } });
           return;
         }
         if (msg.method === 'elicitation/create') {
@@ -169,7 +169,7 @@ optPrompt:
           });
           return;
         }
-        if (msg.id === 2) done(msg);
+        if (msg.id === 99 && !msg.method) done(msg);
       }
     );
     expect(wireRequired).toEqual(['count', 'ok', 'mode']);
@@ -184,4 +184,207 @@ optPrompt:
       mode: 'fast',
     });
   }, 240_000);
+
+  // Bun wire contract (measured from questions.njk):
+  // 1. Field `title` = non-empty `title`, else `message`, else `name` (redacted).
+  // 2. Field `description` = [redacted non-empty `description`, "Leave empty to keep the default." when initial holds a secret] joined by "\n"; omitted if empty.
+  // 3. Multi-question `validate` returning false -> "<title>: That answer is not valid.\n<message>".
+  // 4. Single-question `validate` returning false -> "That answer is not valid.\n<message>".
+  // 5. Author error string returned by `validate` -> "<author text>\n<message>" verbatim.
+  test.if(HAS_CARGO)('matches Bun MCP requestedSchema and refused message (title, description, secret hint, validate)', async () => {
+    const cargoTarget = resolveTestCargoTargetDir('fnet-671-rust-parity-');
+    if (cargoTarget.owned) TMP_DIRS.push(cargoTarget.dir);
+    const secretVal = 'madeup-parity-secret-671';
+    const makeYml = (runtime, name) => {
+      const isRust = runtime === 'rust';
+      const valFalse = isRust
+        ? 'e::|v: &serde_json::Value| v.as_str() == Some("ok")'
+        : "e::(v) => v === 'ok'";
+      const valPin = isRust
+        ? 'e::|v: &serde_json::Value| v.as_str() == Some("1234")'
+        : "e::(v) => v === '1234'";
+      const valAuthor = isRust
+        ? 'e::|v: &serde_json::Value| if v.as_str() == Some("ok") { Ok(()) } else { Err("Must be ok".to_string()) }'
+        : "e::(v) => v === 'ok' ? true : 'Must be ok'";
+      const secDesc = isRust
+        ? 'e::format!("Using {}", ctx.secret("tok")?)'
+        : "e::'Using ' + (await engine.secret('tok'))";
+      const secInit = isRust
+        ? 'e::ctx.secret("tok")?.to_string()'
+        : "e::await engine.secret('tok')";
+      const secEq = isRust
+        ? 'e::{ let out_v = flow.get_var("out"); let got = out_v.get("tok").and_then(|v| v.as_str()).unwrap_or(""); let sec = ctx.secret("tok")?; serde_json::json!({ "same": got == sec.as_str(), "len": got.len() }) }'
+        : "e::{ same: v.out?.tok === (await engine.secret('tok')), len: String(v.out?.tok ?? '').length }";
+      return `name: ${name}
+secrets:
+  tok:
+    description: Test secret for parity check
+features:
+  runtime:
+    type: ${runtime}
+  app: false
+  cli:
+    enabled: true
+    mcp:
+      enabled: true
+      transport: stdio
+flows:
+  main:
+    steps:
+      - ok:
+          return: ok
+  parityForm:
+    tool: Tests title, description, fallback title, and multi-question validate false parity.
+    steps:
+      - ask:
+          prompt:
+            - - type: input
+                name: note
+                title: Release Note
+                message: Optional note?
+                description: Shown in changelog
+                required: false
+              - type: input
+                name: code
+                title: Code
+                message: Access code?
+                validate: ${JSON.stringify(valFalse)}
+              - type: select
+                name: mode
+                message: Mode?
+                choices: [fast, safe]
+              - type: input
+                name: tag
+                required: false
+          result: out
+      - done:
+          return: v::out
+  singleVal:
+    tool: Tests single-question validate false parity.
+    steps:
+      - ask:
+          prompt:
+            type: input
+            name: pin
+            title: PIN
+            message: PIN?
+            validate: ${JSON.stringify(valPin)}
+          result: out
+      - done:
+          return: v::out
+  authorVal:
+    tool: Tests multi-question author string validate parity.
+    steps:
+      - ask:
+          prompt:
+            - - type: input
+                name: note
+                title: Note
+                message: Note?
+                required: false
+              - type: input
+                name: code
+                title: Code
+                message: Access code?
+                validate: ${JSON.stringify(valAuthor)}
+          result: out
+      - done:
+          return: v::out
+  secretDesc:
+    tool: Tests redacted description joined with hidden-default hint.
+    steps:
+      - ask:
+          prompt:
+            type: input
+            name: tok
+            title: Token
+            message: Token?
+            description: ${JSON.stringify(secDesc)}
+            initial: ${JSON.stringify(secInit)}
+          result: out
+      - done:
+          return: ${JSON.stringify(secEq)}
+`;
+    };
+
+    const runScenario = async (cmd, args, env, toolName, replies) => {
+      const elicits = [];
+      let replyIdx = 0;
+      const res = await driveStdio(cmd, args, env, (msg, send, done) => {
+        if (!msg) {
+          send({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: { protocolVersion: '2025-11-25', capabilities: { elicitation: {} }, clientInfo: { name: 'parity-671', version: '1.0' } },
+          });
+          return;
+        }
+        if (msg.id === 1 && !msg.method) {
+          send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+          send({ jsonrpc: '2.0', id: 99, method: 'tools/call', params: { name: toolName, arguments: {} } });
+          return;
+        }
+        if (msg.method === 'elicitation/create') {
+          elicits.push({ message: msg.params.message, requestedSchema: msg.params.requestedSchema });
+          const content = replies[replyIdx++];
+          send({ jsonrpc: '2.0', id: msg.id, result: { action: 'accept', content } });
+          return;
+        }
+        if (msg.id === 99 && !msg.method) done(msg);
+      });
+      return { elicits, output: JSON.parse(res.value.result.content[0].text), stderr: res.stderr };
+    };
+
+    const bunDir = makeTemp('fnet-671-bun-parity-');
+    const bunHome = path.join(bunDir, 'home');
+    fs.mkdirSync(bunHome, { recursive: true });
+    fs.writeFileSync(path.join(bunDir, 'fnet.yml'), makeYml('bun', 'parity671bun'), 'utf8');
+    const bunEnv = { ...process.env, HOME: bunHome, TOK: secretVal, tok: secretVal };
+    const bunGen = spawnSync('bun', [FNET, 'build', '--mode', 'file'], {
+      cwd: bunDir,
+      env: bunEnv,
+      encoding: 'utf8',
+      timeout: 120_000,
+    });
+    expect(bunGen.status, `${bunGen.stdout}\n${bunGen.stderr}`).toBe(0);
+    const bunEntry = path.join(bunDir, '.workspace', 'bun', 'src', 'cli', 'index.js');
+
+    const rustDir = makeTemp('fnet-671-rust-parity-');
+    const rustHome = path.join(rustDir, 'home');
+    fs.mkdirSync(rustHome, { recursive: true });
+    fs.writeFileSync(path.join(rustDir, 'fnet.yml'), makeYml('rust', 'parity671rust'), 'utf8');
+    const rustEnv = { ...process.env, HOME: rustHome, CARGO_TARGET_DIR: cargoTarget.dir, TOK: secretVal, tok: secretVal };
+    const rustGen = spawnSync('bun', [FNET, 'build', '--mode', 'file'], {
+      cwd: rustDir,
+      env: rustEnv,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(rustGen.status, `${rustGen.stdout}\n${rustGen.stderr}`).toBe(0);
+    const rustBuild = spawnSync('cargo', ['build', '--release'], {
+      cwd: path.join(rustDir, '.workspace', 'rust'),
+      env: rustEnv,
+      encoding: 'utf8',
+      timeout: 240_000,
+    });
+    expect(rustBuild.status, `${rustBuild.stdout}\n${rustBuild.stderr}`).toBe(0);
+    const rustBin = path.join(cargoTarget.dir, 'release', process.platform === 'win32' ? 'parity671rust.exe' : 'parity671rust');
+    expect(fs.existsSync(rustBin)).toBe(true);
+
+    const cases = [
+      ['parityForm', [{ code: 'bad', mode: 'fast' }, { code: 'ok', mode: 'fast' }]],
+      ['singleVal', [{ pin: 'bad' }, { pin: '1234' }]],
+      ['authorVal', [{ code: 'bad' }, { code: 'ok' }]],
+      ['secretDesc', [{}]],
+    ];
+    for (const [toolName, replies] of cases) {
+      const bunRes = await runScenario('bun', [bunEntry, '--cli-mode', 'mcp', '--mcp-transport', 'stdio'], bunEnv, toolName, replies);
+      const rustRes = await runScenario(rustBin, ['--cli-mode', 'mcp', '--mcp-transport', 'stdio'], rustEnv, toolName, replies);
+      expect(rustRes.elicits, `${toolName} elicits`).toEqual(bunRes.elicits);
+      expect(rustRes.output, `${toolName} output`).toEqual(bunRes.output);
+      expect(JSON.stringify(rustRes.elicits)).not.toContain(secretVal);
+      expect(JSON.stringify(bunRes.elicits)).not.toContain(secretVal);
+    }
+  }, 300_000);
 });
