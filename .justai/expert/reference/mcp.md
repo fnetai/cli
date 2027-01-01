@@ -56,6 +56,9 @@ queries:
   - "How long may one message to the MCP server be?"
   - "How do I run several instances of an MCP server behind a load balancer?"
   - "Do open questions survive a restart of my MCP server?"
+  - "Can a JSON Schema ask an MCP client or an A2A agent?"
+  - "Why does my tool fail with 'A prompt needs a terminal'?"
+  - "What is globalThis[Symbol.for('fnet.asker')]?"
 
   # Noun/keyword phrases
   - "tool: on a flow"
@@ -404,19 +407,6 @@ A question is asked as `@fnet/prompt` asks it in a terminal:
 - **`title` and `description`.** When a question provides `title`, it is used as the field's
   `title` (otherwise `message`, else `name`); `description` is forwarded when present (and
   joined with the hidden-default hint when `initial` holds a secret).
-- **Nodes that ask (`globalThis[Symbol.for('fnet.asker')]`).** On Bun (MCP SDK v2), tools,
-  resources, and prompt-templates run inside an `AsyncLocalStorage` at
-  `globalThis[Symbol.for('fnet.asker')]` whose store is
-  `{ version: 1, ask(questions, options) }`. Any node calling `@fnet/prompt` — including
-  `@fnet/object-from-schema` — asks the MCP client without importing `node:async_hooks`.
-  `options` supports:
-  - `signal`: aborts with `RUN_STOPPED` when already aborted.
-  - `omit: true`: allows every question with `required: false` and no `initial` to be omitted
-    regardless of type; an omitted key is absent from the returned object (neither `validate` nor
-    `result` runs). `@fnet/prompt` never sets `omit`; `@fnet/object-from-schema` sets it so
-    omitted optional fields stay absent from the built object.
-  - `about`: text prepended above the first form's `message` (and included in `PROMPT_CHANGED`
-    comparison) to carry waiting notes and object context such as `db: Database`.
 - **The same each time.** A tool runs its flow again with each answer, so its questions have
   to be the same each time: one that is not (its text changed) fails with `PROMPT_CHANGED`,
   and an answer that no longer fits (choices made from the time) with `PROMPT_INVALID`.
@@ -474,6 +464,37 @@ re-asks.
 
 A skill of the A2A agent of the project asks the same questions of the agent that sent the
 task (`input-required`), with the same forms and answers: `reference/a2a.md`.
+
+## A node that asks the client (object-from-schema, prompt)
+
+On Bun (MCP SDK v2), tools, resources, and prompt-templates run inside an `AsyncLocalStorage` at
+`globalThis[Symbol.for('fnet.asker')]` whose store is `{ version: 1, ask(questions, options) }`.
+Any node that calls `@fnet/prompt` — including `@fnet/object-from-schema` — routes its questions
+to the MCP client through that door without importing `node:async_hooks`.
+
+**What it needs:** `@fnet/object-from-schema` `0.2.2` or newer, `@fnet/prompt` `0.2.21` or newer,
+and a project built by a Flownet CLI newer than `1.77.1`. An older package still kept inside an
+existing `.workspace` does not read the door: it looks for a terminal and fails with
+`PROMPT_INPUT_ENDED` (`The input ended before the question ... was answered. A prompt needs a
+terminal.`).
+
+`options` supports:
+
+- `signal`: aborts with `RUN_STOPPED` when already aborted.
+- `omit: true`: allows every question with `required: false` and no `initial` to be omitted
+  regardless of type; an omitted key is absent from the returned object (neither `validate` nor
+  `result` runs). `@fnet/prompt` never sets `omit`; `@fnet/object-from-schema` sets it so
+  omitted optional fields stay absent from the built object (not `false`, `0`, the first choice,
+  or `[]`).
+- `about`: text prepended above the first form's `message` (and included in `PROMPT_CHANGED`
+  comparison) to carry waiting notes and object context such as `db: Database`.
+
+When a form has more than one question and a `validate` function returns `false`, the error names
+the field's title (`<title>: That answer is not valid.`); a text returned by `validate` and a
+single-question form stay as written.
+
+Reference: `fnet-reference/fnet/mcp/19.yml` (a tool calling `npm:@fnet/object-from-schema` with
+nested objects, a list, a choice, and `if`/`then`).
 
 ## Progress and cancel
 

@@ -1,9 +1,10 @@
-import { describe, test, expect, afterAll } from 'bun:test';
+import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import nunjucks from 'nunjucks';
+import semver from 'semver';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { reserveFreePortSync } from './helpers/server-port.js';
 
@@ -46,8 +47,11 @@ function linkLocalPackages(wsDir) {
     pkg.dependencies['@fnet/object-from-schema'] = `file:${path.resolve(ofsPkg)}`;
     changed = true;
   }
-  if (promptPkg && pkg.dependencies?.['@fnet/prompt']) {
-    pkg.dependencies['@fnet/prompt'] = `file:${path.resolve(promptPkg)}`;
+  if (promptPkg) {
+    if (pkg.dependencies?.['@fnet/prompt']) {
+      pkg.dependencies['@fnet/prompt'] = `file:${path.resolve(promptPkg)}`;
+    }
+    pkg.overrides = { ...(pkg.overrides || {}), '@fnet/prompt': `file:${path.resolve(promptPkg)}` };
     changed = true;
   }
   if (changed) {
@@ -106,6 +110,27 @@ function buildFlowProject(name, { fnetYml, flowsYml }) {
     timeout: 60_000,
   });
   expect(bld.status, `${bld.stdout}\n${bld.stderr}`).toBe(0);
+  // Assert installed versions satisfy the asker-door contract (unless overridden locally).
+  const readInstalledVersion = (pkgName) => {
+    const p = path.join(ws, 'node_modules', ...pkgName.split('/'), 'package.json');
+    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8')).version;
+    return null;
+  };
+  const readNestedVersion = (parent, pkgName) => {
+    const p = path.join(ws, 'node_modules', ...parent.split('/'), 'node_modules', ...pkgName.split('/'), 'package.json');
+    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8')).version;
+    return null;
+  };
+  if (!process.env.OFS_LOCAL_PKG) {
+    const ofsVer = readInstalledVersion('@fnet/object-from-schema');
+    expect(ofsVer, '@fnet/object-from-schema missing in node_modules').toBeTruthy();
+    expect(semver.gte(ofsVer, '0.2.2'), `stale @fnet/object-from-schema ${ofsVer} (< 0.2.2)`).toBe(true);
+  }
+  if (!process.env.PROMPT_LOCAL_PKG) {
+    const promptVer = readInstalledVersion('@fnet/prompt') || readNestedVersion('@fnet/object-from-schema', '@fnet/prompt');
+    expect(promptVer, '@fnet/prompt missing in node_modules').toBeTruthy();
+    expect(semver.gte(promptVer, '0.2.21'), `stale @fnet/prompt ${promptVer} (< 0.2.21)`).toBe(true);
+  }
   return { dir, ws, home, env, entry: path.join(ws, 'dist', 'cli', 'esm', 'index.js') };
 }
 
@@ -518,6 +543,46 @@ describe('questions.njk contract (2a, 2b, omit, title/description, about, signal
     expect(err?.code).toBe('RUN_STOPPED');
   });
 
+  test('multi-question validate returning false names the field title; single question and author strings stay unchanged', async () => {
+    const { finishAnswer, createAsking, fitOfAnswer } = loadQuestionsModule();
+    const asker = { secret: 'no secret', flat: 'flat only', again: 'again' };
+
+    expect(finishAnswer({ name: 'a', validate: () => false }, 'x', {})).toEqual({ problem: 'That answer is not valid.' });
+    expect(finishAnswer({ name: 'a', validate: () => 'custom author reason' }, 'x', {}, 'Field A')).toEqual({ problem: 'custom author reason' });
+    expect(finishAnswer({ name: 'a', validate: () => false }, 'x', {}, 'Field A')).toEqual({ problem: 'Field A: That answer is not valid.' });
+
+    const specs = [
+      { name: 'first', title: 'First Name', message: 'First?', validate: () => true },
+      { name: 'second', title: 'Drink Choice', message: 'Drink?', validate: () => false },
+    ];
+    const r1 = createAsking({ known: [], checkAnswer: fitOfAnswer, misfit: 'throw', asker });
+    r1.ask(specs, 's').catch(() => {});
+    const q1 = await r1.waiting;
+    const r2 = createAsking({
+      known: [{ message: q1.message, action: 'accept', content: { first: 'Ada', second: 'tea' } }],
+      checkAnswer: fitOfAnswer,
+      misfit: 'throw',
+      asker,
+    });
+    r2.ask(specs, 's').catch(() => {});
+    const q2 = await r2.waiting;
+    expect(q2.shown.startsWith('Drink Choice: That answer is not valid.\n')).toBe(true);
+
+    const single = [{ name: 'only', title: 'Only Field', message: 'Only?', validate: () => false }];
+    const s1 = createAsking({ known: [], checkAnswer: fitOfAnswer, misfit: 'throw', asker });
+    s1.ask(single, 's').catch(() => {});
+    const sq1 = await s1.waiting;
+    const s2 = createAsking({
+      known: [{ message: sq1.message, action: 'accept', content: { only: 'x' } }],
+      checkAnswer: fitOfAnswer,
+      misfit: 'throw',
+      asker,
+    });
+    s2.ask(single, 's').catch(() => {});
+    const sq2 = await s2.waiting;
+    expect(sq2.shown.startsWith('That answer is not valid.\n')).toBe(true);
+  });
+
   test('engine.js.njk and non-MCP/non-A2A imports.njk stay free of async_hooks', () => {
     const engineTpl = fs.readFileSync(path.join(ROOT, 'template', 'fnet', 'bun', 'src', 'default', 'engine.js.njk'), 'utf8');
     expect(engineTpl).not.toMatch(/async_hooks|fnet\.asker/);
@@ -537,11 +602,9 @@ describe('questions.njk contract (2a, 2b, omit, title/description, about, signal
 });
 
 describe('real Bun flow calling @fnet/object-from-schema across MCP 2025, MCP 2026-07-28, resource, prompt, A2A, concurrency, and compiled binary', () => {
-  const hasLocalPkgs = Boolean(process.env.OFS_LOCAL_PKG && process.env.PROMPT_LOCAL_PKG);
-  const runE2e = hasLocalPkgs || process.env.RUN_671_E2E === '1';
-
-  test.if(runE2e)('MCP 2025-11-25, MCP 2026-07-28, resource, prompt-template, password refusal, A2A, concurrency, and compiled binary', async () => {
-    const proj = buildFlowProject('schema-asker-671', {
+  let proj;
+  beforeAll(() => {
+    proj = buildFlowProject('schema-asker-671', {
       fnetYml: `name: schema-asker-671
 features:
   runtime:
@@ -557,6 +620,9 @@ features:
 `,
       flowsYml: SERVICE_FLOWS_YML,
     });
+  }, 120_000);
+
+  test('stdio: MCP 2025-11-25 tool call and password PROMPT_NOT_ASKED', async () => {
 
     // 1. MCP 2025-11-25 over stdio (elicitation/create)
     const mcp2025 = await driveStdio(
@@ -634,8 +700,11 @@ features:
     const secretBlob = JSON.stringify(secretRes.value) + secretRes.stderr;
     expect(secretBlob).not.toContain('s3cr3t-value-999');
     expect(secretBlob).not.toContain('apiKey');
+  }, 120_000);
 
-    // 3. MCP 2026-07-28 HTTP server + compiled binary check + concurrency + resource + prompt
+  test('HTTP and compiled binary: MCP 2026-07-28 concurrent calls, resource, and prompt-template', async () => {
+
+    // MCP 2026-07-28 HTTP server + compiled binary check + concurrency + resource + prompt
     const runHttp2026 = async (cmd, args) => {
       const port = reserveFreePortSync();
       const base = `http://127.0.0.1:${port}`;
@@ -769,8 +838,11 @@ features:
     });
     expect(comp.status, `${comp.stdout}\n${comp.stderr}`).toBe(0);
     await runHttp2026(binPath, []);
+  }, 120_000);
 
-    // 5. A2A skill (input-required with about + schema data part)
+  test('A2A: skill input-required with about and schema data part', async () => {
+
+    // A2A skill (input-required with about + schema data part)
     const a2aPort = reserveFreePortSync();
     const a2aBase = `http://127.0.0.1:${a2aPort}`;
     const a2aSrv = spawn(process.execPath, [proj.entry, '--cli-mode', 'a2a', '--cli-host', '127.0.0.1', '--cli-port', String(a2aPort)], {

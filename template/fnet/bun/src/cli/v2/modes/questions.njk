@@ -71,6 +71,7 @@ const fieldsOf = (one, answers, asker, redact, stepPath, omit = false) => {
     const parts = choices.map((choice) => (typeof choice === 'string' ? { name: choice } : choice));
     const wireParts = redactFormParts(redact, parts, stepPath, one.name);
     return {
+      label: title,
       properties: Object.fromEntries(wireParts.map(({ part, wireKey, wireTitle, hiddenDefault: partHidden }) => [
         wireKey,
         {
@@ -98,6 +99,7 @@ const fieldsOf = (one, answers, asker, redact, stepPath, omit = false) => {
   else throw questionError(`The question "${text}" is a ${type}, ${asker.flat} (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form).`, 'PROMPT_NOT_ASKED');
   const canOmit = initial === undefined && one.required === false && (omit || EMPTY_OK_TYPES.includes(type));
   return {
+    label: title,
     properties: { [one.name]: field(schema) },
     required: initial === undefined && !canOmit ? [one.name] : [],
     isOmitted: (content) => omit && initial === undefined && one.required === false && content[one.name] === undefined,
@@ -116,10 +118,12 @@ const fieldsOf = (one, answers, asker, redact, stepPath, omit = false) => {
 
 // The answer to one question: its validate function on the raw value (true, or what is
 // wrong), then its result function, matching enquirer in a terminal.
-const finishAnswer = (one, value, answers) => {
+const finishAnswer = (one, value, answers, fieldLabel) => {
   if (typeof one.validate === 'function') {
     const verdict = one.validate.call(promptThis(one, answers), value, promptThis(one, answers));
-    if (verdict !== true && verdict !== undefined) return { problem: typeof verdict === 'string' ? verdict : 'That answer is not valid.' };
+    if (verdict !== true && verdict !== undefined) {
+      return { problem: typeof verdict === 'string' ? verdict : (fieldLabel ? `${fieldLabel}: That answer is not valid.` : 'That answer is not valid.') };
+    }
   }
   const final = typeof one.result === 'function' ? one.result.call(promptThis(one, answers), value) : value;
   return { value: final };
@@ -269,7 +273,7 @@ const createAsking = ({ known, checkAnswer, misfit = 'throw', asker, redact }) =
         finished = {};
         for (const { one, fields } of asking) {
           if (omit && fields.isOmitted(content)) continue;
-          const outcome = finishAnswer(one, fields.valueOf(content), { ...answers, ...finished });
+          const outcome = finishAnswer(one, fields.valueOf(content), { ...answers, ...finished }, asking.length > 1 ? fields.label : undefined);
           if (outcome.problem) return outcome.problem;
           finished[one.name] = outcome.value;
         }
