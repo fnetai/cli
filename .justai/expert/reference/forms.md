@@ -677,7 +677,9 @@ cannot be gone into from outside.
 A group of questions under one heading (`@fnet/form-group`) shows one arrow, in its head.
 It leads the nearest way: to the question before while the question inside has one, and
 from the first question to the screen before the group (`@fnet/react-layout-asya` 0.2.8;
-before, the group and the question each drew an arrow).
+before, the group and the question each drew an arrow). In a group inside a group it is still
+one arrow, at the top, and it leads to the question before in the innermost group first (from
+0.2.9; played by `frun probe --index 16`).
 
 A flow that is shown inside a form (mounted, as the questions of `@fnet/form-group` are) is
 a flow that a function of that form calls, so the same holds: when the person comes back
