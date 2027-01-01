@@ -391,8 +391,32 @@ A question is asked as `@fnet/prompt` asks it in a terminal:
 - **Functions.** `skip`, `initial` and `choices` written as functions (`e::function() { ... }`)
   see the answers given before them in the step (`this.enquirer.answers`). A list with such a
   question is asked one question at a time instead of as one form.
-- **`validate`.** An answer that does not pass is asked again, with what `validate` said above
-  the question; `result` is applied to the answer.
+- **`validate`.** As in a terminal (`enquirer`), `validate` runs on the raw answer first, and
+  only if it passes does `result` transform the value. (In older CLI builds `result` ran before
+  `validate`; a `validate` that relied on `result` having already normalized the answer now sees
+  the raw input, matching the terminal.)
+- **`required: false` without `initial`.** On both Bun and Rust, a `prompt:` step with
+  `required: false` and no `initial` leaves the field optional on the wire for `input`, `text`,
+  `list`, `multiselect`, and `form` parts (yielding `""`, `[]`, and `""` when omitted). Types
+  whose empty Enter picks a real value (`numeral`, `number`, `confirm`, `toggle`, `select`,
+  `autocomplete`) stay required on the wire so a client never selects a value by leaving a field
+  out.
+- **`title` and `description`.** When a question provides `title`, it is used as the field's
+  `title` (otherwise `message`, else `name`); `description` is forwarded when present (and
+  joined with the hidden-default hint when `initial` holds a secret).
+- **Nodes that ask (`globalThis[Symbol.for('fnet.asker')]`).** On Bun (MCP SDK v2), tools,
+  resources, and prompt-templates run inside an `AsyncLocalStorage` at
+  `globalThis[Symbol.for('fnet.asker')]` whose store is
+  `{ version: 1, ask(questions, options) }`. Any node calling `@fnet/prompt` — including
+  `@fnet/object-from-schema` — asks the MCP client without importing `node:async_hooks`.
+  `options` supports:
+  - `signal`: aborts with `RUN_STOPPED` when already aborted.
+  - `omit: true`: allows every question with `required: false` and no `initial` to be omitted
+    regardless of type; an omitted key is absent from the returned object (neither `validate` nor
+    `result` runs). `@fnet/prompt` never sets `omit`; `@fnet/object-from-schema` sets it so
+    omitted optional fields stay absent from the built object.
+  - `about`: text prepended above the first form's `message` (and included in `PROMPT_CHANGED`
+    comparison) to carry waiting notes and object context such as `db: Database`.
 - **The same each time.** A tool runs its flow again with each answer, so its questions have
   to be the same each time: one that is not (its text changed) fails with `PROMPT_CHANGED`,
   and an answer that no longer fits (choices made from the time) with `PROMPT_INVALID`.

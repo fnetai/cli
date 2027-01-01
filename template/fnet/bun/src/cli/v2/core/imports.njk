@@ -25,7 +25,9 @@ const runExtended = [extendedModule.default?.default, extendedModule.default, ex
 {# The flows that are tools of the MCP server or skills of the A2A agent: each from an entry of its own. #}
 {% if cliView.mcpEnabled or cliView.a2aEnabled %}{% for offered in cliView.offeredEntries %}
 import { default as {{ offered.module }} } from {{ ('../default/' + offered.entryFile) | jsSingleString | safe }};
-{% endfor %}{% endif %}{% if cliView.receiveAsk %}
+{% endfor %}{% endif %}{% if cliView.mcpSdk2 or cliView.a2aEnabled %}
+import { AsyncLocalStorage } from 'node:async_hooks';
+{% endif %}{% if cliView.receiveAsk %}
 import { createTerminalAnswerAsk{% if cliView.elicitAsk %}, createElicitAnswerAsk{% endif %}{% if cliView.a2aEnabled %}, atTime{% endif %} } from '../default/ask.js';
 {% endif %}{% if cliView.elicitRedaction %}
 import { redact, redactError } from '../default/secrets.js';

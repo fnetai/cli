@@ -12,6 +12,11 @@
    ============================================================================ #}
 
 const questionError = (message, code) => Object.assign(new Error(message), { code });
+const fnetAskerStorage = globalThis[Symbol.for('fnet.asker')] || (globalThis[Symbol.for('fnet.asker')] = new AsyncLocalStorage());
+const runWithAsker = (ask, fn) => fnetAskerStorage.run(
+  { version: 1, ask: (question, options) => ask(question, undefined, options) },
+  fn
+);
 {% include "./questions-redact.njk" %}
 
 // The questions of a prompt: step, named as @fnet/prompt names them: a question alone is
@@ -28,10 +33,14 @@ const choiceName = (choice) => (typeof choice === 'string' ? choice : String(cho
 
 // One question as fields of a form: what it asks, and how the content becomes its answer.
 // `asker` says who asks, in the words of a question that cannot be asked.
-const fieldsOf = (one, answers, asker, redact, stepPath) => {
+const EMPTY_OK_TYPES = ['input', 'text', 'list', 'multiselect'];
+const fieldsOf = (one, answers, asker, redact, stepPath, omit = false) => {
   const type = one.type || 'input';
   const rawText = typeof one.message === 'string' ? one.message : one.name;
   const text = redactTextOf(redact, rawText);
+  const rawTitle = typeof one.title === 'string' && one.title.trim() !== '' ? one.title : rawText;
+  const title = redactTextOf(redact, rawTitle);
+  const rawDesc = typeof one.description === 'string' && one.description.trim() !== '' ? one.description : undefined;
   if (['password', 'invisible', 'basicauth'].includes(type)) {
     throw questionError(`The question "${text}" asks for a secret (${type}); ${asker.secret}`, 'PROMPT_NOT_ASKED');
   }
@@ -46,9 +55,13 @@ const fieldsOf = (one, answers, asker, redact, stepPath) => {
   if (type === 'multiselect' && initial !== undefined) initial = (Array.isArray(initial) ? initial : [initial]).map((item) => (typeof item === 'number' ? names[item] : choiceName(item)));
   if (['input', 'text', 'list'].includes(type) && initial !== undefined && typeof initial !== 'string') initial = Array.isArray(initial) ? initial.join(', ') : String(initial);
   const hiddenDefault = initial !== undefined && holdsSecret(redact, initial);
+  const descParts = [
+    rawDesc !== undefined ? redactTextOf(redact, rawDesc) : null,
+    hiddenDefault ? HIDDEN_DEFAULT_HINT : null
+  ].filter(Boolean);
   const field = (schema) => ({
-    title: text,
-    ...(hiddenDefault ? { description: HIDDEN_DEFAULT_HINT } : {}),
+    title,
+    ...(descParts.length ? { description: descParts.join('\n') } : {}),
     ...schema,
     ...(initial !== undefined && !hiddenDefault ? { default: initial } : {})
   });
@@ -67,7 +80,8 @@ const fieldsOf = (one, answers, asker, redact, stepPath) => {
           ...(part.initial !== undefined && !partHidden ? { default: String(part.initial) } : {})
         }
       ])),
-      required: wireParts.filter(({ part }) => part.initial === undefined).map(({ wireKey }) => wireKey),
+      required: wireParts.filter(({ part }) => part.initial === undefined && one.required !== false && part.required !== false).map(({ wireKey }) => wireKey),
+      isOmitted: (content) => omit && one.required === false && wireParts.every(({ part, wireKey }) => part.initial === undefined && content[wireKey] === undefined),
       valueOf: (content) => Object.fromEntries(wireParts.map(({ part, wireKey, hiddenDefault: partHidden }) => {
         const given = content[wireKey];
         const useInit = given === undefined || (partHidden && given === '');
@@ -82,14 +96,16 @@ const fieldsOf = (one, answers, asker, redact, stepPath) => {
   else if (['select', 'autocomplete'].includes(type)) schema = { type: 'string', enum: redactedNames };
   else if (type === 'multiselect') schema = { type: 'array', items: { type: 'string', enum: redactedNames } };
   else throw questionError(`The question "${text}" is a ${type}, ${asker.flat} (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form).`, 'PROMPT_NOT_ASKED');
+  const canOmit = initial === undefined && one.required === false && (omit || EMPTY_OK_TYPES.includes(type));
   return {
     properties: { [one.name]: field(schema) },
-    required: initial === undefined ? [one.name] : [],
+    required: initial === undefined && !canOmit ? [one.name] : [],
+    isOmitted: (content) => omit && initial === undefined && one.required === false && content[one.name] === undefined,
     valueOf: (content) => {
       const given = content[one.name];
       const useInit = given === undefined || (hiddenDefault && ((['input', 'text', 'list'].includes(type) && given === '') || (type === 'multiselect' && Array.isArray(given) && given.length === 0)));
       const value = useInit
-        ? initial
+        ? (initial !== undefined ? initial : (['input', 'text'].includes(type) ? '' : (type === 'multiselect' ? [] : initial)))
         : (['select', 'autocomplete'].includes(type)
             ? restore(given)
             : (type === 'multiselect' && Array.isArray(given) ? given.map(restore) : given));
@@ -98,14 +114,14 @@ const fieldsOf = (one, answers, asker, redact, stepPath) => {
   };
 };
 
-// The answer to one question: its result function, then its validate function (true, or
-// what is wrong).
+// The answer to one question: its validate function on the raw value (true, or what is
+// wrong), then its result function, matching enquirer in a terminal.
 const finishAnswer = (one, value, answers) => {
-  const final = typeof one.result === 'function' ? one.result.call(promptThis(one, answers), value) : value;
   if (typeof one.validate === 'function') {
-    const verdict = one.validate.call(promptThis(one, answers), final, promptThis(one, answers));
+    const verdict = one.validate.call(promptThis(one, answers), value, promptThis(one, answers));
     if (verdict !== true && verdict !== undefined) return { problem: typeof verdict === 'string' ? verdict : 'That answer is not valid.' };
   }
+  const final = typeof one.result === 'function' ? one.result.call(promptThis(one, answers), value) : value;
   return { value: final };
 };
 
@@ -217,7 +233,11 @@ const createAsking = ({ known, checkAnswer, misfit = 'throw', asker, redact }) =
     return leave({ index, message: safeMsg, shown: safeMsg, requestedSchema });
   };
 
-  const ask = async (question, stepPath) => {
+  const ask = async (question, stepPath, options) => {
+    if (options?.signal?.aborted) throw questionError('The run was stopped.', 'RUN_STOPPED');
+    const omit = Boolean(options?.omit);
+    const about = typeof options?.about === 'string' && options.about.trim() !== '' ? options.about : undefined;
+    let usedAbout = false;
     const questions = questionsOf(question);
     const answers = {};
     const dynamic = questions.some((one) => ['skip', 'initial', 'choices'].some((key) => typeof one[key] === 'function'));
@@ -232,10 +252,13 @@ const createAsking = ({ known, checkAnswer, misfit = 'throw', asker, redact }) =
           answers[one.name] = initial === undefined ? '' : initial;
           continue;
         }
-        asking.push({ one, fields: fieldsOf(one, answers, asker, redact, stepPath) });
+        asking.push({ one, fields: fieldsOf(one, answers, asker, redact, stepPath, omit) });
       }
       if (asking.length === 0) continue;
-      const message = asking.map(({ one }) => (typeof one.message === 'string' ? one.message : one.name)).join('\n');
+      const baseMessage = asking.map(({ one }) => (typeof one.message === 'string' ? one.message : one.name)).join('\n');
+      const message = (about && !usedAbout)
+        ? (usedAbout = true, baseMessage ? `${about}\n${baseMessage}` : about)
+        : baseMessage;
       const requestedSchema = {
         type: 'object',
         properties: Object.assign({}, ...asking.map(({ fields }) => fields.properties)),
@@ -245,6 +268,7 @@ const createAsking = ({ known, checkAnswer, misfit = 'throw', asker, redact }) =
       await elicit(message, requestedSchema, (content) => {
         finished = {};
         for (const { one, fields } of asking) {
+          if (omit && fields.isOmitted(content)) continue;
           const outcome = finishAnswer(one, fields.valueOf(content), { ...answers, ...finished });
           if (outcome.problem) return outcome.problem;
           finished[one.name] = outcome.value;
