@@ -85,4 +85,40 @@ describe('fnetai/cli#554: warn on Bun and refuse on Rust for multi-item top-leve
     expect(combined).toContain('prompt: [[q1, q2, ...]]');
     expect(combined).not.toContain('Only the first question is asked.');
   }, 60_000);
+
+  test('Bun stays quiet on [question, { signal }] options call (shorthand and call: npm:@fnet/prompt)', () => {
+    const dir = makeProject(
+      'p674opts',
+      'bun',
+      `main:\n  steps:\n    - ask_short:\n        prompt:\n          - { type: input, name: who, message: "Who?" }\n          - { signal: e::null }\n        result: a\n    - ask_call:\n        call: npm:@fnet/prompt\n        args:\n          - { type: input, name: role, message: "Role?" }\n          - { signal: e::null }\n        result: b\n    - done: { return: { a: v::a, b: v::b } }\n`
+    );
+    const res = buildFile(dir);
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stderr).not.toContain('top-level list items');
+  }, 60_000);
+
+  test('Bun still warns on [v::q1, v::q2] and 3-item [q1, { signal }, { extra }]', () => {
+    const dir = makeProject(
+      'p674warn',
+      'bun',
+      `main:\n  params:\n    - q1: { type: input, name: a, message: "A?" }\n    - q2: { type: input, name: b, message: "B?" }\n  steps:\n    - ask_vars:\n        prompt:\n          - v::q1\n          - v::q2\n        result: a\n    - ask_three:\n        prompt:\n          - { type: input, name: c, message: "C?" }\n          - { signal: e::null }\n          - { extra: true }\n        result: b\n    - done: { return: { a: v::a, b: v::b } }\n`
+    );
+    const res = buildFile(dir);
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stderr).toContain('Warning: Step /main/ask_vars: prompt: received 2 top-level list items');
+    expect(res.stderr).toContain('Warning: Step /main/ask_three: prompt: received 3 top-level list items');
+  }, 60_000);
+
+  test('Rust still refuses prompt: [question, { signal }] at build time', () => {
+    const dir = makeProject(
+      'p674rustopts',
+      'rust',
+      `main:\n  steps:\n    - ask_opts:\n        prompt:\n          - { type: input, name: who, message: "Who?" }\n          - { signal: e::None::<()> }\n        result: ans\n    - done: { return: v::ans }\n`
+    );
+    const res = buildFile(dir);
+    expect(res.status).not.toBe(0);
+    const combined = `${res.stdout}\n${res.stderr}`;
+    expect(combined).toContain('Step /main/ask_opts: prompt: received 2 top-level list items');
+    expect(combined).toContain('prompt: [[q1, q2, ...]]');
+  }, 60_000);
 });

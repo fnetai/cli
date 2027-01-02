@@ -37,6 +37,15 @@ export function formatMultiItemPromptMessage(stepKey, count) {
   );
 }
 
+function isPromptOptionsObject(expr) {
+  const entries = getExprObjectEntries(expr);
+  if (entries === null) return false;
+  const keys = new Set(entries.map((entry) => entry?.key).filter(Boolean));
+  if (keys.has('message')) return false;
+  if (keys.has('type') && keys.has('name')) return false;
+  return true;
+}
+
 export function unwrapPromptArgList(stepKey, args, { validate = false, onMultiItem = null } = {}) {
   if (args === undefined || args === null) {
     return { kind: 'dynamic', expr: args };
@@ -50,9 +59,12 @@ export function unwrapPromptArgList(stepKey, args, { validate = false, onMultiIt
       return { kind: 'array', items: [] };
     }
     if (topItems.length >= 2) {
-      const msg = formatMultiItemPromptMessage(stepKey, topItems.length);
-      if (onMultiItem) onMultiItem(msg);
-      if (validate) throw new Error(msg);
+      const isCallWithOptions = !validate && topItems.length === 2 && isPromptOptionsObject(topItems[1]);
+      if (!isCallWithOptions) {
+        const msg = formatMultiItemPromptMessage(stepKey, topItems.length);
+        if (onMultiItem) onMultiItem(msg);
+        if (validate) throw new Error(msg);
+      }
       return { kind: 'array', items: topItems };
     }
     const first = topItems[0];

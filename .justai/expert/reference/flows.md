@@ -35,6 +35,8 @@ queries:
   - "Can a steps group, an if step or a try step wait for a signal?"
   - "Can call: use:e:: take an arrow function?"
   - "How do I create an object from a class with new in a flow?"
+  - "How do I ask several questions in one prompt: step?"
+  - "Why does fnet build warn 'prompt: received 2 top-level list items'?"
 
   # Noun/keyword phrases
   - "flows file"
@@ -1061,6 +1063,29 @@ fnetai/cli#113), and before 1.28.0 that path was printed HTML-escaped: `&gt;` fo
 - **Binary.** `fnet cli:compile` turns the command line program into one binary, as for a
   node.
 
+## Asking several questions in a prompt: step
+
+A list directly under `prompt:` is the **argument list** passed to `@fnet/prompt`, not a list of
+questions. To ask more than one question in one step, put the list of questions inside a list:
+
+```yaml
+main:
+  steps:
+    - ask:
+        prompt:
+          - - { type: input, name: who, message: Your name? }
+            - { type: confirm, name: gift, message: A gift?, initial: false }
+        result: extra
+    - done:
+        return: v::extra
+```
+
+On Bun, a two-item list whose second item is an options object without `message` and without both
+`type` and `name` (such as `[question, { signal }]`) builds without a warning. A flat list of
+questions (or two variables `[v::q1, v::q2]`, or three or more items) warns on Bun (`Only the
+first question is asked.`) and is refused at build time on Rust (Rust also refuses
+`[question, { signal }]`).
+
 ## What the build reports
 
 A build ends in one of three ways: it succeeds, it succeeds with warnings, or it stops with an
@@ -1087,6 +1112,7 @@ it: `/main/load/read`.
 | `no flows file found (looked at: ...)` | no flows anywhere the CLI looks | create the file, or point `flows:` at it |
 | `flows: in fnet.yml is the text "..."` | a plain path in `flows:` | `flows: g::file://./<path>` |
 | `Step ... has cancel: true with strategy: allsettled` | `cancel: true` combined with `allsettled`, which waits for every branch | remove `cancel: true`, or switch `strategy:` to `all`, `race`, or `any` |
+| `Step ...: prompt: received N top-level list items ([q1, q2, ...])` | a flat list directly under `prompt:` (not `[question, { signal }]`); only the first question is asked on Bun | wrap the questions in a nested list: `prompt: [[q1, q2, ...]]` |
 
 | The build stops with | Cause |
 | --- | --- |
