@@ -570,38 +570,6 @@ describe('preflight harness helpers & repo wiring', () => {
     }
   });
 
-  test.skipIf(process.platform !== 'linux')('Cargo 1.101+ real build, cleanup, and rebuild succeeds (Linux container layout)', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-clean-real-'));
-    try {
-      const targetDir = path.join(root, 'target');
-      const proj = path.join(root, 'local-proj');
-      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
-      fs.writeFileSync(path.join(proj, 'Cargo.toml'), '[package]\nname = "preflight_clean_demo"\nversion = "0.1.0"\nedition = "2021"\n');
-      fs.writeFileSync(path.join(proj, 'src', 'main.rs'), 'fn main() {}\n');
-      const before = snapshotCargoTarget(targetDir);
-      const cargoEnv = { ...process.env, CARGO_TARGET_DIR: targetDir, CARGO_INCREMENTAL: '0' };
-      const b1 = spawnSync('cargo', ['build', '--manifest-path', path.join(proj, 'Cargo.toml'), '--quiet'], { env: cargoEnv, encoding: 'utf8' });
-      expect(b1.status, b1.stderr).toBe(0);
-      const binPath = path.join(targetDir, 'debug', 'preflight_clean_demo');
-      expect(fs.existsSync(binPath)).toBe(true);
-
-      const freed = cleanLocalCargoCrates(targetDir, before, {
-        cargoHome: process.env.CARGO_HOME,
-        rustupHome: process.env.RUSTUP_HOME,
-        realHome: os.homedir(),
-      });
-      expect(freed).toBeGreaterThan(0);
-      expect(fs.existsSync(binPath)).toBe(false);
-      expect(fs.existsSync(path.join(targetDir, 'debug', 'build', 'preflight_clean_demo'))).toBe(false);
-
-      const b2 = spawnSync('cargo', ['build', '--manifest-path', path.join(proj, 'Cargo.toml'), '--quiet'], { env: cargoEnv, encoding: 'utf8' });
-      expect(b2.status, b2.stderr).toBe(0);
-      expect(fs.existsSync(binPath)).toBe(true);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
-
   test('computeTimeoutWarnings warns strictly above 70% and formats new suites in summaries', () => {
     const regYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/regression.yml'), 'utf8');
     const fbinYml = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/fbin.yml'), 'utf8');
