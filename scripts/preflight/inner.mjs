@@ -132,6 +132,10 @@ async function withEmptyHome(label, repoDir, fn) {
         createdLinks.push(linkPath);
       }
       unsetCargoEnv = true;
+    } else {
+      process.stderr.write(
+        `[preflight] toolchain dir missing (.rustup=${rustupDir}, .cargo=${cargoDir}); keeping RUSTUP_HOME/CARGO_HOME set for ${label}.\n`
+      );
     }
     const env = buildIsolatedSuiteEnv(process.env, emptyHome, repoDir, {
       realHome: REAL_HOME,
