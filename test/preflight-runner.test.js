@@ -482,6 +482,22 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(winEnv.BUN_INSTALL_CACHE_DIR).toBe('C:\\real\\profile\\.bun\\install\\cache');
     expect(winEnv.Path).toBeUndefined();
     expect(winEnv.PATH).toBe('C:\\work\\pr\\bin;C:\\bun\\bin;C:\\Windows\\System32');
+
+    const unsetEnv = buildIsolatedSuiteEnv(
+      {
+        HOME: '/real/home',
+        RUSTUP_HOME: '/usr/local/rustup',
+        CARGO_HOME: '/usr/local/cargo',
+        PATH: '/usr/bin:/bin',
+      },
+      '/tmp/empty-home',
+      '/work/pr',
+      { realHome: '/real/home', isWin: false, execDir: '/opt/bun/bin', unsetCargoEnv: true }
+    );
+    expect(unsetEnv.HOME).toBe('/tmp/empty-home');
+    expect(unsetEnv.RUSTUP_HOME).toBeUndefined();
+    expect(unsetEnv.CARGO_HOME).toBeUndefined();
+    expect(unsetEnv.BUN_INSTALL_CACHE_DIR).toBe('/real/home/.bun/install/cache');
   });
 
   test('computeTimeoutWarnings warns strictly above 70% and formats new suites in summaries', () => {

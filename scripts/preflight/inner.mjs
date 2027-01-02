@@ -112,14 +112,40 @@ async function execCheck(opts, collector, suite, target, cmd, args, runOpts) {
 
 async function withEmptyHome(label, repoDir, fn) {
   const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), `fnet-preflight-home-${label}-`));
+  const createdLinks = [];
   try {
     const entries = fs.readdirSync(emptyHome);
     if (entries.length !== 0) {
       throw new Error(`Expected empty temp HOME for ${label}, found: ${entries.join(', ')}`);
     }
-    const env = buildIsolatedSuiteEnv(process.env, emptyHome, repoDir, { realHome: REAL_HOME });
+    // Match GitHub Actions: keep RUSTUP_HOME/CARGO_HOME unset so tests that replace HOME
+    // without forwarding them fail here instead of only in CI. Only .rustup and .cargo are
+    // linked into emptyHome (never ~/.fnet or any other user config).
+    const rustupDir = process.env.RUSTUP_HOME || path.join(REAL_HOME, '.rustup');
+    const cargoDir = process.env.CARGO_HOME || path.join(REAL_HOME, '.cargo');
+    let unsetCargoEnv = false;
+    if (fs.existsSync(rustupDir) && fs.existsSync(cargoDir)) {
+      const linkType = IS_WIN ? 'junction' : 'dir';
+      for (const [name, target] of [['.rustup', rustupDir], ['.cargo', cargoDir]]) {
+        const linkPath = path.join(emptyHome, name);
+        fs.symlinkSync(target, linkPath, linkType);
+        createdLinks.push(linkPath);
+      }
+      unsetCargoEnv = true;
+    }
+    const env = buildIsolatedSuiteEnv(process.env, emptyHome, repoDir, {
+      realHome: REAL_HOME,
+      unsetCargoEnv,
+    });
     return await fn(env, emptyHome);
   } finally {
+    // Unlink toolchain symlinks/junctions explicitly before removing emptyHome so targets are never touched.
+    for (const linkPath of createdLinks) {
+      try {
+        if (IS_WIN) fs.rmdirSync(linkPath);
+        else fs.unlinkSync(linkPath);
+      } catch {}
+    }
     try { fs.rmSync(emptyHome, { recursive: true, force: true }); } catch {}
   }
 }
