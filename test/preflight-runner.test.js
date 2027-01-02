@@ -19,6 +19,7 @@ import {
   REGRESSION_JOB_COVERAGE,
   SHARED_CACHE_VOLUMES,
   buildIsolatedSuiteEnv,
+  cleanLocalCargoCrates,
   compareFoundDifferences,
   computeTimeoutWarnings,
   createSleepMonitor,
@@ -30,6 +31,8 @@ import {
   formatDuration,
   formatSkippedTestLines,
   formatSoloPlaySummaryLines,
+  parseDepInfoSources,
+  snapshotCargoTarget,
   stripSoloPlaySteps,
   needsTwoLanes,
   parseBunTestCounts,
@@ -498,6 +501,105 @@ describe('preflight harness helpers & repo wiring', () => {
     expect(unsetEnv.RUSTUP_HOME).toBeUndefined();
     expect(unsetEnv.CARGO_HOME).toBeUndefined();
     expect(unsetEnv.BUN_INSTALL_CACHE_DIR).toBe('/real/home/.bun/install/cache');
+  });
+
+  test('Cargo 1.101+ cleanup parses dep-info, checks written & resolved registry paths, and keeps ambiguous/shared crates', () => {
+    expect(parseDepInfoSources('')).toBeNull();
+    expect(parseDepInfoSources('/t/debug/foo: \\\n /tmp/my\\ dir/src/main.rs /tmp/p/src/lib.rs\n')).toEqual([
+      '/tmp/my dir/src/main.rs',
+      '/tmp/p/src/lib.rs',
+    ]);
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-clean-unit-'));
+    try {
+      const realCargo = path.join(root, 'real-cargo');
+      const realReg = path.join(realCargo, 'registry', 'src', 'tokio');
+      const realRustup = path.join(root, 'real-rustup');
+      const emptyHome = path.join(root, 'empty-home');
+      fs.mkdirSync(realReg, { recursive: true });
+      fs.mkdirSync(realRustup, { recursive: true });
+      fs.mkdirSync(emptyHome, { recursive: true });
+      fs.writeFileSync(path.join(realReg, 'lib.rs'), 'pub fn x() {}');
+      fs.symlinkSync(realCargo, path.join(emptyHome, '.cargo'), 'dir');
+      fs.symlinkSync(realRustup, path.join(emptyHome, '.rustup'), 'dir');
+
+      const targetDir = path.join(root, 'target');
+      const dbg = path.join(targetDir, 'debug');
+      const preHash = path.join(dbg, 'build', 'pre-local', 'h0', 'out');
+      fs.mkdirSync(preHash, { recursive: true });
+      fs.writeFileSync(path.join(preHash, 'pre.d'), `${path.join(dbg, 'pre')}: ${path.join(root, 'pre.rs')}\n`);
+      const before = snapshotCargoTarget(targetDir);
+
+      // Written symlink spelling and resolved real path of registry crates must both stay.
+      const regSymHash = path.join(dbg, 'build', 'tokio-sym', 'h1', 'out');
+      fs.mkdirSync(regSymHash, { recursive: true });
+      fs.writeFileSync(path.join(regSymHash, 'tokio.d'), `${path.join(regSymHash, 'libtokio.rlib')}: ${path.join(emptyHome, '.cargo', 'registry', 'src', 'tokio', 'lib.rs')}\n`);
+      const regRealHash = path.join(dbg, 'build', 'tokio-real', 'h1', 'out');
+      fs.mkdirSync(regRealHash, { recursive: true });
+      fs.writeFileSync(path.join(regRealHash, 'tokio.d'), `${path.join(regRealHash, 'libtokio.rlib')}: ${path.join(realReg, 'lib.rs')}\n`);
+      const ambHash = path.join(dbg, 'build', 'mystery', 'h2', 'out');
+      fs.mkdirSync(ambHash, { recursive: true });
+      fs.writeFileSync(path.join(ambHash, 'mystery.bin'), 'keep');
+      const localHash = path.join(dbg, 'build', 'synth-local', 'h3', 'out');
+      const localOutBin = path.join(localHash, 'synth_bin');
+      const localTopBin = path.join(dbg, 'synth_bin');
+      const localTopDep = path.join(dbg, 'synth_bin.d');
+      fs.mkdirSync(localHash, { recursive: true });
+      fs.writeFileSync(localOutBin, 'synth-binary-bytes');
+      fs.linkSync(localOutBin, localTopBin);
+      fs.writeFileSync(localTopDep, `${localTopBin}: ${path.join(root, 'synth', 'src', 'main.rs')}\n`);
+
+      const freed = cleanLocalCargoCrates(targetDir, before, {
+        cargoHome: realCargo,
+        rustupHome: realRustup,
+        realHome: root,
+        emptyHome,
+      });
+      expect(freed).toBeGreaterThan(0);
+      expect(fs.existsSync(path.join(dbg, 'build', 'synth-local'))).toBe(false);
+      expect(fs.existsSync(localTopBin)).toBe(false);
+      expect(fs.existsSync(localTopDep)).toBe(false);
+      expect(fs.existsSync(preHash)).toBe(true);
+      expect(fs.existsSync(regSymHash)).toBe(true);
+      expect(fs.existsSync(regRealHash)).toBe(true);
+      expect(fs.existsSync(ambHash)).toBe(true);
+    } finally {
+      try { fs.unlinkSync(path.join(root, 'empty-home', '.cargo')); } catch {}
+      try { fs.unlinkSync(path.join(root, 'empty-home', '.rustup')); } catch {}
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform !== 'linux')('Cargo 1.101+ real build, cleanup, and rebuild succeeds (Linux container layout)', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnet-clean-real-'));
+    try {
+      const targetDir = path.join(root, 'target');
+      const proj = path.join(root, 'local-proj');
+      fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(proj, 'Cargo.toml'), '[package]\nname = "preflight_clean_demo"\nversion = "0.1.0"\nedition = "2021"\n');
+      fs.writeFileSync(path.join(proj, 'src', 'main.rs'), 'fn main() {}\n');
+      const before = snapshotCargoTarget(targetDir);
+      const cargoEnv = { ...process.env, CARGO_TARGET_DIR: targetDir, CARGO_INCREMENTAL: '0' };
+      const b1 = spawnSync('cargo', ['build', '--manifest-path', path.join(proj, 'Cargo.toml'), '--quiet'], { env: cargoEnv, encoding: 'utf8' });
+      expect(b1.status, b1.stderr).toBe(0);
+      const binPath = path.join(targetDir, 'debug', 'preflight_clean_demo');
+      expect(fs.existsSync(binPath)).toBe(true);
+
+      const freed = cleanLocalCargoCrates(targetDir, before, {
+        cargoHome: process.env.CARGO_HOME,
+        rustupHome: process.env.RUSTUP_HOME,
+        realHome: os.homedir(),
+      });
+      expect(freed).toBeGreaterThan(0);
+      expect(fs.existsSync(binPath)).toBe(false);
+      expect(fs.existsSync(path.join(targetDir, 'debug', 'build', 'preflight_clean_demo'))).toBe(false);
+
+      const b2 = spawnSync('cargo', ['build', '--manifest-path', path.join(proj, 'Cargo.toml'), '--quiet'], { env: cargoEnv, encoding: 'utf8' });
+      expect(b2.status, b2.stderr).toBe(0);
+      expect(fs.existsSync(binPath)).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test('computeTimeoutWarnings warns strictly above 70% and formats new suites in summaries', () => {
