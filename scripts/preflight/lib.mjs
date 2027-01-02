@@ -413,7 +413,12 @@ export function buildIsolatedSuiteEnv(
   baseEnv,
   emptyHome,
   repoDir,
-  { realHome, isWin = process.platform === 'win32', execDir = path.dirname(process.execPath) } = {}
+  {
+    realHome,
+    isWin = process.platform === 'win32',
+    execDir = path.dirname(process.execPath),
+    unsetCargoEnv = false,
+  } = {}
 ) {
   const src = baseEnv || {};
   const resolvedRealHome =
@@ -421,8 +426,13 @@ export function buildIsolatedSuiteEnv(
   const env = { ...src };
 
   const pathApi = isWin ? path.win32 : path.posix;
-  env.RUSTUP_HOME = src.RUSTUP_HOME || pathApi.join(resolvedRealHome, '.rustup');
-  env.CARGO_HOME = src.CARGO_HOME || pathApi.join(resolvedRealHome, '.cargo');
+  if (unsetCargoEnv) {
+    delete env.RUSTUP_HOME;
+    delete env.CARGO_HOME;
+  } else {
+    env.RUSTUP_HOME = src.RUSTUP_HOME || pathApi.join(resolvedRealHome, '.rustup');
+    env.CARGO_HOME = src.CARGO_HOME || pathApi.join(resolvedRealHome, '.cargo');
+  }
   env.BUN_INSTALL_CACHE_DIR =
     src.BUN_INSTALL_CACHE_DIR || pathApi.join(resolvedRealHome, '.bun', 'install', 'cache');
 
