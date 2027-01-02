@@ -402,10 +402,11 @@ A question is asked as `@fnet/prompt` asks it in a terminal:
   (`<title>: That answer is not valid.`); a single-question form says `That answer is not valid.`,
   and error text returned by `validate` stays as written. A Rust `prompt:` step refuses `result`
   (and `format`) hooks.
-- **`required: false` without `initial`.** On both Bun and Rust, a `prompt:` step with
-  `required: false` and no `initial` leaves the field optional on the wire for `input`, `text`,
-  `list`, `multiselect`, and `form` parts (yielding `""`, `[]`, and `""` when omitted). Types
-  whose empty Enter picks a real value (`numeral`, `number`, `confirm`, `toggle`, `select`,
+- **`required: false` without `initial`.** A `prompt:` step with `required: false` and no
+  `initial` leaves the field optional on the wire for `input`, `text`, `list`, and `multiselect`
+  on both Bun and Rust, and for `form` parts on Bun (yielding `""`, `[]`, and `""` when
+  omitted). Rust refuses `form` and `autocomplete` at build time by name. Types whose empty
+  Enter picks a real value (`numeral`, `number`, `confirm`, `toggle`, `select`, and on Bun
   `autocomplete`) stay required on the wire so a client never selects a value by leaving a field
   out.
 - **`title` and `description`.** When a question provides `title`, it is used as the field's
