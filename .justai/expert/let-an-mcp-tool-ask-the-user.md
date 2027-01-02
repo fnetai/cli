@@ -75,3 +75,4 @@ Which prompt types can be asked and how: `reference/mcp.md`. Reference:
 
 - `reference/mcp.md`
 - `give-a-flow-project-more-than-one-mcp-tool.md`
+- `let-a-json-schema-ask-the-agent.md`
