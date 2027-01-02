@@ -26,6 +26,7 @@ import {
   FBIN_CHECKS,
   RUST_WINDOWS_TARGET_SCRIPT,
   buildIsolatedSuiteEnv,
+  cleanLocalCargoCrates,
   compareFoundDifferences,
   extractWindowsCiTestFiles,
   formatDuration,
@@ -33,6 +34,7 @@ import {
   parseSkippedTestNames,
   parseConformanceCounts,
   runCmdAsync,
+  snapshotCargoTarget,
   stripSoloPlaySteps,
 } from './lib.mjs';
 
@@ -467,9 +469,20 @@ async function runConformance(opts, repoDir, collector) {
   });
 }
 
+const freeBytesOf = (dir) => { try { const st = fs.statfsSync(dir); return Number(st.bavail) * Number(st.bsize); } catch { return null; } };
+const formatMb = (bytes) => (Number.isFinite(bytes) ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : 'n/a');
+function cleanTargetAfterRun(opts, label, targetDir, beforeSnap, env, emptyHome) {
+  if (!targetDir || !beforeSnap) return 0;
+  const freed = cleanLocalCargoCrates(targetDir, beforeSnap, { cargoHome: env.CARGO_HOME, rustupHome: env.RUSTUP_HOME, realHome: REAL_HOME, emptyHome });
+  if (freed > 0) log(opts.quiet, opts.os, `freed ${formatMb(freed)} after ${label}`);
+  return freed;
+}
+
 async function runExamples(opts, repoDir, collector) {
-  return withEmptyHome('examples', repoDir, async (env) => {
+  return withEmptyHome('examples', repoDir, async (env, emptyHome) => {
     const frunPath = path.join(repoDir, 'bin', 'frun');
+    const targetDir = opts.os === 'linux' ? env.CARGO_TARGET_DIR : null;
+    const beforeSnap = targetDir ? snapshotCargoTarget(targetDir) : null;
     let pass = 0;
     let fail = 0;
     let suiteMs = 0;
@@ -494,6 +507,8 @@ async function runExamples(opts, repoDir, collector) {
         log(opts.quiet, opts.os, `FAIL examples ${label} (${formatDuration(r.ms)})`);
       }
     }
+    if (fail === 0) cleanTargetAfterRun(opts, 'examples', targetDir, beforeSnap, env, emptyHome);
+    else if (targetDir) log(opts.quiet, opts.os, 'kept newly built Cargo crates for examples (suite failed)');
     collector.suites.examples = { pass, fail, commands: EXAMPLE_COMMANDS.length, ms: suiteMs, ok: fail === 0 };
     log(opts.quiet, opts.os, `examples: ${pass}/${pass + fail} (${formatDuration(suiteMs)})`);
   });
@@ -533,11 +548,19 @@ async function runMatrix(opts, repoDir, collector) {
 }
 
 async function runRustE2e(opts, repoDir, rustE2eFiles, collector) {
-  return withEmptyHome('rust-e2e', repoDir, async (env) => {
+  return withEmptyHome('rust-e2e', repoDir, async (env, emptyHome) => {
     let pass = 0;
     let fail = 0;
     let suiteMs = 0;
     let extraFiles = 0;
+    const targetDir = opts.os === 'linux' ? env.CARGO_TARGET_DIR : null;
+    let minFreeBytes = targetDir ? freeBytesOf(targetDir) : null;
+    let totalFreedBytes = 0;
+    const trackFree = () => {
+      const fb = targetDir ? freeBytesOf(targetDir) : null;
+      if (fb !== null && (minFreeBytes === null || fb < minFreeBytes)) minFreeBytes = fb;
+      return fb;
+    };
 
     // Mirror regression.yml `unit-rust` Windows-target compile check without silently installing
     // rustup targets on the macOS host.
@@ -593,11 +616,13 @@ async function runRustE2e(opts, repoDir, rustE2eFiles, collector) {
 
     log(opts.quiet, opts.os, `running ${rustE2eFiles.length} rust-e2e test files...`);
     for (const rel of rustE2eFiles) {
+      const beforeSnap = targetDir ? snapshotCargoTarget(targetDir) : null;
       const r = await execCheck(opts, collector, 'rust-e2e', rel, process.execPath, ['test', rel], {
         cwd: repoDir,
         env,
         timeout: 600_000,
       });
+      trackFree();
       suiteMs += r.ms;
       const counts = parseBunTestCounts(r.combined);
       const pCount = counts.pass;
@@ -610,10 +635,15 @@ async function runRustE2e(opts, repoDir, rustE2eFiles, collector) {
         collector.ok = false;
         collector.failures.push({ suite: 'rust-e2e', target: rel, tail: tailLines(r.combined) });
         log(opts.quiet, opts.os, `FAIL ${rel} (${formatDuration(r.ms)})`);
+        if (targetDir) log(opts.quiet, opts.os, `kept newly built Cargo crates for ${rel} (test failed)`);
+      } else {
+        totalFreedBytes += cleanTargetAfterRun(opts, rel, targetDir, beforeSnap, env, emptyHome);
       }
     }
+    const endFree = trackFree();
     collector.suites['rust-e2e'] = { pass, fail, files: rustE2eFiles.length + extraFiles, ms: suiteMs, ok: fail === 0 };
-    log(opts.quiet, opts.os, `rust-e2e: ${pass}/${pass + fail} (${formatDuration(suiteMs)})`);
+    const extra = targetDir ? `; freed ${formatMb(totalFreedBytes)}, free min=${formatMb(minFreeBytes)}, end=${formatMb(endFree)}` : '';
+    log(opts.quiet, opts.os, `rust-e2e: ${pass}/${pass + fail} (${formatDuration(suiteMs)}${extra})`);
   });
 }
 

@@ -3,6 +3,7 @@
  * isolated empty-HOME env construction, and CI workflow parity/timeout helpers).
  */
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import YAML from 'yaml';
@@ -1163,4 +1164,115 @@ export function parsePreflightArgs(argv) {
     }
   }
   return opts;
+}
+
+const NON_PROFILE_DIRS = new Set(['build', 'deps', 'examples', 'incremental', '.fingerprint', 'tmp']);
+const normPosix = (p) => path.posix.normalize(String(p || '')).replace(/\/+$/, '');
+const listEnts = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
+const isTopBin = (e) => e.isFile() && !e.name.endsWith('.d') && !e.name.startsWith('.');
+const inoKey = (p) => { try { const s = fs.lstatSync(p); return s.ino ? `${s.dev}:${s.ino}` : ''; } catch { return ''; } };
+
+// Parses Cargo dep-info (`.d`) source paths; returns null when empty/unreadable.
+export function parseDepInfoSources(text) {
+  const out = [];
+  for (const raw of String(text || '').replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
+    const line = raw.trim();
+    const sep = line.indexOf(': ');
+    if (sep === -1) continue;
+    for (const m of line.slice(sep + 2).matchAll(/(?:\\ |\S)+/g)) out.push(m[0].replace(/\\ /g, ' '));
+  }
+  return out.length > 0 ? out : null;
+}
+
+function excludedCargoPrefixes({ cargoHome, rustupHome, realHome, emptyHome } = {}) {
+  const dirs = [
+    ...[cargoHome, realHome && path.join(realHome, '.cargo'), emptyHome && path.join(emptyHome, '.cargo')].filter(Boolean).flatMap((c) => [path.join(c, 'registry'), path.join(c, 'git')]),
+    ...[rustupHome, realHome && path.join(realHome, '.rustup'), emptyHome && path.join(emptyHome, '.rustup')].filter(Boolean),
+  ];
+  const out = new Set();
+  for (const d of dirs) { out.add(normPosix(d)); try { out.add(normPosix(fs.realpathSync(d))); } catch {} }
+  return [...out].filter(Boolean);
+}
+
+function isExcludedPath(p, excluded) {
+  const hit = (x) => { const n = normPosix(x); return excluded.some((pre) => n === pre || n.startsWith(`${pre}/`)); };
+  if (hit(p)) return true;
+  try { return hit(fs.realpathSync(p)); } catch { return false; }
+}
+
+function listCargoProfiles(targetDir) {
+  const out = [];
+  const add = (d) => { if (fs.existsSync(path.join(d, 'build'))) out.push(d); };
+  for (const e of listEnts(targetDir).filter((x) => x.isDirectory())) {
+    if (e.name === 'debug' || e.name === 'release') add(path.join(targetDir, e.name));
+    else if (!NON_PROFILE_DIRS.has(e.name)) { add(path.join(targetDir, e.name, 'debug')); add(path.join(targetDir, e.name, 'release')); }
+  }
+  return out;
+}
+
+function dirBytes(dir) {
+  let total = 0;
+  for (const e of listEnts(dir)) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) total += dirBytes(p);
+    else if (e.isFile()) { try { total += fs.lstatSync(p).size; } catch {} }
+  }
+  return total;
+}
+
+function depFileIsLocal(df, excluded) {
+  try { const srcs = parseDepInfoSources(fs.readFileSync(df, 'utf8')); return Boolean(srcs) && srcs.every((s) => !isExcludedPath(s, excluded)); }
+  catch { return false; }
+}
+
+// Snapshots Cargo 1.101+ `<profile>/build/<crate>/<hash>` dirs (Linux container).
+export function snapshotCargoTarget(targetDir) {
+  const snap = new Map();
+  for (const profile of listCargoProfiles(targetDir)) {
+    const buildDir = path.join(profile, 'build');
+    const hashes = new Set();
+    for (const c of listEnts(buildDir).filter((e) => e.isDirectory())) {
+      for (const h of listEnts(path.join(buildDir, c.name)).filter((e) => e.isDirectory())) hashes.add(`${c.name}/${h.name}`);
+    }
+    snap.set(profile, hashes);
+  }
+  return snap;
+}
+
+// Removes newly added `<profile>/build/<crate>/<hash>` dirs (and hard-linked top-level bins)
+// whose dep-info sources lie strictly outside registry/git/rustup. Returns freed bytes.
+export function cleanLocalCargoCrates(targetDir, before, opts = {}) {
+  const excluded = excludedCargoPrefixes(opts);
+  let freed = 0;
+  for (const profile of listCargoProfiles(targetDir)) {
+    const prev = before?.get(profile) || new Set();
+    const binsByIno = new Map();
+    for (const e of listEnts(profile).filter(isTopBin)) {
+      const k = inoKey(path.join(profile, e.name));
+      if (k) binsByIno.set(k, [...(binsByIno.get(k) || []), e.name]);
+    }
+    const buildDir = path.join(profile, 'build');
+    for (const c of listEnts(buildDir).filter((e) => e.isDirectory())) {
+      const crateDir = path.join(buildDir, c.name);
+      for (const h of listEnts(crateDir).filter((e) => e.isDirectory() && !prev.has(`${c.name}/${e.name}`))) {
+        const hashDir = path.join(crateDir, h.name);
+        const depFiles = [];
+        const matchedBins = new Set();
+        for (const o of listEnts(path.join(hashDir, 'out')).filter((e) => e.isFile())) {
+          const op = path.join(hashDir, 'out', o.name);
+          if (o.name.endsWith('.d')) depFiles.push(op);
+          else for (const bn of binsByIno.get(inoKey(op)) || []) {
+            matchedBins.add(bn);
+            if (fs.existsSync(path.join(profile, `${bn}.d`))) depFiles.push(path.join(profile, `${bn}.d`));
+          }
+        }
+        if (depFiles.length === 0 || !depFiles.every((df) => depFileIsLocal(df, excluded))) continue;
+        freed += dirBytes(hashDir);
+        for (const bn of matchedBins) { try { fs.unlinkSync(path.join(profile, bn)); } catch {} try { fs.unlinkSync(path.join(profile, `${bn}.d`)); } catch {} }
+        try { fs.rmSync(hashDir, { recursive: true, force: true }); } catch {}
+      }
+      try { if (listEnts(crateDir).length === 0) fs.rmdirSync(crateDir); } catch {}
+    }
+  }
+  return freed;
 }
