@@ -9,6 +9,11 @@ const ROOT = path.resolve(import.meta.dir, '..');
 const FNET = path.join(ROOT, 'src', 'fnet-cli', 'index.js');
 const HAS_CARGO = spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0;
 const TMP_DIRS = [];
+// HOME is an empty folder in these tests: cargo still has to find the real toolchain and cache.
+const CARGO_ENV = {
+  RUSTUP_HOME: process.env.RUSTUP_HOME || path.join(os.homedir(), '.rustup'),
+  CARGO_HOME: process.env.CARGO_HOME || path.join(os.homedir(), '.cargo'),
+};
 
 function makeTemp(prefix) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -120,7 +125,7 @@ optPrompt:
 `,
       'utf8'
     );
-    const env = { ...process.env, HOME: home, CARGO_TARGET_DIR: cargoTarget.dir };
+    const env = { ...process.env, ...CARGO_ENV, HOME: home, CARGO_TARGET_DIR: cargoTarget.dir };
     const gen = spawnSync('bun', [FNET, 'build', '--mode', 'file'], {
       cwd: dir,
       env,
@@ -354,7 +359,7 @@ flows:
     const rustHome = path.join(rustDir, 'home');
     fs.mkdirSync(rustHome, { recursive: true });
     fs.writeFileSync(path.join(rustDir, 'fnet.yml'), makeYml('rust', 'parity671rust'), 'utf8');
-    const rustEnv = { ...process.env, HOME: rustHome, CARGO_TARGET_DIR: cargoTarget.dir, TOK: secretVal, tok: secretVal };
+    const rustEnv = { ...process.env, ...CARGO_ENV, HOME: rustHome, CARGO_TARGET_DIR: cargoTarget.dir, TOK: secretVal, tok: secretVal };
     const rustGen = spawnSync('bun', [FNET, 'build', '--mode', 'file'], {
       cwd: rustDir,
       env: rustEnv,
