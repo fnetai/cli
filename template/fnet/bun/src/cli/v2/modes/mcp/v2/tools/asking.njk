@@ -60,7 +60,7 @@ const runAsking = async (run, ctx, binding) => {
       sent = sent.then(() => ctx.mcpReq.notify({ method: 'notifications/progress', params })).catch(() => {});
     };
 
-    const running = run({ ask, answerAsk, signal: controller.signal, step }).then((value) => ({ value }));
+    const running = runWithAsker(ask, () => run({ ask, answerAsk, signal: controller.signal, step })).then((value) => ({ value }));
     // A run that is left, and stopped later, ends with an error nobody waits for.
     running.catch(() => {});
     const outcome = await Promise.race([running, waiting.then((question) => ({ question }))]);
@@ -150,7 +150,7 @@ const runAsking = async (run, ctx, binding) => {
     sent = sent.then(() => ctx.mcpReq.notify({ method: 'notifications/progress', params })).catch(() => {});
   };
 
-  const running = run({ ask, signal: controller.signal, step }).then((value) => ({ value }));
+  const running = runWithAsker(ask, () => run({ ask, signal: controller.signal, step })).then((value) => ({ value }));
   // A run that is left, and stopped later, ends with an error nobody waits for.
   running.catch(() => {});
   const outcome = await Promise.race([running, waiting.then((question) => ({ question }))]);

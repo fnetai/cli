@@ -1,0 +1,100 @@
+$meta:
+  subject: mcp
+  tags:
+    - mcp
+    - tool
+    - object-from-schema
+    - prompt
+    - elicitation
+    - input-required
+    - agent
+  queries:
+    - Can an MCP tool call @fnet/object-from-schema and ask the client?
+    - How does a JSON Schema ask an MCP client in Flownet?
+    - How are nested objects, lists, choices, and if/then asked over MCP?
+  notes:
+    - |
+      When a tool runs on Bun (MCP SDK v2), Flownet binds an AsyncLocalStorage at
+      globalThis[Symbol.for('fnet.asker')]. A call to npm:@fnet/object-from-schema
+      routes its questions through that door: plain fields of each object go out as
+      one form with omit: true, object path/title and notes travel in options.about,
+      and optional fields left out stay absent from the returned object.
+
+$play:
+  entry: mcp
+  steps:
+    - tools: [configure]
+    - call: configure
+      answers:
+        - { name: web, env: prod }
+        - { host: db.internal, port: 5432 }
+        - { value: true }
+        - { value: api }
+        - { value: false }
+        - { region: prod-region }
+    - returns:
+        name: web
+        env: prod
+        db:
+          host: db.internal
+          port: 5432
+        tags: [api]
+        region: prod-region
+
+main:
+  steps:
+    - hello:
+        return: Call the configure tool through its MCP server (fnet cli --cli-mode mcp).
+
+configure:
+  tool: Configures a service from a JSON Schema, asking the client for each object.
+  steps:
+    - ask:
+        call: npm:@fnet/object-from-schema
+        args:
+          schema:
+            type: object
+            title: Service Config
+            properties:
+              name:
+                type: string
+                title: Service name
+              env:
+                type: string
+                title: Environment
+                enum: [dev, prod]
+              db:
+                type: object
+                title: Database
+                properties:
+                  host:
+                    type: string
+                    title: DB host
+                  port:
+                    type: integer
+                    title: DB port
+                    minimum: 1
+                    maximum: 65535
+                required: [host, port]
+              tags:
+                type: array
+                description: Service tags
+                uniqueItems: true
+                items:
+                  type: string
+            required: [name, env]
+            if:
+              properties:
+                env:
+                  const: prod
+              required: [env]
+            then:
+              properties:
+                region:
+                  type: string
+                  title: Production region
+              required: [region]
+        result: config
+
+    - done:
+        return: v::config

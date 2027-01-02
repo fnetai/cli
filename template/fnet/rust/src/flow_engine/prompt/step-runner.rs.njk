@@ -155,10 +155,18 @@ pub async fn run_prompt_step<'a>(
                     }
                 };
                 if let Some(ref validate_fn) = q.validate {
-                    if let Err(msg) = validate_fn(&candidate) {
-                        prev_text = typed;
-                        err_msg = Some(msg);
-                        continue;
+                    match validate_fn(&candidate) {
+                        PromptValidateOutcome::Valid => {}
+                        PromptValidateOutcome::InvalidDefault => {
+                            prev_text = typed;
+                            err_msg = Some("Invalid value".to_string());
+                            continue;
+                        }
+                        PromptValidateOutcome::InvalidMessage(msg) => {
+                            prev_text = typed;
+                            err_msg = Some(msg);
+                            continue;
+                        }
                     }
                 }
                 break candidate;

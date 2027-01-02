@@ -78,6 +78,11 @@ start with the answer, and the task is completed with `{ drink: "tea" }`.
 - **The flow runs again for each answer.** Ask first, then do what changes something.
 - **Cancelling.** There is no "decline": the other agent cancels the task (`CancelTask`).
 - **Secrets are not asked:** `password` and `invisible` questions are refused.
+- **Nodes that call `@fnet/prompt`:** a skill calling `@fnet/object-from-schema` (or any node
+  calling `@fnet/prompt`) asks the other agent automatically through
+  `globalThis[Symbol.for('fnet.asker')]`. `@fnet/object-from-schema` asks the plain fields of
+  each object as one form with `omit: true`, puts waiting notes and the object path/title in
+  `about` (above the text part of the `input-required` message), and disables Back.
 - **No message while the flow runs.** A message to a task whose flow is running is refused
   until the flow asks for one.
 

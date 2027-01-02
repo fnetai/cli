@@ -19,6 +19,8 @@ import { default as Completer_0 } from "../default/tool_B_3_subworkflow.js";
 
 import { default as Completer_1 } from "../default/tool_B_4_subworkflow.js";
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { redact, redactError } from "../default/secrets.js";
 
 // Shared: crypto module (used by MCP and Webhook modes)
@@ -1040,6 +1042,17 @@ const run = async () => {
 
     const questionError = (message, code) =>
       Object.assign(new Error(message), { code });
+    const fnetAskerStorage =
+      globalThis[Symbol.for("fnet.asker")] ||
+      (globalThis[Symbol.for("fnet.asker")] = new AsyncLocalStorage());
+    const runWithAsker = (ask, fn) =>
+      fnetAskerStorage.run(
+        {
+          version: 1,
+          ask: (question, options) => ask(question, undefined, options),
+        },
+        fn,
+      );
 
     const HIDDEN_DEFAULT_HINT = "Leave empty to keep the default.";
 
@@ -1195,10 +1208,20 @@ const run = async () => {
 
     // One question as fields of a form: what it asks, and how the content becomes its answer.
     // `asker` says who asks, in the words of a question that cannot be asked.
-    const fieldsOf = (one, answers, asker, redact, stepPath) => {
+    const EMPTY_OK_TYPES = ["input", "text", "list", "multiselect"];
+    const fieldsOf = (one, answers, asker, redact, stepPath, omit = false) => {
       const type = one.type || "input";
       const rawText = typeof one.message === "string" ? one.message : one.name;
       const text = redactTextOf(redact, rawText);
+      const rawTitle =
+        typeof one.title === "string" && one.title.trim() !== ""
+          ? one.title
+          : rawText;
+      const title = redactTextOf(redact, rawTitle);
+      const rawDesc =
+        typeof one.description === "string" && one.description.trim() !== ""
+          ? one.description
+          : undefined;
       if (["password", "invisible", "basicauth"].includes(type)) {
         throw questionError(
           `The question "${text}" asks for a secret (${type}); ${asker.secret}`,
@@ -1235,9 +1258,13 @@ const run = async () => {
         initial = Array.isArray(initial) ? initial.join(", ") : String(initial);
       const hiddenDefault =
         initial !== undefined && holdsSecret(redact, initial);
+      const descParts = [
+        rawDesc !== undefined ? redactTextOf(redact, rawDesc) : null,
+        hiddenDefault ? HIDDEN_DEFAULT_HINT : null,
+      ].filter(Boolean);
       const field = (schema) => ({
-        title: text,
-        ...(hiddenDefault ? { description: HIDDEN_DEFAULT_HINT } : {}),
+        title,
+        ...(descParts.length ? { description: descParts.join("\n") } : {}),
         ...schema,
         ...(initial !== undefined && !hiddenDefault
           ? { default: initial }
@@ -1251,6 +1278,7 @@ const run = async () => {
         );
         const wireParts = redactFormParts(redact, parts, stepPath, one.name);
         return {
+          label: title,
           properties: Object.fromEntries(
             wireParts.map(
               ({ part, wireKey, wireTitle, hiddenDefault: partHidden }) => [
@@ -1267,8 +1295,20 @@ const run = async () => {
             ),
           ),
           required: wireParts
-            .filter(({ part }) => part.initial === undefined)
+            .filter(
+              ({ part }) =>
+                part.initial === undefined &&
+                one.required !== false &&
+                part.required !== false,
+            )
             .map(({ wireKey }) => wireKey),
+          isOmitted: (content) =>
+            omit &&
+            one.required === false &&
+            wireParts.every(
+              ({ part, wireKey }) =>
+                part.initial === undefined && content[wireKey] === undefined,
+            ),
           valueOf: (content) =>
             Object.fromEntries(
               wireParts.map(({ part, wireKey, hiddenDefault: partHidden }) => {
@@ -1309,9 +1349,19 @@ const run = async () => {
           `The question "${text}" is a ${type}, ${asker.flat} (input, numeral, confirm, toggle, select, autocomplete, multiselect, list, form).`,
           "PROMPT_NOT_ASKED",
         );
+      const canOmit =
+        initial === undefined &&
+        one.required === false &&
+        (omit || EMPTY_OK_TYPES.includes(type));
       return {
+        label: title,
         properties: { [one.name]: field(schema) },
-        required: initial === undefined ? [one.name] : [],
+        required: initial === undefined && !canOmit ? [one.name] : [],
+        isOmitted: (content) =>
+          omit &&
+          initial === undefined &&
+          one.required === false &&
+          content[one.name] === undefined,
         valueOf: (content) => {
           const given = content[one.name];
           const useInit =
@@ -1322,7 +1372,13 @@ const run = async () => {
                   Array.isArray(given) &&
                   given.length === 0)));
           const value = useInit
-            ? initial
+            ? initial !== undefined
+              ? initial
+              : ["input", "text"].includes(type)
+                ? ""
+                : type === "multiselect"
+                  ? []
+                  : initial
             : ["select", "autocomplete"].includes(type)
               ? restore(given)
               : type === "multiselect" && Array.isArray(given)
@@ -1338,27 +1394,30 @@ const run = async () => {
       };
     };
 
-    // The answer to one question: its result function, then its validate function (true, or
-    // what is wrong).
-    const finishAnswer = (one, value, answers) => {
-      const final =
-        typeof one.result === "function"
-          ? one.result.call(promptThis(one, answers), value)
-          : value;
+    // The answer to one question: its validate function on the raw value (true, or what is
+    // wrong), then its result function, matching enquirer in a terminal.
+    const finishAnswer = (one, value, answers, fieldLabel) => {
       if (typeof one.validate === "function") {
         const verdict = one.validate.call(
           promptThis(one, answers),
-          final,
+          value,
           promptThis(one, answers),
         );
-        if (verdict !== true && verdict !== undefined)
+        if (verdict !== true && verdict !== undefined) {
           return {
             problem:
               typeof verdict === "string"
                 ? verdict
-                : "That answer is not valid.",
+                : fieldLabel
+                  ? `${fieldLabel}: That answer is not valid.`
+                  : "That answer is not valid.",
           };
+        }
       }
+      const final =
+        typeof one.result === "function"
+          ? one.result.call(promptThis(one, answers), value)
+          : value;
       return { value: final };
     };
 
@@ -1567,7 +1626,15 @@ const run = async () => {
         });
       };
 
-      const ask = async (question, stepPath) => {
+      const ask = async (question, stepPath, options) => {
+        if (options?.signal?.aborted)
+          throw questionError("The run was stopped.", "RUN_STOPPED");
+        const omit = Boolean(options?.omit);
+        const about =
+          typeof options?.about === "string" && options.about.trim() !== ""
+            ? options.about
+            : undefined;
+        let usedAbout = false;
         const questions = questionsOf(question);
         const answers = {};
         const dynamic = questions.some((one) =>
@@ -1588,15 +1655,20 @@ const run = async () => {
             }
             asking.push({
               one,
-              fields: fieldsOf(one, answers, asker, redact, stepPath),
+              fields: fieldsOf(one, answers, asker, redact, stepPath, omit),
             });
           }
           if (asking.length === 0) continue;
-          const message = asking
+          const baseMessage = asking
             .map(({ one }) =>
               typeof one.message === "string" ? one.message : one.name,
             )
             .join("\n");
+          const message =
+            about && !usedAbout
+              ? ((usedAbout = true),
+                baseMessage ? `${about}\n${baseMessage}` : about)
+              : baseMessage;
           const requestedSchema = {
             type: "object",
             properties: Object.assign(
@@ -1611,10 +1683,13 @@ const run = async () => {
           await elicit(message, requestedSchema, (content) => {
             finished = {};
             for (const { one, fields } of asking) {
-              const outcome = finishAnswer(one, fields.valueOf(content), {
-                ...answers,
-                ...finished,
-              });
+              if (omit && fields.isOmitted(content)) continue;
+              const outcome = finishAnswer(
+                one,
+                fields.valueOf(content),
+                { ...answers, ...finished },
+                asking.length > 1 ? fields.label : undefined,
+              );
               if (outcome.problem) return outcome.problem;
               finished[one.name] = outcome.value;
             }
@@ -1711,9 +1786,9 @@ const run = async () => {
                 .catch(() => {});
             };
 
-      const running = run({ ask, signal: controller.signal, step }).then(
-        (value) => ({ value }),
-      );
+      const running = runWithAsker(ask, () =>
+        run({ ask, signal: controller.signal, step }),
+      ).then((value) => ({ value }));
       // A run that is left, and stopped later, ends with an error nobody waits for.
       running.catch(() => {});
       const outcome = await Promise.race([

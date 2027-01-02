@@ -23,7 +23,7 @@
                 fn __run<R: crate::core::flow_engine::PromptValidateResult>(
                     f: impl FnOnce(&serde_json::Value) -> R,
                     v: &serde_json::Value,
-                ) -> Result<(), String> {
+                ) -> crate::core::flow_engine::PromptValidateOutcome {
                     f(v).into_validate_result()
                 }
                 __run({{ q.validateExpr | safe }}, __v)

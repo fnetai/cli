@@ -285,6 +285,15 @@ ends a task at a question). A secret (`password`, `invisible`) is not asked (`PR
 the question types are those of MCP: `input`, `text`, `numeral`, `number`, `confirm`, `toggle`,
 `select`, `autocomplete`, `multiselect`, `list`, `form`.
 
+As in MCP (`reference/mcp.md`), `validate` runs on the raw answer before `result` (matching the
+terminal), `required: false` without `initial` leaves `input`, `text`, `list`, and `multiselect`
+optional on the wire on both Bun and Rust and `form` parts on Bun (Rust refuses `form` and
+`autocomplete` at build time by name), `title` and `description` are forwarded
+when given, and on Bun the skill runs inside `globalThis[Symbol.for('fnet.asker')]`
+(`{ version: 1, ask(questions, options) }`) supporting `signal`, `omit: true`, and `about`
+(prepended above the `input-required` text part). Nodes calling `@fnet/prompt` or
+`@fnet/object-from-schema` therefore ask the other agent automatically.
+
 **Secrets in questions (Bun and Rust).** Any declared secret read in the process is replaced by
 `[secret <name>]` in outbound `status.message`, `history`, `requestedSchema` (`title`, `enum`,
 and `form` field titles/keys on Bun), `metadata.asking`, `metadata.answers[].question`,

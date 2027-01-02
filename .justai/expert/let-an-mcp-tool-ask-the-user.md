@@ -61,6 +61,12 @@ asks there.
   something.
 - A declined question fails the step with `PROMPT_CANCELLED`, as in a terminal; `try` catches it.
 - Secrets (`password`) are not asked through MCP.
+- Nodes that call `@fnet/prompt` (such as `@fnet/object-from-schema`) also ask the client
+  automatically inside MCP tools, resources, and prompt-templates through
+  `globalThis[Symbol.for('fnet.asker')]`. `@fnet/object-from-schema` groups the plain fields of
+  each object into one form, passes `omit: true` so omitted optional fields stay absent from the
+  result object (not `false`, `0`, the first choice, or `[]`), puts waiting notes and the object
+  path/title in `about`, and disables Back. Reference: `fnet-reference/fnet/mcp/19.yml`.
 
 Which prompt types can be asked and how: `reference/mcp.md`. Reference:
 `fnet-reference/fnet/mcp/07.yml`, played with `frun mcp-07`.

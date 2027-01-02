@@ -228,12 +228,24 @@ async fn a2a_run_prompt_replay<'a>(
 
         let mut finished = Map::new();
         let mut validate_err: Option<String> = None;
+        let multi = asking.len() > 1;
         for (def, q) in &asking {
             let val = a2a_field_value_of(def, &filled);
             if let Some(ref vfn) = q.validate {
-                if let Err(msg) = vfn(&val) {
-                    validate_err = Some(msg);
-                    break;
+                match vfn(&val) {
+                    PromptValidateOutcome::Valid => {}
+                    PromptValidateOutcome::InvalidDefault => {
+                        validate_err = Some(if multi && !def.label.is_empty() {
+                            format!("{}: That answer is not valid.", def.label)
+                        } else {
+                            "That answer is not valid.".to_string()
+                        });
+                        break;
+                    }
+                    PromptValidateOutcome::InvalidMessage(msg) => {
+                        validate_err = Some(msg);
+                        break;
+                    }
                 }
             }
             finished.insert(def.name.clone(), val);

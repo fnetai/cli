@@ -28,6 +28,7 @@ enum A2aFieldValueKind {
 
 struct A2aFieldDef {
     name: String,
+    label: String,
     properties: Map<String, Value>,
     required: Vec<String>,
     kind: A2aFieldValueKind,
@@ -52,6 +53,16 @@ fn a2a_fields_of(
         .and_then(Value::as_str)
         .unwrap_or(name);
     let text = a2a_redact_text(redact_fn, raw_text);
+    let raw_title = spec_obj
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(raw_text);
+    let title = a2a_redact_text(redact_fn, raw_title);
+    let raw_desc = spec_obj
+        .get("description")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
 
     if matches!(ty, "password" | "invisible" | "basicauth") {
         let msg = match mode {
@@ -112,12 +123,14 @@ fn a2a_fields_of(
         }
     }
 
+    let spec_optional = spec_obj.get("required").and_then(Value::as_bool) == Some(false);
+
     if ty == "form" {
         let mut raw_part_names = Vec::new();
         let mut raw_parts = Vec::new();
         for ch in &choices_arr {
-            let (part_name, part_title, part_init) = match ch {
-                Value::String(s) => (s.clone(), s.clone(), None),
+            let (part_name, part_title, part_init, part_optional) = match ch {
+                Value::String(s) => (s.clone(), s.clone(), None, false),
                 Value::Object(m) => {
                     let pn = m.get("name").map(prompt_value_text).unwrap_or_default();
                     let pt = m
@@ -128,21 +141,22 @@ fn a2a_fields_of(
                         .get("initial")
                         .filter(|v| !v.is_null())
                         .map(prompt_value_text);
-                    (pn, pt, pi)
+                    let po = m.get("required").and_then(Value::as_bool) == Some(false);
+                    (pn, pt, pi, po)
                 }
                 other => {
                     let s = prompt_value_text(other);
-                    (s.clone(), s, None)
+                    (s.clone(), s, None, false)
                 }
             };
             raw_part_names.push(part_name.clone());
-            raw_parts.push((part_name, part_title, part_init));
+            raw_parts.push((part_name, part_title, part_init, part_optional));
         }
         let part_map = A2aChoiceMap::build(redact_fn, raw_part_names, step_path, name)?;
         let mut properties = Map::new();
         let mut required = Vec::new();
         let mut parts = Vec::new();
-        for (idx, (part_name, part_title, part_init)) in raw_parts.into_iter().enumerate() {
+        for (idx, (part_name, part_title, part_init, part_optional)) in raw_parts.into_iter().enumerate() {
             let wire_name = &part_map.redacted_names[idx];
             let full_key = format!("{name}.{wire_name}");
             let safe_title = a2a_redact_text(redact_fn, &part_title);
@@ -161,7 +175,7 @@ fn a2a_fields_of(
                 } else {
                     fschema.insert("default".to_string(), Value::String(pi.clone()));
                 }
-            } else {
+            } else if !spec_optional && !part_optional {
                 required.push(full_key.clone());
             }
             properties.insert(full_key.clone(), Value::Object(fschema));
@@ -169,6 +183,7 @@ fn a2a_fields_of(
         }
         return Ok(A2aFieldDef {
             name: name.to_string(),
+            label: title,
             properties,
             required,
             kind: A2aFieldValueKind::Form(parts),
@@ -178,7 +193,7 @@ fn a2a_fields_of(
     }
 
     let mut schema = Map::new();
-    schema.insert("title".to_string(), Value::String(text.clone()));
+    schema.insert("title".to_string(), Value::String(title.clone()));
     let kind = match ty {
         "input" | "text" => {
             schema.insert("type".to_string(), Value::String("string".to_string()));
@@ -246,17 +261,30 @@ fn a2a_fields_of(
     let hidden_default = initial
         .as_ref()
         .is_some_and(|v| a2a_value_holds_secret(redact_fn, v));
+    let mut desc_parts: Vec<String> = Vec::new();
+    if let Some(rd) = raw_desc {
+        let redacted_desc = a2a_redact_text(redact_fn, rd);
+        if !redacted_desc.is_empty() {
+            desc_parts.push(redacted_desc);
+        }
+    }
+    if hidden_default {
+        desc_parts.push(A2A_HIDDEN_DEFAULT_HINT.to_string());
+    }
+    if !desc_parts.is_empty() {
+        schema.insert("description".to_string(), Value::String(desc_parts.join("\n")));
+    }
     if let Some(ref init_v) = initial {
-        if hidden_default {
-            schema.insert(
-                "description".to_string(),
-                Value::String(A2A_HIDDEN_DEFAULT_HINT.to_string()),
-            );
-        } else {
+        if !hidden_default {
             schema.insert("default".to_string(), init_v.clone());
         }
     }
-    let required = if initial.is_none() {
+    let allow_omit = spec_optional
+        && matches!(
+            kind,
+            A2aFieldValueKind::Text | A2aFieldValueKind::List | A2aFieldValueKind::MultiSelect(_)
+        );
+    let required = if initial.is_none() && !allow_omit {
         vec![name.to_string()]
     } else {
         Vec::new()
@@ -265,6 +293,7 @@ fn a2a_fields_of(
     properties.insert(name.to_string(), Value::Object(schema));
     Ok(A2aFieldDef {
         name: name.to_string(),
+        label: title,
         properties,
         required,
         kind,
@@ -297,9 +326,13 @@ fn a2a_field_value_of(def: &A2aFieldDef, content: &Map<String, Value>) -> Value 
             let use_init = given.is_none()
                 || (def.hidden_default && matches!(given, Some(Value::String(s)) if s.is_empty()));
             let v = if use_init {
-                def.initial.clone().unwrap_or(Value::Null)
+                def.initial
+                    .clone()
+                    .unwrap_or_else(|| Value::String(String::new()))
             } else {
-                given.cloned().unwrap_or(Value::Null)
+                given
+                    .cloned()
+                    .unwrap_or_else(|| Value::String(String::new()))
             };
             let s = prompt_value_text(&v);
             Value::Array(
@@ -315,9 +348,13 @@ fn a2a_field_value_of(def: &A2aFieldDef, content: &Map<String, Value>) -> Value 
             let use_init = given.is_none()
                 || (def.hidden_default && matches!(given, Some(Value::String(s)) if s.is_empty()));
             if use_init {
-                def.initial.clone().unwrap_or(Value::Null)
+                def.initial
+                    .clone()
+                    .unwrap_or_else(|| Value::String(String::new()))
             } else {
-                given.cloned().unwrap_or(Value::Null)
+                given
+                    .cloned()
+                    .unwrap_or_else(|| Value::String(String::new()))
             }
         }
         A2aFieldValueKind::Select(choice_map) => {
@@ -332,7 +369,9 @@ fn a2a_field_value_of(def: &A2aFieldDef, content: &Map<String, Value>) -> Value 
             let use_init = given.is_none()
                 || (def.hidden_default && matches!(given, Some(Value::Array(a)) if a.is_empty()));
             if use_init {
-                def.initial.clone().unwrap_or(Value::Null)
+                def.initial
+                    .clone()
+                    .unwrap_or_else(|| Value::Array(Vec::new()))
             } else {
                 match given {
                     Some(Value::Array(arr)) => Value::Array(

@@ -56,6 +56,9 @@ queries:
   - "How long may one message to the MCP server be?"
   - "How do I run several instances of an MCP server behind a load balancer?"
   - "Do open questions survive a restart of my MCP server?"
+  - "Can a JSON Schema ask an MCP client or an A2A agent?"
+  - "Why does my tool fail with 'A prompt needs a terminal'?"
+  - "What is globalThis[Symbol.for('fnet.asker')]?"
 
   # Noun/keyword phrases
   - "tool: on a flow"
@@ -391,8 +394,24 @@ A question is asked as `@fnet/prompt` asks it in a terminal:
 - **Functions.** `skip`, `initial` and `choices` written as functions (`e::function() { ... }`)
   see the answers given before them in the step (`this.enquirer.answers`). A list with such a
   question is asked one question at a time instead of as one form.
-- **`validate`.** An answer that does not pass is asked again, with what `validate` said above
-  the question; `result` is applied to the answer.
+- **`validate`.** As in a terminal (`enquirer`), `validate` runs on the raw answer first, and
+  only if it passes does `result` transform the value. (In older CLI builds `result` ran before
+  `validate`; a `validate` that relied on `result` having already normalized the answer now sees
+  the raw input, matching the terminal.) On both Bun and Rust, when a form has more than one
+  question and `validate` returns `false`, the error names the field's title
+  (`<title>: That answer is not valid.`); a single-question form says `That answer is not valid.`,
+  and error text returned by `validate` stays as written. A Rust `prompt:` step refuses `result`
+  (and `format`) hooks.
+- **`required: false` without `initial`.** A `prompt:` step with `required: false` and no
+  `initial` leaves the field optional on the wire for `input`, `text`, `list`, and `multiselect`
+  on both Bun and Rust, and for `form` parts on Bun (yielding `""`, `[]`, and `""` when
+  omitted). Rust refuses `form` and `autocomplete` at build time by name. Types whose empty
+  Enter picks a real value (`numeral`, `number`, `confirm`, `toggle`, `select`, and on Bun
+  `autocomplete`) stay required on the wire so a client never selects a value by leaving a field
+  out.
+- **`title` and `description`.** When a question provides `title`, it is used as the field's
+  `title` (otherwise `message`, else `name`); `description` is forwarded when present (and
+  joined with the hidden-default hint when `initial` holds a secret).
 - **The same each time.** A tool runs its flow again with each answer, so its questions have
   to be the same each time: one that is not (its text changed) fails with `PROMPT_CHANGED`,
   and an answer that no longer fits (choices made from the time) with `PROMPT_INVALID`.
@@ -450,6 +469,39 @@ re-asks.
 
 A skill of the A2A agent of the project asks the same questions of the agent that sent the
 task (`input-required`), with the same forms and answers: `reference/a2a.md`.
+
+## A node that asks the client (object-from-schema, prompt)
+
+**Bun only.** On Bun (MCP SDK v2), tools, resources, and prompt-templates run inside an
+`AsyncLocalStorage` at `globalThis[Symbol.for('fnet.asker')]` whose store is
+`{ version: 1, ask(questions, options) }`. Any node that calls `@fnet/prompt` — including
+`@fnet/object-from-schema` — routes its questions to the MCP client through that door without
+importing `node:async_hooks`. Rust tools do not expose `globalThis[Symbol.for('fnet.asker')]`, and
+a Rust `prompt:` step refuses `result`.
+
+**What it needs:** `@fnet/object-from-schema` `0.2.2` or newer, `@fnet/prompt` `0.2.21` or newer,
+and a project built by a Flownet CLI newer than `1.77.1`. An older package still kept inside an
+existing `.workspace` does not read the door: it looks for a terminal and fails with
+`PROMPT_INPUT_ENDED` (`The input ended before the question ... was answered. A prompt needs a
+terminal.`).
+
+`options` supports:
+
+- `signal`: aborts with `RUN_STOPPED` when already aborted.
+- `omit: true`: allows every question with `required: false` and no `initial` to be omitted
+  regardless of type; an omitted key is absent from the returned object (neither `validate` nor
+  `result` runs). `@fnet/prompt` never sets `omit`; `@fnet/object-from-schema` sets it so
+  omitted optional fields stay absent from the built object (not `false`, `0`, the first choice,
+  or `[]`).
+- `about`: text prepended above the first form's `message` (and included in `PROMPT_CHANGED`
+  comparison) to carry waiting notes and object context such as `db: Database`.
+
+When a form has more than one question and a `validate` function returns `false`, the error names
+the field's title (`<title>: That answer is not valid.`); a text returned by `validate` and a
+single-question form stay as written.
+
+Reference: `fnet-reference/fnet/mcp/19.yml` (a tool calling `npm:@fnet/object-from-schema` with
+nested objects, a list, a choice, and `if`/`then`).
 
 ## Progress and cancel
 

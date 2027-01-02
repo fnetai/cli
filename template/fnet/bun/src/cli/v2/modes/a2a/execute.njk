@@ -66,9 +66,9 @@
         // the hearer of its steps.
         const Engine = class extends target.Engine { constructor(context) { super({ ...(cliInteractive ? {} : { interactive: false }), ...(context || {}), signal: controller.signal, ask, {% if cliView.receiveAsk %}answerAsk, {% endif %}step }); } };
         {% if cliView.cliExtend %}
-        const run = target.extended ? runExtended(params, { Engine }) : new Engine().run(params);
+        const run = runWithAsker(ask, () => (target.extended ? runExtended(params, { Engine }) : new Engine().run(params)));
         {% else %}
-        const run = new Engine().run(params);
+        const run = runWithAsker(ask, () => new Engine().run(params));
         {% endif %}
         const flow = Promise.resolve(run).then((value) => ({ value }));
         // A run that is left at a question, and stopped, ends with an error nobody waits for.
